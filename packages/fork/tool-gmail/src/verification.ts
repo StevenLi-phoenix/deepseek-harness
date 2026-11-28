@@ -70,6 +70,16 @@ const TENANT_LABEL_DOMAINS = new Set(['myworkdayjobs.com'])
  */
 const FORWARDERS: ReadonlyMap<string, string> = new Map([['lishuyu.app', 'mx.cloudflare.net']])
 
+/** Longest employer name taken; a longer one is ignored, which weighs every candidate as before. */
+const MAX_EMPLOYER_CHARS = 120
+
+/** What a worker does when another proof from the sender competes with the newest one. */
+const AMBIGUOUS_HINT = 'Another code or link from this sender arrived in the window, so this one may be for another application. '
+  + 'Call again with employer set to the employer\'s name as the application page shows it, and lookback_minutes covering only '
+  + 'your own request; if it is still ambiguous, do not type it.'
+const NAMED_AMBIGUOUS_HINT = 'Two different codes or links that name this employer arrived in the window. Call again with '
+  + 'lookback_minutes covering only your latest request (1 or 2); if it is still ambiguous, do not type it.'
+
 /** At most this many refused link hosts are logged when no proof was found. */
 const LOGGED_HOSTS = 10
 
@@ -239,10 +249,12 @@ function registrable(browser: JobApplyBrowser, value: unknown): string | null {
  * @param gmail - the Gmail service.
  */
 /**
- * Across alias domains the newest proof wins, except that a link on the live host outranks a link elsewhere: Workday mails
- * each tenant's account verification from its alias domains, so a newer link may belong to another employer's tenant.
+ * Across alias domains the newest proof wins, except that a proof from mail naming the employer outranks one from mail that
+ * does not, and a link on the live host outranks a link elsewhere: Workday mails each tenant's account verification from its
+ * alias domains, so a newer link may belong to another employer's tenant.
  */
 function outranks(found: VerificationProof, answer: VerificationProof, live: string): boolean {
+  if (found.named !== undefined && answer.named !== undefined && found.named !== answer.named) return found.named
   if (found.link !== null && answer.link !== null) {
     // The reader returns parsed absolute URLs' hrefs.
     const foundLive = new URL(found.link).hostname === live
@@ -264,11 +276,12 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   }))
   ctx.tools.register(defineTool({
     name: 'gmail_verification_code',
-    description: 'Find a recent 4–8 digit sign-in or verification code, or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Only the code or link, sender domain, receipt time and ambiguity flag are returned; if ambiguous, check with the owner rather than guessing. Do not share the code or link; use them only to complete verification on the matching job application site.',
+    description: 'Find a recent 4–8 digit sign-in or verification code, or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Pass employer, the employer name as the application page shows it, so a code another employer sent through the same ATS (every Greenhouse employer mails from greenhouse-mail.io) does not make the answer ambiguous. Only the code or link, sender domain, receipt time and ambiguity flag are returned, with a hint when ambiguous; never type an ambiguous code. Do not share the code or link; use them only to complete verification on the matching job application site.',
     parameters: {
       account: { type: 'string', required: true, description: 'Account id from gmail_accounts.' },
       sender_domain: { type: 'string', required: true, description: 'Expected sender domain, not a URL or email address.' },
       lookback_minutes: { type: 'integer', description: 'Look back 30 minutes by default; clamped to 1–1440 minutes.' },
+      employer: { type: 'string', description: 'The employer whose application asked for the code, as its page names it (AppLovin). Mail that names it is weighed first.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(input, exec) {
@@ -307,6 +320,10 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       const since = Number.isSafeInteger(requested) && requested !== undefined && requested !== 0
         ? Math.min(MAX_LOOKBACK_MINUTES, Math.max(1, requested))
         : DEFAULT_LOOKBACK_MINUTES
+      // Strict-schema providers fill an unused string with "", which means "not set" as well.
+      const named = input.employer?.trim() ?? ''
+      const employer = named === '' || named.length > MAX_EMPLOYER_CHARS || /\p{Cc}/u.test(named) ? undefined : named
+      if (named !== '' && employer === undefined) ctx.logger.warn('tool-gmail: gmail_verification_code ignored an employer name that is not one short line')
       const now = Date.now()
       const live = frame ?? before
       let answer: VerificationProof | null = null
@@ -340,6 +357,12 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
             },
             liveHost: live,
             forwarders: FORWARDERS,
+            ...employer === undefined ? {} : {
+              employer,
+              onEmployer: (count: number, candidates: number) => {
+                ctx.logger.info('tool-gmail: gmail_verification_code %d of %d %s candidates name the employer', count, candidates, domain)
+              },
+            },
             onNarrow: (minutes) => {
               ctx.logger.warn('tool-gmail: gmail_verification_code narrowed the %s lookback to %d minutes: too many candidates', domain, minutes)
             },
@@ -372,9 +395,11 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       // Compare the whole host, including the ATS tenant, rather than comparing only registrable domains.
       if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
       if (answer === null) return { ...NO_CODE }
+      if (answer.ambiguous) ctx.logger.warn('tool-gmail: gmail_verification_code answered ambiguous on %s%s', answer.domain, employer === undefined ? ' without an employer' : '')
       return {
         found: true, code: answer.code, link: answer.link, from_domain: answer.domain,
         received_at: new Date(answer.receivedAt).toISOString(), ambiguous: answer.ambiguous,
+        ...answer.ambiguous ? { hint: employer === undefined ? AMBIGUOUS_HINT : NAMED_AMBIGUOUS_HINT } : {},
       }
     },
     presentCall: () => ({ card: 'generic', title: 'Gmail verification code', kind: 'read' }),

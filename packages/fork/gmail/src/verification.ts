@@ -25,6 +25,15 @@ export interface VerificationLookup {
   readonly forwarders?: ReadonlyMap<string, string>
   /** Told the lookback left, in minutes rounded up, each time a sender domain with too many candidates has its window halved. */
   readonly onNarrow?: (minutes: number) => void
+  /**
+   * The employer whose application asked for the proof. Messages whose subject or body names it are weighed first, so another
+   * employer's code from the same ATS does not compete with it: every Greenhouse employer mails from greenhouse-mail.io, and
+   * Nuro's security code five minutes earlier made AppLovin's answer ambiguous (2026-11-28). With none naming it, or none of
+   * those holding a proof, every candidate is weighed as before.
+   */
+  readonly employer?: string
+  /** Told how many of the in-window candidates name `employer`, once per lookup that has one. */
+  readonly onEmployer?: (named: number, candidates: number) => void
   readonly after: number
   readonly before: number
   readonly signal: AbortSignal
@@ -35,6 +44,8 @@ export type VerificationProof = ({ readonly code: string; readonly link: null } 
   readonly domain: string
   readonly receivedAt: number
   readonly ambiguous: boolean
+  /** Set when the lookup named an employer: whether the messages that name it gave this proof. */
+  readonly named?: boolean
 }
 
 const CODE = /(?<![a-z0-9])[0-9]{4,8}(?![a-z0-9])/iu
@@ -49,6 +60,24 @@ const VERIFY = new RegExp([
 const RESET = /\b(?:reset(?: your)? password|password reset|forgot(?: your)? password)\b/iu
 const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+$/u
 const MINUTE_MS = 60_000
+// A legal-form suffix the worker copies from the page ("Applied Intuition, Inc.") that the mail may leave out.
+const LEGAL_SUFFIX = /(?:^| )(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|ag|sa|lp|llp)$/u
+
+/** Lowercased letters and digits of a text as space-separated words, padded so a whole-word test is one `includes`. */
+function nameWords(text: string): string {
+  return ` ${text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `
+}
+
+/**
+ * @param employer - the employer's name as the worker gave it.
+ * @returns its words without a trailing legal-form suffix, padded for a whole-word test, or null when no word is left.
+ */
+function employerWords(employer: string | undefined): string | null {
+  if (employer === undefined) return null
+  let words = nameWords(employer).trim()
+  while (LEGAL_SUFFIX.test(words)) words = words.replace(LEGAL_SUFFIX, '')
+  return words === '' ? null : ` ${words} `
+}
 
 type Headers = NonNullable<GmailPart['headers']>
 
@@ -202,7 +231,7 @@ function linkFrom(subject: string, body: string, lookup: VerificationLookup): st
  * @param maxHtmlChars - bound on HTML decoding.
  * @param maxBodyChars - bound on text inspected for a code.
  * @returns the newest code, with ambiguity when another code differs; or else the newest link, preferring the live host,
- * with ambiguity when a link on another host competes.
+ * with ambiguity when a link on another host competes. With `lookup.employer`, the messages that name it answer first.
  */
 export async function readVerificationCode(
   api: GmailApi, lookup: VerificationLookup, limit: number, maxHtmlChars: number, maxBodyChars: number,
@@ -234,6 +263,50 @@ export async function readVerificationCode(
     return time === null ? [] : [{ id, time, subject: header(message.payload, 'Subject') }]
   }))
   const candidates = metadata.flat().sort((a, b) => b.time - a.time || a.id.localeCompare(b.id))
+  // A full message is read at most once, though the employer test and the proof may both need it.
+  const contents = new Map<string, Promise<{ readonly subject: string; readonly body: string } | null>>()
+  const content = (id: string, time: number) => {
+    let read = contents.get(id)
+    if (read === undefined) {
+      read = api.verificationMessage(id, 'full', lookup.signal).then(full => receivedAt(full, scope) === time
+        ? { subject: header(full.payload, 'Subject'), body: trimQuoted(bodyText(inlinePart(full.payload), maxHtmlChars)).text.slice(0, maxBodyChars) }
+        : null)
+      contents.set(id, read)
+    }
+    return read
+  }
+  const employer = employerWords(lookup.employer)
+  if (employer !== null) {
+    const named: typeof candidates = []
+    for (const candidate of candidates) {
+      lookup.signal.throwIfAborted()
+      if (nameWords(candidate.subject).includes(employer)) {
+        named.push(candidate)
+        continue
+      }
+      const full = await content(candidate.id, candidate.time)
+      if (full !== null && (nameWords(full.subject).includes(employer) || nameWords(full.body).includes(employer))) named.push(candidate)
+    }
+    lookup.onEmployer?.(named.length, candidates.length)
+    const proof = named.length === 0 ? null : await chooseProof(named, content, lookup)
+    if (proof !== null) return { ...proof, named: true }
+  }
+  const proof = await chooseProof(candidates, content, lookup)
+  return employer === null || proof === null ? proof : { ...proof, named: false }
+}
+
+/**
+ * @param candidates - in-window messages from the sender, newest first.
+ * @param content - reads a message's subject and inline body once, or null when its checked receipt changed.
+ * @param lookup - the scoped sender, link hosts and live host.
+ * @returns the newest code, with ambiguity when another code differs; or else the newest link, preferring the live host,
+ * with ambiguity when a link on another host competes.
+ */
+async function chooseProof(
+  candidates: readonly { readonly id: string; readonly time: number; readonly subject: string }[],
+  content: (id: string, time: number) => Promise<{ readonly subject: string; readonly body: string } | null>,
+  lookup: VerificationLookup,
+): Promise<VerificationProof | null> {
   let newestCode: VerificationProof | null = null
   const links: { readonly link: string; readonly host: string; readonly time: number }[] = []
   for (const { id, time, subject } of candidates) {
@@ -241,12 +314,10 @@ export async function readVerificationCode(
     let code = codeFrom(subject, '')
     let link: string | undefined
     if (code === undefined) {
-      const full = await api.verificationMessage(id, 'full', lookup.signal)
-      if (receivedAt(full, scope) !== time) continue
-      const body = trimQuoted(bodyText(inlinePart(full.payload), maxHtmlChars)).text.slice(0, maxBodyChars)
-      const fullSubject = header(full.payload, 'Subject')
-      code = codeFrom(fullSubject, body)
-      if (code === undefined && newestCode === null) link = linkFrom(fullSubject, body, lookup)
+      const full = await content(id, time)
+      if (full === null) continue
+      code = codeFrom(full.subject, full.body)
+      if (code === undefined && newestCode === null) link = linkFrom(full.subject, full.body, lookup)
     }
     if (code !== undefined) {
       if (newestCode === null) newestCode = { code, link: null, domain: lookup.domain, receivedAt: time, ambiguous: false }

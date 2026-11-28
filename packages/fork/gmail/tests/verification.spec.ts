@@ -369,4 +369,54 @@ describe('Gmail verification proofs', () => {
     ])
     expect(await h.run()).toEqual({ code: null, link: 'https://mail.example.co.uk/verify?a=same', domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
   })
+
+  describe('with the employer named', () => {
+    // Live 2026-11-28: Greenhouse mailed Nuro's security code at 13:20 and AppLovin's at 13:25 ET, both from
+    // us.greenhouse-mail.io, and AppLovin's 10-minute lookup answered ambiguous, so its worker stopped at the code step.
+    const securityCode = (id: string, employer: string, code: string, beforeMs: number) => message(id, `Security code for your application to ${employer}`, {
+      beforeMs, body: simplePart(`Copy and paste this code into the security code field on your application: ${code}`),
+    })
+    const fullReads = (calls: readonly URL[]) => calls.filter(url => url.searchParams.get('format') === 'full').map(url => url.pathname.split('/').at(-1))
+
+    it('weighs the messages that name it first, so another employer\'s code from the same sender does not compete', async () => {
+      const mail = [securityCode('applovin', 'AppLovin', '12345678', 12_000), securityCode('nuro', 'Nuro', '87654321', 300_000)]
+      expect(await fixture(mail).run()).toEqual(result('12345678', NOW - 12_000, true))
+      const h = fixture(mail)
+      const counts: [number, number][] = []
+      expect(await h.run({ ...LOOKUP, employer: 'AppLovin, Inc.', onEmployer: (named, all) => counts.push([named, all]) }))
+        .toEqual({ ...result('12345678', NOW - 12_000), named: true })
+      expect(counts).toEqual([[1, 2]])
+      // Nuro's subject does not name AppLovin, so its body is read once for the name and never again for the proof.
+      expect(fullReads(h.calls)).toEqual(['nuro', 'applovin'])
+    })
+
+    it('finds the name in the body, matches whole words only, and keeps ambiguity between two codes that name it', async () => {
+      const body = message('body', 'Your security code', { beforeMs: 2000, body: simplePart('Thanks for applying to AppLovin. Your security code: 11112222') })
+      const dropbox = securityCode('dropbox', 'Dropbox', '33334444', 1000)
+      expect(await fixture([dropbox, body]).run({ ...LOOKUP, employer: 'applovin' })).toEqual({ ...result('11112222', NOW - 2000), named: true })
+      expect(await fixture([dropbox, body]).run({ ...LOOKUP, employer: 'Box' })).toEqual({ ...result('33334444', NOW - 1000, true), named: false })
+      const resent = [securityCode('again', 'AppLovin', '55556666', 1000), securityCode('first', 'AppLovin', '12345678', 60_000)]
+      expect(await fixture(resent).run({ ...LOOKUP, employer: 'AppLovin' })).toEqual({ ...result('55556666', NOW - 1000, true), named: true })
+    })
+
+    it('weighs every candidate when none names it, when those that do hold no proof, or when the name has no word', async () => {
+      const mail = [securityCode('nuro', 'Nuro', '87654321', 1000)]
+      const counts: [number, number][] = []
+      expect(await fixture(mail).run({ ...LOOKUP, employer: 'Stripe', onEmployer: (named, all) => counts.push([named, all]) }))
+        .toEqual({ ...result('87654321'), named: false })
+      expect(counts).toEqual([[0, 1]])
+      const receipt = message('receipt', 'Thank you for applying to AppLovin', { beforeMs: 500, body: simplePart('We received your application.') })
+      expect(await fixture([receipt, ...mail]).run({ ...LOOKUP, employer: 'AppLovin' })).toEqual({ ...result('87654321'), named: false })
+      const silent: [number, number][] = []
+      expect(await fixture(mail).run({ ...LOOKUP, employer: ', Inc.', onEmployer: (named, all) => silent.push([named, all]) })).toEqual(result('87654321'))
+      expect(silent).toEqual([])
+    })
+
+    it('skips a message whose receipt changed between the metadata and the full read', async () => {
+      const changed = securityCode('moved', 'Nuro', '87654321', 1000)
+      const h = fixture([changed], { full: [{ ...changed, internalDate: String(NOW - 999_999_999) }] })
+      expect(await h.run({ ...LOOKUP, employer: 'AppLovin' })).toBeNull()
+      expect(fullReads(h.calls)).toEqual(['moved'])
+    })
+  })
 })
