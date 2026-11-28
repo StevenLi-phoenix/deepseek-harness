@@ -372,8 +372,14 @@ export function probeElement(element: Element): ElementFacts {
   // A hit test walks the flat tree, where slotted light DOM renders inside its slot: SmartRecruiters slots each
   // option's text into its role=option through an spl-tooltip, so a hit on that text reaches the option.
   const flatParentOf = (node: Element): Element | null => node.assignedSlot ?? parentOf(node)
+  // A click on a label inside a button or link is a click on that control, which is the target Playwright checks the
+  // hit against: LinkedIn wraps each button's label in a span whose ::after takes the hit test ("Show results",
+  // "All filters", "Apply"), so a hit anywhere inside the same control reaches it. A veil outside the control still covers.
+  const ownButton = element.matches('input, textarea, select') || (element instanceof view.HTMLElement && element.isContentEditable)
+    ? null
+    : element.closest('button, [role=button], a, [role=link]')
   const reaches = (hit: Element): boolean => {
-    for (let node: Element | null = hit; node !== null; node = flatParentOf(node)) if (node === element) return true
+    for (let node: Element | null = hit; node !== null; node = flatParentOf(node)) if (node === element || node === ownButton) return true
     if (ownControl !== null && hit === ownControl) return true
     for (let node: Element | null = element; node !== null; node = parentOf(node)) {
       const nodeRoot = node.getRootNode()

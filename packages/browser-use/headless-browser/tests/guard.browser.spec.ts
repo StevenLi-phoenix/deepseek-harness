@@ -185,11 +185,40 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
       '<script>document.getElementById("card").addEventListener("click", function () { document.title = "selected" })</script>',
     ].join(''))
     const outcome = await app.browser.click({ selector: 'text=Software Engineer - AI Accelerated Development' })
-    expect(outcome.target).toMatchObject({ index: 1, name: 'Software Engineer - AI Accelerated Development' })
+    // The span is inside the card's role=button, so a hit on its <p> reaches it and the span itself passes as part of
+    // that exposed control; the holder <p> is still scored as a second candidate.
+    expect(outcome.target).toMatchObject({ index: 0, name: 'Software Engineer - AI Accelerated Development' })
     expect(await (await app.browser.page()).title()).toBe('selected')
     // The holder reads differently from the hidden text, so a hidden phrase inside other text stays refused.
     const blocked = await refusalOf(app.browser.click({ selector: '#ghost' }))
     expect(blocked.rule).toBe('visibility')
+  }, 120_000)
+
+  it('clicks a LinkedIn button label under its own wrapper\'s overlay, and still refuses a label under a veil outside its control', async () => {
+    // Live linkedin.com/jobs/search-results, 2026-11-28 01:15-11:10: "Show results", "All filters" and "Apply" were refused at
+    // occlusion=0, "covered" by the span that wraps the label inside the same <a> or <button>; its ::after takes the hit test.
+    const app = await boot()
+    await load(app, [
+      '<style>.wrap{position:relative;display:inline-block}.wrap::after{content:"";position:absolute;inset:0}',
+      '.veil{position:relative;display:inline-block}.veil::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,0.01)}</style>',
+      '<p><a id="show" href="#results" style="display:inline-block;padding:6px 12px;font:16px/20px sans-serif">',
+      '<span class="wrap"><span>Show results</span></span></a></p>',
+      '<p><button id="filters" type="button" style="padding:6px 12px;font:16px/20px sans-serif"><span class="wrap"><span>All filters</span></span></button></p>',
+      '<p><span class="veil"><button type="button" style="padding:6px 12px;font:16px/20px sans-serif"><span>Save draft</span></button></span></p>',
+      '<script>document.getElementById("filters").addEventListener("click", function () { document.title = "filters" })',
+      ';document.getElementById("show").addEventListener("click", function (event) { event.preventDefault(); document.title = "results" })</script>',
+    ].join(''))
+    const filters = await app.browser.click({ selector: 'text="All filters"' })
+    expect(filters.target).toMatchObject({ index: 0, score: 1 })
+    const page = await app.browser.page()
+    expect(await page.title()).toBe('filters')
+    await app.browser.click({ selector: 'text="Show results"' })
+    expect(await page.title()).toBe('results')
+    // The veil is an ancestor of the label too, but it sits outside the button, as a page-wide backdrop would.
+    const blocked = await refusalOf(app.browser.click({ selector: 'text="Save draft"' }))
+    expect(blocked.rule).toBe('visibility')
+    expect(blocked.failing).toContain('occlusion')
+    expect(blocked.coveredBy?.content).toMatch(/^span \.veil/u)
   }, 120_000)
 
   it('still refuses a hidden checkbox that shares its box with another control', async () => {
