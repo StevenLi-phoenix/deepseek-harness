@@ -205,9 +205,22 @@ const MIXED_CODES = /(?<![\p{L}\p{N}])(?=[\p{Lu}\p{N}]*\p{N})(?=[\p{Lu}\p{N}]*\p
 // though the body never says "verification": Waymo's Clinch Talent identity email gave no code (2026-11-28 15:23 ET).
 const CODE_WORDS = /\bcodes?\b/giu
 const TOKENS = /(?<![\p{L}\p{N}])[\p{L}\p{N}]{4,12}(?![\p{L}\p{N}])/gu
-/** How far from the word "code" a token is described when a worded message gave no code. */
+/** How far from the word "code" a token is described when a worded message gave no code, or is read as its code. */
 const SHAPE_REACH = 80
 const MAX_SHAPES = 3
+// The same Clinch Talent email still gave no code on 866c38f2ae (17:06 ET): its one token with a digit near "code" had the
+// shape AAA99. Under a verification-worded subject, a 5–8 character token of letters, in either case, and digits within
+// SHAPE_REACH of the word "code" is its code when it is the only one there, unless it reads as a quantity ("10min").
+const WORD_CODES = new RegExp(String.raw`(?<![\p{L}\p{N}])(?=[\p{L}\p{N}]*\p{N})(?=[\p{L}\p{N}]*\p{L})`
+  + String.raw`(?!\p{N}+\p{Ll}+(?![\p{L}\p{N}]))[\p{L}\p{N}]{5,8}(?![\p{L}\p{N}])`, 'gu')
+
+/** The token of letters and digits the word "code" introduces in `body`, when exactly one sits within reach of the word. */
+function wordedToken(body: string): string | undefined {
+  const words = [...body.matchAll(CODE_WORDS)].map(word => word.index)
+  const near = new Set([...body.matchAll(WORD_CODES)]
+    .filter(token => words.some(at => Math.abs(at - token.index) <= SHAPE_REACH)).map(token => token[0]))
+  return near.size === 1 ? [...near][0] : undefined
+}
 
 function codeNearWording(text: string, wording: RegExp = VERIFY_WORDS, codes: RegExp = CODES): string | undefined {
   const words = [...text.matchAll(wording)].map(word => ({ start: word.index, end: word.index + word[0].length }))
@@ -228,22 +241,28 @@ function codeFrom(subject: string, body: string): string | undefined {
   const worded = VERIFY.test(subject)
   const near = (codes: RegExp) => codeNearWording(subject, VERIFY_WORDS, codes) ?? codeNearWording(body, VERIFY_WORDS, codes)
     ?? (worded ? codeNearWording(body, CODE_WORDS, codes) : undefined)
-  return bare ?? near(CODES) ?? near(MIXED_CODES)
+  return bare ?? near(CODES) ?? near(MIXED_CODES) ?? (worded ? wordedToken(body) : undefined)
 }
 
 /**
  * @param subject - a message subject.
  * @param body - its inline body text.
  * @returns what a log may say about a verification-worded message that gave no code: counts, and the character shapes of
- * the tokens holding a digit near the word "code" (A for a letter, 9 for a digit), never the text or a token itself.
+ * the tokens holding a digit near the word "code" (A for a capital letter, a for a small one, 9 for a digit) and their signed
+ * offsets from it, never the text or a token itself.
  */
+/** A capital letter or an uncased one reads A, a small letter a, and a digit 9. */
+const shape = (char: string) => /\p{N}/u.test(char) ? '9' : /\p{Ll}/u.test(char) ? 'a' : 'A'
+
 function noCodeShape(subject: string, body: string): string {
   const text = body.replace(URL_TEXT, ' ')
   const codeWords = [...text.matchAll(CODE_WORDS)].map(word => word.index)
+  // Signed characters from the nearest "code", so a reach that falls short shows how far the token was.
+  const offset = (at: number) => codeWords.map(word => at - word).reduce((best, next) => Math.abs(next) < Math.abs(best) ? next : best)
   const shapes = [...text.matchAll(TOKENS)]
     .filter(token => /\p{N}/u.test(token[0]) && codeWords.some(at => Math.abs(at - token.index) <= SHAPE_REACH))
     .slice(0, MAX_SHAPES)
-    .map(token => token[0].replace(/\p{L}/gu, 'A').replace(/\p{N}/gu, '9'))
+    .map(token => `${token[0].replace(/[\p{L}\p{N}]/gu, shape)} (${offset(token.index) < 0 ? '' : '+'}${offset(token.index)})`)
   return `subject ${VERIFY.test(subject) ? 'worded' : 'not worded'}, ${[...text.matchAll(VERIFY_WORDS)].length} wording, `
     + `${codeWords.length} "code", ${[...text.matchAll(CODES)].length} digit runs, ${text.length} characters, `
     + `tokens with a digit near "code": ${shapes.length === 0 ? 'none' : shapes.join(' ')}`

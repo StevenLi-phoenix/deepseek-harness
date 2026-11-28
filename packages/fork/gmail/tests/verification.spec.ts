@@ -396,19 +396,46 @@ describe('Gmail verification proofs', () => {
       expect(await read('Your verification code: 1234 (or X4K9P2)')).toEqual(result('1234'))
       expect(await read('Enter the code below.\n\nQ7Z3MW')).toEqual(result('Q7Z3MW'))
       expect(await read(`Your verification code is in the app. ${'Our offices are open every weekday. '.repeat(2)}Requisition R0139248`)).toBeNull()
-      expect(await read('Your verification code is x4k9p2 or ABCDEFG or 12345678901')).toBeNull()
+      expect(await read('Verify with x4k9p2 or ABCDEFG or 12345678901')).toBeNull()
+    })
+
+    // Live 2026-11-28 17:06 ET: on 866c38f2ae the same email still gave no code. Its one token holding a digit near "code"
+    // had the shape AAA99, five characters, and the message had no digit run.
+    it('reads the one short token of letters and digits the word "code" introduces, in either case', async () => {
+      const read = async (body: string, subject = 'Verify your identity') => fixture([message('short', subject, { body: simplePart(body) })]).run()
+      expect(await read('Hi Shuyu,\nPlease enter the following code to continue your application with Waymo:\n\nQZT48\n\nWaymo Careers'))
+        .toEqual(result('QZT48'))
+      expect(await read('Enter this code on the careers page to continue: qzt48')).toEqual(result('qzt48'))
+      expect(await read('QZT48\n\nEnter the code above on the careers page.')).toEqual(result('QZT48'))
+      expect(await read('Your verification code is x4k9p2 or ABCDEFG or 12345678901')).toEqual(result('x4k9p2'))
+      // Not under a plain subject, not a quantity, not one of two, not 80 characters away, and not four characters.
+      expect(await read('Please enter the following code: QZT48', 'Thanks for applying')).toBeNull()
+      expect(await read('This code expires in 10min.')).toBeNull()
+      expect(await read('Enter the code QZT48 or QZT49.')).toBeNull()
+      expect(await read(`Enter the code below. ${'We are glad you applied to us today. '.repeat(3)}QZT48`)).toBeNull()
+      expect(await read('Enter the code QZ48.')).toBeNull()
     })
 
     it('tells onNoCode the shapes near "code" of a worded message that gave none, never a token', async () => {
       const shapes: string[] = []
-      const body = 'Your code appears in the image above. Reference 12ab34, sent from https://other.example/x?code=99'
+      const body = 'Your code appears in the image above. Reference 12ab34cd56, sent from https://other.example/x?code=99'
       const h = fixture([
         message('worded', 'Verify your identity', { body: simplePart(body) }),
         message('receipt', 'Thanks for applying', { beforeMs: 2000, body: simplePart('We received your application 2026.') }),
       ])
       expect(await h.run({ ...LOOKUP, onNoCode: shape => shapes.push(shape) })).toBeNull()
-      expect(shapes).toEqual(['subject worded, 1 wording, 1 "code", 0 digit runs, 67 characters, tokens with a digit near "code": 99AA99'])
+      expect(shapes).toEqual(['subject worded, 1 wording, 1 "code", 0 digit runs, 71 characters, tokens with a digit near "code": 99aa99aa99 (+43)'])
       expect(shapes.join(' ')).not.toContain('12ab34')
+      const cased: string[] = []
+      await fixture([message('cased', 'Verify your identity', { body: simplePart('Ab3dEf5gH9 is the code.') })])
+        .run({ ...LOOKUP, onNoCode: shape => cased.push(shape) })
+      expect(cased).toEqual(['subject worded, 0 wording, 1 "code", 0 digit runs, 23 characters, tokens with a digit near "code": Aa9aAa9aA9 (-18)'])
+      const twice: string[] = []
+      for (const text of ['The code: Ab3dEf5gH9. Re-enter the code if asked.', 'See the code below, please. Ab3dEf5gH9 is the code.']) {
+        await fixture([message('twice', 'Verify your identity', { body: simplePart(text) })]).run({ ...LOOKUP, onNoCode: shape => twice.push(shape) })
+      }
+      expect(twice).toEqual(['subject worded, 0 wording, 2 "code", 0 digit runs, 49 characters, tokens with a digit near "code": Aa9aAa9aA9 (+6)',
+        'subject worded, 0 wording, 2 "code", 0 digit runs, 51 characters, tokens with a digit near "code": Aa9aAa9aA9 (-18)'])
       const none: string[] = []
       await fixture([message('bare', 'Sign in', { body: simplePart('Open the app to sign in.') })]).run({ ...LOOKUP, onNoCode: shape => none.push(shape) })
       expect(none).toEqual(['subject worded, 1 wording, 0 "code", 0 digit runs, 24 characters, tokens with a digit near "code": none'])
