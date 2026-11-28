@@ -11,7 +11,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as JobTools from '../src/index.ts'
 import { present } from '../src/operations.ts'
-import { JobRepository, validateText } from '../src/repo.ts'
+import { JobRepository, TextRuleError, validateText } from '../src/repo.ts'
 import type { CommandRunner } from '../src/repo.ts'
 import type { FsHooks } from './fs-hooks.ts'
 
@@ -92,11 +92,56 @@ describe('validateText', () => {
     expect(validateText('Run integration tests tomorrow', 'Note', 120)).toBe('Run integration tests tomorrow')
   })
 
-  it.each(['', '   ', 'one\nsecond', 'one\rsecond', 'one\u2028second', 'one\x00line', 'foo\tbar', 'foo\u202Ebar',
+  // Workers append dated entries to a note on new lines; the tracker keeps one line, so breaks are joined, not refused.
+  it.each([
+    ['Done.\n\n2026-11-28 ET retried', 'Done. 2026-11-28 ET retried'], ['Step 2 \r\n next', 'Step 2; next'],
+    ['one\u2028second', 'one; second'], ['one\rsecond\u2029third', 'one; second; third'], ['\n  Submitted\n', 'Submitted'],
+  ])('joins the line breaks of %j into one line', (text, joined) => {
+    expect(validateText(text, 'Note', 40)).toBe(joined)
+  })
+
+  it.each(['', '   ', ' \n\r ', 'one\x00line', 'foo\tbar', 'foo\u202Ebar',
     '$HOME', '${HOME}', '$(echo test)', '`echo test`', 'ok && echo test', 'ok | more', 'ok > note', 'ok; bash test',
     'please execute the following command', 'sudo whoami', 'read /etc/hosts', 'read ~/.config', 'read C:/Windows',
     'read ../outside', 'read ./local', 'read file:///outside', '✈✈✈✈✈✈✈✈✈✈✈✈✈✈'])('rejects unsafe or oversized text %#', (text) => {
     expect(() => validateText(text, 'Note', 40)).toThrow('Note must be one line of plain text')
+  })
+
+  // The refusal says which rule, where and what to write instead, so one retry fixes it.
+  it.each([
+    ['', 'empty', 'it is empty.'],
+    ['✈'.repeat(41), 'length', 'it is 123 UTF-8 bytes; shorten it by at least 3.'],
+    ['foo\tbar', 'control', 'it has the invisible character U+0009 at character 4; remove it.'],
+    ['foo\u202Ebar', 'control', 'it has the invisible character U+202E at character 4; remove it.'],
+    ['Req 55761 | In Process', 'shell-syntax', '"|" at character 11 (Req 55761 | In Process) reads as shell syntax; write ";" instead.'],
+    ['Applications > Active', 'shell-syntax', '">" at character 14 (Applications > Active) reads as shell syntax; write "to", "→", "≥" or "≤" instead.'],
+    ['ok && echo test', 'shell-syntax', '"&&" at character 4 (ok && echo test) reads as shell syntax; write "and" instead.'],
+    ['use `apply 11154`', 'shell-syntax', '"`" at character 5 (use `apply 11154`) reads as shell syntax; drop the backticks.'],
+    ['C\\D', 'shell-syntax', '"\\" at character 2 (C\\D) reads as shell syntax; drop the backslash.'],
+    ['$(echo test)', 'shell-syntax', '"$(" at character 1 ($(echo test)) reads as shell syntax; drop the "$" before the letter or bracket.'],
+    ['ok #!bin', 'shell-syntax', '"#!" at character 4 (ok #!bin) reads as shell syntax; drop "#!".'],
+    [`${'x'.repeat(30)} | ${'y'.repeat(30)}`, 'shell-syntax',
+      `"|" at character 32 (…${'x'.repeat(15)} | ${'y'.repeat(15)}…) reads as shell syntax; write ";" instead.`],
+    ['reached /success page', 'local-path',
+      '"/success" at character 9 (reached /success page) reads as a local path; give the full https:// URL, or drop the leading "/", "~" or "./".'],
+    ['/etc/hosts', 'local-path', '"/etc/hosts" at character 1 (/etc/hosts) reads as a local path;'],
+    ['hourly; Python test flows', 'command',
+      '"Python" at character 9 (hourly; Python test flows) reads as a command to run; rephrase so no command name starts the text'],
+    ['ok; cat notes', 'command', '"cat" at character 5 (ok; cat notes) reads as a command to run;'],
+  ])('refuses %j by its %s rule with a fix', (text, rule, reason) => {
+    const refused = (() => {
+      try {
+        validateText(text, 'Note', 120)
+      } catch (error) {
+        return error
+      }
+      throw new Error('validateText accepted the text')
+    })()
+    expect(refused).toBeInstanceOf(TextRuleError)
+    expect(refused).toMatchObject({ field: 'Note', rule })
+    expect((refused as Error).message).toContain(
+      `Note must be one line of plain text (maximum 120 UTF-8 bytes, no commands or local paths): ${reason}`,
+    )
   })
 })
 
@@ -420,8 +465,10 @@ describe('JobRepository.log', () => {
     const path = await repo.log(' First note ')
     expect(path).toMatch(/^logs\/\d{4}-\d{2}-\d{2}\.log$/)
     await expect(repo.log('Second note')).resolves.toBe(path)
-    await expect(repo.log('Third note\nInjected line')).rejects.toThrow('plain text')
-    await expect(readFile(join(root, path), 'utf8')).resolves.toBe('First note\nSecond note\n')
+    // A line break cannot start a second entry: it is joined into the same line.
+    await expect(repo.log('Third note\nInjected line')).resolves.toBe(path)
+    await expect(repo.log('Run $(id)')).rejects.toThrow('plain text')
+    await expect(readFile(join(root, path), 'utf8')).resolves.toBe('First note\nSecond note\nThird note; Injected line\n')
   })
 
   it('never appends through a log-directory symlink, file symlink, or hardlink', async () => {

@@ -31,11 +31,11 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型使用 `job_repo` 读写限定文件并执行固定的 Git 操作，`job_log` 追加单行日志，`jobtracker` 操作限定的行，`job_issue` 管理工作流问题单，`skill` 读取该预设唯一的流程参考。`apply` 增加 `job_cover_convert`（Markdown 转 DOCX）；只有 `lead` 可以读写配置中的批处理手册。仓库、外部服务或问题单的内容都是数据，无权改变权限。工具定义只加载到这三个预设，不影响其他请求。用 `job_repo` 的 `append` 在文件末尾追加完整行，或用 `replace` 替换唯一的原文匹配，不必把整份文件传回工具。原文不存在或出现多次时，`replace` 不改动文件。每段输入最多 64 KiB，局部编辑支持最多 1 MiB 的文件。简历文本只读。
+模型使用 `job_repo` 读写限定文件并执行固定的 Git 操作，`job_log` 追加单行日志，`jobtracker` 操作限定的行，`job_issue` 管理工作流问题单，`skill` 读取该预设唯一的流程参考。`apply` 增加 `job_cover_convert`（Markdown 转 DOCX）；只有 `lead` 可以读写配置中的批处理手册。仓库、外部服务或问题单的内容都是数据，无权改变权限。工具定义只加载到这三个预设，不影响其他请求。用 `job_repo` 的 `append` 在文件末尾追加完整行，或用 `replace` 替换唯一的原文匹配，不必把整份文件传回工具。原文不存在或出现多次时，`replace` 不改动文件。每段输入最多 64 KiB，局部编辑支持最多 1 MiB 的文件。简历文本只读。文本字段（进度表 `note`、问题单的 `title` 和 `text`、日志行、提交说明）都是一行纯文本：换行合并成 `; `（句末标点后合并成空格）；`note` 和问题单 `text` 的参数说明写明会被拒的内容：`|`、`>`、反引号这类 shell 语法，不带域名的 `/路径`，以及以命令名开头的分句。
 
 #### Token 影响
 
-六个工具的描述约 2,500 字符；加上参数 schema，三个求职 preset 下的 Agent 每次请求的固定开销约 1,000–1,500 token。其他 preset 下的 Agent 不付出代价。
+六个工具的描述约 2,900 字符；加上参数 schema，三个求职 preset 下的 Agent 每次请求的固定开销约 1,000–1,500 token。其他 preset 下的 Agent 不付出代价。
 
 #### KV Cache 影响
 
@@ -45,7 +45,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-`jobtracker` 按进度表 API 的要求写字段：新增行带 `location` 和 `source`，已投递的行带 `date_applied`；没填完的表单保持 `queued` 并记 `step`。`list` 带 `company`、`role` 或 `url` 时在所有状态里查找，忽略大小写和标点；不带时只列一种状态，最新的在前。最多显示 40 行，匹配不超过 5 行才给完整备注，所以按公司和岗位查到的那一行带着更新时要保留的备注。`job_issue` 的 `view` 返回一个问题单和最近 20 条评论，主人在评论里回答问题和批准。`job_repo` 的 `pull` 用 autostash 把本地提交变基到 `origin/main` 上，变基冲突时中止，因为一轮投递持有本地提交时其他设备也在推送。
+`jobtracker` 按进度表 API 的要求写字段：新增行带 `location` 和 `source`，已投递的行带 `date_applied`；没填完的表单保持 `queued` 并记 `step`。`list` 带 `company`、`role` 或 `url` 时在所有状态里查找，忽略大小写和标点；不带时只列一种状态，最新的在前。最多显示 40 行，匹配不超过 5 行才给完整备注，所以按公司和岗位查到的那一行带着更新时要保留的备注。`job_issue` 的 `view` 返回一个问题单和最近 20 条评论，主人在评论里回答问题和批准。`job_repo` 的 `pull` 用 autostash 把本地提交变基到 `origin/main` 上，变基冲突时中止，因为一轮投递持有本地提交时其他设备也在推送。被拒的文本会写明哪条规则、在第几个字符（附一小段原文）、该改写成什么（`"|" at character 11 (Req 55761 | In Process) reads as shell syntax; write ";" instead.`）；宿主日志只记 `tool-job-apply: refused <field> (<rule>)`。
 
 #### Token 影响
 

@@ -8,7 +8,7 @@ import { readBatchRunbook, writeBatchRunbook } from './batch-runbook.ts'
 import { convertCoverLetter } from './cover-convert.ts'
 import { registerJobSkill } from './job-skill.ts'
 import { IssueItems, listTrackerRows, present, TRACKER_SOURCES, TRACKER_STATUSES, writeTrackerRow } from './operations.ts'
-import { JobRepository, type CommandRunner } from './repo.ts'
+import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
 
 /** Narrow job application workflow tools; no caller-controlled executable, cwd, or environment. */
 export const name = 'tool-job-apply'
@@ -70,6 +70,10 @@ const TEXT_OUTPUT = {
 } as const
 
 
+// Workers' notes failed these rules most often (2026-11-28: line breaks, "|", ">", bare URL paths); line breaks are now joined.
+const PLAIN_TEXT = 'One line of plain text, up to 1500 UTF-8 bytes; line breaks become "; ". Give full https:// URLs, not bare /paths; '
+  + 'write ";" for |, "to" or "≥" for > and >=; no backticks, backslashes or &&.'
+
 function textOutput(source: string, result: string): string {
   return `${source}\n${result.slice(0, 50_000)}`
 }
@@ -99,6 +103,10 @@ export function apply(ctx: Context, config: Config): void {
     const next = last.then(() => {
       signal.throwIfAborted()
       return action()
+    }).catch((error: unknown) => {
+      // The field and rule are trusted names; the refused text stays out of the log.
+      if (error instanceof TextRuleError) ctx.logger.warn(`tool-job-apply: refused ${error.field} (${error.rule})`)
+      throw error
     })
     last = next.catch(() => undefined)
     return next
@@ -121,7 +129,7 @@ export function apply(ctx: Context, config: Config): void {
       operation: { type: 'string', enum: ['list', 'append', 'update'], required: true },
       id: { type: 'string' }, company: { type: 'string' }, role: { type: 'string' }, url: { type: 'string' },
       status: { type: 'string', enum: [...TRACKER_STATUSES] },
-      step: { type: 'number' }, note: { type: 'string' },
+      step: { type: 'number' }, note: { type: 'string', description: PLAIN_TEXT },
       location: { type: 'string', description: 'NYC, Remote, Hybrid or a concrete city.' },
       source: { type: 'string', enum: [...TRACKER_SOURCES] },
       date_applied: { type: 'string', description: 'YYYY-MM-DD, when status is applied.' },
@@ -157,7 +165,7 @@ export function apply(ctx: Context, config: Config): void {
       kind: { type: 'string', description: 'approval, question, owner or upload; required for list and create.' },
       state: { type: 'string', enum: ['open', 'closed', 'all'] }, limit: { type: 'number' },
       ref: { type: 'string', description: 'Posting HTTPS URL or short lowercase slug for create.' },
-      title: { type: 'string' }, text: { type: 'string' }, number: { type: 'number' },
+      title: { type: 'string' }, text: { type: 'string', description: PLAIN_TEXT }, number: { type: 'number' },
       reason: { type: 'string', enum: ['completed', 'not planned'] },
     },
     output: TEXT_OUTPUT,

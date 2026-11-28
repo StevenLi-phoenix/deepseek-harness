@@ -197,6 +197,22 @@ describe('jobtracker tool', () => {
       .toMatchObject(failure('Tracker writes require company, role, URL and status.'))
     expect(request).not.toHaveBeenCalled()
   })
+
+  it('joins a multi-line note and logs a refused one by field and rule, never by its text', async () => {
+    const request = tracker()
+    const { ctx, call } = await mount('apply')
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+    const id = 'abcdef00-0000-4000-8000-000000000042'
+    expect(await call('jobtracker', { ...posting, operation: 'update', id, status: 'queued', note: 'Step 2 reached.\n\n2026-11-28 retried' }))
+      .toMatchObject({ isError: false })
+    expect(body(request, 0)).toMatchObject({ notes: 'Step 2 reached. 2026-11-28 retried' })
+    expect(await call('jobtracker', { ...posting, operation: 'update', id, status: 'queued', note: 'Req 55761 | In Process' }))
+      .toMatchObject(failure(/: "\|" at character 11 \(Req 55761 \| In Process\) reads as shell syntax; write ";" instead\.$/u))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(logs).toContain('warn: tool-job-apply: refused note (shell-syntax)')
+    expect(logs.join('\n')).not.toContain('55761')
+  })
 })
 
 describe('job_issue tool', () => {
