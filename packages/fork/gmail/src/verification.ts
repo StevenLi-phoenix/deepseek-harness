@@ -39,6 +39,11 @@ export interface VerificationLookup {
   readonly employer?: string
   /** Told how many of the in-window candidates name `employer`, once per lookup that has one. */
   readonly onEmployer?: (named: number, candidates: number) => void
+  /**
+   * Told, for each verification-worded message that gave neither a code nor a link, where a code could have been: counts and
+   * character shapes (A for a letter, 9 for a digit) of the tokens near the word "code", never the text or a token itself.
+   */
+  readonly onNoCode?: (shape: string) => void
   readonly after: number
   readonly before: number
   readonly signal: AbortSignal
@@ -193,10 +198,20 @@ const CODE_AFTER_WORDING = 40
 const CODE_BEFORE_WORDING = 24
 const CODES = new RegExp(CODE.source, 'giu')
 const VERIFY_WORDS = new RegExp(VERIFY.source, 'giu')
+// Some vendors' codes mix capital letters and digits. Such a token counts only where no digit code does, and only next to
+// the wording, so a requisition id elsewhere in the message is not taken for one.
+const MIXED_CODES = /(?<![\p{L}\p{N}])(?=[\p{Lu}\p{N}]*\p{N})(?=[\p{Lu}\p{N}]*\p{Lu})[\p{Lu}\p{N}]{6,8}(?![\p{L}\p{N}])/gu
+// Under a verification-worded subject, the word "code" in the body introduces the code ("Enter the following code: …")
+// though the body never says "verification": Waymo's Clinch Talent identity email gave no code (2026-11-28 15:23 ET).
+const CODE_WORDS = /\bcodes?\b/giu
+const TOKENS = /(?<![\p{L}\p{N}])[\p{L}\p{N}]{4,12}(?![\p{L}\p{N}])/gu
+/** How far from the word "code" a token is described when a worded message gave no code. */
+const SHAPE_REACH = 80
+const MAX_SHAPES = 3
 
-function codeNearWording(text: string): string | undefined {
-  const words = [...text.matchAll(VERIFY_WORDS)].map(word => ({ start: word.index, end: word.index + word[0].length }))
-  for (const match of text.matchAll(CODES)) {
+function codeNearWording(text: string, wording: RegExp = VERIFY_WORDS, codes: RegExp = CODES): string | undefined {
+  const words = [...text.matchAll(wording)].map(word => ({ start: word.index, end: word.index + word[0].length }))
+  for (const match of text.matchAll(codes)) {
     const start = match.index
     const end = start + match[0].length
     if (words.some(word => (start >= word.end && start - word.end <= CODE_AFTER_WORDING)
@@ -210,7 +225,28 @@ function codeFrom(subject: string, body: string): string | undefined {
   body = body.replace(URL_TEXT, ' ')
   // A message can legitimately consist of just the code.
   const bare = [subject.trim(), body.trim()].find(text => BARE_CODE.test(text))
-  return bare ?? codeNearWording(subject) ?? codeNearWording(body)
+  const worded = VERIFY.test(subject)
+  const near = (codes: RegExp) => codeNearWording(subject, VERIFY_WORDS, codes) ?? codeNearWording(body, VERIFY_WORDS, codes)
+    ?? (worded ? codeNearWording(body, CODE_WORDS, codes) : undefined)
+  return bare ?? near(CODES) ?? near(MIXED_CODES)
+}
+
+/**
+ * @param subject - a message subject.
+ * @param body - its inline body text.
+ * @returns what a log may say about a verification-worded message that gave no code: counts, and the character shapes of
+ * the tokens holding a digit near the word "code" (A for a letter, 9 for a digit), never the text or a token itself.
+ */
+function noCodeShape(subject: string, body: string): string {
+  const text = body.replace(URL_TEXT, ' ')
+  const codeWords = [...text.matchAll(CODE_WORDS)].map(word => word.index)
+  const shapes = [...text.matchAll(TOKENS)]
+    .filter(token => /\p{N}/u.test(token[0]) && codeWords.some(at => Math.abs(at - token.index) <= SHAPE_REACH))
+    .slice(0, MAX_SHAPES)
+    .map(token => token[0].replace(/\p{L}/gu, 'A').replace(/\p{N}/gu, '9'))
+  return `subject ${VERIFY.test(subject) ? 'worded' : 'not worded'}, ${[...text.matchAll(VERIFY_WORDS)].length} wording, `
+    + `${codeWords.length} "code", ${[...text.matchAll(CODES)].length} digit runs, ${text.length} characters, `
+    + `tokens with a digit near "code": ${shapes.length === 0 ? 'none' : shapes.join(' ')}`
 }
 
 const VERIFY_PATH = new RegExp(String.raw`(?:^|[/_-])(?:verif(?:y|ication)|activate|confirm|validate|magic[-_]?link|sso|sign[-_]?in`
@@ -329,6 +365,9 @@ async function chooseProof(
       if (full === null) continue
       code = codeFrom(full.subject, full.body)
       if (code === undefined && newestCode === null) link = linkFrom(full.subject, full.body, lookup)
+      if (code === undefined && link === undefined && (VERIFY.test(full.subject) || VERIFY.test(full.body))) {
+        lookup.onNoCode?.(noCodeShape(full.subject, full.body))
+      }
     }
     if (code !== undefined) {
       if (newestCode === null) newestCode = { code, link: null, domain: lookup.domain, receivedAt: time, ambiguous: false }

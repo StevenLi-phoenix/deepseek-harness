@@ -382,6 +382,42 @@ describe('Gmail verification proofs', () => {
     expect(await h.run()).toEqual({ code: null, link: 'https://mail.example.co.uk/verify?a=same', domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
   })
 
+  describe('codes the verification wording does not sit next to', () => {
+    // Live 2026-11-28 15:23 ET: Waymo's Clinch Talent identity email, read under its pinned sender host, gave no code.
+    it('reads a code that the word "code" introduces under a verification-worded subject', async () => {
+      const body = 'Hi Shuyu,\nPlease enter the following code to continue your application:\n\n482913\n\nWaymo Careers'
+      expect(await fixture([message('worded', 'Verify your identity', { body: simplePart(body) })]).run()).toEqual(result('482913'))
+      expect(await fixture([message('plain', 'Thanks for applying', { body: simplePart(body) })]).run()).toBeNull()
+    })
+
+    it('reads a code of capital letters and digits only where no digit code is next to the wording', async () => {
+      const read = async (body: string) => fixture([message('mixed', 'Your verification code', { body: simplePart(body) })]).run()
+      expect(await read('Your verification code is X4K9P2.')).toEqual(result('X4K9P2'))
+      expect(await read('Your verification code: 1234 (or X4K9P2)')).toEqual(result('1234'))
+      expect(await read('Enter the code below.\n\nQ7Z3MW')).toEqual(result('Q7Z3MW'))
+      expect(await read(`Your verification code is in the app. ${'Our offices are open every weekday. '.repeat(2)}Requisition R0139248`)).toBeNull()
+      expect(await read('Your verification code is x4k9p2 or ABCDEFG or 12345678901')).toBeNull()
+    })
+
+    it('tells onNoCode the shapes near "code" of a worded message that gave none, never a token', async () => {
+      const shapes: string[] = []
+      const body = 'Your code appears in the image above. Reference 12ab34, sent from https://other.example/x?code=99'
+      const h = fixture([
+        message('worded', 'Verify your identity', { body: simplePart(body) }),
+        message('receipt', 'Thanks for applying', { beforeMs: 2000, body: simplePart('We received your application 2026.') }),
+      ])
+      expect(await h.run({ ...LOOKUP, onNoCode: shape => shapes.push(shape) })).toBeNull()
+      expect(shapes).toEqual(['subject worded, 1 wording, 1 "code", 0 digit runs, 67 characters, tokens with a digit near "code": 99AA99'])
+      expect(shapes.join(' ')).not.toContain('12ab34')
+      const none: string[] = []
+      await fixture([message('bare', 'Sign in', { body: simplePart('Open the app to sign in.') })]).run({ ...LOOKUP, onNoCode: shape => none.push(shape) })
+      expect(none).toEqual(['subject worded, 1 wording, 0 "code", 0 digit runs, 24 characters, tokens with a digit near "code": none'])
+      const body2: string[] = []
+      await fixture([message('body', 'Hello', { body: simplePart('Your verification is pending.') })]).run({ ...LOOKUP, onNoCode: shape => body2.push(shape) })
+      expect(body2).toEqual(['subject not worded, 1 wording, 0 "code", 0 digit runs, 29 characters, tokens with a digit near "code": none'])
+    })
+  })
+
   describe('with the employer named', () => {
     // Live 2026-11-28: Greenhouse mailed Nuro's security code at 13:20 and AppLovin's at 13:25 ET, both from
     // us.greenhouse-mail.io, and AppLovin's 10-minute lookup answered ambiguous, so its worker stopped at the code step.
