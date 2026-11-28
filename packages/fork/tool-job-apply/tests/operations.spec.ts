@@ -1,9 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import { IssueItems, listTrackerRows, trackerCall, writeTrackerRow } from '../src/operations.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { forgetTrackerRows, IssueItems, listTrackerRows, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
 const row = { operation: 'append' as const, company: 'Example Corp', role: 'Software Engineer', url: 'https://jobs.lever.co/example/123', status: 'queued' as const, step: 3, note: 'At the contact details page', location: 'NYC', source: 'company_site' }
 
 describe('narrow tracker calls', () => {
+  afterEach(() => {
+    forgetTrackerRows()
+    vi.useRealTimers()
+  })
+
   it('builds one fixed endpoint selector with a JSON body, never a file or command string', () => {
     expect(trackerCall(row)).toEqual(['add_application', JSON.stringify({ company: row.company, role: row.role, url: row.url, status: 'queued', notes: `Step 3: ${row.note}`, location: 'NYC', source: 'company_site' })])
     expect(trackerCall({ ...row, operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042' })[0]).toBe('update_application')
@@ -129,6 +134,75 @@ describe('narrow tracker calls', () => {
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned no response body; do not assume the write landed\.$/u)
     request.mockRejectedValueOnce(new TypeError('fetch failed: Authorization: Bearer test-bearer'))
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^The fixed jobtracker request did not complete; do not assume the write landed\.$/u)
+  })
+
+  // 2026-11-28 11:41 ET every DSH lookup failed with HTTP 429: the account allows 200 tracker reads an hour, and each
+  // lookup reads every row, so one read answers lookups for two minutes and this host's writes keep it current.
+  it('answers lookups for two minutes from one shared read of every row, kept current by writes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-28T16:00:00Z'), toFake: ['Date'] })
+    const signal = new AbortController().signal
+    const rows = [stored(1, 'Shield AI', 'Flight Software Intern', 'queued'), stored(2, 'TikTok', 'Software Engineer Graduate', 'applied')]
+    const added = stored(3, 'Affirm', 'IT Engineer Intern', 'queued')
+    const request = vi.fn<typeof fetch>().mockImplementation(async url =>
+      String(url).endsWith('/list_applications') ? envelope(rows)
+        : new Response(JSON.stringify({ ok: true, service: 'jobtracker', tool: 'add_application', result: added })))
+    const lines: string[] = []
+    const log = (line: string) => { lines.push(line) }
+    const lookup = async (company: string) =>
+      JSON.parse(await listTrackerRows({ company }, 'test-bearer', signal, request, log)) as Listed
+    expect((await lookup('Shield AI')).matched).toBe(1)
+    vi.setSystemTime(new Date('2026-11-28T16:01:00Z'))
+    expect((await lookup('TikTok')).matched).toBe(1)
+    expect(request).toHaveBeenCalledOnce()
+    expect(lines).toEqual([
+      'tool-job-apply: jobtracker list read 2 rows',
+      'tool-job-apply: jobtracker list answered by the shared read from 60 s ago (2 rows)',
+    ])
+    // The row a write returns joins the shared read at once, so the next lookup finds it without another read.
+    await writeTrackerRow({ ...row, company: 'Affirm', role: 'IT Engineer Intern' }, 'test-bearer', signal, request)
+    expect(ids(await lookup('Affirm'))).toEqual([added.id])
+    expect(request).toHaveBeenCalledTimes(2)
+    // A status list asks the tracker for that status, as before.
+    await listTrackerRows({ status: 'queued' }, 'test-bearer', signal, request, log)
+    expect(request).toHaveBeenLastCalledWith('https://mcp.lishuyu.app/api/jobtracker/list_applications', expect.objectContaining({ body: '{"status":"queued"}' }))
+    expect(lines.at(-1)).toBe('tool-job-apply: jobtracker list read 2 rows (queued)')
+    // Two minutes after the read, the next lookup reads again.
+    vi.setSystemTime(new Date('2026-11-28T16:02:00Z'))
+    await lookup('Shield AI')
+    expect(request).toHaveBeenCalledTimes(4)
+  })
+
+  it('reads again after a write whose result is not a row, or that failed, and never shares a read across tokens', async () => {
+    const signal = new AbortController().signal
+    const request = vi.fn<typeof fetch>().mockImplementation(async url =>
+      String(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
+    const lookup = () => listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)
+    await writeTrackerRow(row, 'test-bearer', signal, request)
+    await lookup()
+    await writeTrackerRow(row, 'test-bearer', signal, request)
+    await lookup()
+    expect(request).toHaveBeenCalledTimes(4)
+    request.mockResolvedValueOnce(new Response('busy', { status: 503 }))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(503\); do not assume/u)
+    await lookup()
+    await listTrackerRows({ company: 'Shield AI' }, 'other-bearer', signal, request)
+    expect(request).toHaveBeenCalledTimes(7)
+  })
+
+  it('says when the tracker is at its request limit, with the wait it gives', async () => {
+    const signal = new AbortController().signal
+    const request = vi.fn<typeof fetch>()
+    request.mockResolvedValueOnce(new Response('200/200 jobtracker_read calls this hour', { status: 429, headers: { 'retry-after': '3600' } }))
+    const refused = await listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(TrackerHttpError)
+    expect(refused).toMatchObject({ status: 429 })
+    expect((refused as Error).message).toBe('Jobtracker is at its request limit (HTTP 429); it says to retry after 3600 s. Every job worker shares '
+      + 'that limit, so do not retry in a loop: go on with steps that need no tracker call, then try once more.')
+    request.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': 'Sat, 28 Nov 2026 17:00:00 GMT' } }))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(
+      /^Jobtracker is at its request limit \(HTTP 429\)\. Every job worker .* then try once more; the write did not land\.$/u)
+    request.mockResolvedValueOnce(new Response('down', { status: 502 }))
+    await expect(listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(502\)\.$/u)
   })
 
   it.each([

@@ -198,6 +198,18 @@ describe('jobtracker tool', () => {
     expect(request).not.toHaveBeenCalled()
   })
 
+  it('logs each tracker read and a refused request by its status, never by the response', async () => {
+    const request = tracker()
+    const { ctx, call } = await mount('apply')
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+    expect(await call('jobtracker', { operation: 'list', status: 'queued' })).toMatchObject({ isError: false })
+    request.mockResolvedValueOnce(new Response('200/200 jobtracker_read calls this hour', { status: 429 }))
+    expect(await call('jobtracker', { operation: 'list', company: 'Example Corp' })).toMatchObject(failure(/^Jobtracker is at its request limit \(HTTP 429\)\./u))
+    expect(logs).toEqual(expect.arrayContaining(['info: tool-job-apply: jobtracker list read 0 rows (queued)', 'warn: tool-job-apply: jobtracker answered HTTP 429']))
+    expect(logs.join('\n')).not.toContain('200/200')
+  })
+
   it('joins a multi-line note and logs a refused one by field and rule, never by its text', async () => {
     const request = tracker()
     const { ctx, call } = await mount('apply')
