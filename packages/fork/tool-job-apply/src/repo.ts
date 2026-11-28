@@ -564,4 +564,23 @@ export class JobRepository {
         throw new Error('Unsupported job repository operation.')
     }
   }
+
+  /**
+   * Commit the job-tracking changes, rebase onto origin main and push, as one tool call. The job lead's per-posting
+   * bookkeeping took four model requests (append, commit, pull, push) on a context near 300k tokens; one call
+   * replaces the last three. With nothing changed it only pulls and pushes, so earlier local commits still land.
+   * @param message One-line commit message; required when job-tracking files changed or paths are given.
+   * @param paths Exact allowlisted paths to commit; omit to commit every eligible changed file.
+   * @param signal Cancellation signal for child processes.
+   * @returns The commit, pull and push outputs, one section each.
+   */
+  async sync(message: string | undefined, paths: string[] | undefined, signal: AbortSignal): Promise<string> {
+    const changed = paths !== undefined || (await this.git('status', undefined, undefined, signal)) !== 'No job-tracking changes.'
+    if (changed && message === undefined) throw new Error('Sync needs a commit message when job-tracking files changed.')
+    const sections: string[] = []
+    sections.push(`commit: ${changed ? (await this.git('commit', message, paths, signal)).trim() || 'done' : 'nothing to commit'}`)
+    sections.push(`pull: ${(await this.git('pull', undefined, undefined, signal)).trim() || 'up to date'}`)
+    sections.push(`push: ${(await this.git('push', undefined, undefined, signal)).trim() || 'done'}`)
+    return sections.join('\n')
+  }
 }

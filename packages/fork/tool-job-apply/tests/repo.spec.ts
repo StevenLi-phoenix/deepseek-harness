@@ -444,6 +444,8 @@ describe('job_repo tool', () => {
       expect(await call({ ...filled, operation: 'replace', path: 'TODO.md', text: 'bad' })).toMatchObject({ isError: true })
       expect(await call({ ...filled, operation: 'append', path: batchRunbook, text: 'bad' })).toMatchObject({ isError: true })
       expect(await call({ ...filled, operation: 'read', path: 'TODO.md', start: 0, limit: 0 })).toMatchObject({ isError: false })
+      // sync appends only with both path and text.
+      expect(await call({ ...filled, operation: 'sync', path: 'TODO.md', message: 'Log' })).toMatchObject({ isError: true })
       const runbook = await call({ ...filled, operation: 'read_runbook' })
       expect(runbook).toMatchObject({ isError: mode !== 'lead' })
       if (mode === 'lead') expect(JSON.stringify(runbook)).toContain('runbook fixture')
@@ -496,6 +498,29 @@ describe('JobRepository.log', () => {
 })
 
 describe('JobRepository.git', () => {
+  it('syncs in one call: commits changed job files, then pulls and pushes, and only pulls and pushes when clean', async () => {
+    await initialize()
+    const calls: string[] = []
+    const intercepted = new JobRepository(root, (file, args, abort) => {
+      const command = args.slice(args.indexOf('-C') + 2)
+      if (command[0] === 'pull' || command[0] === 'push') {
+        calls.push(command[0])
+        return Promise.resolve('')
+      }
+      return run(file, args, abort)
+    })
+    await writeFile(join(root, 'TODO.md'), 'synced todos\n')
+    expect(await intercepted.sync('Log Acme SWE', undefined, signal)).toMatch(/^commit: \[main [0-9a-f]+\] Log Acme SWE[\s\S]*\npull: up to date\npush: done$/u)
+    expect(await git('log', '-1', '--format=%s')).toBe('Log Acme SWE\n')
+    expect(calls).toEqual(['pull', 'push'])
+    // Nothing changed: no commit, but earlier local commits still reach origin.
+    expect(await intercepted.sync(undefined, undefined, signal)).toBe('commit: nothing to commit\npull: up to date\npush: done')
+    expect(calls).toEqual(['pull', 'push', 'pull', 'push'])
+    await writeFile(join(root, 'TODO.md'), 'unsynced\n')
+    await expect(intercepted.sync(undefined, undefined, signal)).rejects.toThrow('commit message')
+    expect(calls).toHaveLength(4)
+  })
+
   it('commits only existing allowlisted files, ignores unrelated staged data and skips untracked links', async () => {
     await initialize()
     await writeFile(join(root, 'TODO.md'), 'updated todos\n')

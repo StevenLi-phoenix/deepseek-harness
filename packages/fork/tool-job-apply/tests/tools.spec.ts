@@ -118,7 +118,7 @@ describe('job tool roster', () => {
     const schemas = ctx.tools.schemas(agent)
     expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill'])
     expect(schemas.find(schema => schema.name === 'job_repo')?.parameters?.['properties']).toMatchObject({
-      operation: { enum: ['read', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status'] },
+      operation: { enum: ['read', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] },
     })
   })
 
