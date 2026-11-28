@@ -236,6 +236,18 @@ describe('Gmail verification proofs', () => {
     await expect(h.run({ ...LOOKUP, address: 'a@mail.example.co.uk OR from:x.com' })).rejects.toThrow('invalid verification address')
   })
 
+  it('reads only the pinned sender host when one is given, as Waymo\'s Clinch Talent site mails from waymo.mail.clinchtalent.com', async () => {
+    const h = fixture([
+      message('other', 'Your verification code is 1111', { sender: 'Careers <user-1@other.example.co.uk>' }),
+      message('pinned', 'Your verification code is 2222', { beforeMs: 2000, sender: 'Careers <user-2@Mail.Example.co.uk>' }),
+    ])
+    expect(await h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk' })).toEqual(result('2222', NOW - 2000))
+    expect(h.calls[0]?.searchParams.get('q')).toBe('from:mail.example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
+    await expect(h.run({ ...LOOKUP, senderHost: 'mail.other.example' })).rejects.toThrow('invalid verification sender host')
+    await expect(h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk OR from:x.com' })).rejects.toThrow('invalid verification sender host')
+    await expect(h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk', address: 'a@mail.example.co.uk' })).rejects.toThrow('invalid verification sender host')
+  })
+
   // Draper's Workday account email (2026-11-28 08:43) went to spam and the reader, which skipped spam, answered found=false.
   const GMAIL_PASS = [
     'mx.google.com;\r\n       dkim=pass header.i=@Mail.Example.co.uk header.s=s1 header.b=AbC1;',

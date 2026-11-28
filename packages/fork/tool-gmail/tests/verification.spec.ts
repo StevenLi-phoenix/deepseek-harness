@@ -270,6 +270,32 @@ describe('verification-only mode', () => {
     expect(other.gmail.verificationCode).not.toHaveBeenCalled()
   })
 
+  it('accepts the mail host pinned to Waymo\'s careers site, and names it when a lookup asks for another domain', async () => {
+    // 2026-11-28 14:28 ET: careers.withwaymo.com emailed its identity code from user-<id>@waymo.mail.clinchtalent.com, and the
+    // worker's lookups for greenhouse.io (domain_mismatch) and withwaymo.com (no candidates) found nothing.
+    const h = await mount('careers.withwaymo.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'clinchtalent.com', senderHost: 'waymo.mail.clinchtalent.com', liveHost: 'careers.withwaymo.com' })
+      expect(lookup).not.toHaveProperty('address')
+      expect(lookup.allowsLinkHost('careers.withwaymo.com')).toBe(true)
+      expect(lookup.allowsLinkHost('other.mail.clinchtalent.com')).toBe(false)
+      return { ...RESULT, domain: 'clinchtalent.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toMatchObject({ found: true, from_domain: 'clinchtalent.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender host %s pinned to the %s site')
+    h.gmail.verificationCode.mockResolvedValue(null)
+    const hint = 'This site mails its codes from waymo.mail.clinchtalent.com: call again with sender_domain clinchtalent.com.'
+    expect((await h.invoke({ ...ARGS, sender_domain: 'withwaymo.com' })).value).toEqual({ ...NO_CODE, hint })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io' })).value).toEqual({ ...MISMATCH, hint })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toEqual(NO_CODE)
+    const goldman = await mount('hdpc.fa.us2.oraclecloud.com')
+    goldman.gmail.verificationCode.mockResolvedValue(null)
+    expect((await goldman.invoke({ ...ARGS, sender_domain: 'oraclecloud.com' })).value)
+      .toEqual({ ...NO_CODE, hint: 'This site mails its codes from gsrecruiting@oracle.com: call again with sender_domain oracle.com.' })
+    const elsewhere = await mount('careers.other.com')
+    expect((await elsewhere.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toEqual(MISMATCH)
+  })
+
   it('accepts an employer sender that the caller\'s Oracle page links to, with links back to that ATS', async () => {
     const h = await mount('eodr.fa.us2.oraclecloud.com', true, 'verification-only', ['www.tenethealth.com', 'eodr.fa.us2.oraclecloud.com'])
     h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {

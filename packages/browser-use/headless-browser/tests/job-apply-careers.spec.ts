@@ -15,6 +15,8 @@ it.each([
   'https://anthropic.com/careers',
   'https://jobs.citi.com/job/synthetic-listing/123?source=board',
   'https://stripe.com/jobs/listing/synthetic-listing/123/',
+  // Live 2026-11-28: the Greenhouse listing for Stripe's Backend / API Engineer, Radar links this path.
+  'https://stripe.com/careers/listing/backend-api-engineer-radar/8301253?gh_jid=8301253',
   'https://robinhood.com/careers/openings#engineering',
   'https://openai.com/careers/synthetic-listing/',
   'https://openai.com/careers/account-executive/',
@@ -56,6 +58,9 @@ it.each([
   'https://jobs.fidelity.com/en/ACCOUNT.json',
   'https://careers.bankofamerica.com/en/admin/',
   'https://stripe.com/jobs/dashboard',
+  'https://stripe.com/careers/dashboard',
+  'https://stripe.com/careersx/listing',
+  'https://robinhood.com/jobs/listing',
   'https://robinhood.com/careers/account/settings',
   'https://robinhood.com/careers/my-account',
   'https://stripe.com/jobs/manage/admin-panel/',

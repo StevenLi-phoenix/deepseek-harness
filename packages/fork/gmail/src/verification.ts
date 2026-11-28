@@ -8,6 +8,11 @@ export interface VerificationLookup {
   readonly domain: string
   /** One exact sender address within `domain`, for a tenant pinned to a shared mail domain (gsrecruiting@oracle.com). */
   readonly address?: string
+  /**
+   * One exact sender host within `domain`, for a careers site whose vendor mails each candidate from an address of its own on
+   * the tenant's mail host: Waymo's Clinch Talent site mails from user-<id>@waymo.mail.clinchtalent.com.
+   */
+  readonly senderHost?: string
   readonly domainOf: (host: string) => string | null
   readonly allowsLinkHost: (host: string) => boolean
   /** Host of the caller's live page: a link on it outranks links on other hosts, since Workday mails every tenant from myworkday.com. */
@@ -59,6 +64,7 @@ const VERIFY = new RegExp([
 // Recovery wording vouches for a link but never for a code: a reset email's office address is not one.
 const RESET = /\b(?:reset(?: your)? password|password reset|forgot(?: your)? password)\b/iu
 const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+$/u
+const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/u
 const MINUTE_MS = 60_000
 // A legal-form suffix the worker copies from the page ("Applied Intuition, Inc.") that the mail may leave out.
 const LEGAL_SUFFIX = /(?:^| )(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|plc|gmbh|ag|sa|lp|llp)$/u
@@ -164,6 +170,7 @@ function receivedAt(message: GmailMessage, lookup: VerificationLookup, report = 
   const headers = message.payload?.headers ?? []
   const sender = senderAddress(headers)
   if (sender === null || (lookup.address !== undefined && sender !== lookup.address)) return null
+  if (lookup.senderHost !== undefined && sender.slice(sender.lastIndexOf('@') + 1) !== lookup.senderHost) return null
   if (lookup.domainOf(sender.slice(sender.lastIndexOf('@') + 1)) !== lookup.domain) return null
   // Gmail files some ATS mail as spam (Draper's Workday account email, 2026-11-28), and a forged From lands there too.
   return message.labelIds?.includes('SPAM') !== true || authenticated(headers, sender, lookup, report) ? time : null
@@ -241,10 +248,14 @@ export async function readVerificationCode(
   if (address !== undefined && (!ADDRESS.test(address) || lookup.domainOf(address.slice(address.lastIndexOf('@') + 1)) !== lookup.domain)) {
     throw new GmailError('invalid', 'invalid verification address')
   }
+  const { senderHost } = lookup
+  if (senderHost !== undefined && (address !== undefined || !HOST.test(senderHost) || lookup.domainOf(senderHost) !== lookup.domain)) {
+    throw new GmailError('invalid', 'invalid verification sender host')
+  }
   // Gmail documents epoch seconds; querying from one second earlier preserves the inclusive local boundary.
   // Gmail's search leaves spam out unless asked; receivedAt then admits only spam that Gmail authenticated.
   const search = (after: number) => api.listMessages(
-    `from:${address ?? lookup.domain} after:${Math.floor(after / 1000) - 1} in:anywhere -in:sent -in:drafts -in:trash`, limit, lookup.signal,
+    `from:${address ?? senderHost ?? lookup.domain} after:${Math.floor(after / 1000) - 1} in:anywhere -in:sent -in:drafts -in:trash`, limit, lookup.signal,
   )
   let scope = lookup
   let page = await search(scope.after)

@@ -14,11 +14,12 @@ const deniedHosts = [
   'wellsfargo.com', 'citi.com', 'citibank.com', 'capitalone.com', 'americanexpress.com', 'discover.com',
   'usbank.com', 'td.com', 'pnc.com', 'fidelity.com', 'schwab.com', 'vanguard.com', 'robinhood.com',
 ]
-// Empty roots denote dedicated career hosts. Shared hosts expose only the named subtree.
-const careerRoots = new Map([
-  ['careers.bankofamerica.com', ''], ['jobs.citi.com', ''], ['jobs.fidelity.com', ''], ['careers.usbank.com', ''],
-  ['jobs.td.com', ''], ['careers.pnc.com', ''], ['jobs.discover.com', ''],
-  ['stripe.com', 'jobs'], ['robinhood.com', 'careers'], ['openai.com', 'careers'], ['anthropic.com', 'careers'],
+// No roots denote dedicated career hosts. Shared hosts expose only the named subtrees: Stripe's Greenhouse postings link
+// stripe.com/careers/listing/… as well as /jobs/listing/… (Backend / API Engineer, Radar 8301253 was refused, 2026-11-28).
+const careerRoots = new Map<string, readonly string[]>([
+  ['careers.bankofamerica.com', []], ['jobs.citi.com', []], ['jobs.fidelity.com', []], ['careers.usbank.com', []],
+  ['jobs.td.com', []], ['careers.pnc.com', []], ['jobs.discover.com', []],
+  ['stripe.com', ['jobs', 'careers']], ['robinhood.com', ['careers']], ['openai.com', ['careers']], ['anthropic.com', ['careers']],
 ])
 const sensitiveCareerSegment = new RegExp(`^(?:${[
   'accounts?|account-settings|admin|admin-panel|auth|billing|console|dashboard',
@@ -55,14 +56,14 @@ function isDeniedHost(host: string): boolean {
 }
 
 function isPublicCareerUrl(raw: string, url: URL): boolean {
-  const root = careerRoots.get(url.hostname)
-  if (root === undefined) return false
+  const roots = careerRoots.get(url.hostname)
+  if (roots === undefined) return false
   // Reject alternate spellings that a server could route differently from the URL parser.
   const parts = /^https:\/\/([a-z\d.-]+)(?::443)?(\/[^?#]*)?(?=[?#]|$)/iu.exec(raw)
   if (parts?.[1]?.toLowerCase() !== url.hostname || (parts[2] ?? '/') !== url.pathname) return false
   const segments = url.pathname.slice(1).split('/')
   if (segments.at(-1) === '') segments.pop()
-  if (root !== '' && segments[0] !== root) return false
+  if (roots.length > 0 && !roots.includes(segments[0] ?? '')) return false
   return segments.every(publicCareerSegment) && (url.hash === '' || publicCareerSegment(url.hash.slice(1)))
 }
 
