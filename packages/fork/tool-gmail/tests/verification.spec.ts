@@ -213,6 +213,25 @@ describe('verification-only mode', () => {
     expect(h.logs).toContain('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s')
   })
 
+  it('trusts Cloudflare Email Routing\'s verdict on mail relayed through the owner\'s lishuyu.app, and logs hosts it refused', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.forwarders?.get('lishuyu.app')).toBe('mx.cloudflare.net')
+      expect(lookup.allowsLinkHost('urldefense.com')).toBe(false)
+      expect(lookup.allowsLinkHost('draper.wd5.myworkdayjobs.com')).toBe(true)
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toEqual(NO_CODE)
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s')
+    const found = await mount('draper.wd5.myworkdayjobs.com')
+    found.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.allowsLinkHost('urldefense.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: lookup.domain }
+    })
+    expect((await found.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toMatchObject({ found: true })
+    expect(found.logs).not.toContain('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s')
+  })
+
   it('accepts an exact sender address pinned to an Oracle tenant, as Goldman Sachs mails from gsrecruiting@oracle.com', async () => {
     // 2026-11-28 07:03: hdpc.fa.us2.oraclecloud.com asked to confirm identity, the code came from gsrecruiting@oracle.com.
     const h = await mount('hdpc.fa.us2.oraclecloud.com')

@@ -14,12 +14,15 @@ const LOOKUP: VerificationLookup = {
 
 const simplePart = (body: string, mimeType = 'text/plain'): GmailPart => ({ mimeType, body: { data: Buffer.from(body).toString('base64url') } })
 
+/** An Authentication-Results value, or a header name and value for another stamp. */
+type Stamp = string | readonly [string, string]
+
 function message(
   id: string, subject: string,
-  options: { beforeMs?: number; sender?: string; date?: string; labels?: string[]; body?: GmailPart; auth?: readonly string[] } = {},
+  options: { beforeMs?: number; sender?: string; date?: string; labels?: string[]; body?: GmailPart; auth?: readonly Stamp[] } = {},
 ): GmailMessage {
   // Receiving servers stamp their Authentication-Results above the sender's headers, Gmail's on top.
-  const stamps = (options.auth ?? []).map(value => ({ name: 'Authentication-Results', value }))
+  const stamps = (options.auth ?? []).map(stamp => typeof stamp === 'string' ? { name: 'Authentication-Results', value: stamp } : { name: stamp[0], value: stamp[1] })
   const headers = [...stamps, { name: 'From', value: options.sender ?? 'Careers <verify@Mail.Example.Co.Uk>' }, { name: 'Subject', value: subject }]
   return { id, threadId: 't1', internalDate: options.date ?? String(NOW - (options.beforeMs ?? 1000)), labelIds: options.labels ?? ['INBOX'], payload: { ...options.body, headers } }
 }
@@ -57,7 +60,7 @@ describe('Gmail verification proofs', () => {
     expect(h.calls[0]?.searchParams.get('q')).toBe('from:example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
     expect(h.calls[0]?.searchParams.get('maxResults')).toBe('20')
     expect(h.calls.slice(1).every(url => url.searchParams.get('format') === 'metadata')).toBe(true)
-    expect(h.calls[1]?.searchParams.getAll('metadataHeaders')).toEqual(['From', 'Subject', 'Authentication-Results'])
+    expect(h.calls[1]?.searchParams.getAll('metadataHeaders')).toEqual(['From', 'Subject', 'Authentication-Results', 'ARC-Authentication-Results'])
     expect(h.calls.some(url => url.pathname.includes('/threads') || url.pathname.includes('/attachments'))).toBe(false)
   })
 
@@ -209,7 +212,7 @@ describe('Gmail verification proofs', () => {
     '\r\n       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mail.example.co.uk',
   ].join('')
   it.each([
-    ['Gmail\'s full verdict', [GMAIL_PASS], 'dkim=pass@mail.example.co.uk arc=pass spf=pass dmarc=pass@mail.example.co.uk'],
+    ['Gmail\'s full verdict', [GMAIL_PASS], 'dkim=pass@mail.example.co.uk arc=pass spf=pass@lishuyu.app dmarc=pass@mail.example.co.uk'],
     ['a DKIM signature by the sender\'s registrable domain', ['mx.google.com; dkim=pass header.d=example.co.uk; dmarc=fail header.from=mail.example.co.uk'],
       'dkim=pass@example.co.uk dmarc=fail@mail.example.co.uk'],
     ['DMARC alone', ['mx.google.com; dkim=neutral (body hash did not verify) header.i=@mail.example.co.uk; dmarc=pass header.from=mail.example.co.uk'],
@@ -247,6 +250,47 @@ describe('Gmail verification proofs', () => {
     expect(await h.run({ ...LOOKUP, onSpam: (authenticated, summary) => notes.push([authenticated, summary]) })).toBeNull()
     expect(notes).toEqual([[false, verdict]])
     expect(await h.run()).toBeNull()
+  })
+
+  // Draper's Workday account email (2026-11-28 09:43): NYU's gateway altered it after Cloudflare Email Routing forwarded
+  // cv@lishuyu.app, so Gmail saw every DKIM signature neutral; Cloudflare's own stamp had authenticated it.
+  const FORWARDERS = new Map([['lishuyu.app', 'mx.cloudflare.net']])
+  const gmailNeutral = (mailfrom: string) => ['mx.google.com;\r\n       dkim=neutral (body hash did not verify) header.i=@lishuyu.app header.s=cf2024-1;'
+    + '\r\n       dkim=neutral (body hash did not verify) header.i=@mail.example.co.uk header.s=s1;\r\n       arc=fail (body hash mismatch);'
+    + `\r\n       spf=pass (google.com: domain of ${mailfrom} designates 104.30.8.20 as permitted sender) smtp.mailfrom=${mailfrom}`]
+  const PROOFPOINT = 'ppops.net;\r\n\tspf=pass smtp.mailfrom=cfbounces+ndrdrop@lishuyu.app;\r\n\tdkim=pass header.d=example.co.uk header.s=s1'
+  const cloudflare = (dmarc: string) => ['ARC-Authentication-Results', `i=1; mx.cloudflare.net;\r\n\tdkim=${dmarc} header.d=example.co.uk header.s=s1;`
+    + `\r\n\tdmarc=${dmarc} header.from=mail.example.co.uk policy.dmarc=reject;\r\n\tspf=none (mx.cloudflare.net: no SPF records found) smtp.helo=a1.example;`
+    + '\r\n\tspf=pass (mx.cloudflare.net: domain of x@bounce.example.co.uk designates 192.0.2.7 as permitted sender) smtp.mailfrom=x@bounce.example.co.uk'] as const
+  const NEUTRAL_WORDS = 'dkim=neutral@lishuyu.app dkim=neutral@mail.example.co.uk arc=fail'
+  it.each([
+    ['the owner\'s routing envelope', 'cfbounces+ndrdrop@lishuyu.app', 'lishuyu.app'],
+    ['a subdomain of it', 'bounces@mail.lishuyu.app', 'mail.lishuyu.app'],
+  ])('reads a spam-filed message whose forwarder authenticated it when Gmail\'s SPF passes %s', async (_case, mailfrom, relay) => {
+    const notes: [boolean, string][] = []
+    const auth = [...gmailNeutral(mailfrom), PROOFPOINT, cloudflare('pass'), ['Authentication-Results', 'mx.cloudflare.net; dkim=pass header.d=example.co.uk']] as const
+    const h = fixture([message('spam', 'Your verification code is 7314', { labels: ['SPAM'], auth })])
+    const onSpam = (authenticated: boolean, summary: string) => notes.push([authenticated, summary])
+    const lookup = { ...LOOKUP, forwarders: FORWARDERS, onSpam }
+    expect(await h.run(lookup)).toEqual(result('7314'))
+    expect(notes).toEqual([[true, `${NEUTRAL_WORDS} spf=pass@${relay}; mx.cloudflare.net: dkim=pass@example.co.uk dmarc=pass@mail.example.co.uk spf=none spf=pass@bounce.example.co.uk`]])
+  })
+
+  it.each([
+    ['no forwarder configured', [...gmailNeutral('cfbounces+ndrdrop@lishuyu.app'), cloudflare('pass')], undefined, `${NEUTRAL_WORDS} spf=pass@lishuyu.app`],
+    ['Gmail\'s SPF passing another envelope', [...gmailNeutral('bounce@attacker.example'), cloudflare('pass')], FORWARDERS, `${NEUTRAL_WORDS} spf=pass@attacker.example`],
+    ['the forwarder failing DMARC', [...gmailNeutral('cfbounces+ndrdrop@lishuyu.app'), cloudflare('fail'), cloudflare('pass')], FORWARDERS,
+      `${NEUTRAL_WORDS} spf=pass@lishuyu.app; mx.cloudflare.net: dkim=fail@example.co.uk dmarc=fail@mail.example.co.uk spf=none spf=pass@bounce.example.co.uk`],
+    ['no stamp by the forwarder', gmailNeutral('cfbounces+ndrdrop@lishuyu.app'), FORWARDERS, `${NEUTRAL_WORDS} spf=pass@lishuyu.app; mx.cloudflare.net: no verdict`],
+    ['an SPF pass that names no envelope', ['mx.google.com; dkim=neutral header.i=@mail.example.co.uk; spf=pass smtp.helo=relay.example', cloudflare('pass')], FORWARDERS,
+      'dkim=neutral@mail.example.co.uk spf=pass'],
+  ])('skips a spam-filed message with %s', async (_case, auth, forwarders, verdict) => {
+    const notes: [boolean, string][] = []
+    const h = fixture([message('spam', 'Your verification code is 7314', { labels: ['SPAM'], auth })])
+    const onSpam = (authenticated: boolean, summary: string) => notes.push([authenticated, summary])
+    const lookup = { ...LOOKUP, ...forwarders === undefined ? {} : { forwarders }, onSpam }
+    expect(await h.run(lookup)).toBeNull()
+    expect(notes).toEqual([[false, verdict]])
   })
 
   it('finds nothing when no message matches', async () => {

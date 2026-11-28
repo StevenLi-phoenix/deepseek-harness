@@ -312,14 +312,14 @@ export class GmailApi {
   /**
    * Read a verification candidate by id.
    * @param id - a message id returned by `listMessages`.
-   * @param format - `metadata` for sender, subject, Gmail's authentication verdict and receipt time; `full` for the body.
+   * @param format - `metadata` for sender, subject, the receiving servers' authentication verdicts and receipt time; `full` for the body.
    * @param signal - the caller's cancellation signal.
    * @returns the candidate message.
    */
   async verificationMessage(id: string, format: 'metadata' | 'full', signal: AbortSignal): Promise<GmailMessage> {
     return GmailApi.parse(gmailMessageSchema, await this.request({
       method: 'GET', path: `/messages/${encodeURIComponent(id)}`,
-      query: { format, metadataHeaders: format === 'metadata' ? ['From', 'Subject', 'Authentication-Results'] : undefined },
+      query: { format, metadataHeaders: format === 'metadata' ? ['From', 'Subject', 'Authentication-Results', 'ARC-Authentication-Results'] : undefined },
       repeatable: true, signal,
     }), 'the message')
   }

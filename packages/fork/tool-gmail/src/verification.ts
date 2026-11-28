@@ -61,6 +61,18 @@ const TENANT_SENDERS: ReadonlyMap<string, readonly string[]> = new Map([
  */
 const TENANT_LABEL_DOMAINS = new Set(['myworkdayjobs.com'])
 
+/**
+ * Forwarders the owner's job address relays through, by envelope domain, with the authserv-id of their own verdict.
+ * cv@lishuyu.app reaches the NYU mailbox through Cloudflare Email Routing and then NYU's Proofpoint gateway, which can alter
+ * a message it flags and so break every DKIM signature: Gmail saw all four of Draper's Workday account email neutral and
+ * filed it as spam (2026-11-28). Gmail's SPF pass for the routing envelope (cfbounces+…@lishuyu.app) shows Cloudflare
+ * relayed it, and Cloudflare's own stamp, the topmost under mx.cloudflare.net, authenticated the sender before the gateway.
+ */
+const FORWARDERS: ReadonlyMap<string, string> = new Map([['lishuyu.app', 'mx.cloudflare.net']])
+
+/** At most this many refused link hosts are logged when no proof was found. */
+const LOGGED_HOSTS = 10
+
 /** Account platforms an ATS page never vouches for, so a hostile tenant cannot relay their sign-in codes. */
 const UNVOUCHED_DOMAINS = new Set([
   'linkedin.com', 'joinhandshake.com', 'indeed.com', 'glassdoor.com', 'amazon.com', 'amazon.dev', 'facebook.com', 'meta.com',
@@ -252,7 +264,7 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   }))
   ctx.tools.register(defineTool({
     name: 'gmail_verification_code',
-    description: 'Find a recent 4–8 digit sign-in or verification code, or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned), mail Gmail filed as spam counts only when Gmail authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Only the code or link, sender domain, receipt time and ambiguity flag are returned; if ambiguous, check with the owner rather than guessing. Do not share the code or link; use them only to complete verification on the matching job application site.',
+    description: 'Find a recent 4–8 digit sign-in or verification code, or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Only the code or link, sender domain, receipt time and ambiguity flag are returned; if ambiguous, check with the owner rather than guessing. Do not share the code or link; use them only to complete verification on the matching job application site.',
     parameters: {
       account: { type: 'string', required: true, description: 'Account id from gmail_accounts.' },
       sender_domain: { type: 'string', required: true, description: 'Expected sender domain, not a URL or email address.' },
@@ -299,6 +311,18 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       const live = frame ?? before
       let answer: VerificationProof | null = null
       let foreign = 0
+      const refused = new Set<string>()
+      const allowsLinkHost = (host: string): boolean => {
+        const linkDomain = registrable(browser, host)
+        // Mail vouched for by a page may link back to that page's site; a pinned tenant's mail only to that tenant.
+        if (linkDomain === null || sensitive(host) || sensitive(linkDomain)) return false
+        if (pinned !== undefined) return normalizeHost(host) === before
+        if (otherTenant(browser, live, host)) {
+          foreign += 1
+          return false
+        }
+        return sameSite(sender, linkDomain) || vouched && linkDomain === site
+      }
       try {
         // Each alias domain is its own Gmail search; the newest proof across them wins.
         for (const domain of senderDomains(sender)) {
@@ -308,17 +332,12 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
             ...pinned === undefined ? {} : { address: pinned },
             domainOf: host => sensitive(host) ? null : registrable(browser, host),
             allowsLinkHost: (host) => {
-              const linkDomain = registrable(browser, host)
-              // Mail vouched for by a page may link back to that page's site; a pinned tenant's mail only to that tenant.
-              if (linkDomain === null || sensitive(host) || sensitive(linkDomain)) return false
-              if (pinned !== undefined) return normalizeHost(host) === before
-              if (otherTenant(browser, live, host)) {
-                foreign += 1
-                return false
-              }
-              return sameSite(sender, linkDomain) || vouched && linkDomain === site
+              const allowed = allowsLinkHost(host)
+              if (!allowed) refused.add(host)
+              return allowed
             },
             liveHost: live,
+            forwarders: FORWARDERS,
             onSpam: (authenticated, verdict) => {
               if (authenticated) ctx.logger.info('tool-gmail: gmail_verification_code reads a %s spam message Gmail authenticated: %s', domain, verdict)
               else ctx.logger.warn('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s', domain, verdict)
@@ -341,6 +360,10 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
         return { ...NO_CODE, error: 'lookup_failed' }
       }
       if (foreign > 0) ctx.logger.warn('tool-gmail: gmail_verification_code dropped a link for another tenant of %s', site)
+      if (answer === null && refused.size > 0) {
+        // Host names only: a gateway that rewrites links (urldefense.com) would otherwise leave no trace of why nothing matched.
+        ctx.logger.warn('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s', [...refused].slice(0, LOGGED_HOSTS).join(' '))
+      }
       // Compare the whole host, including the ATS tenant, rather than comparing only registrable domains.
       if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
       if (answer === null) return { ...NO_CODE }
