@@ -38,7 +38,11 @@ import { JobSnapshots } from './job-snapshots.ts'
 import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
-import { findHiddenTextHolder, findSameNameCover, findToggleAim, findToggleStandIn, probeElement, readElementFacts, scoreVisibility, VISIBILITY_THRESHOLD, type ElementFacts } from './visibility.ts'
+import {
+  findHiddenTextHolder, findSameNameCover, findToggleAim, findToggleStandIn, probeElement, readElementFacts, scoreVisibility, undrawn,
+  VISIBILITY_THRESHOLD,
+  type ElementFacts,
+} from './visibility.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -65,7 +69,8 @@ const OPTION_SETTLE_MS = 1_500
 /**
  * How long a page that switched pointer events off everywhere gets to take them again before the guard judges its
  * field: PeopleSoft does so while it saves a changed field, so Northwestern University's Confirm Password, right after
- * the password, scored pointerEvents 0 under the html element (2026-11-28).
+ * the password, scored pointerEvents 0 under the html element (2026-11-28). A target with no box that no style hides
+ * gets as long to be drawn: LinkedIn's Next, right after a page change, scored area 0 (2026-11-28).
  */
 const BUSY_SETTLE_MS = 3_000
 
@@ -380,14 +385,20 @@ async function linkHosts(page: Page): Promise<string[]> {
 }
 
 /**
- * Whether a page has switched pointer events off everywhere, as PeopleSoft does while it saves a field: every candidate
- * fails, and one is click-through with the document itself under its centre.
+ * What a page has yet to do before the guard judges a guarded action on it, when every candidate fails because of it:
+ * take pointer events again after switching them off everywhere, as PeopleSoft does while it saves a field (one
+ * candidate is click-through with the document itself under its centre), or draw a target that no style hides but that
+ * has no box yet, as LinkedIn's pagination right after a page change.
  * @param facts - the candidates' measurements.
- * @returns whether the guard should give the page a moment before it judges.
+ * @returns what the guard gives the page a moment for, or nothing when it may judge now.
  */
-function pageIsBusy(facts: readonly ElementFacts[]): boolean {
-  if (facts.length === 0 || facts.some(candidate => scoreVisibility(candidate).score >= VISIBILITY_THRESHOLD)) return false
-  return facts.some(candidate => candidate.pointerEvents === 'none' && /^(?:html|body)\b/u.test(candidate.coveredBy ?? ''))
+function unsettled(facts: readonly ElementFacts[]): string | undefined {
+  const scores = facts.map(candidate => scoreVisibility(candidate))
+  if (scores.length === 0 || scores.some(({ score }) => score >= VISIBILITY_THRESHOLD)) return undefined
+  const clickThrough = facts.some(({ pointerEvents, coveredBy }) =>
+    pointerEvents === 'none' && coveredBy !== undefined && /^(?:html|body)\b/u.test(coveredBy))
+  if (clickThrough) return 'take pointer events again'
+  return scores.some(({ factors }) => undrawn(factors)) ? 'draw the target' : undefined
 }
 
 /** A click position inside an element, in CSS pixels from its top-left corner. */
@@ -1727,8 +1738,9 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * Resolve a request, waiting up to {@link BUSY_SETTLE_MS} while the page has switched pointer events off everywhere:
-   * every candidate fails and one is click-through with only the document behind it. Any other refusal is judged at once.
+   * Resolve a request, waiting up to {@link BUSY_SETTLE_MS} while every candidate fails because the page has switched
+   * pointer events off everywhere (one is click-through with only the document behind it) or has not drawn the target
+   * yet (one has no box that no style hides). Any other refusal is judged at once.
    * @param page - the page the action runs in.
    * @param request - the target the model named.
    * @returns the last resolution.
@@ -1736,14 +1748,16 @@ export class HeadlessBrowserSession {
   async #resolveSettled(page: Page, request: TargetRequest): Promise<Resolution> {
     let resolution = await this.#resolve(page, request)
     let waited = 0
-    while (waited < BUSY_SETTLE_MS && pageIsBusy(resolution.facts)) {
+    let awaited: string | undefined
+    for (let state = unsettled(resolution.facts); waited < BUSY_SETTLE_MS && state !== undefined; state = unsettled(resolution.facts)) {
+      awaited = state
       await page.waitForTimeout(COMBOBOX_POLL_MS)
       waited += COMBOBOX_POLL_MS
       resolution = await this.#resolve(page, request)
     }
-    if (waited > 0) {
-      this.#log.info('headless-browser: %s waited %d ms for %s to take pointer events again%s', resolution.ref, waited,
-        pageOrigin(page.url()), pageIsBusy(resolution.facts) ? '; it still has not' : '')
+    if (awaited !== undefined) {
+      this.#log.info('headless-browser: %s waited %d ms for %s to %s%s', resolution.ref, waited,
+        pageOrigin(page.url()), awaited, unsettled(resolution.facts) === undefined ? '' : '; it still has not')
     }
     return resolution
   }

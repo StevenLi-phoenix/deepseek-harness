@@ -316,6 +316,30 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(await page.title()).toBe('next')
   }, 120_000)
 
+  it('waits for a control the page has not given a box yet, as LinkedIn\'s pagination after a page change', async () => {
+    // Live LinkedIn job search, 2026-11-28: page 7's Next scored area 0 with every style test passing, and the worker
+    // stopped paging although pages 6, 7 and 8 were listed.
+    const app = await boot()
+    await load(app, [
+      '<div style="margin:40px"><button id="next" style="width:0;height:0;padding:0;border:0;overflow:hidden">Next</button></div>',
+      '<script>setTimeout(() => { document.getElementById("next").removeAttribute("style") }, 800);',
+      'document.getElementById("next").addEventListener("click", () => { document.title = "next" })</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.click({ selector: '#next' })
+    expect(await page.title()).toBe('next')
+  }, 120_000)
+
+  it('still refuses a control that never gets a box, and says to read the page and retry once', async () => {
+    const app = await boot()
+    await load(app, '<div style="margin:40px"><button id="next" style="width:0;height:0;padding:0;border:0;overflow:hidden">Next</button></div>')
+    const started = Date.now()
+    const blocked = await refusalOf(app.browser.click({ selector: '#next' }))
+    expect(blocked.failing).toContain('area')
+    expect(blocked.hint).toContain('retry this same action once')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500)
+  }, 120_000)
+
   it('still refuses a field on a page that stays click-through, once the wait runs out', async () => {
     const app = await boot()
     await load(app, '<div style="margin:40px"><input id="field" aria-label="Name"></div><script>document.body.style.pointerEvents = "none"</script>')

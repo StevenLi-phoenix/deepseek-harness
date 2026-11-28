@@ -793,6 +793,19 @@ function clamp(value: number): number {
   return Math.min(1, Math.max(0, value))
 }
 
+/** The tests a style can fail; the others measure the box. */
+const STYLE_FACTORS: readonly VisibilityFactor[] = ['display', 'visibility', 'pointerEvents', 'ariaHidden', 'opacity']
+
+/**
+ * Whether a target has no box yet although no style hides it, as a page shows while it still draws the element:
+ * LinkedIn's pagination right after a page change (2026-11-28). A box hidden on purpose fails a style test too.
+ * @param factors - the target's visibility tests.
+ * @returns whether its area is zero while every style test passes.
+ */
+export function undrawn(factors: Readonly<Record<VisibilityFactor, number>>): boolean {
+  return factors.area === 0 && STYLE_FACTORS.every(factor => factors[factor] === 1)
+}
+
 /**
  * Penalise a box a person could not aim at: a zero box cannot be hit at all,
  * and a box under a few pixels square is the shape of a hidden trap.

@@ -551,6 +551,23 @@ describe('blocked result', () => {
     expect(blocked.hint).toContain('do not reach it another way')
   })
 
+  it('tells the caller to read the page and retry once when the target had no box but nothing hid it', () => {
+    // Live LinkedIn job search, 2026-11-28: page 7's Next scored viewport, occlusion, area and clipping 0 with every style
+    // test passing, though the page listed pages 6, 7 and 8 and a Next.
+    const { guard } = guarded()
+    const decision = guard.decideTarget({
+      action: 'click',
+      url: 'https://www.linkedin.com/jobs/search-results/?start=150',
+      ref: 'role=button[name="Next"]',
+      candidates: [facts({ name: 'Next', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 })],
+      allowOrigin: false,
+    })
+    const blocked = blockedAction(refusalOf(decision))
+    expect(blocked.failing).toEqual(['viewport', 'occlusion', 'area', 'clipping'])
+    expect(blocked.hint).toContain('retry this same action once')
+    expect(blocked.hint).toContain('Do not reach it another way')
+  })
+
   it('carries the markup of a refused target as page data, and none on a refusal for its name', () => {
     const { guard } = guarded()
     const markup = '<input id="year" role="spinbutton"> in <div id="wrap">; under <div id="year-display" aria-hidden="true"> in <div id="wrap">'
