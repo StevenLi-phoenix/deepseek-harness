@@ -312,6 +312,7 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       let answer: VerificationProof | null = null
       let foreign = 0
       const refused = new Set<string>()
+      let current = sender
       const allowsLinkHost = (host: string): boolean => {
         const linkDomain = registrable(browser, host)
         // Mail vouched for by a page may link back to that page's site; a pinned tenant's mail only to that tenant.
@@ -327,6 +328,7 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
         // Each alias domain is its own Gmail search; the newest proof across them wins.
         for (const domain of senderDomains(sender)) {
           if (exec.signal.aborted) break
+          current = domain
           const found = await gmail.verificationCode(input.account.trim(), {
             domain,
             ...pinned === undefined ? {} : { address: pinned },
@@ -338,6 +340,9 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
             },
             liveHost: live,
             forwarders: FORWARDERS,
+            onNarrow: (minutes) => {
+              ctx.logger.warn('tool-gmail: gmail_verification_code narrowed the %s lookback to %d minutes: too many candidates', domain, minutes)
+            },
             onSpam: (authenticated, verdict) => {
               if (authenticated) ctx.logger.info('tool-gmail: gmail_verification_code reads a %s spam message Gmail authenticated: %s', domain, verdict)
               else ctx.logger.warn('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s', domain, verdict)
@@ -356,7 +361,7 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       } catch {
         // API diagnostics may contain message ids or caller data. Only emit the stable failure key.
         if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
-        ctx.logger.warn('tool-gmail: gmail_verification_code lookup_failed')
+        ctx.logger.warn('tool-gmail: gmail_verification_code lookup_failed on %s', current)
         return { ...NO_CODE, error: 'lookup_failed' }
       }
       if (foreign > 0) ctx.logger.warn('tool-gmail: gmail_verification_code dropped a link for another tenant of %s', site)

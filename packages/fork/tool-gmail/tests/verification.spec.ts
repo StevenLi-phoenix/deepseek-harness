@@ -213,6 +213,26 @@ describe('verification-only mode', () => {
     expect(h.logs).toContain('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s')
   })
 
+  it('logs a crowded alias domain\'s narrowed window, as a day of Workday receipts crowded myworkday.com for Draper', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') lookup.onNarrow?.(120)
+      return lookup.domain === 'workday.com' ? { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: 'workday.com' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com', lookback_minutes: 240 })).value).toMatchObject({ found: true })
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code narrowed the %s lookback to %d minutes: too many candidates'])
+  })
+
+  it('names the alias domain whose lookup failed', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') throw new Error('private provider diagnostic')
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
+  })
+
   it('trusts Cloudflare Email Routing\'s verdict on mail relayed through the owner\'s lishuyu.app, and logs hosts it refused', async () => {
     const h = await mount('draper.wd5.myworkdayjobs.com')
     h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
@@ -384,7 +404,7 @@ describe('verification-only mode', () => {
     const h = await mount()
     h.gmail.verificationCode.mockRejectedValue(new Error('Google error with private mail identifier'))
     expect((await h.invoke(ARGS)).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
-    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed'])
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
     h.currentHost.mockRejectedValue(new Error('private browser URL'))
     expect((await h.invoke(ARGS)).value).toEqual(MISMATCH)
     expect(h.logs.at(-1)).toBe('tool-gmail: gmail_verification_code domain_mismatch')

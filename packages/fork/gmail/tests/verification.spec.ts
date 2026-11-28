@@ -27,15 +27,27 @@ function message(
   return { id, threadId: 't1', internalDate: options.date ?? String(NOW - (options.beforeMs ?? 1000)), labelIds: options.labels ?? ['INBOX'], payload: { ...options.body, headers } }
 }
 
-function fixture(messages: GmailMessage[], options: { nextPageToken?: string; full?: GmailMessage[] } = {}) {
+/** Messages a list call returns: with `paged`, those Gmail's `after:` keeps, newest first, `maxResults` to a page. */
+function listed(messages: GmailMessage[], url: URL, paged: boolean): { readonly ids: GmailMessage[]; readonly more: boolean } {
+  if (!paged) return { ids: messages, more: false }
+  const after = Number(/after:([0-9]+)/u.exec(url.searchParams.get('q') ?? '')?.[1]) * 1000
+  const kept = messages.filter(row => Number(row.internalDate) >= after).sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
+  const max = Number(url.searchParams.get('maxResults'))
+  return { ids: kept.slice(0, max), more: kept.length > max }
+}
+
+function fixture(messages: GmailMessage[], options: { nextPageToken?: string; full?: GmailMessage[]; paged?: boolean } = {}) {
   const calls: URL[] = []
   const api = new GmailApi({
     timeoutMs: 1000, accessToken: async () => 'fake-token', retryDelaysMs: [],
     fetch: async (input) => {
       const url = new URL(input instanceof Request ? input.url : input)
       calls.push(url)
-      // Gmail leaves out `messages` when nothing matches.
-      if (url.pathname.endsWith('/messages')) return Response.json({ ...messages.length === 0 ? {} : { messages: messages.map(({ id }) => ({ id })) }, nextPageToken: options.nextPageToken })
+      if (url.pathname.endsWith('/messages')) {
+        const { ids, more } = listed(messages, url, options.paged === true)
+        // Gmail leaves out `messages` when nothing matches.
+        return Response.json({ ...ids.length === 0 ? {} : { messages: ids.map(({ id }) => ({ id })) }, nextPageToken: more ? 'more' : options.nextPageToken })
+      }
       const id = url.pathname.split('/').at(-1)
       const format = url.searchParams.get('format')
       const mail = (format === 'full' ? (options.full ?? messages) : messages).find(row => row.id === id)
@@ -112,12 +124,32 @@ describe('Gmail verification proofs', () => {
     expect(h.calls.at(-1)?.searchParams.get('format')).toBe('full')
   })
 
-  it('fails closed when the verification result page is incomplete or the domain would inject search syntax', async () => {
+  it('fails closed when even a minute of the window is crowded or the domain would inject search syntax', async () => {
     const h = fixture([message('a', 'Verification code 1234')], { nextPageToken: 'next' })
-    await expect(h.run()).rejects.toMatchObject({ failure: 'limit' })
-    expect(h.calls).toHaveLength(1)
+    const narrowed: number[] = []
+    await expect(h.run({ ...LOOKUP, onNarrow: minutes => narrowed.push(minutes) })).rejects.toMatchObject({ failure: 'limit' })
+    expect(narrowed).toEqual([15, 8, 4, 2, 1])
+    expect(h.calls).toHaveLength(6)
+    expect(h.calls.every(url => url.pathname.endsWith('/messages'))).toBe(true)
     await expect(h.run({ ...LOOKUP, domain: 'example.co.uk -from:' })).rejects.toMatchObject({ failure: 'invalid' })
-    expect(h.calls).toHaveLength(1)
+    expect(h.calls).toHaveLength(6)
+  })
+
+  it('halves the window of a crowded sender domain until its mail fits, as myworkday.com carries every Workday tenant\'s receipts', async () => {
+    const receipts = Array.from({ length: 24 }, (_, index) => message(`receipt${index}`, 'Thank you for applying', {
+      beforeMs: (index + 1) * 60_000 + 30_000, body: simplePart('We received your application.'),
+    }))
+    const h = fixture([...receipts, message('new', 'Verification code: 4321'), message('old', 'Verification code: 8765', { beforeMs: 20 * 60_000 })], { paged: true })
+    const narrowed: number[] = []
+    // The older code fell outside the kept half, so it no longer competes with the newer one.
+    expect(await h.run({ ...LOOKUP, onNarrow: minutes => narrowed.push(minutes) })).toEqual(result('4321'))
+    expect(narrowed).toEqual([15])
+    const lists = h.calls.filter(url => url.pathname.endsWith('/messages'))
+    expect(lists.map(url => url.searchParams.get('q'))).toEqual([
+      'from:example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash',
+      'from:example.co.uk after:1699999099 in:anywhere -in:sent -in:drafts -in:trash',
+    ])
+    expect(h.calls.filter(url => url.searchParams.get('format') === 'metadata')).toHaveLength(15)
   })
 
   it('preserves only an approved verification link from HTML and does not mistake its numeric token for a code', async () => {

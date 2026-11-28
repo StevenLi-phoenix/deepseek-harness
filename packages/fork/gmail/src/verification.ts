@@ -23,6 +23,8 @@ export interface VerificationLookup {
    * message after the forwarder, and broke its DKIM signatures, does not hide that the forwarder authenticated it.
    */
   readonly forwarders?: ReadonlyMap<string, string>
+  /** Told the lookback left, in minutes rounded up, each time a sender domain with too many candidates has its window halved. */
+  readonly onNarrow?: (minutes: number) => void
   readonly after: number
   readonly before: number
   readonly signal: AbortSignal
@@ -46,6 +48,7 @@ const VERIFY = new RegExp([
 // Recovery wording vouches for a link but never for a code: a reset email's office address is not one.
 const RESET = /\b(?:reset(?: your)? password|password reset|forgot(?: your)? password)\b/iu
 const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+$/u
+const MINUTE_MS = 60_000
 
 type Headers = NonNullable<GmailPart['headers']>
 
@@ -194,7 +197,8 @@ function linkFrom(subject: string, body: string, lookup: VerificationLookup): st
  * Look for a recent verification code, falling back to a verification or password reset link, without opening attachments.
  * @param api - the account API.
  * @param lookup - the scoped sender and date bounds.
- * @param limit - maximum matching metadata reads; an incomplete result must not report a code.
+ * @param limit - maximum matching metadata reads; a sender domain with more in the window has the window halved until they
+ * fit, and fails once a window of one minute still holds more, since an incomplete result must not report a code.
  * @param maxHtmlChars - bound on HTML decoding.
  * @param maxBodyChars - bound on text inspected for a code.
  * @returns the newest code, with ambiguity when another code differs; or else the newest link, preferring the live host,
@@ -209,15 +213,24 @@ export async function readVerificationCode(
     throw new GmailError('invalid', 'invalid verification address')
   }
   // Gmail documents epoch seconds; querying from one second earlier preserves the inclusive local boundary.
-  const afterSeconds = Math.floor(lookup.after / 1000) - 1
   // Gmail's search leaves spam out unless asked; receivedAt then admits only spam that Gmail authenticated.
-  const query = `from:${address ?? lookup.domain} after:${afterSeconds} in:anywhere -in:sent -in:drafts -in:trash`
-  const page = await api.listMessages(query, limit, lookup.signal)
-  if (page.nextPageToken !== undefined || (page.messages?.length ?? 0) > limit) throw new GmailError('limit', 'too many verification candidates')
+  const search = (after: number) => api.listMessages(
+    `from:${address ?? lookup.domain} after:${Math.floor(after / 1000) - 1} in:anywhere -in:sent -in:drafts -in:trash`, limit, lookup.signal,
+  )
+  let scope = lookup
+  let page = await search(scope.after)
+  while (page.nextPageToken !== undefined || (page.messages?.length ?? 0) > limit) {
+    if (scope.before - scope.after <= MINUTE_MS) throw new GmailError('limit', 'too many verification candidates')
+    // A newer send supersedes an older one, so a crowded domain keeps the newer half of its window rather than failing: every
+    // Workday tenant mails from myworkday.com, and a day of receipts crowded Draper's lookup (2026-11-28).
+    scope = { ...scope, after: scope.before - Math.floor((scope.before - scope.after) / 2) }
+    lookup.onNarrow?.(Math.ceil((scope.before - scope.after) / MINUTE_MS))
+    page = await search(scope.after)
+  }
   const ids = [...new Set((page.messages ?? []).map(({ id }) => id))]
   const metadata = await Promise.all(ids.map(async (id) => {
     const message = await api.verificationMessage(id, 'metadata', lookup.signal)
-    const time = receivedAt(message, lookup, true)
+    const time = receivedAt(message, scope, true)
     return time === null ? [] : [{ id, time, subject: header(message.payload, 'Subject') }]
   }))
   const candidates = metadata.flat().sort((a, b) => b.time - a.time || a.id.localeCompare(b.id))
@@ -229,7 +242,7 @@ export async function readVerificationCode(
     let link: string | undefined
     if (code === undefined) {
       const full = await api.verificationMessage(id, 'full', lookup.signal)
-      if (receivedAt(full, lookup) !== time) continue
+      if (receivedAt(full, scope) !== time) continue
       const body = trimQuoted(bodyText(inlinePart(full.payload), maxHtmlChars)).text.slice(0, maxBodyChars)
       const fullSubject = header(full.payload, 'Subject')
       code = codeFrom(fullSubject, body)
