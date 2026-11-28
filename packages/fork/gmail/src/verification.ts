@@ -12,6 +12,11 @@ export interface VerificationLookup {
   readonly allowsLinkHost: (host: string) => boolean
   /** Host of the caller's live page: a link on it outranks links on other hosts, since Workday mails every tenant from myworkday.com. */
   readonly liveHost?: string
+  /**
+   * Told of each in-window message from the sender that Gmail filed as spam: whether Gmail's own verdict authenticated the
+   * sender's domain, and that verdict as `method=result@domain` words.
+   */
+  readonly onSpam?: (authenticated: boolean, verdict: string) => void
   readonly after: number
   readonly before: number
   readonly signal: AbortSignal
@@ -51,14 +56,56 @@ function senderAddress(payload: GmailPart | undefined): string | null {
   }
 }
 
-function receivedAt(message: GmailMessage, lookup: VerificationLookup): number | null {
-  if (message.labelIds?.some(label => label === 'SENT' || label === 'DRAFT' || label === 'SPAM' || label === 'TRASH') === true) return null
+interface AuthenticationResult { readonly method: string; readonly result: string; readonly domain: string | null }
+
+/**
+ * Gmail's own authentication verdict. Gmail stamps its Authentication-Results above every header it received, so only the
+ * topmost one is Gmail's; a lower one claiming mx.google.com is the sender's.
+ * @param payload - the message headers.
+ * @returns each method's result and the domain it vouched for, or null when the topmost stamp is not Gmail's.
+ */
+function gmailVerdict(payload: GmailPart | undefined): readonly AuthenticationResult[] | null {
+  const stamp = payload?.headers?.find(entry => entry.name.toLowerCase() === 'authentication-results')?.value ?? ''
+  // Comments such as ARC's "(i=1 dkim=pass …)" restate earlier hops' checks, not Gmail's.
+  const [server, ...clauses] = stamp.replace(/\([^()]*\)/gu, ' ').toLowerCase().split(';')
+  if (server?.trim() !== 'mx.google.com') return null
+  return clauses.flatMap((clause) => {
+    const outcome = /^\s*([a-z0-9-]+)=([a-z]+)\b/u.exec(clause)
+    if (outcome === null) return []
+    const domain = /\bheader\.(?:from=|d=|i=[^@\s]*@)([a-z0-9.-]+)/u.exec(clause)
+    return [{ method: String(outcome[1]), result: String(outcome[2]), domain: domain === null ? null : String(domain[1]) }]
+  })
+}
+
+/**
+ * @param message - a message Gmail filed as spam.
+ * @param sender - its lowercased From address.
+ * @param lookup - the scoped sender domain.
+ * @param report - whether to tell `lookup.onSpam`, once per message.
+ * @returns whether Gmail's verdict passed DKIM for the sender's registrable domain or DMARC for the sender's own host.
+ */
+function authenticated(message: GmailMessage, sender: string, lookup: VerificationLookup, report: boolean): boolean {
+  const verdict = gmailVerdict(message.payload)
+  const host = sender.slice(sender.lastIndexOf('@') + 1)
+  const passed = verdict?.some(({ method, result, domain }) => result === 'pass' && domain !== null
+    && (method === 'dmarc' ? domain === host : method === 'dkim' && lookup.domainOf(domain) === lookup.domain)) === true
+  if (report) {
+    const words = verdict?.map(({ method, result, domain }) => `${method}=${result}${domain === null ? '' : `@${domain}`}`)
+    lookup.onSpam?.(passed, words === undefined ? 'no Gmail verdict' : words.join(' '))
+  }
+  return passed
+}
+
+function receivedAt(message: GmailMessage, lookup: VerificationLookup, report = false): number | null {
+  if (message.labelIds?.some(label => label === 'SENT' || label === 'DRAFT' || label === 'TRASH') === true) return null
   if (!/^[0-9]+$/u.test(message.internalDate ?? '')) return null
   const time = Number(message.internalDate)
   if (!Number.isSafeInteger(time) || time < lookup.after || time > lookup.before) return null
   const sender = senderAddress(message.payload)
   if (sender === null || (lookup.address !== undefined && sender !== lookup.address)) return null
-  return lookup.domainOf(sender.slice(sender.lastIndexOf('@') + 1)) === lookup.domain ? time : null
+  if (lookup.domainOf(sender.slice(sender.lastIndexOf('@') + 1)) !== lookup.domain) return null
+  // Gmail files some ATS mail as spam (Draper's Workday account email, 2026-11-28), and a forged From lands there too.
+  return message.labelIds?.includes('SPAM') !== true || authenticated(message, sender, lookup, report) ? time : null
 }
 
 /** Exclude named, attached, or forwarded MIME subtrees, even when Gmail returns inline part data. */
@@ -134,13 +181,14 @@ export async function readVerificationCode(
   }
   // Gmail documents epoch seconds; querying from one second earlier preserves the inclusive local boundary.
   const afterSeconds = Math.floor(lookup.after / 1000) - 1
-  const query = `from:${address ?? lookup.domain} after:${afterSeconds} -in:sent -in:drafts`
+  // Gmail's search leaves spam out unless asked; receivedAt then admits only spam that Gmail authenticated.
+  const query = `from:${address ?? lookup.domain} after:${afterSeconds} in:anywhere -in:sent -in:drafts -in:trash`
   const page = await api.listMessages(query, limit, lookup.signal)
   if (page.nextPageToken !== undefined || (page.messages?.length ?? 0) > limit) throw new GmailError('limit', 'too many verification candidates')
   const ids = [...new Set((page.messages ?? []).map(({ id }) => id))]
   const metadata = await Promise.all(ids.map(async (id) => {
     const message = await api.verificationMessage(id, 'metadata', lookup.signal)
-    const time = receivedAt(message, lookup)
+    const time = receivedAt(message, lookup, true)
     return time === null ? [] : [{ id, time, subject: header(message.payload, 'Subject') }]
   }))
   const candidates = metadata.flat().sort((a, b) => b.time - a.time || a.id.localeCompare(b.id))

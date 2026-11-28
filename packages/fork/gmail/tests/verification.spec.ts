@@ -16,9 +16,11 @@ const simplePart = (body: string, mimeType = 'text/plain'): GmailPart => ({ mime
 
 function message(
   id: string, subject: string,
-  options: { beforeMs?: number; sender?: string; date?: string; labels?: string[]; body?: GmailPart } = {},
+  options: { beforeMs?: number; sender?: string; date?: string; labels?: string[]; body?: GmailPart; auth?: readonly string[] } = {},
 ): GmailMessage {
-  const headers = [{ name: 'From', value: options.sender ?? 'Careers <verify@Mail.Example.Co.Uk>' }, { name: 'Subject', value: subject }]
+  // Receiving servers stamp their Authentication-Results above the sender's headers, Gmail's on top.
+  const stamps = (options.auth ?? []).map(value => ({ name: 'Authentication-Results', value }))
+  const headers = [...stamps, { name: 'From', value: options.sender ?? 'Careers <verify@Mail.Example.Co.Uk>' }, { name: 'Subject', value: subject }]
   return { id, threadId: 't1', internalDate: options.date ?? String(NOW - (options.beforeMs ?? 1000)), labelIds: options.labels ?? ['INBOX'], payload: { ...options.body, headers } }
 }
 
@@ -52,10 +54,10 @@ describe('Gmail verification proofs', () => {
       message('same', 'One-time code is 004321', { beforeMs: 1500 }),
     ])
     expect(await h.run()).toEqual(result('004321', NOW - 1000, true))
-    expect(h.calls[0]?.searchParams.get('q')).toBe('from:example.co.uk after:1699998199 -in:sent -in:drafts')
+    expect(h.calls[0]?.searchParams.get('q')).toBe('from:example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
     expect(h.calls[0]?.searchParams.get('maxResults')).toBe('20')
     expect(h.calls.slice(1).every(url => url.searchParams.get('format') === 'metadata')).toBe(true)
-    expect(h.calls[1]?.searchParams.getAll('metadataHeaders')).toEqual(['From', 'Subject'])
+    expect(h.calls[1]?.searchParams.getAll('metadataHeaders')).toEqual(['From', 'Subject', 'Authentication-Results'])
     expect(h.calls.some(url => url.pathname.includes('/threads') || url.pathname.includes('/attachments'))).toBe(false)
   })
 
@@ -66,12 +68,13 @@ describe('Gmail verification proofs', () => {
       message('multiple', 'Verification: 9876', { sender: 'a@attacker.com, <verify@example.co.uk>' }),
       message('sent', 'Verification: 9876', { labels: ['SENT'] }),
       message('spam', 'Verification: 9876', { labels: ['SPAM'] }),
+      message('trash', 'Verification: 9876', { labels: ['TRASH'], auth: ['mx.google.com; dkim=pass header.i=@mail.example.co.uk'] }),
       message('stale', 'Verification: 9876', { date: String(LOOKUP.after - 1) }),
       message('future', 'Verification: 9876', { date: String(LOOKUP.before + 1) }),
       message('missing', 'Verification: 9876', { date: '' }),
     ])
     expect(await h.run()).toBeNull()
-    expect(h.calls).toHaveLength(9)
+    expect(h.calls).toHaveLength(10)
     expect(h.calls.slice(1).every(url => url.searchParams.get('format') === 'metadata')).toBe(true)
   })
 
@@ -193,9 +196,57 @@ describe('Gmail verification proofs', () => {
       message('pinned', 'Your verification code is 2222', { beforeMs: 2000, sender: 'Recruiting <Recruiting@Mail.Example.co.uk>' }),
     ])
     expect(await h.run({ ...LOOKUP, address: 'recruiting@mail.example.co.uk' })).toEqual(result('2222', NOW - 2000))
-    expect(h.calls[0]?.searchParams.get('q')).toBe('from:recruiting@mail.example.co.uk after:1699998199 -in:sent -in:drafts')
+    expect(h.calls[0]?.searchParams.get('q')).toBe('from:recruiting@mail.example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
     await expect(h.run({ ...LOOKUP, address: 'recruiting@other.example' })).rejects.toThrow('invalid verification address')
     await expect(h.run({ ...LOOKUP, address: 'a@mail.example.co.uk OR from:x.com' })).rejects.toThrow('invalid verification address')
+  })
+
+  // Draper's Workday account email (2026-11-28 08:43) went to spam and the reader, which skipped spam, answered found=false.
+  const GMAIL_PASS = [
+    'mx.google.com;\r\n       dkim=pass header.i=@Mail.Example.co.uk header.s=s1 header.b=AbC1;',
+    '\r\n       arc=pass (i=2 spf=pass spfdomain=lishuyu.app dkim=pass dkdomain=example.co.uk dmarc=pass fromdomain=mail.example.co.uk);',
+    '\r\n       spf=pass (google.com: domain of bounce@lishuyu.app designates 192.0.2.1 as permitted sender) smtp.mailfrom=bounce@lishuyu.app;',
+    '\r\n       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mail.example.co.uk',
+  ].join('')
+  it.each([
+    ['Gmail\'s full verdict', [GMAIL_PASS], 'dkim=pass@mail.example.co.uk arc=pass spf=pass dmarc=pass@mail.example.co.uk'],
+    ['a DKIM signature by the sender\'s registrable domain', ['mx.google.com; dkim=pass header.d=example.co.uk; dmarc=fail header.from=mail.example.co.uk'],
+      'dkim=pass@example.co.uk dmarc=fail@mail.example.co.uk'],
+    ['DMARC alone', ['mx.google.com; dkim=neutral (body hash did not verify) header.i=@mail.example.co.uk; dmarc=pass header.from=mail.example.co.uk'],
+      'dkim=neutral@mail.example.co.uk dmarc=pass@mail.example.co.uk'],
+  ])('reads a message Gmail filed as spam when %s authenticates the sender domain, as Draper\'s Workday email went', async (_case, auth, verdict) => {
+    const notes: [boolean, string][] = []
+    const h = fixture([message('spam', 'Your verification code is 7314', { labels: ['SPAM', 'UNREAD'], auth })])
+    expect(await h.run({ ...LOOKUP, onSpam: (authenticated, summary) => notes.push([authenticated, summary]) })).toEqual(result('7314'))
+    expect(notes).toEqual([[true, verdict]])
+  })
+
+  it('reads the link of an authenticated spam-filed account email and weighs its verdict once', async () => {
+    const notes: boolean[] = []
+    const link = 'https://mail.example.co.uk/Draper_Careers/activate/abc'
+    const h = fixture([message('spam', 'Verify your candidate account', { labels: ['SPAM'], auth: [GMAIL_PASS], body: simplePart(
+      `Click this link to confirm your email address and complete setup for your candidate account ${link}`,
+    ) })])
+    expect(await h.run({ ...LOOKUP, onSpam: authenticated => notes.push(authenticated) })).toEqual({ code: null, link, domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
+    expect(h.calls.at(-1)?.searchParams.get('format')).toBe('full')
+    expect(notes).toEqual([true])
+  })
+
+  it.each([
+    ['no verdict', [], 'no Gmail verdict'],
+    ['a verdict from another server', ['spf.attacker.example; dkim=pass header.i=@mail.example.co.uk'], 'no Gmail verdict'],
+    ['a forged pass below Gmail\'s failing verdict', ['mx.google.com; dkim=fail header.i=@mail.example.co.uk; dmarc=fail header.from=mail.example.co.uk',
+      'mx.google.com; dkim=pass header.i=@mail.example.co.uk'], 'dkim=fail@mail.example.co.uk dmarc=fail@mail.example.co.uk'],
+    ['a pass for another domain', ['mx.google.com; dkim=pass header.i=@attacker.example; dmarc=pass header.from=attacker.example'],
+      'dkim=pass@attacker.example dmarc=pass@attacker.example'],
+    ['DMARC for another host of the domain', ['mx.google.com; dmarc=pass header.from=careers.example.co.uk'], 'dmarc=pass@careers.example.co.uk'],
+    ['a pass only in a comment', ['mx.google.com; arc=fail (i=1 dkim=pass header.d=example.co.uk); spf=softfail; garbage'], 'arc=fail spf=softfail'],
+  ])('skips a message Gmail filed as spam with %s', async (_case, auth, verdict) => {
+    const notes: [boolean, string][] = []
+    const h = fixture([message('spam', 'Your verification code is 7314', { labels: ['SPAM'], auth })])
+    expect(await h.run({ ...LOOKUP, onSpam: (authenticated, summary) => notes.push([authenticated, summary]) })).toBeNull()
+    expect(notes).toEqual([[false, verdict]])
+    expect(await h.run()).toBeNull()
   })
 
   it('finds nothing when no message matches', async () => {

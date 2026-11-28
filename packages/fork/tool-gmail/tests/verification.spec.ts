@@ -202,6 +202,17 @@ describe('verification-only mode', () => {
     expect(h.logs).toContain('tool-gmail: gmail_verification_code dropped a link for another tenant of %s')
   })
 
+  it('logs each spam-filed message the reader weighs, as Draper\'s Workday account email went to spam', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      lookup.onSpam?.(lookup.domain === 'workday.com', lookup.domain === 'workday.com' ? 'dkim=pass@otp.workday.com' : 'no Gmail verdict')
+      return lookup.domain === 'workday.com' ? { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: 'workday.com' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toMatchObject({ found: true, link: 'https://draper.wd5.myworkdayjobs.com/activate' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code reads a %s spam message Gmail authenticated: %s')
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s')
+  })
+
   it('accepts an exact sender address pinned to an Oracle tenant, as Goldman Sachs mails from gsrecruiting@oracle.com', async () => {
     // 2026-11-28 07:03: hdpc.fa.us2.oraclecloud.com asked to confirm identity, the code came from gsrecruiting@oracle.com.
     const h = await mount('hdpc.fa.us2.oraclecloud.com')
