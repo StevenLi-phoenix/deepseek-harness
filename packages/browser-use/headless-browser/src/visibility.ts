@@ -96,6 +96,13 @@ export interface ElementFacts {
    * apply.careers.microsoft.com), and a click on it reaches that control. Absent means it is not.
    */
   readonly labelsExposedControl?: boolean
+  /**
+   * Whether the element is no control itself but sits inside one that stays outside any `aria-hidden` subtree. Such an
+   * icon's own `aria-hidden` only keeps a screen reader from announcing the control twice: Workday's `DELETE_charm`
+   * clears the school pill whose own name says "press delete to clear value", and a click on it reaches that pill.
+   * Absent means it is not.
+   */
+  readonly partOfExposedControl?: boolean
   /** Width in CSS pixels of the box a person aims at: the border box, or a searchable dropdown's control around its caret-wide input. */
   readonly width: number
   /** Height in CSS pixels of the same box. */
@@ -433,6 +440,10 @@ export function probeElement(element: Element): ElementFacts {
   const markup = cover === null ? inParent(element) : `${inParent(element)}; under ${inParent(cover)}`
   const labelled = element instanceof view.HTMLLabelElement ? element.control : null
   const labelsExposedControl = labelled !== null && labelled.closest('[aria-hidden="true"]') === null
+  const control = 'button, a[href], input, select, textarea, summary, [contenteditable="true"], [tabindex]:not([tabindex="-1"]), '
+    + '[role="button"], [role="link"], [role="option"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"]'
+  const enclosing = element.matches(control) ? null : element.parentElement?.closest(control) ?? null
+  const partOfExposedControl = enclosing !== null && enclosing.closest('[aria-hidden="true"]') === null
   const href = element.closest('a[href]')?.getAttribute('href') ?? null
   const form = element.closest('form')
   const formActionAttribute = element.getAttribute('formaction')
@@ -454,6 +465,7 @@ export function probeElement(element: Element): ElementFacts {
     ariaHidden,
     ariaHiddenOwn: element.getAttribute('aria-hidden') === 'true',
     ...labelsExposedControl ? { labelsExposedControl } : {},
+    ...partOfExposedControl ? { partOfExposedControl } : {},
     width: aimWidth,
     height: aimHeight,
     viewportFraction: fraction(inViewWidth * inViewHeight),
@@ -722,6 +734,10 @@ export function readElementFacts(value: unknown): ElementFacts {
   if (labelsExposedControl !== undefined && typeof labelsExposedControl !== 'boolean') {
     throw new Error('the visibility probe returned no labelsExposedControl')
   }
+  const partOfExposedControl = record.partOfExposedControl
+  if (partOfExposedControl !== undefined && typeof partOfExposedControl !== 'boolean') {
+    throw new Error('the visibility probe returned no partOfExposedControl')
+  }
   const aim: unknown = record.labelAim
   const aimAt = typeof aim === 'object' && aim !== null ? aim as { x?: unknown; y?: unknown } : undefined
   const labelAim = typeof aimAt?.x === 'number' && typeof aimAt.y === 'number' && Number.isFinite(aimAt.x) && Number.isFinite(aimAt.y)
@@ -742,6 +758,7 @@ export function readElementFacts(value: unknown): ElementFacts {
     ariaHidden,
     ...ariaHiddenOwn === undefined ? {} : { ariaHiddenOwn },
     ...labelsExposedControl === undefined ? {} : { labelsExposedControl },
+    ...partOfExposedControl === undefined ? {} : { partOfExposedControl },
     width: number('width'),
     height: number('height'),
     viewportFraction: number('viewportFraction'),
@@ -762,11 +779,12 @@ export function readElementFacts(value: unknown): ElementFacts {
  * their Next button there). That passes only when a person can still plainly reach
  * the control: wholly in the viewport and on top at every sampled point. A label's
  * own aria-hidden, over a control that keeps its own name for screen readers, is
- * judged the same way, since a click on the label reaches that control.
+ * judged the same way, since a click on the label reaches that control; so is an
+ * icon's own aria-hidden inside such a control, as Workday's pill delete charm.
  */
 function ariaHiddenFactor(facts: ElementFacts): number {
   if (!facts.ariaHidden) return 1
-  if (facts.ariaHiddenOwn !== false && facts.labelsExposedControl !== true) return 0
+  if (facts.ariaHiddenOwn !== false && facts.labelsExposedControl !== true && facts.partOfExposedControl !== true) return 0
   return facts.viewportFraction >= 1 && facts.occlusion >= 1 ? 1 : 0
 }
 

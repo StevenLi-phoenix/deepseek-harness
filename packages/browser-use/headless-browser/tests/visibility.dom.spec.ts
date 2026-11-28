@@ -255,6 +255,19 @@ describe('measuring what a person sees', () => {
     for (const id of ['#decoy', '#nested', '#loose']) expect(probeElement(find(id)).labelsExposedControl).toBeUndefined()
   })
 
+  it('tells an icon inside a control screen readers still reach from a control that is hidden or is the element', () => {
+    mount([
+      '<div role="option" tabindex="-1" aria-label="Columbia University, press delete to clear value.">Columbia',
+      '<div id="charm" data-automation-id="DELETE_charm" role="presentation" aria-hidden="true" tabindex="-1">x</div></div>',
+      '<button id="decoy" aria-hidden="true">Verify</button>',
+      '<div aria-hidden="true"><button><span id="buried" aria-hidden="true">x</span></button></div>',
+      '<span id="loose" aria-hidden="true">x</span>',
+      '<div role="option"><span id="focusable" tabindex="0" aria-hidden="true">x</span></div>',
+    ].join(''))
+    expect(probeElement(find('#charm'))).toMatchObject({ ariaHiddenOwn: true, partOfExposedControl: true })
+    for (const id of ['#decoy', '#buried', '#loose', '#focusable']) expect(probeElement(find(id)).partOfExposedControl).toBeUndefined()
+  })
+
   it('reports an ancestor that is not displayed, aria-hidden, invisible, or not hittable', () => {
     mount('<div style="display:none" aria-hidden="true"><div style="visibility:hidden; pointer-events:none"><button id="go">Go</button></div></div>')
     expect(probeElement(find('#go'))).toMatchObject({ display: 'none', ariaHidden: true, visibility: 'hidden', pointerEvents: 'none' })

@@ -275,6 +275,26 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(await page.locator('#bot').isChecked()).toBe(false)
   }, 120_000)
 
+  it('clears a Workday pill through its own aria-hidden delete charm, and still refuses an aria-hidden button', async () => {
+    // Live Northwestern Mutual Workday My Experience step, 2026-11-28 08:09: the school pill's DELETE_charm scored
+    // ariaHidden 0.00 with every other test 1, so a wrong school could not be cleared.
+    const app = await boot()
+    await load(app, [
+      '<div style="margin:40px"><ul role="listbox" aria-label="School or University" style="list-style:none;padding:0">',
+      '<li><div id="pill" role="option" tabindex="-1" aria-posinset="1" aria-setsize="1"',
+      ' aria-label="Columbia University in the City of New York, press delete to clear value."',
+      ' style="display:inline-flex;align-items:center;gap:8px;padding:4px 8px;border:1px solid #888">Columbia University in the City of New York',
+      '<div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true" tabindex="-1"',
+      ' style="width:20px;height:20px;cursor:pointer;background:#ccc"></div></div></li></ul></div>',
+      '<button id="decoy" aria-hidden="true">Verify you are human</button>',
+      '<script>document.querySelector("[data-automation-id=DELETE_charm]").addEventListener("click", () => document.getElementById("pill").remove())</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.click({ selector: '[data-automation-id="DELETE_charm"]' })
+    expect(await page.locator('#pill').count()).toBe(0)
+    expect((await refusalOf(app.browser.click({ selector: '#decoy' }))).reason).toMatch(/ariaHidden=0\.00/u)
+  }, 120_000)
+
   it('waits for a page that switched pointer events off everywhere to take them again, as PeopleSoft does after a field changes', async () => {
     // Live Northwestern University PeopleSoft registration, 2026-11-28: right after the password went in, Confirm
     // Password scored pointerEvents 0 and occlusion 0, covered by the html element.
