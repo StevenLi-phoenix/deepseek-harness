@@ -178,6 +178,22 @@ export function createFieldEngine(read: typeof readField, fields: string): Selec
   return { queryAll, query: (root, body) => queryAll(root, body)[0] ?? null }
 }
 
+/**
+ * Quote a `field=` selector's words so Playwright reads them as one string. Its
+ * selector parser takes a quote mark in the body of any engine but `text=` as the
+ * start of a quoted string, so the apostrophe in `field=Roblox's Privacy Notice`
+ * swallows the ` >> nth=0` that `locator.nth()` and `first()` append, and the
+ * locator then matches nothing until it times out. A body without quote marks, a
+ * body already in one pair of quotes, and every other selector pass unchanged.
+ * @param selector - the model's selector.
+ * @returns the selector Playwright is given.
+ */
+export function quoteFieldSelector(selector: string): string {
+  const body = /^\s*field\s*=(.*)$/su.exec(selector)?.[1]?.trim()
+  if (body === undefined || !/["'`]/u.test(body) || /^(["'])(?:\\.|(?!\1).)*\1$/su.test(body)) return selector
+  return `${FIELD_ENGINE}="${body.replace(/["\\]/gu, '\\$&')}"`
+}
+
 /** Registrations already made in this process; Playwright refuses a second one under the same name. */
 let registered: Promise<void> | undefined
 

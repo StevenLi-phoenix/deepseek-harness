@@ -28,7 +28,7 @@ import {
 } from './guard.ts'
 import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
-import { FIELD_SELECTOR, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
+import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
 import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
 import { MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError, type FrameRef, type ReadPage, type ReadRequest, type ReadResult } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
@@ -1867,7 +1867,7 @@ export class HeadlessBrowserSession {
       const selector = target.selector
       if (selector === undefined) throw new Error('give a file input selector or a trigger')
       const located = await locate(page, selector)
-      const locator = located?.locator ?? page.locator(selector)
+      const locator = located?.locator ?? page.locator(quoteFieldSelector(selector))
       const count = located?.count ?? 0
       const inputs: number[] = []
       for (let index = 0; index < count; index += 1) {
@@ -2010,6 +2010,8 @@ export class HeadlessBrowserSession {
     const selector = request.selector
     if (selector === undefined) throw new Error('a guarded action needs a selector, an accessibility id, or a point')
     const located = await locate(page, selector)
+    const quoted = quoteFieldSelector(selector)
+    if (quoted !== selector) this.#log.info('headless-browser: %s reaches Playwright as %s, its words in one quoted string', selector, quoted)
     if (located === undefined) throw new SelectorMissError(selector, await this.#missAdvice(page, selector))
     const { locator, count, frame } = located
     this.#assertJobUrl(frame?.url() ?? page.url())
@@ -2669,7 +2671,8 @@ interface Located {
  * @param selector - the model's selector.
  * @returns the text, or nothing when no document matches.
  */
-async function selectedText(page: Page, selector: string): Promise<string | undefined> {
+async function selectedText(page: Page, modelSelector: string): Promise<string | undefined> {
+  const selector = quoteFieldSelector(modelSelector)
   const target = page.locator(selector).first()
   if (await target.count() > 0) return await target.innerText()
   // A selector the page does not match may name a field of an embedded form.
@@ -2702,12 +2705,13 @@ async function settle(page: Page, selector: string): Promise<boolean> {
  * that has any: iCIMS renders its whole application inside a same-site iframe,
  * and opening that iframe's address on its own redirects back to the outer page.
  * A selector that matches nothing anywhere gets {@link MISS_SETTLE_MS} to appear
- * on the page first.
+ * on the page first. A `field=` selector's words are quoted first ({@link quoteFieldSelector}).
  * @param page - the tab's page.
- * @param selector - the model's selector.
+ * @param modelSelector - the model's selector.
  * @returns the matches and the frame they are in, or nothing when no document matches.
  */
-async function locate(page: Page, selector: string): Promise<Located | undefined> {
+async function locate(page: Page, modelSelector: string): Promise<Located | undefined> {
+  const selector = quoteFieldSelector(modelSelector)
   const found = await locateNow(page, selector)
   if (found !== undefined || !await settle(page, selector)) return found
   const late = await locateNow(page, selector)

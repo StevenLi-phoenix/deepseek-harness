@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createFieldEngine, FIELD_ENGINE, FIELD_SELECTOR, readField, readFieldFacts, registerFieldEngine } from '../src/fields.ts'
+import { createFieldEngine, FIELD_ENGINE, FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine } from '../src/fields.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -120,6 +120,32 @@ describe('the field= engine', () => {
     expect(engine.query(document, 'Nowhere')).toBeNull()
     expect(engine.queryAll(document, '  ')).toEqual([])
     expect(engine.queryAll(document, '""')).toEqual([])
+  })
+})
+
+describe('quoting a field= selector for Playwright', () => {
+  it('quotes words that hold a quote mark, so a locator\'s appended >> nth=0 stays outside them', () => {
+    expect(quoteFieldSelector('field=Please acknowledge Roblox\'s Job Applicant Privacy Notice'))
+      .toBe('field="Please acknowledge Roblox\'s Job Applicant Privacy Notice"')
+    expect(quoteFieldSelector(' field = He said "yes" \\ no ')).toBe('field="He said \\"yes\\" \\\\ no"')
+    expect(quoteFieldSelector('field=`tick')).toBe('field="`tick"')
+  })
+
+  it('leaves words without quote marks, words already in one pair of quotes, and other selectors as they are', () => {
+    expect(quoteFieldSelector('field=How did you hear')).toBe('field=How did you hear')
+    expect(quoteFieldSelector('field="Roblox\'s notice"')).toBe('field="Roblox\'s notice"')
+    expect(quoteFieldSelector('field=\'Roblox\\\'s notice\'')).toBe('field=\'Roblox\\\'s notice\'')
+    expect(quoteFieldSelector('label:has-text("Roblox\'s notice")')).toBe('label:has-text("Roblox\'s notice")')
+    expect(quoteFieldSelector('text=Roblox\'s notice')).toBe('text=Roblox\'s notice')
+  })
+
+  it('gives the engine the words the model wrote', () => {
+    document.body.innerHTML = '<label for="ack">Please acknowledge Roblox\'s Job Applicant Privacy Notice*</label><input id="ack">'
+      + '<label for="said">He said "yes" \\ no</label><input id="said">'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    const body = (selector: string): string => selector.slice(`${FIELD_ENGINE}=`.length)
+    expect(engine.query(document, body(quoteFieldSelector('field=acknowledge Roblox\'s Job')))?.id).toBe('ack')
+    expect(engine.query(document, body(quoteFieldSelector('field=said "yes" \\ no')))?.id).toBe('said')
   })
 })
 

@@ -99,6 +99,7 @@ const BOARD = `<!doctype html><title>Job Application</title><body><form>
 ${question('question_1', 'Are you authorized to work in the country in which you are applying?*')}
 ${question('question_2', 'Do you now, or will you in the future, require sponsorship for employment visa status?*')}
 ${question('question_3', 'Are you willing to work onsite in Mountain View three days a week?*')}
+${question('question_4', 'Please review and acknowledge Roblox\'s Job Applicant Privacy Notice*')}
 <output id="answers"></output></form>
 <script>
   for (const input of document.querySelectorAll('.question input')) {
@@ -328,16 +329,24 @@ describe.skipIf(!AVAILABLE)('application controls job-apply workers could not op
     expect(await page.locator('#selected-location').inputValue()).toBe('New York, NY, USA')
   }, 60_000)
 
-  it('clicks and types at a point inside Roblox\'s embedded Greenhouse form, and names a guessed id\'s field there', async () => {
+  it('clicks and types at a point inside Roblox\'s embedded Greenhouse form, names a guessed id\'s field there, and answers by field= words with an apostrophe', async () => {
     const { tab, page } = await open('/nuro')
     const board = await boardOf(page)
     await job(async () => await browser.click({ point: await centre(board, '#question_3') }, tab))
     expect(await board.locator('#answers').getAttribute('data-clicked')).toBe('question_3')
-    await job(async () => await browser.fill({ point: await centre(board, '#first_name') }, 'Shuyu', tab))
-    expect(await board.locator('#first_name').inputValue()).toBe('Shuyu')
-    await expect(job(async () => await browser.fill({ selector: 'input#legal_name' }, 'Shuyu Li', tab)))
+    await job(async () => await browser.fill({ point: await centre(board, '#first_name') }, 'Ada', tab))
+    expect(await board.locator('#first_name').inputValue()).toBe('Ada')
+    await expect(job(async () => await browser.fill({ selector: 'input#legal_name' }, 'Ada Lovelace', tab)))
       .rejects.toThrow(new RegExp(String.raw`no element matches input#legal_name; the embedded page http://boards\.greenhouse\.test:\d+`
         + String.raw` names "legal name" on .*role=textbox\[name="Legal Name\*"\] \(<input>\)`, 'u'))
+    // Its Privacy Notice question by field= words that hold an apostrophe. The apostrophe once opened a quoted string in
+    // Playwright's parser, swallowing the >> nth=0 a locator appends, so the click waited 30 s for a match that never came.
+    const notice = 'field=Please review and acknowledge Roblox\'s Job Applicant Privacy Notice'
+    await job(async () => await browser.click({ selector: notice }, tab))
+    expect(await board.locator('#answers').getAttribute('data-clicked')).toBe('question_4')
+    const acknowledged = await job(async () => await browser.fill({ selector: notice }, 'Yes', tab))
+    expect(acknowledged.selected).toBe('Yes')
+    expect(await board.locator('#answers').textContent()).toBe('question_4=Yes ')
   }, 60_000)
 
   it('clicks what is under a point below the middle of a long page, where measuring it would scroll it away', async () => {
