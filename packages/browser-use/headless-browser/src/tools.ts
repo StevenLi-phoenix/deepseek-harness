@@ -168,6 +168,7 @@ const FRAME_ROUTE = 'A selector the page itself does not match is looked up in i
 /** That a point over an embedded page acts inside it. */
 const POINT_FRAMES = 'A point over an embedded application page acts on what is under it there.'
 
+/** Input schema of a tool that acts on one element: the `ref` a prior snapshot assigned it. */
 export const TARGET_SCHEMA = {
   type: 'object',
   additionalProperties: false,

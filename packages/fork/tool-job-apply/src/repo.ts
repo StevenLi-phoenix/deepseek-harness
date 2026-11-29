@@ -43,7 +43,9 @@ export type TextRule = 'empty' | 'length' | 'control' | 'shell-syntax' | 'local-
 
 /** Why validateText refused a value; `field` and `rule` are trusted names, so logs can carry them without the text. */
 export class TextRuleError extends Error {
+  /** Trusted name of the refused field. */
   readonly field: string
+  /** The rule the value broke. */
   readonly rule: TextRule
 
   /**

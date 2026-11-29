@@ -49,6 +49,7 @@ export function forgetTrackerRows(): void {
 
 /** A tracker answer other than 200; `status` is a number the tracker chose, safe to log. */
 export class TrackerHttpError extends Error {
+  /** HTTP status of the answer. */
   readonly status: number
 
   /**
@@ -226,6 +227,7 @@ function compactRow(row: TrackerRow, fullNotes: boolean): Record<string, string 
  * @param token Service-provisioned token.
  * @param signal Cancellation from tool execution.
  * @param request HTTP transport.
+ * @param log Receives one line per read of the tracker (cache hit or fetch), for debugging.
  * @returns JSON text without the supplied bearer token.
  */
 export async function listTrackerRows(

@@ -208,7 +208,7 @@ const TOKENS = /(?<![\p{L}\p{N}])[\p{L}\p{N}]{4,12}(?![\p{L}\p{N}])/gu
 /** How far from the word "code" a token is described when a worded message gave no code, or is read as its code. */
 const SHAPE_REACH = 80
 const MAX_SHAPES = 3
-// The same Clinch Talent email still gave no code on 866c38f2ae (17:06 ET): its one token with a digit near "code" had the
+// The same Clinch Talent email still gave no code after the Waymo sender fix (17:06 ET): its one token with a digit near "code" had the
 // shape AAA99. Under a verification-worded subject, a 5–8 character token of letters, in either case, and digits within
 // SHAPE_REACH of the word "code" is its code when it is the only one there, unless it reads as a quantity ("10min").
 const WORD_CODES = new RegExp(String.raw`(?<![\p{L}\p{N}])(?=[\p{L}\p{N}]*\p{N})(?=[\p{L}\p{N}]*\p{L})`

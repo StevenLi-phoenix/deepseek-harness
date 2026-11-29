@@ -399,7 +399,7 @@ describe('Gmail verification proofs', () => {
       expect(await read('Verify with x4k9p2 or ABCDEFG or 12345678901')).toBeNull()
     })
 
-    // Live 2026-11-28 17:06 ET: on 866c38f2ae the same email still gave no code. Its one token holding a digit near "code"
+    // Live 2026-11-28 17:06 ET: after the Waymo sender fix the same email still gave no code. Its one token holding a digit near "code"
     // had the shape AAA99, five characters, and the message had no digit run.
     it('reads the one short token of letters and digits the word "code" introduces, in either case', async () => {
       const read = async (body: string, subject = 'Verify your identity') => fixture([message('short', subject, { body: simplePart(body) })]).run()

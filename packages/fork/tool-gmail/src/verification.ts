@@ -295,6 +295,11 @@ function outranks(found: VerificationProof, answer: VerificationProof, live: str
   return found.receivedAt > answer.receivedAt
 }
 
+/**
+ * Register the Gmail verification tools.
+ * @param ctx - the context whose tool registry receives them.
+ * @param gmail - the Gmail reader the tools search with.
+ */
 export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   ctx.tools.register(defineTool({
     name: 'gmail_accounts',

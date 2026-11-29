@@ -48,6 +48,7 @@ export interface WakeOnLanConfig {
   port?: number
 }
 
+/** Defaults for the optional `fetchDigest` limits: input characters, output tokens, and the request, retry and health-check times (ms). */
 export const DIGEST_DEFAULTS = {
   maxInputChars: 120_000, maxOutputTokens: 1500, timeoutMs: 25_000, retryAfterMs: 60_000, healthTimeoutMs: 2500,
 } as const
@@ -158,9 +159,13 @@ export class PageDigest {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  /** True while a recent failure keeps calls on the page text. */
+  /**
+   * Whether a recent failure keeps calls on the page text.
+   * @returns true while the helper is paused.
+   */
   paused(): boolean { return this.now() < this.downUntil }
 
+  /** The longest page text, in characters, one helper request carries. */
   get maxInputChars(): number { return this.config.maxInputChars ?? DIGEST_DEFAULTS.maxInputChars }
 
   /**
@@ -168,6 +173,7 @@ export class PageDigest {
    * so `read` can be shorter than `page`.
    * @param input - `from` and `total` place `page` in the whole page text for the helper's note.
    * @param signal - the tool call's signal; its abort ends the request.
+   * @returns the helper's answer, or why there is none.
    */
   async digest(input: { url: string; prompt: string; page: string; from: number; total: number },
     signal: AbortSignal): Promise<DigestOutcome> {
@@ -284,6 +290,7 @@ export class PageDigest {
 /**
  * Build a Wake-on-LAN magic packet: six 0xFF bytes, then the MAC sixteen times.
  * @param mac - `aa:bb:cc:dd:ee:ff` or `aa-bb-…`.
+ * @returns the 102-byte packet.
  * @throws Error when the MAC is not six hex octets.
  */
 export function magicPacket(mac: string): Buffer {

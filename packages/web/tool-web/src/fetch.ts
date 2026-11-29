@@ -507,6 +507,9 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
  * and only its answer returns. A digest that cannot be made returns the page text instead, with a one-line note.
  * @param result - the seam's fetch outcome.
  * @param input - the parsed call; `prompt` is set.
+ * @param digest - the helper that answers the prompt.
+ * @param maxOutputChars - cap on the output, and the floor of the source characters converted.
+ * @param signal - the tool call's signal; its abort ends the helper request.
  * @returns the output value: the answer as a text body, or the page window when there is no answer.
  */
 export async function digestFetchResult(result: WebFetchResult, input: { start?: number; prompt: string }, digest: PageDigest,
@@ -555,6 +558,7 @@ function escapeHtml(text: string): string {
  * @param maxOutputChars - cap on the complete rendered tool output (see
  *   {@link formatFetchOutput}) and on source characters converted synchronously.
  * @param publicOnly - whether the provider must enforce public-only connections on every hop.
+ * @param digest - the helper model that answers a call's `prompt` over the page; without it the tool offers no `prompt`.
  */
 export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChars: number, publicOnly = false, digest?: PageDigest): void {
   ctx.systemPrompt.section({

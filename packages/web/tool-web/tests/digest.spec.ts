@@ -21,7 +21,7 @@ import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebFetchProvider } from '@deepseek-ai/dsh-web'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
-import { DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from '@deepseek-ai/dsh-tool-web'
+import { DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from '../src/digest.ts'
 
 const SELECTION: ModelSelection = { provider: 'test', model: 'test' }
 const PAGE = '<h1>Careers</h1><ul><li><a href="https://jobs.example.test/1">SWE New Grad</a> NYC, posted 2026-11-20</li>'
