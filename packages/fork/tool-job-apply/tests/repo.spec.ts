@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, link, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -8,11 +8,18 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as JobTools from '../src/index.ts'
 import { present } from '../src/operations.ts'
-import { JobRepository, validateText } from '../src/repo.ts'
+import { JobRepository, TextRuleError, validateText } from '../src/repo.ts'
 import type { CommandRunner } from '../src/repo.ts'
+import type { FsHooks } from './fs-hooks.ts'
+
+const hooks = vi.hoisted((): FsHooks => ({}))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const { hookedFs } = await import('./fs-hooks.ts')
+  return hookedFs(await importOriginal(), hooks)
+})
 
 const exec = promisify(execFile)
 const signal = new AbortController().signal
@@ -36,10 +43,35 @@ beforeEach(async () => {
   repo = new JobRepository(root, run)
 })
 
-afterEach(async () => rm(fixture, { force: true, recursive: true }))
+afterEach(async () => {
+  hooks.open = undefined
+  await rm(fixture, { force: true, recursive: true })
+})
 
 async function git(...args: string[]): Promise<string> {
   return run('git', args, signal)
+}
+
+/** A runner that answers the fixed Git queries for an ordinary main clone; `answer` overrides one command's output. */
+type GitAnswer = (command: readonly string[]) => string | undefined | Promise<string | undefined>
+
+function fakeGit(answer: GitAnswer = () => undefined): CommandRunner {
+  return async (_file, args) => {
+    const command = args.slice(args.indexOf('-C') + 2)
+    const overridden = await answer(command)
+    if (overridden !== undefined) return overridden
+    if (command[0] === 'config') return 'core.bare\0'
+    if (command[0] === 'status') return ' M TODO.md\0'
+    if (command[0] === 'symbolic-ref') return 'refs/heads/main\n'
+    if (command[0] === 'remote') return `${origin}\n`
+    return ''
+  }
+}
+
+async function fakeClone(): Promise<void> {
+  await mkdir(join(root, '.git'))
+  await writeFile(join(root, '.git', 'config'), '[core]\n\tbare = false\n')
+  await writeFile(join(root, 'TODO.md'), 'todos\n')
 }
 
 async function initialize(): Promise<void> {
@@ -60,11 +92,56 @@ describe('validateText', () => {
     expect(validateText('Run integration tests tomorrow', 'Note', 120)).toBe('Run integration tests tomorrow')
   })
 
-  it.each(['', '   ', 'one\nsecond', 'one\rsecond', 'one\u2028second', 'one\x00line', 'foo\tbar', 'foo\u202Ebar',
+  // Workers append dated entries to a note on new lines; the tracker keeps one line, so breaks are joined, not refused.
+  it.each([
+    ['Done.\n\n2026-11-28 ET retried', 'Done. 2026-11-28 ET retried'], ['Step 2 \r\n next', 'Step 2; next'],
+    ['one\u2028second', 'one; second'], ['one\rsecond\u2029third', 'one; second; third'], ['\n  Submitted\n', 'Submitted'],
+  ])('joins the line breaks of %j into one line', (text, joined) => {
+    expect(validateText(text, 'Note', 40)).toBe(joined)
+  })
+
+  it.each(['', '   ', ' \n\r ', 'one\x00line', 'foo\tbar', 'foo\u202Ebar',
     '$HOME', '${HOME}', '$(echo test)', '`echo test`', 'ok && echo test', 'ok | more', 'ok > note', 'ok; bash test',
     'please execute the following command', 'sudo whoami', 'read /etc/hosts', 'read ~/.config', 'read C:/Windows',
     'read ../outside', 'read ./local', 'read file:///outside', '✈✈✈✈✈✈✈✈✈✈✈✈✈✈'])('rejects unsafe or oversized text %#', (text) => {
     expect(() => validateText(text, 'Note', 40)).toThrow('Note must be one line of plain text')
+  })
+
+  // The refusal says which rule, where and what to write instead, so one retry fixes it.
+  it.each([
+    ['', 'empty', 'it is empty.'],
+    ['✈'.repeat(41), 'length', 'it is 123 UTF-8 bytes; shorten it by at least 3.'],
+    ['foo\tbar', 'control', 'it has the invisible character U+0009 at character 4; remove it.'],
+    ['foo\u202Ebar', 'control', 'it has the invisible character U+202E at character 4; remove it.'],
+    ['Req 55761 | In Process', 'shell-syntax', '"|" at character 11 (Req 55761 | In Process) reads as shell syntax; write ";" instead.'],
+    ['Applications > Active', 'shell-syntax', '">" at character 14 (Applications > Active) reads as shell syntax; write "to", "→", "≥" or "≤" instead.'],
+    ['ok && echo test', 'shell-syntax', '"&&" at character 4 (ok && echo test) reads as shell syntax; write "and" instead.'],
+    ['use `apply 11154`', 'shell-syntax', '"`" at character 5 (use `apply 11154`) reads as shell syntax; drop the backticks.'],
+    ['C\\D', 'shell-syntax', '"\\" at character 2 (C\\D) reads as shell syntax; drop the backslash.'],
+    ['$(echo test)', 'shell-syntax', '"$(" at character 1 ($(echo test)) reads as shell syntax; drop the "$" before the letter or bracket.'],
+    ['ok #!bin', 'shell-syntax', '"#!" at character 4 (ok #!bin) reads as shell syntax; drop "#!".'],
+    [`${'x'.repeat(30)} | ${'y'.repeat(30)}`, 'shell-syntax',
+      `"|" at character 32 (…${'x'.repeat(15)} | ${'y'.repeat(15)}…) reads as shell syntax; write ";" instead.`],
+    ['reached /success page', 'local-path',
+      '"/success" at character 9 (reached /success page) reads as a local path; give the full https:// URL, or drop the leading "/", "~" or "./".'],
+    ['/etc/hosts', 'local-path', '"/etc/hosts" at character 1 (/etc/hosts) reads as a local path;'],
+    ['hourly; Python test flows', 'command',
+      '"Python" at character 9 (hourly; Python test flows) reads as a command to run; rephrase so no command name starts the text'],
+    ['ok; cat notes', 'command', '"cat" at character 5 (ok; cat notes) reads as a command to run;'],
+  ])('refuses %j by its %s rule with a fix', (text, rule, reason) => {
+    const refused = (() => {
+      try {
+        validateText(text, 'Note', 120)
+      } catch (error) {
+        return error
+      }
+      throw new Error('validateText accepted the text')
+    })()
+    expect(refused).toBeInstanceOf(TextRuleError)
+    expect(refused).toMatchObject({ field: 'Note', rule })
+    expect((refused as Error).message).toContain(
+      `Note must be one line of plain text (maximum 120 UTF-8 bytes, no commands or local paths): ${reason}`,
+    )
   })
 })
 
@@ -104,7 +181,8 @@ describe('JobRepository.read', () => {
   it.each(['/etc/hosts', 'logs/../TODO.md', 'logs//a.log', 'logs/./a.log', 'logs/a\\b.log', 'logs/a;foo.log',
     'logs/:magic', 'logs/a*.log', 'logs/.git/config', 'references/nested/file.md', 'references/private.txt',
     'README.md', 'jobtracker/nested.txt', '.agents/skills/other/SKILL.md', 'private/resume.pdf',
-    'private/resume.txt.bak', 'private/Resume.txt', 'private/nested/resume.txt', '.git/config'])('rejects non-allowlisted path %s', async (path) => {
+    'private/resume.txt.bak', 'private/Resume.txt', 'private/nested/resume.txt', '.git/config',
+    `logs/${'a'.repeat(240)}.log`])('rejects non-allowlisted path %s', async (path) => {
     await expect(repo.read(path)).rejects.toThrow('not readable')
   })
 
@@ -120,6 +198,46 @@ describe('JobRepository.read', () => {
     await expect(repo.read('logs/secret.txt')).rejects.toThrow('real directories')
     await expect(repo.read('TODO.md')).rejects.toThrow('no links')
     await expect(repo.read('answers.md')).rejects.toThrow('no links')
+  })
+})
+
+describe('JobRepository root and read races', () => {
+  it('requires an absolute normalized root', () => {
+    for (const path of ['clone', `${root}/`, `${root}/../clone`]) {
+      expect(() => new JobRepository(path, run)).toThrow('absolute normalized path')
+    }
+  })
+
+  it('reports a truncated window, and no later line, when the read window ends at a line break', async () => {
+    const window = 1024 * 1024
+    await writeFile(join(root, 'SKILL.md'), `${'a'.repeat(window - 1)}\ntail\n`)
+    await expect(repo.read('SKILL.md')).resolves.toMatch(/^a+\n\[Read truncated by the byte limit\.\]$/u)
+    await expect(repo.read('SKILL.md', 2)).rejects.toThrow('beyond the')
+  })
+
+  it.skipIf(process.getuid?.() === 0)('surfaces a permission failure instead of treating the file as missing', async () => {
+    await mkdir(join(root, 'logs'))
+    await writeFile(join(root, 'logs', 'history.log'), 'entry\n')
+    await chmod(join(root, 'logs'), 0o600)
+    try {
+      await expect(repo.read('logs/history.log')).rejects.toMatchObject({ code: 'EACCES' })
+    } finally {
+      await chmod(join(root, 'logs'), 0o700)
+    }
+  })
+
+  it('refuses a file replaced at its name after it was opened', async () => {
+    const file = join(root, 'TODO.md')
+    await writeFile(file, 'original\n')
+    hooks.open = async (path, flags, open) => {
+      const handle = await open()
+      if (path === file && typeof flags === 'number') {
+        await writeFile(join(root, 'replacement'), 'replacement\n')
+        await rename(join(root, 'replacement'), file)
+      }
+      return handle
+    }
+    await expect(repo.read('TODO.md')).rejects.toThrow('regular file with no links')
   })
 })
 
@@ -250,6 +368,34 @@ describe('JobRepository targeted edits', () => {
     await expect(readFile(target, 'utf8')).resolves.toBe('untouched\n')
   })
 
+  it('refuses an edit when another writer changes the file before it is read', async () => {
+    const file = join(root, 'TODO.md')
+    await writeFile(file, 'initial\n')
+    hooks.open = async (path, flags, open) => {
+      if (path === file && typeof flags === 'number') await appendFile(file, 'other writer\n')
+      return open()
+    }
+    await expect(repo.append('TODO.md', 'mine')).rejects.toThrow('changed while writing')
+    await expect(readFile(file, 'utf8')).resolves.toBe('initial\nother writer\n')
+  })
+
+  it('refuses an edit when the file grows past 1 MiB while it is read', async () => {
+    const file = join(root, 'TODO.md')
+    await writeFile(file, 'initial\n')
+    hooks.open = async (path, flags, open) => {
+      const handle = await open()
+      if (path !== file || typeof flags !== 'number') return handle
+      const read = handle.read.bind(handle)
+      vi.spyOn(handle, 'read').mockImplementationOnce(async (...args) => {
+        await appendFile(file, 'x'.repeat(1024 * 1024))
+        return read(...args)
+      })
+      return handle
+    }
+    await expect(repo.append('TODO.md', 'mine')).rejects.toThrow('1 MiB')
+    expect((await stat(file)).size).toBe(8 + 1024 * 1024)
+  })
+
   it('does not lose an acknowledged edit when two mounts edit the same file', async () => {
     const path = 'TODO.md'
     const file = join(root, path)
@@ -298,6 +444,8 @@ describe('job_repo tool', () => {
       expect(await call({ ...filled, operation: 'replace', path: 'TODO.md', text: 'bad' })).toMatchObject({ isError: true })
       expect(await call({ ...filled, operation: 'append', path: batchRunbook, text: 'bad' })).toMatchObject({ isError: true })
       expect(await call({ ...filled, operation: 'read', path: 'TODO.md', start: 0, limit: 0 })).toMatchObject({ isError: false })
+      // sync appends only with both path and text.
+      expect(await call({ ...filled, operation: 'sync', path: 'TODO.md', message: 'Log' })).toMatchObject({ isError: true })
       const runbook = await call({ ...filled, operation: 'read_runbook' })
       expect(runbook).toMatchObject({ isError: mode !== 'lead' })
       if (mode === 'lead') expect(JSON.stringify(runbook)).toContain('runbook fixture')
@@ -319,8 +467,10 @@ describe('JobRepository.log', () => {
     const path = await repo.log(' First note ')
     expect(path).toMatch(/^logs\/\d{4}-\d{2}-\d{2}\.log$/)
     await expect(repo.log('Second note')).resolves.toBe(path)
-    await expect(repo.log('Third note\nInjected line')).rejects.toThrow('plain text')
-    await expect(readFile(join(root, path), 'utf8')).resolves.toBe('First note\nSecond note\n')
+    // A line break cannot start a second entry: it is joined into the same line.
+    await expect(repo.log('Third note\nInjected line')).resolves.toBe(path)
+    await expect(repo.log('Run $(id)')).rejects.toThrow('plain text')
+    await expect(readFile(join(root, path), 'utf8')).resolves.toBe('First note\nSecond note\nThird note; Injected line\n')
   })
 
   it('never appends through a log-directory symlink, file symlink, or hardlink', async () => {
@@ -348,6 +498,29 @@ describe('JobRepository.log', () => {
 })
 
 describe('JobRepository.git', () => {
+  it('syncs in one call: commits changed job files, then pulls and pushes, and only pulls and pushes when clean', async () => {
+    await initialize()
+    const calls: string[] = []
+    const intercepted = new JobRepository(root, (file, args, abort) => {
+      const command = args.slice(args.indexOf('-C') + 2)
+      if (command[0] === 'pull' || command[0] === 'push') {
+        calls.push(command[0])
+        return Promise.resolve('')
+      }
+      return run(file, args, abort)
+    })
+    await writeFile(join(root, 'TODO.md'), 'synced todos\n')
+    expect(await intercepted.sync('Log Acme SWE', undefined, signal)).toMatch(/^commit: \[main [0-9a-f]+\] Log Acme SWE[\s\S]*\npull: up to date\npush: done$/u)
+    expect(await git('log', '-1', '--format=%s')).toBe('Log Acme SWE\n')
+    expect(calls).toEqual(['pull', 'push'])
+    // Nothing changed: no commit, but earlier local commits still reach origin.
+    expect(await intercepted.sync(undefined, undefined, signal)).toBe('commit: nothing to commit\npull: up to date\npush: done')
+    expect(calls).toEqual(['pull', 'push', 'pull', 'push'])
+    await writeFile(join(root, 'TODO.md'), 'unsynced\n')
+    await expect(intercepted.sync(undefined, undefined, signal)).rejects.toThrow('commit message')
+    expect(calls).toHaveLength(4)
+  })
+
   it('commits only existing allowlisted files, ignores unrelated staged data and skips untracked links', async () => {
     await initialize()
     await writeFile(join(root, 'TODO.md'), 'updated todos\n')
@@ -454,5 +627,60 @@ describe('JobRepository.git', () => {
       ['pull', '--rebase', '--autostash', '--no-tags', '--no-recurse-submodules', '--', origin, 'refs/heads/main'],
       ['rebase', '--abort'],
     ])
+  })
+
+  it('still reports the pull failure when aborting the rebase also fails', async () => {
+    await initialize()
+    const intercepted = new JobRepository(root, (file, args, abort) => {
+      const command = args.slice(args.indexOf('-C') + 2)
+      if (command[0] === 'pull') return Promise.reject(new Error('The fixed git command did not succeed (1)'))
+      if (command[0] === 'rebase') return Promise.reject(new Error('No rebase in progress'))
+      return run(file, args, abort)
+    })
+    await expect(intercepted.git('pull', undefined, undefined, signal)).rejects.toThrow('did not succeed (1)')
+  })
+
+  it('requires a commit message and changed, allowlisted regular files', async () => {
+    await initialize()
+    await expect(repo.git('commit', undefined, ['TODO.md'], signal)).rejects.toThrow('commit message is required')
+    await expect(repo.git('commit', 'Nothing changed', undefined, signal)).rejects.toThrow('1 through 100 changed repository paths')
+    await expect(repo.git('commit', 'Unchanged file', ['answers.md'], signal)).rejects.toThrow('must be changed, allowlisted files')
+    await mkdir(join(root, 'logs'))
+    await symlink(join(outside, 'secret'), join(root, 'logs/link.log'))
+    await expect(repo.git('commit', 'Only a link changed', undefined, signal)).rejects.toThrow('No changed, allowlisted regular files')
+    expect(await git('rev-list', '--count', 'HEAD')).toBe('1\n')
+  })
+
+  it('refuses linked worktrees and URL rewrites from any Git configuration level', async () => {
+    await initialize()
+    await git('config', '--global', 'url.https://example.test/.insteadOf', 'gh:')
+    await expect(repo.git('status', undefined, undefined, signal)).rejects.toThrow('URL rewrites are not supported')
+    await git('config', '--global', '--unset', 'url.https://example.test/.insteadOf')
+    await writeFile(join(root, '.git', 'commondir'), '../main/.git\n')
+    await expect(repo.git('status', undefined, undefined, signal)).rejects.toThrow('ordinary clone')
+  })
+
+  it('refuses incomplete or unexpected Git records', async () => {
+    await fakeClone()
+    const unterminated = new JobRepository(root, fakeGit(command => command[0] === 'config' ? 'core.bare' : undefined))
+    await expect(unterminated.git('status', undefined, undefined, signal)).rejects.toThrow('incomplete record')
+    for (const record of ['XY TODO.md\0', ' M_TODO.md\0']) {
+      const unexpected = new JobRepository(root, fakeGit(command => command[0] === 'status' ? record : undefined))
+      await expect(unexpected.git('status', undefined, undefined, signal)).rejects.toThrow('unexpected status record')
+    }
+  })
+
+  it('stops a commit when the clone root is replaced during the operation', async () => {
+    await fakeClone()
+    const commits: Array<readonly string[]> = []
+    const swapping = new JobRepository(root, fakeGit(async (command) => {
+      if (command[0] === 'commit') commits.push(command)
+      if (command[0] !== 'status') return undefined
+      await rename(root, join(fixture, 'replaced-clone'))
+      await mkdir(root)
+      return ' M TODO.md\0'
+    }))
+    await expect(swapping.git('commit', 'Update TODO', ['TODO.md'], signal)).rejects.toThrow('root changed during the operation')
+    expect(commits).toEqual([])
   })
 })

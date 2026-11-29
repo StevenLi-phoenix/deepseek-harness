@@ -551,6 +551,23 @@ describe('blocked result', () => {
     expect(blocked.hint).toContain('do not reach it another way')
   })
 
+  it('tells the caller to read the page and retry once when the target had no box but nothing hid it', () => {
+    // Live LinkedIn job search, 2026-11-28: page 7's Next scored viewport, occlusion, area and clipping 0 with every style
+    // test passing, though the page listed pages 6, 7 and 8 and a Next.
+    const { guard } = guarded()
+    const decision = guard.decideTarget({
+      action: 'click',
+      url: 'https://www.linkedin.com/jobs/search-results/?start=150',
+      ref: 'role=button[name="Next"]',
+      candidates: [facts({ name: 'Next', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 })],
+      allowOrigin: false,
+    })
+    const blocked = blockedAction(refusalOf(decision))
+    expect(blocked.failing).toEqual(['viewport', 'occlusion', 'area', 'clipping'])
+    expect(blocked.hint).toContain('retry this same action once')
+    expect(blocked.hint).toContain('Do not reach it another way')
+  })
+
   it('carries the markup of a refused target as page data, and none on a refusal for its name', () => {
     const { guard } = guarded()
     const markup = '<input id="year" role="spinbutton"> in <div id="wrap">; under <div id="year-display" aria-hidden="true"> in <div id="wrap">'
@@ -605,6 +622,15 @@ describe('sensitive-name switch', () => {
     expect(events).toHaveLength(1)
     expect(events[0]).toMatchObject({ kind: 'refusal', rule: 'sensitive', name: 'Submit' })
     expect(events[0]?.skipped).toBeUndefined()
+  })
+
+  it('lets a Submit click through when the trusted exception admits it, and refuses one it does not', () => {
+    const asked: string[] = []
+    const guard = new ActionGuard({ allowSensitive: (input, _target, label) => { asked.push(`${input.ref}:${label}`); return input.ref === '#submit' } })
+    guard.anchor('https://site.example/start')
+    expect(guard.decideTarget({ ...submit, candidates: [facts({ name: 'Submit' })] }).target).toMatchObject({ name: 'Submit', index: 0 })
+    expect(refusalOf(guard.decideTarget({ ...submit, ref: '#other', candidates: [facts({ name: 'Submit' })] })).rule).toBe('sensitive')
+    expect(asked).toEqual(['#submit:submit', '#other:submit'])
   })
 
   it('runs the same Submit click with the rule off and records it as skipped', () => {

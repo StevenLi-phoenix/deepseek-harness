@@ -22,6 +22,7 @@
 
 import {
   scoreVisibility,
+  undrawn,
   VISIBILITY_THRESHOLD,
   type ElementFacts,
   type VisibilityFactor,
@@ -792,7 +793,8 @@ export class ActionGuard {
   #refuse(action: GuardAction, input: Omit<Refusal, 'hint'>): Decision {
     const hint = this.#jobApplyPolicy && input.rule === 'sensitive'
       ? 'Job-apply cannot act on this control. Do not retry with another selector, accessibility id, or point.'
-      : input.coveredBy === undefined ? HINTS[input.rule] : COVERED_HINT
+      : input.coveredBy !== undefined ? COVERED_HINT
+        : input.rule === 'visibility' && input.factors !== undefined && undrawn(input.factors) ? UNDRAWN_HINT : HINTS[input.rule]
     const refusal: Refusal = { ...input, hint }
     this.#emit({
       kind: 'refusal',
@@ -818,6 +820,12 @@ export class ActionGuard {
  * closes a cookie banner or dialog first, with its own visible button.
  */
 const COVERED_HINT = 'Something on top covers this element (coveredBy names it). If it is a cookie banner, consent prompt or dialog the owner would close first, close it with its own visible button (accept, reject or close), then retry this action. Do not reach the covered element another way (another selector or id for it, or its coordinates).'
+
+/**
+ * What the agent should do when the target had no box although nothing hid it: the page may still have been drawing it,
+ * as LinkedIn's pagination is right after a page change, and a later look can find it drawn.
+ */
+const UNDRAWN_HINT = 'This element had no size when it was measured, though no style hid it, as while a page is still drawing it: read the page, and if it shows this control, retry this same action once. Do not reach it another way (another selector or id for it, or its coordinates); if it is refused again, report the blocked action.'
 
 /** What the agent should do after each kind of refusal. */
 const HINTS: Readonly<Record<GuardRule, string>> = {

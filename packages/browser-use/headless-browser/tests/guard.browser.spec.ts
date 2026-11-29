@@ -185,11 +185,40 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
       '<script>document.getElementById("card").addEventListener("click", function () { document.title = "selected" })</script>',
     ].join(''))
     const outcome = await app.browser.click({ selector: 'text=Software Engineer - AI Accelerated Development' })
-    expect(outcome.target).toMatchObject({ index: 1, name: 'Software Engineer - AI Accelerated Development' })
+    // The span is inside the card's role=button, so a hit on its <p> reaches it and the span itself passes as part of
+    // that exposed control; the holder <p> is still scored as a second candidate.
+    expect(outcome.target).toMatchObject({ index: 0, name: 'Software Engineer - AI Accelerated Development' })
     expect(await (await app.browser.page()).title()).toBe('selected')
     // The holder reads differently from the hidden text, so a hidden phrase inside other text stays refused.
     const blocked = await refusalOf(app.browser.click({ selector: '#ghost' }))
     expect(blocked.rule).toBe('visibility')
+  }, 120_000)
+
+  it('clicks a LinkedIn button label under its own wrapper\'s overlay, and still refuses a label under a veil outside its control', async () => {
+    // Live linkedin.com/jobs/search-results, 2026-11-28 01:15-11:10: "Show results", "All filters" and "Apply" were refused at
+    // occlusion=0, "covered" by the span that wraps the label inside the same <a> or <button>; its ::after takes the hit test.
+    const app = await boot()
+    await load(app, [
+      '<style>.wrap{position:relative;display:inline-block}.wrap::after{content:"";position:absolute;inset:0}',
+      '.veil{position:relative;display:inline-block}.veil::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,0.01)}</style>',
+      '<p><a id="show" href="#results" style="display:inline-block;padding:6px 12px;font:16px/20px sans-serif">',
+      '<span class="wrap"><span>Show results</span></span></a></p>',
+      '<p><button id="filters" type="button" style="padding:6px 12px;font:16px/20px sans-serif"><span class="wrap"><span>All filters</span></span></button></p>',
+      '<p><span class="veil"><button type="button" style="padding:6px 12px;font:16px/20px sans-serif"><span>Save draft</span></button></span></p>',
+      '<script>document.getElementById("filters").addEventListener("click", function () { document.title = "filters" })',
+      ';document.getElementById("show").addEventListener("click", function (event) { event.preventDefault(); document.title = "results" })</script>',
+    ].join(''))
+    const filters = await app.browser.click({ selector: 'text="All filters"' })
+    expect(filters.target).toMatchObject({ index: 0, score: 1 })
+    const page = await app.browser.page()
+    expect(await page.title()).toBe('filters')
+    await app.browser.click({ selector: 'text="Show results"' })
+    expect(await page.title()).toBe('results')
+    // The veil is an ancestor of the label too, but it sits outside the button, as a page-wide backdrop would.
+    const blocked = await refusalOf(app.browser.click({ selector: 'text="Save draft"' }))
+    expect(blocked.rule).toBe('visibility')
+    expect(blocked.failing).toContain('occlusion')
+    expect(blocked.coveredBy?.content).toMatch(/^span \.veil/u)
   }, 120_000)
 
   it('still refuses a hidden checkbox that shares its box with another control', async () => {
@@ -248,6 +277,104 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(await page.locator('#G-F').isChecked()).toBe(true)
     expect((await refusalOf(app.browser.click({ selector: '#agree' }))).reason).toMatch(/ariaHidden=0\.00/u)
     expect(await page.locator('#terms').isChecked()).toBe(false)
+  }, 120_000)
+
+  it('checks an Eightfold radio through its own aria-hidden label, and refuses a label whose control is hidden too', async () => {
+    // Live apply.careers.microsoft.com job question, 2026-11-28 04:43: the "No" label scored ariaHidden 0.00, every other test 1.
+    const app = await boot()
+    const radio = (value: string, text: string): string => [
+      `<div class="radio-module_selector__tTwv3 radio-module_selector-medium__HweGs" data-test-id="Q-${text}"`,
+      ' style="position:relative;display:inline-flex;align-items:center;height:24px;margin-right:24px">',
+      `<input aria-label="${text}" id="Q-${value}" name="Q" type="radio" value="${value}"`,
+      ' style="position:absolute;left:0;top:4px;width:16px;height:16px;margin:0;opacity:0;cursor:pointer;z-index:1">',
+      `<label for="Q-${value}" class="" aria-hidden="true" style="display:inline-flex;align-items:center;padding-left:24px;cursor:pointer">${text}</label></div>`,
+    ].join('')
+    await load(app, [
+      '<fieldset style="border:0;margin:40px"><legend>Bachelor\'s degree and 2+ years, or equivalent experience? *</legend>',
+      radio('0.0', 'Yes'), radio('1.0', 'No'), '</fieldset>',
+      '<div style="margin:40px"><div aria-hidden="true" style="position:absolute;left:-9999px"><input type="checkbox" id="bot"></div>',
+      '<label for="bot" aria-hidden="true">I am a robot</label></div>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.click({ selector: 'label[for="Q-1.0"]' })
+    expect(await page.locator('#Q-1\\.0').isChecked()).toBe(true)
+    await app.browser.click({ selector: 'text="Yes"' })
+    expect(await page.locator('#Q-0\\.0').isChecked()).toBe(true)
+    expect((await refusalOf(app.browser.click({ selector: 'label[for="bot"]' }))).reason).toMatch(/ariaHidden=0\.00/u)
+    expect(await page.locator('#bot').isChecked()).toBe(false)
+  }, 120_000)
+
+  it('clears a Workday pill through its own aria-hidden delete charm, and still refuses an aria-hidden button', async () => {
+    // Live Northwestern Mutual Workday My Experience step, 2026-11-28 08:09: the school pill's DELETE_charm scored
+    // ariaHidden 0.00 with every other test 1, so a wrong school could not be cleared.
+    const app = await boot()
+    await load(app, [
+      '<div style="margin:40px"><ul role="listbox" aria-label="School or University" style="list-style:none;padding:0">',
+      '<li><div id="pill" role="option" tabindex="-1" aria-posinset="1" aria-setsize="1"',
+      ' aria-label="Columbia University in the City of New York, press delete to clear value."',
+      ' style="display:inline-flex;align-items:center;gap:8px;padding:4px 8px;border:1px solid #888">Columbia University in the City of New York',
+      '<div data-automation-id="DELETE_charm" role="presentation" aria-hidden="true" tabindex="-1"',
+      ' style="width:20px;height:20px;cursor:pointer;background:#ccc"></div></div></li></ul></div>',
+      '<button id="decoy" aria-hidden="true">Verify you are human</button>',
+      '<script>document.querySelector("[data-automation-id=DELETE_charm]").addEventListener("click", () => document.getElementById("pill").remove())</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.click({ selector: '[data-automation-id="DELETE_charm"]' })
+    expect(await page.locator('#pill').count()).toBe(0)
+    expect((await refusalOf(app.browser.click({ selector: '#decoy' }))).reason).toMatch(/ariaHidden=0\.00/u)
+  }, 120_000)
+
+  it('waits for a page that switched pointer events off everywhere to take them again, as PeopleSoft does after a field changes', async () => {
+    // Live Northwestern University PeopleSoft registration, 2026-11-28: right after the password went in, Confirm
+    // Password scored pointerEvents 0 and occlusion 0, covered by the html element.
+    const app = await boot()
+    await load(app, [
+      '<div style="margin:40px"><input id="pw" type="password" aria-label="Password"><br><br>',
+      '<input id="confirm" type="password" aria-label="Confirm Password"><br><br><button id="next">Next</button></div>',
+      '<script>document.getElementById("pw").addEventListener("input", () => {',
+      ' document.body.style.pointerEvents = "none"; setTimeout(() => { document.body.style.pointerEvents = "" }, 800) });',
+      'document.getElementById("next").addEventListener("click", () => { document.title = "next" })</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.fill({ selector: '#pw' }, 'first')
+    expect(await page.evaluate(() => document.body.style.pointerEvents)).toBe('none')
+    await app.browser.fill({ selector: '#confirm' }, 'second')
+    expect(await page.locator('#confirm').inputValue()).toBe('second')
+    await app.browser.fill({ selector: '#pw' }, 'again')
+    await app.browser.click({ selector: '#next' })
+    expect(await page.title()).toBe('next')
+  }, 120_000)
+
+  it('waits for a control the page has not given a box yet, as LinkedIn\'s pagination after a page change', async () => {
+    // Live LinkedIn job search, 2026-11-28: page 7's Next scored area 0 with every style test passing, and the worker
+    // stopped paging although pages 6, 7 and 8 were listed.
+    const app = await boot()
+    await load(app, [
+      '<div style="margin:40px"><button id="next" style="width:0;height:0;padding:0;border:0;overflow:hidden">Next</button></div>',
+      '<script>setTimeout(() => { document.getElementById("next").removeAttribute("style") }, 800);',
+      'document.getElementById("next").addEventListener("click", () => { document.title = "next" })</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    await app.browser.click({ selector: '#next' })
+    expect(await page.title()).toBe('next')
+  }, 120_000)
+
+  it('still refuses a control that never gets a box, and says to read the page and retry once', async () => {
+    const app = await boot()
+    await load(app, '<div style="margin:40px"><button id="next" style="width:0;height:0;padding:0;border:0;overflow:hidden">Next</button></div>')
+    const started = Date.now()
+    const blocked = await refusalOf(app.browser.click({ selector: '#next' }))
+    expect(blocked.failing).toContain('area')
+    expect(blocked.hint).toContain('retry this same action once')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500)
+  }, 120_000)
+
+  it('still refuses a field on a page that stays click-through, once the wait runs out', async () => {
+    const app = await boot()
+    await load(app, '<div style="margin:40px"><input id="field" aria-label="Name"></div><script>document.body.style.pointerEvents = "none"</script>')
+    const started = Date.now()
+    expect((await refusalOf(app.browser.fill({ selector: '#field' }, 'Ada'))).reason).toMatch(/pointerEvents=0\.00/u)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(2_500)
   }, 120_000)
 
   it('types into a react-select whose search input is transparent, as ADP draws its Country field', async () => {

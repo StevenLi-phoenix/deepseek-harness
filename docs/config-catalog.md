@@ -3814,13 +3814,15 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:20`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:32`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
 export interface Config {
-  /** ID of the persistent root Session on the job-lead preset; omitted disables routing. */
+  /** Seed ID of a persistent root Session on the job-lead preset; omitted disables routing. */
   jobLeadSessionId?: string
+  /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
+  jobLeadMaxForwardBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
@@ -7336,6 +7338,38 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-search-deepseek -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-web-search-searxng -->
+<a id="deepseek-aidsh-web-search-searxng"></a>
+
+## `@deepseek-ai/dsh-web-search-searxng`
+
+- `inject`: `web`
+- `source`: [`packages/fork/web-search-searxng/src/index.ts:22`](../packages/fork/web-search-searxng/src/index.ts)
+
+```ts config-catalog
+/** Settings of the SearXNG search provider. */
+export interface Config {
+  /** Instance base URL, with an optional path prefix; `/search` is appended. Defaults to `http://127.0.0.1:8888`. */
+  baseURL: string
+  /** Results kept per search, from 1 through 50; a smaller request bound wins. Defaults to 10. */
+  count: number
+  /** SearXNG categories, comma-separated. Defaults to `general`. */
+  categories: string
+  /** Result language, or `auto`. Defaults to `auto`. */
+  language: string
+  /** Safe-search level: 0 off, 1 moderate, 2 strict. Defaults to 0. */
+  safesearch: SearxngSafeSearch
+  /** Comma-separated engines to query; omitted uses the instance defaults. */
+  engines?: string
+  /** Deadline of one search in milliseconds. Defaults to 15000. */
+  timeoutMs: number
+}
+
+/** SearXNG's `safesearch` levels: 0 off, 1 moderate, 2 strict. */
+export type SearxngSafeSearch = 0 | 1 | 2
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-web-search-searxng -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-webhook-github -->
 <a id="deepseek-aidsh-webhook-github"></a>

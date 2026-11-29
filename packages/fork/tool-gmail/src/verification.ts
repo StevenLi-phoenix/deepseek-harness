@@ -9,6 +9,8 @@ interface JobApplyBrowser {
   currentHost(sessionId: string, signal?: AbortSignal): Promise<string | null>
   /** Link hostnames of the caller's current job page. */
   linkedHosts?(sessionId: string, signal?: AbortSignal): Promise<readonly string[]>
+  /** Hostnames of the pages the caller's current job page embeds. */
+  frameHosts?(sessionId: string, signal?: AbortSignal): Promise<readonly string[]>
   registrableDomain(host: string): string | null
 }
 
@@ -34,6 +36,62 @@ const EMPLOYER_MAIL_ATS = new Set(['oraclecloud.com', 'taleo.net', 'salesforce-s
  * "Powered by eightfold.ai" in its footer. Such a sender is accepted when an open page of that site links to it.
  */
 const VENDOR_MAIL_ATS = new Set(['eightfold.ai'])
+
+/**
+ * ATS vendors whose application form an employer embeds in its own careers page: Esri's posting at www.esri.com embeds
+ * Greenhouse's job_app form, and Greenhouse mailed its security code from us.greenhouse-mail.io (2026-11-28). Such a
+ * vendor's sender is accepted while the caller's current page embeds a frame on one of that vendor's domains.
+ */
+const EMBEDDED_ATS = new Set(['greenhouse.io', 'greenhouse-mail.io'])
+
+/**
+ * Exact sender addresses an enterprise ATS tenant mails candidates from on a shared mail domain that no page may vouch
+ * for: Goldman Sachs' Oracle Recruiting site at hdpc.fa.us2.oraclecloud.com sent its "Confirm Your Identity" code from
+ * gsrecruiting@oracle.com (2026-11-28; every Goldman mail since 2026-08 came from that address). oracle.com also mails
+ * Oracle's own account codes, so the pin names one address on one tenant host, never the domain.
+ */
+const TENANT_SENDERS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['hdpc.fa.us2.oraclecloud.com', ['gsrecruiting@oracle.com']],
+])
+
+/**
+ * Exact sender hosts a careers site's vendor mails candidates from, each candidate from an address of its own, on a domain no
+ * page of the site vouches for: Waymo's Clinch Talent site at careers.withwaymo.com sent its identity code from
+ * user-<id>@waymo.mail.clinchtalent.com (2026-11-28 14:28 ET), and the worker's lookups for greenhouse.io and withwaymo.com
+ * found nothing. The pin names one mail host on one careers host, never the vendor's whole domain.
+ */
+const TENANT_SENDER_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['careers.withwaymo.com', ['waymo.mail.clinchtalent.com']],
+])
+
+/**
+ * Multi-tenant ATS domains whose first host label names the employer (priceline.wd1.myworkdayjobs.com). Workday mails
+ * every tenant from the same domains, so a link on another tenant's host belongs to another employer's account: Bracco's
+ * account link answered the Priceline worker's lookup (2026-11-28).
+ */
+const TENANT_LABEL_DOMAINS = new Set(['myworkdayjobs.com'])
+
+/**
+ * Forwarders the owner's job address relays through, by envelope domain, with the authserv-id of their own verdict.
+ * cv@lishuyu.app reaches the NYU mailbox through Cloudflare Email Routing and then NYU's Proofpoint gateway, which can alter
+ * a message it flags and so break every DKIM signature: Gmail saw all four of Draper's Workday account email neutral and
+ * filed it as spam (2026-11-28). Gmail's SPF pass for the routing envelope (cfbounces+…@lishuyu.app) shows Cloudflare
+ * relayed it, and Cloudflare's own stamp, the topmost under mx.cloudflare.net, authenticated the sender before the gateway.
+ */
+const FORWARDERS: ReadonlyMap<string, string> = new Map([['lishuyu.app', 'mx.cloudflare.net']])
+
+/** Longest employer name taken; a longer one is ignored, which weighs every candidate as before. */
+const MAX_EMPLOYER_CHARS = 120
+
+/** What a worker does when another proof from the sender competes with the newest one. */
+const AMBIGUOUS_HINT = 'Another code or link from this sender arrived in the window, so this one may be for another application. '
+  + 'Call again with employer set to the employer\'s name as the application page shows it, and lookback_minutes covering only '
+  + 'your own request; if it is still ambiguous, do not type it.'
+const NAMED_AMBIGUOUS_HINT = 'Two different codes or links that name this employer arrived in the window. Call again with '
+  + 'lookback_minutes covering only your latest request (1 or 2); if it is still ambiguous, do not type it.'
+
+/** At most this many refused link hosts are logged when no proof was found. */
+const LOGGED_HOSTS = 10
 
 /** Account platforms an ATS page never vouches for, so a hostile tenant cannot relay their sign-in codes. */
 const UNVOUCHED_DOMAINS = new Set([
@@ -118,7 +176,7 @@ async function vouchedEmployer(
 ): Promise<boolean> {
   if (!vouchingSite(browser, site, sender) || signal.aborted) return false
   try {
-    const hosts = await browser.linkedHosts?.(sessionId, signal) ?? []
+    const hosts = await browser.linkedHosts(sessionId, signal)
     return hosts.some(host => registrable(browser, host) === sender)
   } catch {
     // A page that cannot be read vouches for nothing.
@@ -130,10 +188,75 @@ async function vouchedEmployer(
  * @param browser - the preset's browser bridge.
  * @param site - the registrable domain of the caller's tab.
  * @param sender - the requested sender's registrable domain.
- * @returns whether an open page of that site could vouch for that sender.
+ * @returns whether an open page of that site could vouch for that sender, which needs a bridge that reads page links.
  */
-function vouchingSite(browser: JobApplyBrowser, site: string, sender: string): boolean {
+function vouchingSite(browser: JobApplyBrowser, site: string, sender: string): browser is JobApplyBrowser & Required<Pick<JobApplyBrowser, 'linkedHosts'>> {
   return (EMPLOYER_MAIL_ATS.has(site) || VENDOR_MAIL_ATS.has(sender)) && !UNVOUCHED_DOMAINS.has(sender) && browser.linkedHosts !== undefined
+}
+
+/**
+ * @param browser - the preset's browser bridge.
+ * @param sessionId - the trusted calling Session.
+ * @param sender - the requested sender's registrable domain.
+ * @param signal - cancellation of the request.
+ * @returns the host of the frame on the sender's ATS that the caller's current page embeds, or null.
+ */
+async function embeddingFrame(browser: JobApplyBrowser, sessionId: string, sender: string, signal: AbortSignal): Promise<string | null> {
+  if (!EMBEDDED_ATS.has(sender) || browser.frameHosts === undefined || signal.aborted) return null
+  try {
+    const hosts = await browser.frameHosts(sessionId, signal)
+    return hosts.map(normalizeHost).find((host): host is string => {
+      const domain = registrable(browser, host)
+      return host !== null && domain !== null && sameSite(domain, sender)
+    }) ?? null
+  } catch {
+    // A page whose frames cannot be listed embeds nothing.
+    return null
+  }
+}
+
+/**
+ * @param browser - the preset's browser bridge.
+ * @param live - the caller's live host.
+ * @param host - a link's host.
+ * @returns whether the link is on another employer's tenant of the live host's multi-tenant ATS.
+ */
+function otherTenant(browser: JobApplyBrowser, live: string, host: string): boolean {
+  const domain = registrable(browser, host)
+  if (domain === null || !TENANT_LABEL_DOMAINS.has(domain) || registrable(browser, live) !== domain) return false
+  return normalizeHost(host)?.split('.')[0] !== live.split('.')[0]
+}
+
+/**
+ * @param browser - the preset's browser bridge.
+ * @param live - the caller's live host.
+ * @param sender - the requested sender's registrable domain.
+ * @returns the exact address pinned to that tenant host within the sender's domain, if any.
+ */
+function pinnedSender(browser: JobApplyBrowser, live: string, sender: string): string | undefined {
+  return TENANT_SENDERS.get(live)?.find(address => registrable(browser, address.slice(address.lastIndexOf('@') + 1)) === sender)
+}
+
+/**
+ * @param browser - the preset's browser bridge.
+ * @param live - the caller's live host.
+ * @param sender - the requested sender's registrable domain.
+ * @returns the exact mail host pinned to that careers host within the sender's domain, if any.
+ */
+function pinnedHost(browser: JobApplyBrowser, live: string, sender: string): string | undefined {
+  return TENANT_SENDER_HOSTS.get(live)?.find(host => registrable(browser, host) === sender)
+}
+
+/**
+ * @param browser - the preset's browser bridge.
+ * @param live - the caller's live host.
+ * @returns a hint naming the sender domains pinned to that host, for a lookup that asked for another domain.
+ */
+function pinHint(browser: JobApplyBrowser, live: string): { hint: string } | Record<string, never> {
+  const pins = [...TENANT_SENDERS.get(live) ?? [], ...TENANT_SENDER_HOSTS.get(live) ?? []]
+  if (pins.length === 0) return {}
+  const domains = [...new Set(pins.map(pin => registrable(browser, pin.slice(pin.lastIndexOf('@') + 1))))].filter((domain): domain is string => domain !== null)
+  return { hint: `This site mails its codes from ${pins.join(', ')}: call again with sender_domain ${domains.join(' or ')}.` }
 }
 
 /** What a worker does when the application step of an Oracle, Taleo or Eightfold site links nowhere. */
@@ -157,6 +280,21 @@ function registrable(browser: JobApplyBrowser, value: unknown): string | null {
  * @param ctx - the preset's scope, which can see its own browser bridge.
  * @param gmail - the Gmail service.
  */
+/**
+ * Across alias domains the newest proof wins, except that a proof from mail naming the employer outranks one from mail that
+ * does not, and a link on the live host outranks a link elsewhere: Workday mails each tenant's account verification from its
+ * alias domains, so a newer link may belong to another employer's tenant.
+ */
+function outranks(found: VerificationProof, answer: VerificationProof, live: string): boolean {
+  if (found.named !== undefined && answer.named !== undefined && found.named !== answer.named) return found.named
+  if (found.link !== null && answer.link !== null) {
+    // The reader returns parsed absolute URLs' hrefs.
+    const foundLive = new URL(found.link).hostname === live
+    if (foundLive !== (new URL(answer.link).hostname === live)) return foundLive
+  }
+  return found.receivedAt > answer.receivedAt
+}
+
 export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   ctx.tools.register(defineTool({
     name: 'gmail_accounts',
@@ -170,11 +308,12 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   }))
   ctx.tools.register(defineTool({
     name: 'gmail_verification_code',
-    description: 'Find a recent 4–8 digit sign-in or verification code, or a verification link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched; on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Only the code or link, sender domain, receipt time and ambiguity flag are returned; if ambiguous, check with the owner rather than guessing. Do not share the code or link; use them only to complete verification on the matching job application site.',
+    description: 'Find a recent sign-in or verification code (4–8 digits, 6–8 capital letters and digits, or the one 5–8 character token of letters and digits near the word code under a verification subject), or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com), and the Waymo careers site mails from waymo.mail.clinchtalent.com (ask for clinchtalent.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Pass employer, the employer name as the application page shows it, so a code another employer sent through the same ATS (every Greenhouse employer mails from greenhouse-mail.io) does not make the answer ambiguous. Only the code or link, sender domain, receipt time and ambiguity flag are returned, with a hint when ambiguous; never type an ambiguous code. Do not share the code or link; use them only to complete verification on the matching job application site.',
     parameters: {
       account: { type: 'string', required: true, description: 'Account id from gmail_accounts.' },
       sender_domain: { type: 'string', required: true, description: 'Expected sender domain, not a URL or email address.' },
       lookback_minutes: { type: 'integer', description: 'Look back 30 minutes by default; clamped to 1–1440 minutes.' },
+      employer: { type: 'string', description: 'The employer whose application asked for the code, as its page names it (AppLovin). Mail that names it is weighed first.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(input, exec) {
@@ -189,57 +328,117 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       const site = registrable(browser, before)
       const sender = registrable(browser, input.sender_domain)
       if (site === null || sender === null) return mismatch()
-      const vouched = !sameSite(site, sender) && await vouchedEmployer(browser, sessionId, site, sender, exec.signal)
-      if (!sameSite(site, sender) && !vouched) {
-        if (!vouchingSite(browser, site, sender)) return mismatch()
+      const ownSite = sameSite(site, sender)
+      const frame = ownSite ? null : await embeddingFrame(browser, sessionId, sender, exec.signal)
+      const pinned = ownSite || frame !== null ? undefined : pinnedSender(browser, before, sender)
+      const pinnedMail = ownSite || frame !== null || pinned !== undefined ? undefined : pinnedHost(browser, before, sender)
+      const admitted = ownSite || frame !== null || pinned !== undefined || pinnedMail !== undefined
+      const vouched = !admitted && await vouchedEmployer(browser, sessionId, site, sender, exec.signal)
+      if (!admitted && !vouched) {
+        if (!vouchingSite(browser, site, sender)) return { ...mismatch(), ...pinHint(browser, before) }
         ctx.logger.warn('tool-gmail: gmail_verification_code domain_mismatch: no open %s page links to %s', before, sender)
         return { ...NO_CODE, error: 'domain_mismatch', hint: VOUCH_HINT }
       }
-      if (sensitive(before) || sensitive(site) || sensitive(input.sender_domain) || sensitive(sender)) {
+      if (sensitive(before) || sensitive(site) || sensitive(input.sender_domain) || sensitive(sender) || sensitive(frame)) {
         ctx.logger.warn('tool-gmail: gmail_verification_code sensitive_sender')
         return { ...NO_CODE, error: 'sensitive_sender' }
       }
 
       if (vouched) ctx.logger.info('tool-gmail: gmail_verification_code sender %s vouched by the %s page', sender, site)
+      if (pinned !== undefined) ctx.logger.info('tool-gmail: gmail_verification_code sender %s pinned to the %s tenant', pinned, before)
+      if (pinnedMail !== undefined) ctx.logger.info('tool-gmail: gmail_verification_code sender host %s pinned to the %s site', pinnedMail, before)
+      if (frame !== null) ctx.logger.info('tool-gmail: gmail_verification_code sender %s for the %s form the %s page embeds', sender, frame, site)
 
       // Strict-schema providers fill an unused integer with 0, which means "not set", not "the last minute".
       const requested = input.lookback_minutes
       const since = Number.isSafeInteger(requested) && requested !== undefined && requested !== 0
         ? Math.min(MAX_LOOKBACK_MINUTES, Math.max(1, requested))
         : DEFAULT_LOOKBACK_MINUTES
+      // Strict-schema providers fill an unused string with "", which means "not set" as well.
+      const named = input.employer?.trim() ?? ''
+      const employer = named === '' || named.length > MAX_EMPLOYER_CHARS || /\p{Cc}/u.test(named) ? undefined : named
+      if (named !== '' && employer === undefined) ctx.logger.warn('tool-gmail: gmail_verification_code ignored an employer name that is not one short line')
       const now = Date.now()
+      const live = frame ?? before
       let answer: VerificationProof | null = null
+      let foreign = 0
+      const refused = new Set<string>()
+      let current = sender
+      const allowsLinkHost = (host: string): boolean => {
+        const linkDomain = registrable(browser, host)
+        // Mail vouched for by a page may link back to that page's site; a pinned tenant's mail only to that tenant.
+        if (linkDomain === null || sensitive(host) || sensitive(linkDomain)) return false
+        if (pinned !== undefined || pinnedMail !== undefined) return normalizeHost(host) === before
+        if (otherTenant(browser, live, host)) {
+          foreign += 1
+          return false
+        }
+        return sameSite(sender, linkDomain) || vouched && linkDomain === site
+      }
       try {
         // Each alias domain is its own Gmail search; the newest proof across them wins.
         for (const domain of senderDomains(sender)) {
           if (exec.signal.aborted) break
+          current = domain
           const found = await gmail.verificationCode(input.account.trim(), {
             domain,
+            ...pinned === undefined ? {} : { address: pinned },
+            ...pinnedMail === undefined ? {} : { senderHost: pinnedMail },
             domainOf: host => sensitive(host) ? null : registrable(browser, host),
             allowsLinkHost: (host) => {
-              const linkDomain = registrable(browser, host)
-              // Mail vouched for by a page may link back to that page's site.
-              if (linkDomain === null || sensitive(host) || sensitive(linkDomain)) return false
-              return sameSite(sender, linkDomain) || vouched && linkDomain === site
+              const allowed = allowsLinkHost(host)
+              if (!allowed) refused.add(host)
+              return allowed
+            },
+            liveHost: live,
+            forwarders: FORWARDERS,
+            ...employer === undefined ? {} : {
+              employer,
+              onEmployer: (count: number, candidates: number) => {
+                ctx.logger.info('tool-gmail: gmail_verification_code %d of %d %s candidates name the employer', count, candidates, domain)
+              },
+            },
+            onNoCode: (shape) => {
+              ctx.logger.warn('tool-gmail: gmail_verification_code found no code in a worded %s message: %s', domain, shape)
+            },
+            onNarrow: (minutes) => {
+              ctx.logger.warn('tool-gmail: gmail_verification_code narrowed the %s lookback to %d minutes: too many candidates', domain, minutes)
+            },
+            onSpam: (authenticated, verdict) => {
+              if (authenticated) ctx.logger.info('tool-gmail: gmail_verification_code reads a %s spam message Gmail authenticated: %s', domain, verdict)
+              else ctx.logger.warn('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s', domain, verdict)
             },
             after: now - since * MINUTE_MS,
             before: now,
             signal: exec.signal,
           })
-          if (found !== null && (answer === null || found.receivedAt > answer.receivedAt)) answer = found
+          // The reader returns a parsed absolute URL's href.
+          if (found !== null && found.link !== null && otherTenant(browser, live, new URL(found.link).hostname)) {
+            foreign += 1
+            continue
+          }
+          if (found !== null && (answer === null || outranks(found, answer, live))) answer = found
         }
       } catch {
         // API diagnostics may contain message ids or caller data. Only emit the stable failure key.
         if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
-        ctx.logger.warn('tool-gmail: gmail_verification_code lookup_failed')
+        ctx.logger.warn('tool-gmail: gmail_verification_code lookup_failed on %s', current)
         return { ...NO_CODE, error: 'lookup_failed' }
+      }
+      if (foreign > 0) ctx.logger.warn('tool-gmail: gmail_verification_code dropped a link for another tenant of %s', site)
+      if (answer === null && refused.size > 0) {
+        // Host names only: a gateway that rewrites links (urldefense.com) would otherwise leave no trace of why nothing matched.
+        ctx.logger.warn('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s', [...refused].slice(0, LOGGED_HOSTS).join(' '))
       }
       // Compare the whole host, including the ATS tenant, rather than comparing only registrable domains.
       if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
-      if (answer === null) return { ...NO_CODE }
+      // A lookup that found nothing on a site with a pinned sender names that sender, unless it already asked for it.
+      if (answer === null) return { ...NO_CODE, ...pinned === undefined && pinnedMail === undefined ? pinHint(browser, before) : {} }
+      if (answer.ambiguous) ctx.logger.warn('tool-gmail: gmail_verification_code answered ambiguous on %s%s', answer.domain, employer === undefined ? ' without an employer' : '')
       return {
         found: true, code: answer.code, link: answer.link, from_domain: answer.domain,
         received_at: new Date(answer.receivedAt).toISOString(), ambiguous: answer.ambiguous,
+        ...answer.ambiguous ? { hint: employer === undefined ? AMBIGUOUS_HINT : NAMED_AMBIGUOUS_HINT } : {},
       }
     },
     presentCall: () => ({ card: 'generic', title: 'Gmail verification code', kind: 'read' }),

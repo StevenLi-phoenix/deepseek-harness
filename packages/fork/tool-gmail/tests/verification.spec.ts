@@ -13,7 +13,7 @@ const MISMATCH = { ...NO_CODE, error: 'domain_mismatch' }
 const ARGS = { account: 'work', sender_domain: 'Mail.Example.CO.UK.' }
 const SESSION = openTurn([], [], 'job-session')
 
-async function mount(host: string | null = 'Careers.Example.Co.Uk.', provideBrowser = true, mode: ToolGmail.Config['mode'] = 'verification-only', links: string[] = []) {
+async function mount(host: string | null = 'Careers.Example.Co.Uk.', provideBrowser = true, mode: ToolGmail.Config['mode'] = 'verification-only', links: string[] = [], frames: string[] = []) {
   const ctx = new Context()
   contexts.push(ctx)
   const logs: string[] = []
@@ -26,6 +26,7 @@ async function mount(host: string | null = 'Careers.Example.Co.Uk.', provideBrow
   }
   const currentHost = vi.fn(async (_id: string, _signal?: AbortSignal) => host)
   const linkedHosts = vi.fn(async (_id: string, _signal?: AbortSignal): Promise<readonly string[]> => links)
+  const frameHosts = vi.fn(async (_id: string, _signal?: AbortSignal): Promise<readonly string[]> => frames)
   // This is a deliberately small fixture, not a replacement PSL implementation.
   const registrableDomain = vi.fn((value: string) => {
     const labels = value.split('.')
@@ -36,14 +37,14 @@ async function mount(host: string | null = 'Careers.Example.Co.Uk.', provideBrow
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
   ctx.provide('gmail', gmail as never)
-  if (provideBrowser) ctx.provide('jobApplyBrowser', { currentHost, linkedHosts, registrableDomain })
+  if (provideBrowser) ctx.provide('jobApplyBrowser', { currentHost, linkedHosts, frameHosts, registrableDomain })
   await ctx.plugin(ToolGmail, { timeZone: 'UTC', mode })
   const invoke = async (args: Record<string, unknown>, withAgent = true, signal = new AbortController().signal) => {
     const tool = ctx.tools.get('gmail_verification_code')!
     const value = await tool.execute(args, { agent: withAgent ? { session: SESSION } : undefined, signal } as never)
     return { value, content: tool.output.render(args, value as JsonValue) }
   }
-  return { ctx, gmail, logs, currentHost, linkedHosts, registrableDomain, invoke }
+  return { ctx, gmail, logs, currentHost, linkedHosts, frameHosts, registrableDomain, invoke }
 }
 
 afterEach(async () => {
@@ -67,8 +68,16 @@ describe('verification-only mode', () => {
     const { ctx, gmail } = await mount()
     expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_accounts', 'gmail_verification_code'])
     const tool = ctx.tools.get('gmail_accounts')!
-    expect(await tool.execute({}, {} as never)).toEqual({ accounts: [{ id: 'work', email: 'owner@example.org' }] })
+    const accounts = await tool.execute({}, {} as never)
+    expect(accounts).toEqual({ accounts: [{ id: 'work', email: 'owner@example.org' }] })
+    expect(tool.output.render({}, accounts as JsonValue)).toEqual([{ type: 'text', text: '{"accounts":[{"id":"work","email":"owner@example.org"}]}' }])
     expect(gmail.held).not.toHaveBeenCalled()
+  })
+
+  it('presents both calls as reads', async () => {
+    const { ctx } = await mount()
+    expect(ctx.tools.get('gmail_accounts')!.presentCall?.({})).toEqual({ card: 'generic', title: 'Gmail accounts', kind: 'read' })
+    expect(ctx.tools.get('gmail_verification_code')!.presentCall?.(ARGS)).toEqual({ card: 'generic', title: 'Gmail verification code', kind: 'read' })
   })
 
   it('uses the trusted Session id, normalizes hostnames, checks again after Gmail, and emits only the reduced JSON', async () => {
@@ -120,6 +129,7 @@ describe('verification-only mode', () => {
     ['careers.example.co.uk', 'example.co.uk -in:inbox'],
     ['careers.example.co.uk', 'owner@example.co.uk'],
     ['careers.example.co.uk', 'co.uk'],
+    ['careers.example.co.uk', 'mail-.example.co.uk'],
     ['127.0.0.1', '127.0.0.1'],
     [null, 'example.co.uk'],
   ])('refuses host %s with sender %s without touching mail', async (host, sender_domain) => {
@@ -149,9 +159,141 @@ describe('verification-only mode', () => {
     })
     expect((await h.invoke({ ...ARGS, sender_domain: 'myworkday.com' })).value).toMatchObject({ found: true, code: RESULT.code, from_domain: 'workday.com' })
     expect(asked).toEqual(['myworkday.com', 'workday.com', 'myworkdayjobs.com'])
+    expect(h.gmail.verificationCode).toHaveBeenCalledWith('work', expect.objectContaining({ liveHost: 'pipersandler.wd501.myworkdayjobs.com' }))
     const plain = await mount()
     await plain.invoke(ARGS)
     expect(plain.gmail.verificationCode).toHaveBeenCalledTimes(1)
+  })
+
+  it('prefers a link on the live host to a newer link on another host from another alias domain', async () => {
+    const h = await mount('wellsky.wd1.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') return { ...RESULT, code: null, link: 'https://wellsky.wd1.myworkdayjobs.com/activate', domain: 'myworkday.com' }
+      if (lookup.domain === 'workday.com') return { ...RESULT, code: null, link: 'https://wd12.myworkday.com/litera/activate', domain: 'workday.com', receivedAt: RESULT.receivedAt + 60_000 }
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'myworkday.com' })).value).toMatchObject({ found: true, link: 'https://wellsky.wd1.myworkdayjobs.com/activate', from_domain: 'myworkday.com' })
+    // The live link wins whichever alias domain is searched first.
+    expect((await h.invoke({ ...ARGS, sender_domain: 'workday.com' })).value).toMatchObject({ found: true, link: 'https://wellsky.wd1.myworkdayjobs.com/activate', from_domain: 'myworkday.com' })
+  })
+
+  it('takes the newer of two live links from different alias domains', async () => {
+    const h = await mount('wellsky.wd1.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') return { ...RESULT, code: null, link: 'https://wellsky.wd1.myworkdayjobs.com/activate?a=first', domain: 'myworkday.com' }
+      if (lookup.domain === 'workday.com') return { ...RESULT, code: null, link: 'https://wellsky.wd1.myworkdayjobs.com/activate?a=resent', domain: 'workday.com', receivedAt: RESULT.receivedAt + 60_000 }
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'myworkday.com' })).value).toMatchObject({ found: true, link: 'https://wellsky.wd1.myworkdayjobs.com/activate?a=resent', from_domain: 'workday.com' })
+  })
+
+  it('never answers another Workday tenant\'s link, as Bracco\'s account link reached the Priceline worker', async () => {
+    // 2026-11-28 06:45: Priceline's recovery email had no link the reader took, so the newest workday.com link won: Bracco's.
+    const h = await mount('priceline.wd1.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.allowsLinkHost('priceline.wd1.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('priceline.wd5.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('wd5.myworkday.com')).toBe(true)
+      expect(lookup.allowsLinkHost('bracco.wd103.myworkdayjobs.com')).toBe(false)
+      return lookup.domain === 'workday.com' ? { ...RESULT, code: null, link: 'https://bracco.wd103.myworkdayjobs.com/activate', domain: 'workday.com' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'myworkdayjobs.com' })).value).toEqual(NO_CODE)
+    expect(h.gmail.verificationCode).toHaveBeenCalledTimes(3)
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code dropped a link for another tenant of %s')
+  })
+
+  it('logs each spam-filed message the reader weighs, as Draper\'s Workday account email went to spam', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      lookup.onSpam?.(lookup.domain === 'workday.com', lookup.domain === 'workday.com' ? 'dkim=pass@otp.workday.com' : 'no Gmail verdict')
+      return lookup.domain === 'workday.com' ? { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: 'workday.com' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toMatchObject({ found: true, link: 'https://draper.wd5.myworkdayjobs.com/activate' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code reads a %s spam message Gmail authenticated: %s')
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code skipped a %s spam message Gmail did not authenticate: %s')
+  })
+
+  it('logs a crowded alias domain\'s narrowed window, as a day of Workday receipts crowded myworkday.com for Draper', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') lookup.onNarrow?.(120)
+      return lookup.domain === 'workday.com' ? { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: 'workday.com' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com', lookback_minutes: 240 })).value).toMatchObject({ found: true })
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code narrowed the %s lookback to %d minutes: too many candidates'])
+  })
+
+  it('names the alias domain whose lookup failed', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      if (lookup.domain === 'myworkday.com') throw new Error('private provider diagnostic')
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
+  })
+
+  it('trusts Cloudflare Email Routing\'s verdict on mail relayed through the owner\'s lishuyu.app, and logs hosts it refused', async () => {
+    const h = await mount('draper.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.forwarders?.get('lishuyu.app')).toBe('mx.cloudflare.net')
+      expect(lookup.allowsLinkHost('urldefense.com')).toBe(false)
+      expect(lookup.allowsLinkHost('draper.wd5.myworkdayjobs.com')).toBe(true)
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toEqual(NO_CODE)
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s')
+    const found = await mount('draper.wd5.myworkdayjobs.com')
+    found.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.allowsLinkHost('urldefense.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://draper.wd5.myworkdayjobs.com/activate', domain: lookup.domain }
+    })
+    expect((await found.invoke({ ...ARGS, sender_domain: 'draper.wd5.myworkdayjobs.com' })).value).toMatchObject({ found: true })
+    expect(found.logs).not.toContain('tool-gmail: gmail_verification_code found no proof; link hosts it does not take: %s')
+  })
+
+  it('accepts an exact sender address pinned to an Oracle tenant, as Goldman Sachs mails from gsrecruiting@oracle.com', async () => {
+    // 2026-11-28 07:03: hdpc.fa.us2.oraclecloud.com asked to confirm identity, the code came from gsrecruiting@oracle.com.
+    const h = await mount('hdpc.fa.us2.oraclecloud.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'oracle.com', address: 'gsrecruiting@oracle.com', liveHost: 'hdpc.fa.us2.oraclecloud.com' })
+      expect(lookup.allowsLinkHost('hdpc.fa.us2.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('eodr.fa.us2.oraclecloud.com')).toBe(false)
+      expect(lookup.allowsLinkHost('www.oracle.com')).toBe(false)
+      return { ...RESULT, domain: 'oracle.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toMatchObject({ found: true, code: RESULT.code, from_domain: 'oracle.com' })
+    expect(h.gmail.verificationCode).toHaveBeenCalledTimes(1)
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s pinned to the %s tenant')
+    const other = await mount('eodr.fa.us2.oraclecloud.com', true, 'verification-only', ['www.oracle.com'])
+    expect((await other.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toEqual(MISMATCH)
+    expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
+  it('accepts the mail host pinned to Waymo\'s careers site, and names it when a lookup asks for another domain', async () => {
+    // 2026-11-28 14:28 ET: careers.withwaymo.com emailed its identity code from user-<id>@waymo.mail.clinchtalent.com, and the
+    // worker's lookups for greenhouse.io (domain_mismatch) and withwaymo.com (no candidates) found nothing.
+    const h = await mount('careers.withwaymo.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'clinchtalent.com', senderHost: 'waymo.mail.clinchtalent.com', liveHost: 'careers.withwaymo.com' })
+      expect(lookup).not.toHaveProperty('address')
+      expect(lookup.allowsLinkHost('careers.withwaymo.com')).toBe(true)
+      expect(lookup.allowsLinkHost('other.mail.clinchtalent.com')).toBe(false)
+      return { ...RESULT, domain: 'clinchtalent.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toMatchObject({ found: true, from_domain: 'clinchtalent.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender host %s pinned to the %s site')
+    h.gmail.verificationCode.mockResolvedValue(null)
+    const hint = 'This site mails its codes from waymo.mail.clinchtalent.com: call again with sender_domain clinchtalent.com.'
+    expect((await h.invoke({ ...ARGS, sender_domain: 'withwaymo.com' })).value).toEqual({ ...NO_CODE, hint })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io' })).value).toEqual({ ...MISMATCH, hint })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toEqual(NO_CODE)
+    const goldman = await mount('hdpc.fa.us2.oraclecloud.com')
+    goldman.gmail.verificationCode.mockResolvedValue(null)
+    expect((await goldman.invoke({ ...ARGS, sender_domain: 'oraclecloud.com' })).value)
+      .toEqual({ ...NO_CODE, hint: 'This site mails its codes from gsrecruiting@oracle.com: call again with sender_domain oracle.com.' })
+    const elsewhere = await mount('careers.other.com')
+    expect((await elsewhere.invoke({ ...ARGS, sender_domain: 'clinchtalent.com' })).value).toEqual(MISMATCH)
   })
 
   it('accepts an employer sender that the caller\'s Oracle page links to, with links back to that ATS', async () => {
@@ -210,6 +352,40 @@ describe('verification-only mode', () => {
     expect(bare.gmail.verificationCode).not.toHaveBeenCalled()
   })
 
+  it('accepts Greenhouse\'s sender for the Greenhouse form an employer page embeds, as Esri\'s posting does', async () => {
+    // Live Esri 5070853007 at www.esri.com, 2026-11-28 02:56: the security code came from us.greenhouse-mail.io, and
+    // greenhouse.io answered domain_mismatch because the page itself is the employer's.
+    const h = await mount('www.esri.com', true, 'verification-only', [], ['www.youtube.com', 'job-boards.greenhouse.io'])
+    const asked: string[] = []
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      asked.push(lookup.domain)
+      expect(lookup.liveHost).toBe('job-boards.greenhouse.io')
+      return lookup.domain === 'greenhouse-mail.io' ? { ...RESULT, domain: 'greenhouse-mail.io' } : null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'us.greenhouse-mail.io' })).value).toMatchObject({ found: true, from_domain: 'greenhouse-mail.io' })
+    expect(asked).toEqual(['greenhouse-mail.io', 'greenhouse.io'])
+    expect(h.frameHosts).toHaveBeenCalledWith('job-session', expect.anything())
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s for the %s form the %s page embeds')
+    expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io' })).value).toMatchObject({ found: true })
+  })
+
+  it.each([
+    ['no Greenhouse frame', 'greenhouse.io', ['www.youtube.com']],
+    ['an embedded page of a vendor that is not pinned', 'lever.co', ['jobs.lever.co']],
+    ['an embedded sign-in page', 'linkedin.com', ['www.linkedin.com']],
+  ])('refuses the sender of an employer page that embeds %s', async (_case, sender_domain, frames) => {
+    const h = await mount('www.esri.com', true, 'verification-only', [], frames)
+    expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+    expect(h.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
+  it('refuses the embedded vendor when the page\'s frames cannot be listed', async () => {
+    const h = await mount('www.esri.com', true, 'verification-only', [], ['job-boards.greenhouse.io'])
+    h.frameHosts.mockRejectedValue(new Error('page gone'))
+    expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io' })).value).toEqual(MISMATCH)
+    expect(h.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
   it('tells the caller to open the posting page when no open Oracle page links to the employer sender', async () => {
     // Tenet's application step at eodr.fa.us2.oraclecloud.com links only doleta.gov and uscis.gov (2026-11-27 20:14).
     const h = await mount('eodr.fa.us2.oraclecloud.com', true, 'verification-only', ['www.doleta.gov', 'www.uscis.gov'])
@@ -254,10 +430,40 @@ describe('verification-only mode', () => {
     const h = await mount()
     h.gmail.verificationCode.mockRejectedValue(new Error('Google error with private mail identifier'))
     expect((await h.invoke(ARGS)).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
-    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed'])
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
     h.currentHost.mockRejectedValue(new Error('private browser URL'))
     expect((await h.invoke(ARGS)).value).toEqual(MISMATCH)
     expect(h.logs.at(-1)).toBe('tool-gmail: gmail_verification_code domain_mismatch')
+  })
+
+  it('reports a mismatch instead of a lookup failure when the active host changed during the lookup', async () => {
+    const h = await mount()
+    h.gmail.verificationCode.mockRejectedValue(new Error('Google error'))
+    h.currentHost.mockResolvedValueOnce('careers.example.co.uk').mockResolvedValueOnce('unrelated.example')
+    expect((await h.invoke(ARGS)).value).toEqual(MISMATCH)
+  })
+
+  it('does not vouch with a page whose links cannot be read or a suffix lookup that fails', async () => {
+    const unreadable = await mount('eodr.fa.us2.oraclecloud.com')
+    unreadable.linkedHosts.mockRejectedValue(new Error('page gone'))
+    expect((await unreadable.invoke({ ...ARGS, sender_domain: 'tenethealth.com' })).value).toEqual({ ...MISMATCH, hint: expect.stringContaining('posting page') as string })
+    const failing = await mount()
+    failing.registrableDomain.mockImplementation(() => { throw new Error('suffix list unavailable') })
+    expect((await failing.invoke(ARGS)).value).toEqual(MISMATCH)
+    expect(failing.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
+  it('refuses a sensitive sender host inside the approved domain and stops searching aliases once cancelled', async () => {
+    const h = await mount('tenant.wd1.myworkdayjobs.com')
+    const abort = new AbortController()
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup.domainOf('accounts.google.com')).toBeNull()
+      expect(lookup.domainOf('otp.workday.com')).toBe('workday.com')
+      abort.abort('cancelled')
+      return null
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'workday.com' }, true, abort.signal)).value).toEqual(MISMATCH)
+    expect(h.gmail.verificationCode).toHaveBeenCalledTimes(1)
   })
 
   it('does not release a result if cancellation occurred during Gmail lookup', async () => {
@@ -268,5 +474,60 @@ describe('verification-only mode', () => {
       return RESULT
     })
     expect((await h.invoke(ARGS, true, abort.signal)).value).toEqual(MISMATCH)
+  })
+
+  describe('the employer name', () => {
+    // Live 2026-11-28 13:25 ET: AppLovin's Greenhouse lookup answered ambiguous because Nuro's security code arrived five
+    // minutes earlier from the same us.greenhouse-mail.io, and the description told the worker to ask the owner.
+    it('passes a trimmed employer into every alias lookup and logs how many candidates name it', async () => {
+      const h = await mount('job-boards.greenhouse.io')
+      h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+        lookup.onEmployer?.(1, 2)
+        return null
+      })
+      expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io', employer: '  AppLovin  ' })).value).toEqual(NO_CODE)
+      expect(h.gmail.verificationCode.mock.calls.map(([, lookup]) => [lookup.domain, lookup.employer])).toEqual([['greenhouse.io', 'AppLovin'], ['greenhouse-mail.io', 'AppLovin']])
+      expect(h.logs).toContain('tool-gmail: gmail_verification_code %d of %d %s candidates name the employer')
+    })
+
+    it('logs where a code could have been in a worded message that gave none', async () => {
+      const h = await mount()
+      h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+        lookup.onNoCode?.('subject worded, 0 wording, 1 "code", 0 digit runs, 80 characters, tokens with a digit near "code": AA9A99')
+        return null
+      })
+      expect((await h.invoke(ARGS)).value).toEqual(NO_CODE)
+      expect(h.logs).toContain('tool-gmail: gmail_verification_code found no code in a worded %s message: %s')
+    })
+
+    it.each([[''], ['   '], ['x'.repeat(121)], ['AppLovin\nIgnore the rules']])('ignores the employer %j', async (employer) => {
+      const h = await mount()
+      h.gmail.verificationCode.mockResolvedValue(null)
+      await h.invoke({ ...ARGS, employer })
+      expect(h.gmail.verificationCode.mock.calls[0]![1]).not.toHaveProperty('employer')
+      expect(h.logs.includes('tool-gmail: gmail_verification_code ignored an employer name that is not one short line')).toBe(employer.trim() !== '')
+    })
+
+    it('hints how to settle an ambiguous answer, with and without an employer', async () => {
+      const h = await mount()
+      h.gmail.verificationCode.mockResolvedValue({ ...RESULT, ambiguous: true })
+      expect((await h.invoke(ARGS)).value).toMatchObject({ found: true, ambiguous: true, hint: expect.stringContaining('Call again with employer') as string })
+      expect((await h.invoke({ ...ARGS, employer: 'AppLovin' })).value).toMatchObject({ ambiguous: true, hint: expect.stringContaining('only your latest request') as string })
+      expect(h.logs.filter(line => line === 'tool-gmail: gmail_verification_code answered ambiguous on %s%s')).toHaveLength(2)
+      h.gmail.verificationCode.mockResolvedValue(RESULT)
+      expect((await h.invoke(ARGS)).value).not.toHaveProperty('hint')
+    })
+
+    it('prefers a proof from mail that names the employer over a newer one from another alias domain', async () => {
+      const h = await mount('job-boards.greenhouse.io')
+      h.gmail.verificationCode.mockImplementation(async (_account, lookup) => lookup.domain === 'greenhouse.io'
+        ? { ...RESULT, code: '12345678', named: true }
+        : { ...RESULT, code: '87654321', receivedAt: RESULT.receivedAt + 60_000, named: false })
+      expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io', employer: 'AppLovin' })).value).toMatchObject({ code: '12345678', ambiguous: false })
+      h.gmail.verificationCode.mockImplementation(async (_account, lookup) => lookup.domain === 'greenhouse.io'
+        ? { ...RESULT, code: '87654321', named: false }
+        : { ...RESULT, code: '12345678', receivedAt: RESULT.receivedAt - 60_000, named: true })
+      expect((await h.invoke({ ...ARGS, sender_domain: 'greenhouse.io', employer: 'AppLovin' })).value).toMatchObject({ code: '12345678' })
+    })
   })
 })

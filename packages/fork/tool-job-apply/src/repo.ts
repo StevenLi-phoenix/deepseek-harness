@@ -38,29 +38,101 @@ const GIT_OPTIONS = [
 /** Runs fixed argv directly (without a shell), with trusted Git environment, bounded output and cancellation. */
 export type CommandRunner = (file: 'git' | 'gh', args: readonly string[], signal: AbortSignal) => Promise<string>
 
+/** The rule validateText applied when it refused a value. */
+export type TextRule = 'empty' | 'length' | 'control' | 'shell-syntax' | 'local-path' | 'command'
+
+/** Why validateText refused a value; `field` and `rule` are trusted names, so logs can carry them without the text. */
+export class TextRuleError extends Error {
+  readonly field: string
+  readonly rule: TextRule
+
+  /**
+   * @param field Trusted name of the refused field.
+   * @param rule The rule the value broke.
+   * @param max Maximum UTF-8 byte length of the field.
+   * @param reason Where the value broke the rule and what to write instead.
+   */
+  constructor(field: string, rule: TextRule, max: number, reason: string) {
+    super(`${field} must be one line of plain text (maximum ${max} UTF-8 bytes, no commands or local paths): ${reason}`)
+    this.field = field
+    this.rule = rule
+  }
+}
+
+// A run of line breaks and the spaces around it; joined after sentence punctuation with a space, otherwise with "; ".
+const LINE_BREAKS = /\s*[\n\r\u2028\u2029]\s*/gu
+const SENTENCE_END = /[.;:!?。；：！？]$/u
+const LOCAL_PATH = /(?:^|[\s('"\[=])(?:file:\/\/|~[\\/]|\.\.?[\\/]|\/[\p{L}\p{N}_.~/-]|[a-z]:[\\/]|\\\\)/iu
+const SHELL_SYNTAX = /[|<>`\\]|&&|\$[({a-z_]|(?:^|\s)#!/iu
+const SHELL_COMMAND = 'sudo|sh|bash|zsh|fish|csh|ksh|cmd(?:\\.exe)?|powershell|pwsh|curl|wget|chmod|chown|rm|npx|python[23]?|perl|osascript|eval|exec'
+const INSTRUCTION = 'following\\s+commands?|(?:shell|terminal)(?:\\s+(?:command|script))?'
+const EXECUTABLE = new RegExp(`(?:^|[;&]\\s*)(?:(?:please|then|now)\\s+)*(?:${[
+  `(?:${SHELL_COMMAND})(?=\\s|$)`,
+  `(?:run|execute|invoke|launch)\\s+(?:the\\s+|a\\s+)?(?:${SHELL_COMMAND}|${INSTRUCTION})\\b`,
+  'git\\s+(?:push|pull|reset|checkout|clean|rebase|config)\\b',
+].join('|')})`, 'iu')
+const COMMAND_TAIL = /[;&]\s*(?:echo|printf|cat|mv|cp|touch|source|cd)(?=\s|$)/iu
+
+function shellAdvice(token: string): string {
+  if (token === '|') return 'write ";" instead'
+  if (token === '<' || token === '>') return 'write "to", "→", "≥" or "≤" instead'
+  if (token === '`') return 'drop the backticks'
+  if (token === '\\') return 'drop the backslash'
+  if (token === '&&') return 'write "and" instead'
+  if (token === '#!') return 'drop "#!"'
+  return 'drop the "$" before the letter or bracket'
+}
+
+/** Quotes the token at `index` with its 1-based character position and up to 16 characters around it. */
+function located(text: string, index: number, token: string): string {
+  const from = Math.max(0, index - 16)
+  const to = Math.min(text.length, index + token.length + 16)
+  const around = `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
+  return `"${token}" at character ${[...text.slice(0, index)].length + 1} (${around})`
+}
+
+/** The word a delimiter-led match starts on: the match without its leading delimiter, through the next space. */
+function wordAt(text: string, match: RegExpExecArray, delimiters: RegExp): [number, string] {
+  const index = match.index + match[0].length - match[0].replace(delimiters, '').length
+  return [index, text.slice(index).replace(/\s.*$/su, '').slice(0, 40)]
+}
+
 /**
- * Accepts ordinary one-line prose, not obvious shell syntax or local-path instructions.
+ * Accepts ordinary prose as one line, not obvious shell syntax or local-path instructions; line breaks are joined.
  * This is input hygiene, not a substitute for fixed argv or an independent content policy.
  * @param value Proposed text.
  * @param field Trusted name for validation errors.
  * @param max Maximum UTF-8 byte length.
- * @returns Trimmed plain text, or throws if invalid.
+ * @returns Trimmed one-line plain text, or throws a TextRuleError that says where the text broke which rule.
  */
 export function validateText(value: string, field: string, max: number): string {
-  const text = value.trim()
-  const localPath = /(?:^|[\s('"\[=])(?:file:\/\/|~[\\/]|\.\.?[\\/]|\/[\p{L}\p{N}_.~/-]|[a-z]:[\\/]|\\\\)/iu
-  const shellSyntax = /[|<>`\\]|&&|\$[({a-z_]|(?:^|\s)#!/iu
-  const shellCommand = 'sudo|sh|bash|zsh|fish|csh|ksh|cmd(?:\\.exe)?|powershell|pwsh|curl|wget|chmod|chown|rm|npx|python[23]?|perl|osascript|eval|exec'
-  const instruction = 'following\\s+commands?|(?:shell|terminal)(?:\\s+(?:command|script))?'
-  const executable = new RegExp(`(?:^|[;&]\\s*)(?:(?:please|then|now)\\s+)*(?:${[
-    `(?:${shellCommand})(?=\\s|$)`,
-    `(?:run|execute|invoke|launch)\\s+(?:the\\s+|a\\s+)?(?:${shellCommand}|${instruction})\\b`,
-    'git\\s+(?:push|pull|reset|checkout|clean|rebase|config)\\b',
-  ].join('|')})`, 'iu')
-  const commandTail = /[;&]\s*(?:echo|printf|cat|mv|cp|touch|source|cd)(?=\s|$)/iu
-  if (!text || Buffer.byteLength(value) > max || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
-    || shellSyntax.test(text) || localPath.test(text) || executable.test(text) || commandTail.test(text)) {
-    throw new Error(`${field} must be one line of plain text (maximum ${max} UTF-8 bytes, no commands or local paths).`)
+  const text = value.trim().replace(LINE_BREAKS, (_breaks: string, offset: number, whole: string) =>
+    SENTENCE_END.test(whole.slice(0, offset)) ? ' ' : '; ')
+  const refuse = (rule: TextRule, reason: string): never => { throw new TextRuleError(field, rule, max, reason) }
+  if (!text) refuse('empty', 'it is empty.')
+  const bytes = Buffer.byteLength(text)
+  if (bytes > max) refuse('length', `it is ${bytes} UTF-8 bytes; shorten it by at least ${bytes - max}.`)
+  const control = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.exec(text)
+  if (control !== null) {
+    // The match is one code point, so codePointAt(0) is always defined.
+    const code = Number(control[0].codePointAt(0)).toString(16).toUpperCase().padStart(4, '0')
+    refuse('control', `it has the invisible character U+${code} at character ${[...text.slice(0, control.index)].length + 1}; remove it.`)
+  }
+  const shell = SHELL_SYNTAX.exec(text)
+  if (shell !== null) {
+    const token = shell[0].trim()
+    refuse('shell-syntax', `${located(text, shell.index + shell[0].indexOf(token), token)} reads as shell syntax; ${shellAdvice(token)}.`)
+  }
+  const path = LOCAL_PATH.exec(text)
+  if (path !== null) {
+    const [index, token] = wordAt(text, path, /^[\s('"[=]/u)
+    refuse('local-path', `${located(text, index, token)} reads as a local path; give the full https:// URL, or drop the leading "/", "~" or "./".`)
+  }
+  const command = EXECUTABLE.exec(text) ?? COMMAND_TAIL.exec(text)
+  if (command !== null) {
+    const [index, token] = wordAt(text, command, /^[\s;&]+/u)
+    refuse('command', `${located(text, index, token)} reads as a command to run; rephrase so no command name starts the text `
+      + 'or a clause after ";" or "&" (for example "uses Python").')
   }
   return text
 }
@@ -487,8 +559,28 @@ export class JobRepository {
         }
       case 'push':
         return this.#git(['push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--', ORIGIN, `${MAIN}:${MAIN}`], signal)
+      /* v8 ignore next -- commit returns above once its message check passes, so only pull and push reach this switch */
       default:
         throw new Error('Unsupported job repository operation.')
     }
+  }
+
+  /**
+   * Commit the job-tracking changes, rebase onto origin main and push, as one tool call. The job lead's per-posting
+   * bookkeeping took four model requests (append, commit, pull, push) on a context near 300k tokens; one call
+   * replaces the last three. With nothing changed it only pulls and pushes, so earlier local commits still land.
+   * @param message One-line commit message; required when job-tracking files changed or paths are given.
+   * @param paths Exact allowlisted paths to commit; omit to commit every eligible changed file.
+   * @param signal Cancellation signal for child processes.
+   * @returns The commit, pull and push outputs, one section each.
+   */
+  async sync(message: string | undefined, paths: string[] | undefined, signal: AbortSignal): Promise<string> {
+    const changed = paths !== undefined || (await this.git('status', undefined, undefined, signal)) !== 'No job-tracking changes.'
+    if (changed && message === undefined) throw new Error('Sync needs a commit message when job-tracking files changed.')
+    const sections: string[] = []
+    sections.push(`commit: ${changed ? (await this.git('commit', message, paths, signal)).trim() || 'done' : 'nothing to commit'}`)
+    sections.push(`pull: ${(await this.git('pull', undefined, undefined, signal)).trim() || 'up to date'}`)
+    sections.push(`push: ${(await this.git('push', undefined, undefined, signal)).trim() || 'done'}`)
+    return sections.join('\n')
   }
 }

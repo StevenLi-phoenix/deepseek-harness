@@ -20,6 +20,14 @@ import type { AccountView } from './types.ts'
 /** A success is recorded on the account row at most this often. */
 const HEALTH_INTERVAL_MS = 300_000
 
+/**
+ * @param error - what an operation threw.
+ * @returns its failure class, or `unexpected` for an error that is not a Gmail failure.
+ */
+function failureClass(error: unknown): string {
+  return error instanceof GmailApiError || error instanceof GmailError ? error.failure : 'unexpected'
+}
+
 /** What {@link ConnectedAccounts} reads and calls. */
 export interface AccountDeps {
   readonly ready: Promise<Domain<typeof gmailDomain>>
@@ -68,7 +76,9 @@ export class ConnectedAccounts {
     } catch (error: unknown) {
       const apiFailure = error instanceof GmailApiError || (error instanceof GmailError && error.failure === 'api')
       const detail = options?.redactFailure === true ? 'lookup failed' : errorText(error)
-      this.deps.logger.warn(`gmail: ${account} ${op} failed in ${Date.now() - started} ms: ${detail}`)
+      // A redacted failure still logs its class (limit, rate, http…), which carries no provider or caller data.
+      const logged = options?.redactFailure === true ? `${detail} (${failureClass(error)})` : detail
+      this.deps.logger.warn(`gmail: ${account} ${op} failed in ${Date.now() - started} ms: ${logged}`)
       if (apiFailure) await this.health(account, detail)
       if (options?.redactFailure === true) throw new GmailError('api', detail)
       if (error instanceof GmailApiError) throw new GmailError(error.failure === 'not-found' ? 'not-found' : 'api', error.message)

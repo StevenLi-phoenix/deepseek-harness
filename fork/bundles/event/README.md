@@ -40,6 +40,7 @@ This is the event profile's skeleton layer. It mounts what every deployment of t
 |---|---|---|
 | `logger-console` | `@deepseek-ai/cordis-plugin-logger-console` | stdout logging at info, with the Bilibili account and owner relay at debug |
 | `webhook-runtime` | `@deepseek-ai/dsh-webhook` | the Session creation seam the bus uses for `session` subscriptions |
+| `web-search-searxng` | `@deepseek-ai/dsh-web-search-searxng` | the `searxng` search provider the `web` row selects: `web_search` queries the SearXNG AMS service on this Mac (`127.0.0.1:8888`), free and with no cap |
 | `owner-relay` | `@deepseek-ai/dsh-owner-relay` | one rule set at each turn end, handing the answer to the channel that claimed the Session |
 | `time-gap` | `@deepseek-ai/dsh-time-gap` | the silence notice in front of a turn that starts after five quiet minutes |
 | `notify-learning` | `@deepseek-ai/dsh-notify-learning` | notification rules learned from the owner's WeChat replies to proactive messages, shown to the `unattended` and `notify` presets; its tools row sits in `preset-unattended` |
@@ -50,7 +51,7 @@ This is the event profile's skeleton layer. It mounts what every deployment of t
 | `preset-notify` | `@deepseek-ai/dsh-agent-preset` | the `notify` preset of the notification desk, which filters and sums up for the main agent |
 | `preset-unattended` | `@deepseek-ai/dsh-agent-preset` | the `unattended` preset: the WeChat chat Session and every Session a watch, reminder or event starts |
 
-Nine rows above the insert list override rows the base and Web bundles mount: they keep this instance remote-first, count channel-bot Sessions as automated, move the root `working_directory` tool into the `unattended` preset, keep read-before-write and the DeepSeek search provider, and keep Agent Teams out.
+Nine rows above the insert list override rows the base and Web bundles mount: they keep this instance remote-first, count channel-bot Sessions as automated, move the root `working_directory` tool into the `unattended` preset, keep read-before-write and web search on the `web-search-searxng` row below, and keep Agent Teams out.
 
 <a id="the-layers-and-their-order"></a>
 ## The layers and their order

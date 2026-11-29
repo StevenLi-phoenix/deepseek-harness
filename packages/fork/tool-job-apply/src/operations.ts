@@ -31,6 +31,40 @@ const TRACKER_ROW = z.object({
 })
 type TrackerRow = z.infer<typeof TRACKER_ROW>
 const TRACKER_LIST = z.union([z.array(TRACKER_ROW), z.object({ result: z.array(TRACKER_ROW) }).transform(value => value.result)])
+const WRITE_RESULT = z.object({ result: TRACKER_ROW })
+// The tracker allows the whole account 200 reads an hour, and every lookup reads every row (2026-11-28 11:41 ET, HTTP 429
+// stopped every DSH lookup), so one read answers this process's lookups for two minutes and its own writes keep it current.
+const SHARED_READ_MS = 120_000
+let sharedRead: {
+  readonly token: string | undefined
+  readonly request: typeof fetch
+  readonly at: number
+  readonly rows: readonly TrackerRow[]
+} | undefined
+
+/** Forget the read of every row that lookups share, so the next lookup reads the tracker again. */
+export function forgetTrackerRows(): void {
+  sharedRead = undefined
+}
+
+/** A tracker answer other than 200; `status` is a number the tracker chose, safe to log. */
+export class TrackerHttpError extends Error {
+  readonly status: number
+
+  /**
+   * @param status HTTP status of the answer.
+   * @param retryAfter The answer's Retry-After header, if any.
+   * @param write Whether the request was a write.
+   */
+  constructor(status: number, retryAfter: string | null, write: boolean) {
+    const wait = retryAfter !== null && /^\d{1,6}$/u.test(retryAfter.trim()) ? `; it says to retry after ${retryAfter.trim()} s` : ''
+    super(status === 429
+      ? `Jobtracker is at its request limit (HTTP 429)${wait}. Every job worker shares that limit, so do not retry in a loop: `
+        + `go on with steps that need no tracker call, then try once more${write ? '; the write did not land.' : '.'}`
+      : `Jobtracker returned an unsuccessful HTTP response (${status})${write ? '; do not assume the write landed.' : '.'}`)
+    this.status = status
+  }
+}
 const TRACKING_PARAM = /^(?:utm_.*|gh_src|ref|src|source|lever-source|lever-origin|trk|trackingid|refid)$/iu
 
 interface TrackerArguments {
@@ -129,7 +163,26 @@ export async function writeTrackerRow(
   args: TrackerArguments, token: string | undefined, signal: AbortSignal, request = fetch,
 ): Promise<string> {
   const [endpoint, body] = trackerCall(args)
-  return callTracker(endpoint, body, token, signal, request)
+  let text: string
+  try {
+    text = await callTracker(endpoint, body, token, signal, request)
+  } catch (error) {
+    sharedRead = undefined
+    throw error
+  }
+  // The tracker answers a write with the stored row; it replaces its older copy in the shared read, so a lookup right
+  // after an append finds it. An answer that is not a row leaves the next lookup to read the tracker again.
+  const read = sharedRead
+  let written: TrackerRow | undefined
+  try {
+    written = WRITE_RESULT.parse(JSON.parse(text)).result
+  } catch {
+    written = undefined
+  }
+  sharedRead = read === undefined || written === undefined
+    ? undefined
+    : { ...read, rows: [written, ...read.rows.filter(stored => stored.id !== written.id)] }
+  return text
 }
 
 /** Optional list filters; company, role and URL search every status. */
@@ -176,7 +229,7 @@ function compactRow(row: TrackerRow, fullNotes: boolean): Record<string, string 
  * @returns JSON text without the supplied bearer token.
  */
 export async function listTrackerRows(
-  filter: TrackerFilter, token: string | undefined, signal: AbortSignal, request = fetch,
+  filter: TrackerFilter, token: string | undefined, signal: AbortSignal, request = fetch, log?: (line: string) => void,
 ): Promise<string> {
   const { status } = filter
   if (status !== undefined && !STATUSES.has(status)) throw new Error('Unsupported tracker status.')
@@ -191,12 +244,23 @@ export async function listTrackerRows(
   const url = bounded(filter.url, 'url') === undefined ? undefined : urlKey(filter.url)
   const search = company !== undefined || role !== undefined || url !== undefined
   const body = JSON.stringify(search || status === undefined ? {} : { status })
-  const text = await callTracker('list_applications', body, token, signal, request, TRACKER_LIST_MAX_RESPONSE)
-  let rows: TrackerRow[]
-  try {
-    rows = TRACKER_LIST.parse(JSON.parse(text))
-  } catch {
-    throw new Error('Jobtracker returned an unexpected list response.')
+  const every = body === '{}'
+  const now = Date.now()
+  const shared = every && sharedRead !== undefined && sharedRead.token === token && sharedRead.request === request
+    && now - sharedRead.at < SHARED_READ_MS ? sharedRead : undefined
+  let rows: readonly TrackerRow[]
+  if (shared === undefined) {
+    const text = await callTracker('list_applications', body, token, signal, request, TRACKER_LIST_MAX_RESPONSE)
+    try {
+      rows = TRACKER_LIST.parse(JSON.parse(text))
+    } catch {
+      throw new Error('Jobtracker returned an unexpected list response.')
+    }
+    if (every) sharedRead = { token, request, at: Date.now(), rows }
+    log?.(`tool-job-apply: jobtracker list read ${rows.length} rows${every ? '' : ` (${String(status)})`}`)
+  } else {
+    rows = shared.rows
+    log?.(`tool-job-apply: jobtracker list answered by the shared read from ${Math.round((now - shared.at) / 1000)} s ago (${rows.length} rows)`)
   }
   let matched = rows
   let fallback: string | undefined
@@ -231,6 +295,7 @@ async function callTracker(
   signal.throwIfAborted()
   const write = endpoint !== 'list_applications'
   const unsure = write ? '; do not assume the write landed.' : '.'
+  let refused: TrackerHttpError
   try {
     const response = await request(`${TRACKER_BASE}${endpoint}`, {
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -238,13 +303,14 @@ async function callTracker(
     })
     if (response.status === 200) return (await trackerResponse(response, limit)).replaceAll(token, '[redacted]')
     await response.body?.cancel()
+    refused = new TrackerHttpError(response.status, response.headers.get('retry-after'), write)
   } catch (error) {
     // Fetch errors can retain the entire request, including the authorization header, so only our own messages pass.
     signal.throwIfAborted()
     if (error instanceof TrackerResponseError) throw new Error(`${error.message.replace(/\.$/u, '')}${unsure}`)
     throw new Error(`The fixed jobtracker request did not complete${unsure}`)
   }
-  throw new Error(`Jobtracker returned an unsuccessful HTTP response${unsure}`)
+  throw refused
 }
 
 function issueMarker(kind: string, ref: string): string {
@@ -253,10 +319,18 @@ function issueMarker(kind: string, ref: string): string {
   const host = url.hostname.replace(/^www\./u, '')
   const path = url.pathname.replace(/\/$/u, '')
   const query = url.search.slice(1).split('&').filter((param) => {
-    const name = param.split('=', 1)[0] ?? ''
-    return name !== '' && !TRACKING_PARAM.test(name)
+    const name = /^[^=]+/u.exec(param)?.[0]
+    return name !== undefined && !TRACKING_PARAM.test(name)
   }).join('&')
   return `<!-- job-apply-key: ${kind}:https://${host}${path}${query ? `?${query}` : ''} -->`
+}
+
+/** Drop the oldest entries of an insertion-ordered map until one more entry fits under `bound`. */
+function makeRoom<K, V>(map: Map<K, V>, bound: number): void {
+  for (const key of map.keys()) {
+    if (map.size < bound) return
+    map.delete(key)
+  }
 }
 
 function labelOf(kind: string): string {
@@ -288,17 +362,11 @@ export class IssueItems {
     const result = await this.run('gh', ['issue', 'list', '-R', REPO, '--label', label, '--state', state, '--limit', String(limit), '--json', 'number,title,state,body,labels'], signal)
     const issues = ISSUE.array().parse(JSON.parse(result)).filter(issue => issue.labels.some(item => item.name === label))
     const allowed = this.#listed.get(session) ?? new Map<number, string>()
-    if (this.#listed.size >= 512 && !this.#listed.has(session)) {
-      const oldest = this.#listed.keys().next().value
-      if (oldest !== undefined) this.#listed.delete(oldest)
-    }
+    if (!this.#listed.has(session)) makeRoom(this.#listed, 512)
     this.#listed.set(session, allowed)
     for (const issue of issues) {
       if (issue.state === 'CLOSED') { allowed.delete(issue.number); continue }
-      if (allowed.size >= 250) {
-        const oldest = allowed.keys().next().value
-        if (oldest !== undefined) allowed.delete(oldest)
-      }
+      makeRoom(allowed, 250)
       allowed.set(issue.number, label)
     }
     return JSON.stringify(issues.map(issue => ({ ...issue, body: issue.body.slice(0, 2500) })))
@@ -408,10 +476,7 @@ export class IssueItems {
     if (!url.startsWith(prefix) || !Number.isSafeInteger(number) || number < 1 || url !== `${prefix}${number}`) {
       throw new Error('GitHub did not return the expected issue URL; do not assume the action landed.')
     }
-    if (this.#recent.size >= 250) {
-      const oldest = this.#recent.keys().next().value
-      if (oldest !== undefined) this.#recent.delete(oldest)
-    }
+    makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
     return `created ${number}`
   }

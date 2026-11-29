@@ -59,9 +59,9 @@ describe('event bundle', () => {
   it('keeps what this service did before upstream changed its defaults', () => {
     const edit = (id: string) => bundle.find(row => row.id === id && row.insert === undefined)
     const root = composedRoot()
-    // Read-before-write, legacy web search, and the search limits stay as the agents have them.
+    // Read-before-write and the search limits stay as the agents have them; search goes to the self-hosted SearXNG.
     expect(root.get('fs-observation-policy')?.enabled).toBe(true)
-    expect(edit('web')?.config).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })
+    expect(edit('web')?.config).toEqual({ searchProvider: 'searxng', fetchProvider: 'http' })
     // run_code programs and workflow-ptc scripts keep a top-level `return`.
     expect(edit('ptc-runtime')?.config).toEqual({ executionMode: 'per-call' })
     const unattended = inserted.find(row => row.id === 'preset-unattended')!
@@ -91,9 +91,16 @@ describe('event bundle', () => {
     expect(text).not.toMatch(/signed in by QR|cookies and refresh token live/)
   })
 
-  it('logs the account, its tools, and owner-relay at debug while they are new, everything else at info', () => {
+  it('logs the account, its tools, owner-relay, and the SearXNG search at debug while they are new, everything else at info', () => {
     const logger = inserted.find(row => row.id === 'logger-console')
-    expect(logger?.config).toEqual({ levels: { 'default': 2, 'bili-account': 3, 'tool-bili': 3, 'owner-relay': 3 } })
+    expect(logger?.config).toEqual({ levels: { 'default': 2, 'bili-account': 3, 'tool-bili': 3, 'owner-relay': 3, 'web-search-searxng': 3 } })
+  })
+
+  it('mounts the self-hosted SearXNG provider that the web row selects, on the AMS service port of this Mac', () => {
+    const row = inserted.find(entry => entry.id === 'web-search-searxng')!
+    expect(row.name).toBe('@deepseek-ai/dsh-web-search-searxng')
+    expect(row.config).toEqual({ baseURL: 'http://127.0.0.1:8888' })
+    expect(composedRoot().get(row.id)?.enabled).toBe(true)
   })
 
   it('runs ci, the notification desk, and the QQ main Session on the cheap edge-gateway route, and no other Session', () => {

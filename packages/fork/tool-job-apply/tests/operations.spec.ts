@@ -1,12 +1,22 @@
-import { describe, expect, it, vi } from 'vitest'
-import { IssueItems, listTrackerRows, trackerCall, writeTrackerRow } from '../src/operations.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { forgetTrackerRows, IssueItems, listTrackerRows, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
 const row = { operation: 'append' as const, company: 'Example Corp', role: 'Software Engineer', url: 'https://jobs.lever.co/example/123', status: 'queued' as const, step: 3, note: 'At the contact details page', location: 'NYC', source: 'company_site' }
 
 describe('narrow tracker calls', () => {
+  afterEach(() => {
+    forgetTrackerRows()
+    vi.useRealTimers()
+  })
+
   it('builds one fixed endpoint selector with a JSON body, never a file or command string', () => {
     expect(trackerCall(row)).toEqual(['add_application', JSON.stringify({ company: row.company, role: row.role, url: row.url, status: 'queued', notes: `Step 3: ${row.note}`, location: 'NYC', source: 'company_site' })])
     expect(trackerCall({ ...row, operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042' })[0]).toBe('update_application')
+  })
+
+  it('records only the step when an unfinished row has no note', () => {
+    expect(JSON.parse(trackerCall({ ...row, note: undefined })[1])).toMatchObject({ notes: 'Step 3' })
+    expect(JSON.parse(trackerCall({ ...row, step: undefined, note: undefined })[1])).not.toHaveProperty('notes')
   })
 
   it('sends the fields the tracker API requires and records the application date', () => {
@@ -78,6 +88,16 @@ describe('narrow tracker calls', () => {
     expect(await listed({ company: 'Nobody Corp' }, request)).toMatchObject({ matched: 0, rows: [] })
   })
 
+  it('lists every status without filters and tolerates rows without a URL or notes', async () => {
+    const rows = [stored(1, 'Example Corp', 'Engineer', 'queued', 'Has notes'), { ...stored(2, 'Example Corp', 'Engineer', 'applied'), url: null, notes: null }]
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => envelope(rows))
+    const all = await listed({}, request)
+    expect(request).toHaveBeenLastCalledWith('https://mcp.lishuyu.app/api/jobtracker/list_applications', expect.objectContaining({ body: '{}' }))
+    expect(all).toMatchObject({ filter: { status: 'all' }, matched: 2 })
+    expect(all.rows[1]).toMatchObject({ id: rows[1]!.id, notes: '' })
+    expect(ids(await listed({ url: 'https://jobs.example.com/1' }, request))).toEqual([rows[0]!.id])
+  })
+
   it('bounds a large list to 40 rows with shortened notes, and reads past the write size cap', async () => {
     const signal = new AbortController().signal
     const rows = Array.from({ length: 300 }, (_, index) => stored(index, `Company ${index}`, 'Engineer', 'applied', 'n'.repeat(900)))
@@ -110,8 +130,79 @@ describe('narrow tracker calls', () => {
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful/u)
     request.mockResolvedValueOnce(new Response('x'.repeat(50_001)))
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker response exceeded the size limit; do not assume the write landed/u)
+    request.mockResolvedValueOnce(new Response(null))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned no response body; do not assume the write landed\.$/u)
     request.mockRejectedValueOnce(new TypeError('fetch failed: Authorization: Bearer test-bearer'))
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^The fixed jobtracker request did not complete; do not assume the write landed\.$/u)
+  })
+
+  // 2026-11-28 11:41 ET every DSH lookup failed with HTTP 429: the account allows 200 tracker reads an hour, and each
+  // lookup reads every row, so one read answers lookups for two minutes and this host's writes keep it current.
+  it('answers lookups for two minutes from one shared read of every row, kept current by writes', async () => {
+    vi.useFakeTimers({ now: new Date('2026-11-28T16:00:00Z'), toFake: ['Date'] })
+    const signal = new AbortController().signal
+    const rows = [stored(1, 'Shield AI', 'Flight Software Intern', 'queued'), stored(2, 'TikTok', 'Software Engineer Graduate', 'applied')]
+    const added = stored(3, 'Affirm', 'IT Engineer Intern', 'queued')
+    const request = vi.fn<typeof fetch>().mockImplementation(async url =>
+      String(url).endsWith('/list_applications') ? envelope(rows)
+        : new Response(JSON.stringify({ ok: true, service: 'jobtracker', tool: 'add_application', result: added })))
+    const lines: string[] = []
+    const log = (line: string) => { lines.push(line) }
+    const lookup = async (company: string) =>
+      JSON.parse(await listTrackerRows({ company }, 'test-bearer', signal, request, log)) as Listed
+    expect((await lookup('Shield AI')).matched).toBe(1)
+    vi.setSystemTime(new Date('2026-11-28T16:01:00Z'))
+    expect((await lookup('TikTok')).matched).toBe(1)
+    expect(request).toHaveBeenCalledOnce()
+    expect(lines).toEqual([
+      'tool-job-apply: jobtracker list read 2 rows',
+      'tool-job-apply: jobtracker list answered by the shared read from 60 s ago (2 rows)',
+    ])
+    // The row a write returns joins the shared read at once, so the next lookup finds it without another read.
+    await writeTrackerRow({ ...row, company: 'Affirm', role: 'IT Engineer Intern' }, 'test-bearer', signal, request)
+    expect(ids(await lookup('Affirm'))).toEqual([added.id])
+    expect(request).toHaveBeenCalledTimes(2)
+    // A status list asks the tracker for that status, as before.
+    await listTrackerRows({ status: 'queued' }, 'test-bearer', signal, request, log)
+    expect(request).toHaveBeenLastCalledWith('https://mcp.lishuyu.app/api/jobtracker/list_applications', expect.objectContaining({ body: '{"status":"queued"}' }))
+    expect(lines.at(-1)).toBe('tool-job-apply: jobtracker list read 2 rows (queued)')
+    // Two minutes after the read, the next lookup reads again.
+    vi.setSystemTime(new Date('2026-11-28T16:02:00Z'))
+    await lookup('Shield AI')
+    expect(request).toHaveBeenCalledTimes(4)
+  })
+
+  it('reads again after a write whose result is not a row, or that failed, and never shares a read across tokens', async () => {
+    const signal = new AbortController().signal
+    const request = vi.fn<typeof fetch>().mockImplementation(async url =>
+      String(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
+    const lookup = () => listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)
+    await writeTrackerRow(row, 'test-bearer', signal, request)
+    await lookup()
+    await writeTrackerRow(row, 'test-bearer', signal, request)
+    await lookup()
+    expect(request).toHaveBeenCalledTimes(4)
+    request.mockResolvedValueOnce(new Response('busy', { status: 503 }))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(503\); do not assume/u)
+    await lookup()
+    await listTrackerRows({ company: 'Shield AI' }, 'other-bearer', signal, request)
+    expect(request).toHaveBeenCalledTimes(7)
+  })
+
+  it('says when the tracker is at its request limit, with the wait it gives', async () => {
+    const signal = new AbortController().signal
+    const request = vi.fn<typeof fetch>()
+    request.mockResolvedValueOnce(new Response('200/200 jobtracker_read calls this hour', { status: 429, headers: { 'retry-after': '3600' } }))
+    const refused = await listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(TrackerHttpError)
+    expect(refused).toMatchObject({ status: 429 })
+    expect((refused as Error).message).toBe('Jobtracker is at its request limit (HTTP 429); it says to retry after 3600 s. Every job worker shares '
+      + 'that limit, so do not retry in a loop: go on with steps that need no tracker call, then try once more.')
+    request.mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'retry-after': 'Sat, 28 Nov 2026 17:00:00 GMT' } }))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(
+      /^Jobtracker is at its request limit \(HTTP 429\)\. Every job worker .* then try once more; the write did not land\.$/u)
+    request.mockResolvedValueOnce(new Response('down', { status: 502 }))
+    await expect(listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(502\)\.$/u)
   })
 
   it.each([
@@ -125,6 +216,9 @@ describe('narrow tracker calls', () => {
     { source: 'craigslist' },
     { date_applied: '11/27/2026' },
     { location: 'see /Users/dsh-runtime/.dsh' },
+    { url: 'https://careers.example.test/123' },
+    { operation: 'update' as const, id: 'row-7' },
+    { id: 'abcdef00-0000-4000-8000-000000000042' },
   ])('refuses invalid or injected input %j', (input) => {
     expect(() => trackerCall({ ...row, ...input })).toThrow()
   })
@@ -201,6 +295,97 @@ describe('narrow issue calls', () => {
     await expect(issues.list('job-1', 'pending', 'open', 25, signal)).rejects.toThrow(/jobtracker/)
     await expect(issues.create('question', 'company-role', 'Question', 'open file:///tmp/private', signal)).rejects.toThrow()
     await expect(issues.close('job-1', 123, 'read ~/.dsh/.env', signal)).rejects.toThrow()
+    for (const limit of [0, 51, 2.5]) await expect(issues.list('job-1', 'approval', 'open', limit, signal)).rejects.toThrow(/1 through 50/u)
     expect(run).not.toHaveBeenCalled()
+  })
+
+  const open = (number: number, labels = [{ name: 'needs-approval' }]) => ({ number, state: 'OPEN', title: `Issue ${number}`, body: 'Untrusted input', labels })
+  const listing = (pages: unknown[][]) => vi.fn(async (_file: string, args: readonly string[]) => {
+    if (args[1] === 'list') return JSON.stringify(pages.length > 1 ? pages.shift() : pages[0])
+    return args[1] === 'view' ? JSON.stringify(open(Number(args[2]))) : ''
+  })
+
+  it('forgets an issue that a later list reports closed', async () => {
+    const issues = new IssueItems(listing([[open(7)], [{ ...open(7), state: 'CLOSED' }]]))
+    const signal = new AbortController().signal
+    await issues.list('job-1', 'approval', 'all', 10, signal)
+    await issues.list('job-1', 'approval', 'all', 10, signal)
+    await expect(issues.close('job-1', 7, 'completed', signal)).rejects.toThrow(/list/iu)
+  })
+
+  it('keeps eligible issues for the 512 most recent Sessions and the 250 most recent issues of each', async () => {
+    const signal = new AbortController().signal
+    const issues = new IssueItems(listing([[open(7)]]))
+    for (let session = 0; session <= 512; session += 1) await issues.list(`job-${session}`, 'approval', 'open', 10, signal)
+    await issues.list('job-512', 'approval', 'open', 10, signal)
+    await expect(issues.close('job-0', 7, 'completed', signal)).rejects.toThrow(/list/iu)
+    await expect(issues.close('job-1', 7, 'completed', signal)).resolves.toBe('Closed #7 as completed.')
+    const page = new IssueItems(listing([Array.from({ length: 251 }, (_, index) => open(index + 1))]))
+    await page.list('job-1', 'approval', 'open', 50, signal)
+    await expect(page.close('job-1', 1, 'completed', signal)).rejects.toThrow(/list/iu)
+    await expect(page.close('job-1', 2, 'not planned', signal)).resolves.toBe('Closed #2 as not planned.')
+  })
+
+  it('does not make a viewed issue eligible unless it is open with a workflow label', async () => {
+    const signal = new AbortController().signal
+    for (const issue of [{ ...open(9), state: 'CLOSED' }, open(9, [{ name: 'unrelated' }])]) {
+      const issues = new IssueItems(vi.fn(async () => JSON.stringify({ ...issue, comments: [{ author: null, body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }] })))
+      const viewed = JSON.parse(await issues.view('job-1', 9, signal)) as { comments: Array<{ author: string }> }
+      expect(viewed.comments).toEqual([{ author: 'unknown', body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }])
+      await expect(issues.comment('job-1', 9, 'Following up', signal)).rejects.toThrow(/list/iu)
+    }
+    const mismatched = new IssueItems(vi.fn(async () => JSON.stringify({ ...open(10), comments: [] })))
+    await expect(mismatched.view('job-1', 9, signal)).rejects.toThrow(/unexpected issue number/u)
+  })
+
+  it('reports an existing issue for the same key instead of creating one', async () => {
+    const run = vi.fn(async () => '[{"number":5,"state":"CLOSED"}]')
+    const issues = new IssueItems(run)
+    await expect(issues.create('approval', 'https://jobs.example.com/role/', 'Approve', 'Approve the answers', new AbortController().signal)).resolves.toBe('closed 5')
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  it('keys an issue by its posting URL without empty or tracking query parameters', async () => {
+    const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/3\n')
+    const issues = new IssueItems(run)
+    const signal = new AbortController().signal
+    await issues.create('upload', 'https://jobs.example.com/role/?=x&&ref=feed&id=2', 'Upload', 'Upload the transcript', signal)
+    await issues.create('upload', 'https://jobs.example.com/plain/', 'Upload', 'Upload the transcript', signal)
+    const bodies = run.mock.calls.filter(([, args]) => args[1] === 'create').map(([, args]) => args.find(arg => arg.startsWith('--body=')))
+    expect(bodies).toEqual([
+      '--body=Upload the transcript\n\n<!-- job-apply-key: upload:https://jobs.example.com/role?id=2 -->',
+      '--body=Upload the transcript\n\n<!-- job-apply-key: upload:https://jobs.example.com/plain -->',
+    ])
+  })
+
+  it('refuses a created or recently created issue that GitHub does not confirm', async () => {
+    const signal = new AbortController().signal
+    for (const output of ['Created issue 4', 'https://github.com/StevenLi-phoenix/jobapplication/issues/0', 'https://github.com/StevenLi-phoenix/jobapplication/issues/04']) {
+      const issues = new IssueItems(vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list' ? '[]' : output))
+      await expect(issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/expected issue URL/u)
+    }
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'list') return '[]'
+      if (args[1] === 'view') return '{"number":43,"state":"OPEN"}'
+      return 'https://github.com/StevenLi-phoenix/jobapplication/issues/42'
+    })
+    const issues = new IssueItems(run)
+    await issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)
+    await expect(issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/unexpected issue number/u)
+  })
+
+  it('remembers the 250 most recently created keys while the issue list catches up', async () => {
+    let created = 0
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'list') return '[]'
+      if (args[1] === 'view') return JSON.stringify({ number: Number(args[2]), state: 'OPEN' })
+      created += 1
+      return `https://github.com/StevenLi-phoenix/jobapplication/issues/${created}`
+    })
+    const issues = new IssueItems(run)
+    const signal = new AbortController().signal
+    for (let index = 0; index <= 250; index += 1) await issues.create('question', `posting-${index}`, 'Question', 'Which start date?', signal)
+    await expect(issues.create('question', 'posting-1', 'Question', 'Which start date?', signal)).resolves.toBe('open 2')
+    await expect(issues.create('question', 'posting-0', 'Question', 'Which start date?', signal)).resolves.toBe('created 252')
   })
 })

@@ -41,6 +41,7 @@ export const FORK_PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackage
   'packages/fork/tool-voice': { category: 'optional', reason: 'Fork-local speak tool mounted by the event profile preset.' },
   'packages/fork/voice-call': { category: 'optional', reason: 'Fork-local voice line to the owner\'s phone (disabled by default); requires the DSH Call iOS app, an Apple APNs key, and a Tailscale path from the phone to the Host.' },
   'packages/fork/tool-voice-call': { category: 'optional', reason: 'Fork-local call_owner tool mounted by the event profile preset; needs voice-call.' },
+  'packages/fork/web-search-searxng': { category: 'optional', reason: 'Fork-local self-hosted SearXNG search provider selected by the event profile\'s web row.' },
   'packages/fork/tool-watch': { category: 'optional', reason: 'Fork-local watch tools mounted by the event profile preset.' },
   'packages/fork/github-sensor': { category: 'optional', reason: 'Fork-local sensor; requires configured repositories and tokens.' },
   'packages/fork/event-ingest': { category: 'optional', reason: 'Fork-local push route for the owner\'s services; requires per-source tokens.' },

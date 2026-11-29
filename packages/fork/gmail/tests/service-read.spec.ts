@@ -58,7 +58,29 @@ describe('verification', () => {
     expect(error).toMatchObject({ failure: 'api', message: 'lookup failed' })
     expect(env.gmail.accounts()[0]?.lastError).toBe('lookup failed')
     expect(env.logs.join('\n')).not.toContain('private provider diagnostic')
+    const failed = /^warn gmail: work verification code failed in [0-9]+ ms: lookup failed \(http\)$/u
+    expect(env.logs).toContainEqual(expect.stringMatching(failed))
     expect(env.google.callsTo('GET', '/messages')).toHaveLength(1)
+  })
+
+  it.each([
+    ['limit', 'a sender domain crowded within one minute', () => true],
+    ['unexpected', 'a caller check that throws', () => { throw new TypeError('private caller detail') }],
+  ])('logs the failure class %s of a redacted lookup on %s', async (failure, _case, domainOf) => {
+    const env = await account()
+    env.box.messages.set('m1', {
+      id: 'm1', threadId: 't1', labelIds: ['INBOX'], internalDate: String(START - 1000),
+      payload: { headers: headers({ From: 'verify@example.com', Subject: 'Verify your account' }) },
+    })
+    const crowded = failure === 'limit'
+    env.google.intercept = call => apiPath(call.url) === '/messages' ? Response.json({ messages: [{ id: 'm1' }], ...crowded ? { nextPageToken: 'more' } : {} }) : undefined
+    const error = await gmailFailure(env.gmail.verificationCode('work', {
+      domain: 'example.com', domainOf: host => domainOf() ? host : null, allowsLinkHost: () => true,
+      after: START - 60_000, before: START, signal: new AbortController().signal,
+    }))
+    expect(error).toMatchObject({ failure: 'api', message: 'lookup failed' })
+    expect(env.logs).toContainEqual(expect.stringMatching(new RegExp(`^warn gmail: work verification code failed in [0-9]+ ms: lookup failed \\(${failure}\\)$`, 'u')))
+    expect(env.logs.join('\n')).not.toContain('private caller detail')
   })
 })
 

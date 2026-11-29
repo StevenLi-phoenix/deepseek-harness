@@ -651,6 +651,7 @@
     { "path": "./packages/fork/tool-voice" },
     { "path": "./packages/fork/voice-call" },
     { "path": "./packages/fork/tool-voice-call" },
+    { "path": "./packages/fork/web-search-searxng" },
     { "path": "./packages/fork/github-sensor" },
     { "path": "./packages/fork/owner-memory" },
     { "path": "./packages/fork/content-guard" },

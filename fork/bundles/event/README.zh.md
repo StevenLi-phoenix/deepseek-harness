@@ -40,6 +40,7 @@ kind: "package-bundle"
 |---|---|---|
 | `logger-console` | `@deepseek-ai/cordis-plugin-logger-console` | info 级的 stdout 日志，B 站账号和 owner relay 用 debug |
 | `webhook-runtime` | `@deepseek-ai/dsh-webhook` | 总线为 `session` 订阅创建 Session 用的接缝 |
+| `web-search-searxng` | `@deepseek-ai/dsh-web-search-searxng` | `web` 行选用的 `searxng` 搜索提供方：`web_search` 查询这台 Mac 上 AMS 运行的 SearXNG 服务（`127.0.0.1:8888`），免费、不限次数 |
 | `owner-relay` | `@deepseek-ai/dsh-owner-relay` | 每轮结束时一套规则，把答案交给认领了该 Session 的频道 |
 | `time-gap` | `@deepseek-ai/dsh-time-gap` | 静默五分钟以上再开口时，排在前面那条时间提示 |
 | `notify-learning` | `@deepseek-ai/dsh-notify-learning` | 从 owner 在微信上对主动消息的回复里学到的通知规则，交给 `unattended` 和 `notify` preset；它的工具行在 `preset-unattended` 里 |
@@ -50,7 +51,7 @@ kind: "package-bundle"
 | `preset-notify` | `@deepseek-ai/dsh-agent-preset` | 通知台的 `notify` 预置：替主 agent 过滤和汇总 |
 | `preset-unattended` | `@deepseek-ai/dsh-agent-preset` | `unattended` 预置：微信聊天 Session，以及 watch、提醒、事件启动的每个 Session |
 
-insert 列表上面的九行覆盖 base 和 Web bundle 挂载的行：让这个实例保持 remote-first、把频道机器人 Session 计为自动化、把根上的 `working_directory` 工具移进 `unattended` 预置、保留先读后写和 DeepSeek 搜索提供方，并把 Agent Teams 挡在外面。
+insert 列表上面的九行覆盖 base 和 Web bundle 挂载的行：让这个实例保持 remote-first、把频道机器人 Session 计为自动化、把根上的 `working_directory` 工具移进 `unattended` 预置、保留先读后写、让网页搜索走下面的 `web-search-searxng` 行，并把 Agent Teams 挡在外面。
 
 <a id="the-layers-and-their-order"></a>
 ## 各层与挂载顺序
