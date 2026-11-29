@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forgetTrackerRows, IssueItems, listTrackerRows, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
+/** The URL a fetch call was given, whichever of the three input forms it took. */
+function requestURL(input: Parameters<typeof fetch>[0]): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+}
+
 const row = { operation: 'append' as const, company: 'Example Corp', role: 'Software Engineer', url: 'https://jobs.lever.co/example/123', status: 'queued' as const, step: 3, note: 'At the contact details page', location: 'NYC', source: 'company_site' }
 
 describe('narrow tracker calls', () => {
@@ -144,7 +149,7 @@ describe('narrow tracker calls', () => {
     const rows = [stored(1, 'Shield AI', 'Flight Software Intern', 'queued'), stored(2, 'TikTok', 'Software Engineer Graduate', 'applied')]
     const added = stored(3, 'Affirm', 'IT Engineer Intern', 'queued')
     const request = vi.fn<typeof fetch>().mockImplementation(async url =>
-      String(url).endsWith('/list_applications') ? envelope(rows)
+      requestURL(url).endsWith('/list_applications') ? envelope(rows)
         : new Response(JSON.stringify({ ok: true, service: 'jobtracker', tool: 'add_application', result: added })))
     const lines: string[] = []
     const log = (line: string) => { lines.push(line) }
@@ -175,7 +180,7 @@ describe('narrow tracker calls', () => {
   it('reads again after a write whose result is not a row, or that failed, and never shares a read across tokens', async () => {
     const signal = new AbortController().signal
     const request = vi.fn<typeof fetch>().mockImplementation(async url =>
-      String(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
+      requestURL(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
     const lookup = () => listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)
     await writeTrackerRow(row, 'test-bearer', signal, request)
     await lookup()

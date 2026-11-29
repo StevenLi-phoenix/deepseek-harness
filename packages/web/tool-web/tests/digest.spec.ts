@@ -279,7 +279,8 @@ describe('PageDigest', () => {
   it('names an unreachable health check and pauses the helper', async () => {
     const digest = new PageDigest({ baseURL: 'http://127.0.0.1:1/v1', model: 'm', healthURL: 'http://127.0.0.1:1/health' }, () => undefined, log)
     const out = await digest.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, new AbortController().signal)
-    expect(out).toMatchObject({ ok: false, reason: expect.stringMatching(/^helper host not reachable/) as unknown })
+    expect(out.ok).toBe(false)
+    expect(out.ok ? '' : out.reason).toMatch(/^helper host not reachable/)
     expect(digest.paused()).toBe(true)
   })
 

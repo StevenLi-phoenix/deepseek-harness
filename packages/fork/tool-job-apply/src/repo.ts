@@ -88,7 +88,7 @@ function located(text: string, index: number, token: string): string {
   const from = Math.max(0, index - 16)
   const to = Math.min(text.length, index + token.length + 16)
   const around = `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
-  return `"${token}" at character ${[...text.slice(0, index)].length + 1} (${around})`
+  return `"${token}" at character ${Array.from(text.slice(0, index)).length + 1} (${around})`
 }
 
 /** The word a delimiter-led match starts on: the match without its leading delimiter, through the next space. */
@@ -116,7 +116,7 @@ export function validateText(value: string, field: string, max: number): string 
   if (control !== null) {
     // The match is one code point, so codePointAt(0) is always defined.
     const code = Number(control[0].codePointAt(0)).toString(16).toUpperCase().padStart(4, '0')
-    refuse('control', `it has the invisible character U+${code} at character ${[...text.slice(0, control.index)].length + 1}; remove it.`)
+    refuse('control', `it has the invisible character U+${code} at character ${Array.from(text.slice(0, control.index)).length + 1}; remove it.`)
   }
   const shell = SHELL_SYNTAX.exec(text)
   if (shell !== null) {
