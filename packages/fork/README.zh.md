@@ -64,6 +64,7 @@ kind: "package-group"
 | [`tool-watch/`](tool-watch/README.zh.md) | `watch_create`、`watch_list`、`watch_delete` 工具：agent 自己管理监控；`flow_read`、`flow_edit`：它自己改整条通知流程 |
 | [`tool-wechat/`](tool-wechat/README.zh.md) | `wechat_send` 与 `wechat_send_file` 工具：agent 在一轮中途给 owner 发消息，以及发图片、视频和文件 |
 | [`voice/`](voice/README.zh.md) | `ctx.voice`：文字转语音（feiyu）与音频文件转文字（asr-service，默认关闭） |
+| [`web-search-searxng/`](web-search-searxng/README.zh.md) | `ctx.web` 的 `searxng` 搜索提供者：`web_search` 查询自建的 SearXNG 实例，免费、无需账号、不限搜索次数；所有引擎都失败时报告为搜索失败 |
 | [`wechat/`](wechat/README.zh.md) | 微信（iLink bot）通道：主人对话 Session、经 `owner-relay` 送达的回答，以及 `ctx.ownerNotifier`；设置页可扫码绑定、查看通道健康和解绑 |
 | [`owner-relay/`](owner-relay/README.zh.md) | `ctx.ownerRelay`：所有被认领 Session 的最终回答走同一套规则，交给认领它的通道（微信、B站私信），发不出时带标签降级到微信 |
 | [`tool-bili/`](tool-bili/README.zh.md) | `bili` preset 的 B站工具：动态、借字幕看视频、评论、收件箱，经 bili-svc 点赞、投币、关注和收藏，以及日记；不发言 |

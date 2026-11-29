@@ -327,6 +327,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-tool-wechat` | yes | Model-facing WeChat tools: wechat_send_file sends a local file to the owner, and defer_deliver holds a text for a time or the owner's waking |
 | `@deepseek-ai/dsh-turn-taint` | yes | Turn origin for the owner's main agent: who started the current turn (the owner, a relayed message, an event, a reminder), which tools read strangers' words in it, and the rules that follow |
 | `@deepseek-ai/dsh-voice` | yes | Voice for the owner's agents: text to speech through feiyu or the Mac mini TTS service, and speech to text through the asr-service (off by default) |
+| `@deepseek-ai/dsh-web-search-searxng` | yes | Self-hosted SearXNG search provider for the DeepSeek Harness web capability seam (ctx.web): free, no account, no search cap |
 | `@deepseek-ai/dsh-wechat` | yes | WeChat (iLink bot) channel: owner chat Session, notification delivery, and ctx.ownerNotifier for the fork event bus |
 | `@deepseek-ai/dsh-wechat-settings` | no | WeChat and quiet-hours (勿扰) settings sections: bind the owner's WeChat bot by QR code, see the channel's health, unbind, and control when the owner counts as asleep (browser half; the Host routes are served by @deepseek-ai/dsh-wechat and @deepseek-ai/dsh-presence) |
 

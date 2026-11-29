@@ -24,6 +24,7 @@ Every edit outside `packages/fork/` and `/fork` is listed here so an upgrade can
 
 | File | Change |
 |---|---|
+| `scripts/fork/registrations.ts`, `pnpm-lock.yaml`, `tsconfig.{base,host}.json`, `docs/config-catalog.md`, `docs/config-catalog.zh.md`, `docs/module-graph.md`, `docs/module-graph.zh.md`, `packages/preset/agent-preset/skills/dsh-doc/references/packages.md` | Register the SearXNG search provider package (`packages/fork/web-search-searxng`), its build and workspace entries, and the regenerated catalogs. |
 | `pnpm-lock.yaml`, `docs/config-catalog.md`, `docs/config-catalog.zh.md`, `packages/extensions/tool-cordis/src/api-catalog.ts` | Owner relay's recovery dependencies and regenerated catalogs for the byte limit and runtime job-lead target. |
 | `packages/core/tools/src/{contracts,index}.ts` | Opt-in `preserveLocal` to mask inherited capabilities without hiding a preset's scoped replacements from its Sessions. |
 | `packages/browser-use/headless-browser/` (`src/{config,form-tools,guard,index,job-apply-network,job-apply,job-snapshots,session}.ts`, `tests/{job-apply,job-apply-careers,job-apply-guard}.spec.ts`, `package.json`, `tsconfig.host.json`), `pnpm-lock.yaml` | Restore host-bound credentials, guarded coordinate and Enter input, Session-only image viewing, mapped uploads, and career surfaces in the job scope. |

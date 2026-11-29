@@ -39,6 +39,7 @@ export const FORK_PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackage
   'packages/fork/voice': { category: 'optional', reason: 'Fork-local voice service (speech and transcription through the owner\'s own services) mounted by the event profile bundle.' },
   'packages/fork/tool-up': { category: 'optional', reason: 'Fork-local up_* tools for the creator account (bili-svc) mounted by the event profile\'s up preset.' },
   'packages/fork/tool-voice': { category: 'optional', reason: 'Fork-local speak tool mounted by the event profile preset.' },
+  'packages/fork/web-search-searxng': { category: 'optional', reason: 'Fork-local self-hosted SearXNG search provider selected by the event profile\'s web row.' },
   'packages/fork/tool-watch': { category: 'optional', reason: 'Fork-local watch tools mounted by the event profile preset.' },
   'packages/fork/github-sensor': { category: 'optional', reason: 'Fork-local sensor; requires configured repositories and tokens.' },
   'packages/fork/event-ingest': { category: 'optional', reason: 'Fork-local push route for the owner\'s services; requires per-source tokens.' },

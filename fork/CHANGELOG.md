@@ -12,6 +12,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
   from what a turn sends, not from forgetting.
 
 ### Added
+- Self-hosted web search (2026-11-28): `@deepseek-ai/dsh-web-search-searxng` registers the `searxng` search provider (one `GET /search?format=json` per query to the SearXNG AMS service on the mini, no account, no rate limit or result cap of its own; engines that all failed fail the search with their names), and the event bundle's `web` row selects it instead of `deepseek-official`, which cost one paid model request per query.
 - `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
 
 ### Fixed

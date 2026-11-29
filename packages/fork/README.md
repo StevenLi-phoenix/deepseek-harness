@@ -64,6 +64,7 @@ Talk to an always-on agent on WeChat and let it watch GitHub for you, without ed
 | [`tool-watch/`](tool-watch/README.md) | `watch_create`, `watch_list`, `watch_delete` tools: the agent manages its own watches; `flow_read`, `flow_edit`: it changes the whole notification flow |
 | [`tool-wechat/`](tool-wechat/README.md) | `wechat_send` and `wechat_send_file` tools: the agent messages the owner mid-turn and sends pictures, videos, and files |
 | [`voice/`](voice/README.md) | `ctx.voice`: text to speech (feiyu) and speech to text for audio files (asr-service, off by default) |
+| [`web-search-searxng/`](web-search-searxng/README.md) | `searxng` search provider for `ctx.web`: `web_search` against a self-hosted SearXNG instance, free, no account, no search cap; engines that all fail are reported as a failed search |
 | [`wechat/`](wechat/README.md) | WeChat (iLink bot) channel: owner chat Session, its answers through `owner-relay`, and `ctx.ownerNotifier`; a Settings section to bind by QR code, see its health, and unbind |
 | [`owner-relay/`](owner-relay/README.md) | `ctx.ownerRelay`: one rule set for every claimed Session's final answer, handed to its channel (WeChat, Bilibili messages) with a labelled WeChat fallback |
 | [`tool-bili/`](tool-bili/README.md) | Bilibili tools of the `bili` preset: feeds, videos through subtitles, comments, inbox, likes, coins, follows, and saves through bili-svc, and a journal; no speech |

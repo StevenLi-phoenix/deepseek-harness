@@ -34,10 +34,12 @@
 # Read-before-write for write and edit (upgrade guide v0.2.2-alpha.2/fs-observation-policy-default-off).
 - id: fs-observation-policy
   disabled: false
-# Search through the Messages route (upgrade guide v0.2.2-alpha.2/web-search-default-provider).
+# Search through the SearXNG AMS service on the mini (127.0.0.1:8888): free, self-hosted, and no cap on searches,
+# where deepseek-official cost one paid model request per query (about 1,300 per job-apply round). The provider is
+# the `web-search-searxng` row below.
 - id: web
   config:
-    searchProvider: deepseek-official
+    searchProvider: searxng
     fetchProvider: http
 # web_fetch reads a long text in windows (its `start` parameter), which needs the whole text: SimplifyJobs'
 # internship and new-grad READMEs are about 850,000 characters, and the 100,000-character default cut them.
@@ -70,10 +72,20 @@
           bili-account: 3
           tool-bili: 3
           owner-relay: 3
+          web-search-searxng: 3
 
     # Session creation seam used by the bus for `session` subscriptions.
     - id: webhook-runtime
       name: '@deepseek-ai/dsh-webhook'
+
+    # The `searxng` search provider (ctx.web): one GET per search to the SearXNG instance AMS runs on this Mac
+    # (service.toml, JSON format on). No account, no key, no rate limit or cap of its own; a search whose engines
+    # all failed (CAPTCHA, timeout) fails with their names instead of returning nothing. Debug-logged until it has
+    # run quietly (logger-console above).
+    - id: web-search-searxng
+      name: '@deepseek-ai/dsh-web-search-searxng'
+      config:
+        baseURL: http://127.0.0.1:8888
 
     # One relay of a Session's final answer to the owner (ctx.ownerRelay). wechat (channel
     # `wechat`) and bili (channel `bili-dm`) claim their Sessions; at each turn end the relay applies

@@ -24,6 +24,7 @@ const entries = (file: string): Row[] => parse(readFileSync(join(ROOT, file), 'u
 const ROW_OWNER: Record<string, string> = {
   'logger-console': 'event',
   'webhook-runtime': 'event',
+  'web-search-searxng': 'event',
   'owner-relay': 'event',
   'time-gap': 'event',
   'notify-learning': 'event',

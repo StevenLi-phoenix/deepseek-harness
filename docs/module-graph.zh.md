@@ -400,6 +400,7 @@ flowchart TD
     pkg_tool_wechat["tool-wechat"]
     pkg_turn_taint["turn-taint"]
     pkg_voice["voice"]
+    pkg_web_search_searxng["web-search-searxng"]
     pkg_wechat["wechat"]
     pkg_wechat_settings["wechat-settings"]
   end
@@ -615,6 +616,8 @@ flowchart TD
   pkg_service_kit --> pkg_llm
   pkg_voice --> pkg_credentials
   pkg_voice --> pkg_home_paths
+  pkg_web_search_searxng --> pkg_timeout
+  pkg_web_search_searxng --> pkg_web
   pkg_host_authentication_desktop --> pkg_client_connection
   pkg_host_authentication_token --> pkg_client_connection
   pkg_host_authentication_token --> pkg_host_webserver
@@ -2074,6 +2077,7 @@ flowchart TD
 | [`experimental-webworker-runtime`](../packages/experimental/webworker-runtime) | `experimental` | [`client-connection`](../packages/client/connection), [`client-modules`](../packages/client/modules), [`host-webserver`](../packages/host/webserver) |
 | [`service-kit`](../packages/fork/service-kit) | `fork` | [`llm`](../packages/llm/llm) |
 | [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths) |
+| [`web-search-searxng`](../packages/fork/web-search-searxng) | `fork` | [`timeout`](../packages/util/timeout), [`web`](../packages/web/web) |
 | [`host-authentication-desktop`](../packages/host/authentication-desktop) | `host` | [`client-connection`](../packages/client/connection) |
 | [`host-authentication-token`](../packages/host/authentication-token) | `host` | [`client-connection`](../packages/client/connection), [`host-webserver`](../packages/host/webserver) |
 | [`host-directory-picker-auto`](../packages/host/directory-picker-auto) | `host` | [`client-connection`](../packages/client/connection), [`client-ui-directory-picker-browse`](../packages/client/ui-directory-picker-browse), [`client-ui-directory-picker-native`](../packages/client/ui-directory-picker-native), [`host-directory-picker-browse`](../packages/host/directory-picker-browse), [`host-directory-picker-native`](../packages/host/directory-picker-native), [`host-webserver`](../packages/host/webserver) |
