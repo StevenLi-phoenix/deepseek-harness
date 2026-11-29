@@ -1545,9 +1545,9 @@ describe('job-apply calls over the fake page', () => {
     page.focused.push(element('#first'))
     Object.defineProperty(document, 'activeElement', { configurable: true, get: (): Element => element(page.inFrame ? '#first' : '#board') })
     try {
-      await asJob(session, async () => await session.fill({ point: { x: 40, y: 80 } }, 'Shuyu', tab))
+      await asJob(session, async () => await session.fill({ point: { x: 40, y: 80 } }, 'Ada', tab))
     } finally { Reflect.deleteProperty(document, 'activeElement') }
-    expect(page.inserted).toEqual(['Shuyu'])
+    expect(page.inserted).toEqual(['Ada'])
     await session.close()
   })
 

@@ -385,7 +385,7 @@ describe('Gmail verification proofs', () => {
   describe('codes the verification wording does not sit next to', () => {
     // Live 2026-11-28 15:23 ET: Waymo's Clinch Talent identity email, read under its pinned sender host, gave no code.
     it('reads a code that the word "code" introduces under a verification-worded subject', async () => {
-      const body = 'Hi Shuyu,\nPlease enter the following code to continue your application:\n\n482913\n\nWaymo Careers'
+      const body = 'Hi Ada,\nPlease enter the following code to continue your application:\n\n482913\n\nWaymo Careers'
       expect(await fixture([message('worded', 'Verify your identity', { body: simplePart(body) })]).run()).toEqual(result('482913'))
       expect(await fixture([message('plain', 'Thanks for applying', { body: simplePart(body) })]).run()).toBeNull()
     })
@@ -403,7 +403,7 @@ describe('Gmail verification proofs', () => {
     // had the shape AAA99, five characters, and the message had no digit run.
     it('reads the one short token of letters and digits the word "code" introduces, in either case', async () => {
       const read = async (body: string, subject = 'Verify your identity') => fixture([message('short', subject, { body: simplePart(body) })]).run()
-      expect(await read('Hi Shuyu,\nPlease enter the following code to continue your application with Waymo:\n\nQZT48\n\nWaymo Careers'))
+      expect(await read('Hi Ada,\nPlease enter the following code to continue your application with Waymo:\n\nQZT48\n\nWaymo Careers'))
         .toEqual(result('QZT48'))
       expect(await read('Enter this code on the careers page to continue: qzt48')).toEqual(result('qzt48'))
       expect(await read('QZT48\n\nEnter the code above on the careers page.')).toEqual(result('QZT48'))

@@ -138,7 +138,7 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
       ' style="position:absolute;width:0;height:0;margin:0;opacity:0;pointer-events:none"></div>',
       '<span>Follow Cassidy to stay up to date with their page</span></div>',
       '<input type="radio" id="resume" name="resume" style="position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;clip:rect(0 0 0 0)">',
-      '<label for="resume" style="display:block;padding:8px">Shuyu_Li_Resume.pdf</label>',
+      '<label for="resume" style="display:block;padding:8px">Ada_Lovelace_Resume.pdf</label>',
       '<script>document.getElementById("row").addEventListener("click", () => { const box = document.getElementById("follow"); box.checked = !box.checked })</script>',
     ].join(''))
     const page = await app.browser.page()
@@ -146,7 +146,7 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(follow.target).toMatchObject({ ref: '#follow', index: 1, name: 'Follow Cassidy to stay up to date with their page' })
     expect(await page.locator('#follow').isChecked()).toBe(false)
     const resume = await app.browser.click({ selector: '#resume' })
-    expect(resume.target).toMatchObject({ ref: '#resume', index: 1, name: 'Shuyu_Li_Resume.pdf' })
+    expect(resume.target).toMatchObject({ ref: '#resume', index: 1, name: 'Ada_Lovelace_Resume.pdf' })
     expect(await page.locator('#resume').isChecked()).toBe(true)
   }, 120_000)
 

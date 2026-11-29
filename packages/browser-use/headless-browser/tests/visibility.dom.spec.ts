@@ -794,7 +794,7 @@ describe('the element that holds text the page marks aria-hidden', () => {
 
 describe('the box that stands in for a checkbox or radio the page hides', () => {
   it('takes the painted label of a radio, as LinkedIn lists the résumé to send', () => {
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#name'), { left: 0, top: 0, width: 200, height: 20 })
     expect(findToggleStandIn(find('#resume'))).toBe(find('#name'))
   })
@@ -843,7 +843,7 @@ describe('the box that stands in for a checkbox or radio the page hides', () => 
     layout.place(find('#notice'), { left: 0, top: 0, width: 16, height: 16 }).paint(find('#notice'), find('#text'), find('#confirm'))
     expect(findToggleStandIn(find('#confirm'))).toBeNull()
     expect(findToggleAim(find('#confirm'))).toBeNull()
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#resume'), { left: 0, top: 0, width: 16, height: 16 }).place(find('#name'), { left: 20, top: 0, width: 200, height: 20 })
     expect(findToggleStandIn(find('#name'))).toBeNull()
     expect(findToggleAim(find('#resume'))).toBeNull()
@@ -862,7 +862,7 @@ describe('the box that stands in for a checkbox or radio the page hides', () => 
   })
 
   it('takes a painted label under an ancestor whose opacity the browser does not report', () => {
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#name'), { left: 0, top: 0, width: 200, height: 20 }).unreported(document.body)
     expect(findToggleStandIn(find('#resume'))).toBe(find('#name'))
   })
