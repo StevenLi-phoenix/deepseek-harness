@@ -609,6 +609,26 @@ describe('the job-apply browser scope', () => {
     expect(warnings).toEqual(['headless-browser: %s navigation_refused: mail.google.com'])
   })
 
+  it('adds the refused-host hint to a navigation refusal the browser reports after the page moved, and to nothing else', async () => {
+    const { call, browser } = await mount()
+    const hint = '. The job browser never opens this host; do not retry it here. Read a public page on it with web_fetch'
+      + ' (the owner\'s résumé site included).'
+    const refusal = 'navigation_refused: mail.google.com'
+    const answers: Array<[unknown, unknown]> = [
+      [{ error: refusal }, { error: refusal + hint }],
+      [{ error: refusal + hint }, { error: refusal + hint }],
+      [{ error: 'timeout: the page did not load' }, { error: 'timeout: the page did not load' }],
+      [{ error: 42 }, { error: 42 }],
+      [{ tab: 't1' }, { tab: 't1' }],
+      ['opened', 'opened'],
+      [null, null],
+    ]
+    for (const [answer, expected] of answers) {
+      vi.spyOn(browser, 'runJob').mockResolvedValueOnce(answer as never)
+      expect(await call('headless_browser_open', { url: 'https://jobs.example.test/1' })).toEqual(expected)
+    }
+  })
+
   it('opens every page in a new tab under a job-apply guard that audits the application actions it allows', async () => {
     const url = 'https://jobs.example.test/apply'
     const { call, opened, events, infos } = await mount({

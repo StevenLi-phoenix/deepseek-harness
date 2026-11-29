@@ -1136,6 +1136,24 @@ describe('attaching files', () => {
     await session.close()
   })
 
+  it('describes each file input by its name, id, filter and label when the index is out of range, and as unnamed when it has none', async () => {
+    document.body.innerHTML = '<label for="cv">Resume</label><input type="file" id="cv" name="resume" accept=".pdf">'
+      + '<label>Cover letter <input type="file" name="cover"></label><input type="file" aria-label="Transcript"><input type="file">'
+    const { session } = await withTab()
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 9 }, ['/tmp/a.pdf']))
+      .rejects.toThrow('(0: name=resume id=cv accept=.pdf Resume; 1: name=cover Cover letter; 2: Transcript; 3: unnamed)')
+    await session.close()
+  })
+
+  it('still names the inputs when one cannot be described', async () => {
+    document.body.innerHTML = '<input type="file"><input type="file">'
+    const { session } = await withTab()
+    stub(Element.prototype, 'closest', () => { throw new Error('the element is gone') })
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 9 }, ['/tmp/a.pdf']))
+      .rejects.toThrow('(0: unnamed; 1: unnamed)')
+    await session.close()
+  })
+
   it('refuses an index past the file inputs and several files for a single input, and attaches several to a multiple input', async () => {
     document.body.innerHTML = '<input type="file" id="one"><input type="file" id="many" multiple>'
     const { session, page } = await withTab()
@@ -1593,8 +1611,9 @@ describe('job-apply calls over the fake page', () => {
   it('types at a point only into the editable field the click focused, through open shadow roots', async () => {
     document.body.innerHTML = '<input id="email" aria-label="Email"><textarea id="letter" aria-label="Letter"></textarea>'
       + '<input id="locked" aria-label="Locked" readonly><button id="send">Send</button><div id="host"></div>'
+      + '<div id="plain"></div><div id="pick" role="combobox" tabindex="0" aria-label="Pick one"></div>'
     const shadow = element('#host').attachShadow({ mode: 'open' })
-    shadow.innerHTML = '<input id="inner" aria-label="Inner">'
+    shadow.innerHTML = '<input id="inner" aria-label="Inner"><button id="go">Go</button>'
     const { session, page, tab } = await withJobTab()
     const typeInto = async (field: HTMLElement) => {
       stub(document, 'elementFromPoint', () => field.getRootNode() === shadow ? element('#host') : field)
@@ -1608,6 +1627,23 @@ describe('job-apply calls over the fake page', () => {
     expect(page.inserted).toEqual(['text', 'text', 'text'])
     await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
     await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*field=<words of its label or question>/u)
+    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one\./u)
+    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
+    ;(shadow.querySelector('#go') as HTMLElement).blur()
+    await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
+    await session.close()
+  })
+
+  it('says the page kept focus when the page cannot be asked what holds it', async () => {
+    document.body.innerHTML = '<div id="plain"></div>'
+    const { session, page, tab } = await withJobTab()
+    const original = page.page.evaluate.bind(page.page) as (fn: unknown, arg?: unknown) => Promise<unknown>
+    stub(page.page, 'evaluate', (async (fn: unknown, arg?: unknown) => String(fn).includes('shadowRoot')
+      ? await Promise.reject(new Error('Execution context was destroyed'))
+      : await original(fn, arg)) as never)
+    stub(document, 'elementFromPoint', () => element('#plain'))
+    await expect(asJob(session, async () => await session.fill({ point: { x: 5, y: 5 } }, 'text', tab)))
+      .rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
     await session.close()
   })
 
