@@ -428,6 +428,22 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     await expect(app.browser.fill({ selector: '#code0' }, 'A1b2C3d4E')).rejects.toThrow('first of 8 one-character boxes')
   }, 120_000)
 
+  it('types into a field whose input and label sit in a web component\'s shadow root, as SmartRecruiters\' spl-input', async () => {
+    const app = await boot()
+    await load(app, [
+      '<div><spl-input id="first-name-input"></spl-input><spl-input id="last-name-input"></spl-input></div><script>',
+      'for (const [host, label] of [["first-name-input", "First name"], ["last-name-input", "Last name"]]) {',
+      '  const root = document.getElementById(host).attachShadow({ mode: "open" });',
+      '  root.innerHTML = `<style>label::after { content: "*" }</style><label for="${host}">${label}</label><div><input id="${host}" type="text"></div>`;',
+      '}',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: 'field=First name *' }, 'Ada')
+    const page = await app.browser.page()
+    expect(await page.evaluate(() => document.querySelector('#first-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('Ada')
+    expect(await page.evaluate(() => document.querySelector('#last-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('')
+  }, 120_000)
+
   it('types a month into a Workday-style segment whose display pads the number', async () => {
     const app = await boot()
     await load(app, [

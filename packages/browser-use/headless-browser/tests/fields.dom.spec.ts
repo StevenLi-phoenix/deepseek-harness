@@ -136,6 +136,19 @@ describe('the field= engine and required markers', () => {
   })
 })
 
+describe('the field= engine and shadow roots', () => {
+  it('finds a field whose input and label sit in an open shadow root, and gives it no id selector', () => {
+    document.body.innerHTML = '<spl-input id="first"></spl-input>'
+    const root = document.getElementById('first')?.attachShadow({ mode: 'open' })
+    if (root === undefined) throw new Error('no host')
+    root.innerHTML = '<label for="first">First name</label><input id="first">'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    const found = engine.queryAll(document, 'First name *')
+    expect(found).toEqual([root.querySelector('input')])
+    expect(readField(found[0] as Element, FIELD_SELECTOR).selector).toBeUndefined()
+  })
+})
+
 describe('quoting a field= selector for Playwright', () => {
   it('quotes words that hold a quote mark, so a locator\'s appended >> nth=0 stays outside them', () => {
     expect(quoteFieldSelector('field=Please acknowledge Roblox\'s Job Applicant Privacy Notice'))

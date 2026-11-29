@@ -122,7 +122,12 @@ export function readField(element: Element, fields: string): FieldFacts {
   const byId = element.id === '' ? undefined : `#${escape(element.id)}`
   const name = element.getAttribute('name')
   const byName = name === null || name === '' ? undefined : `${tag}[name="${name.replace(/["\\]/gu, '\\$&')}"]`
-  const selector = byId !== undefined && only(byId) ? byId : byName !== undefined && only(byName) ? byName : undefined
+  // Inside a shadow root (SmartRecruiters' <spl-input id="first-name-input"> holds an <input id="first-name-input">)
+  // an id is no address: Playwright's CSS pierces shadow roots and finds the host too.
+  const inShadow = element.getRootNode() !== doc
+  const selector = inShadow
+    ? undefined
+    : byId !== undefined && only(byId) ? byId : byName !== undefined && only(byName) ? byName : undefined
   return { words, kind, visible, ...selector === undefined ? {} : { selector } }
 }
 
@@ -156,7 +161,8 @@ export interface SelectorEngine {
 /**
  * The `field=` engine: the fields under a root whose words, as {@link readField}
  * reads them, contain the selector's words, case-insensitively with whitespace
- * folded and asterisks (required markers) ignored. A body in quotes is taken without them. The engine runs in the page,
+ * folded and asterisks (required markers) ignored, open shadow roots included. A body
+ * in quotes is taken without them. The engine runs in the page,
  * so this factory gets the reader and the field list as arguments and must not
  * reference anything outside itself.
  * @param read - {@link readField}.
@@ -171,10 +177,18 @@ export function createFieldEngine(read: typeof readField, fields: string): Selec
     const trimmed = body.trim()
     return bare(trimmed.replace(/^(["'])(.*)\1$/su, (_whole: string, _quote: string, inner: string) => inner.replace(/\\(.)/gu, '$1')))
   }
+  // Web-component forms (SmartRecruiters' spl-input) keep the input and its label in an open shadow root.
+  const deep = (root: Element | Document | ShadowRoot): Element[] => {
+    const found = Array.from(root.querySelectorAll(fields))
+    const hosts = Array.from(root.querySelectorAll('*'))
+    if (root instanceof Element) hosts.unshift(root)
+    for (const host of hosts) if (host.shadowRoot !== null) found.push(...deep(host.shadowRoot))
+    return found
+  }
   const queryAll = (root: Element | Document, body: string): Element[] => {
     const want = wanted(body)
     if (want === '') return []
-    return Array.from(root.querySelectorAll(fields))
+    return deep(root)
       .filter(element => read(element, fields).words.some(words => bare(words).includes(want)))
   }
   return { queryAll, query: (root, body) => queryAll(root, body)[0] ?? null }

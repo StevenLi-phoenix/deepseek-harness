@@ -236,7 +236,8 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   // A DOM without CSS.escape (a test document) gets a backslash before every character outside [\w-].
   const cssEscape = (globalThis as { CSS?: { escape?: (value: string) => string } }).CSS?.escape
   const unique = (element: Element): string | undefined => {
-    if (element.id === '') return undefined
+    // An id inside a shadow root is no address: Playwright's CSS pierces shadow roots and can find its host too.
+    if (element.id === '' || element.getRootNode() !== element.ownerDocument) return undefined
     const escaped = `#${cssEscape === undefined ? element.id.replace(/[^\w-]/gu, '\\$&') : cssEscape(element.id)}`
     return element.ownerDocument.querySelectorAll(escaped).length === 1 ? escaped : undefined
   }
@@ -253,7 +254,17 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   const body = document.body as HTMLElement | null
   if (body === null) return []
   const matches: { readonly element: Element; readonly via: NamedElement['via']; readonly name: string }[] = []
-  for (const element of Array.from(body.querySelectorAll('*')).slice(0, 25_000)) {
+  // Web-component forms (SmartRecruiters' spl-input) keep the input and its label in an open shadow root.
+  const all: Element[] = []
+  const collect = (root: ParentNode): void => {
+    for (const element of Array.from(root.querySelectorAll('*'))) {
+      if (all.length >= 25_000) return
+      all.push(element)
+      if (element.shadowRoot !== null) collect(element.shadowRoot)
+    }
+  }
+  collect(body)
+  for (const element of all) {
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'path'].includes(element.tagName)) continue
     const hit = namesOf(element).find(({ name }) => test(name))
     if (hit !== undefined) matches.push({ element, ...hit })
@@ -277,7 +288,8 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     const byName = field === undefined || named === '' ? undefined : `${field.tagName.toLowerCase()}[name=${JSON.stringify(named)}]`
     const fieldSelector = field === undefined
       ? undefined
-      : unique(field) ?? (byName !== undefined && element.ownerDocument.querySelectorAll(byName).length === 1 ? byName : undefined)
+      : unique(field) ?? (byName !== undefined && field.getRootNode() === element.ownerDocument
+        && element.ownerDocument.querySelectorAll(byName).length === 1 ? byName : undefined)
     return {
       tag: element.tagName.toLowerCase(),
       ...role === undefined ? {} : { role },

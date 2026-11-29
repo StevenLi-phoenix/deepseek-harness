@@ -153,6 +153,16 @@ describe('the name an element is reported by', () => {
     expect(findNamedElements({ text: 'First name*', exact: true }).map(entry => entry.tag)).toEqual(['label', 'input'])
   })
 
+  it('finds a label and field inside an open shadow root, with no id selector the host also answers to', () => {
+    mount('<spl-input id="first"></spl-input>')
+    const root = find('#first').attachShadow({ mode: 'open' })
+    root.innerHTML = '<label for="first">First name</label><input id="first">'
+    for (const element of Array.from(root.querySelectorAll('*'))) drawn.add(element)
+    const found = findNamedElements(words('First name *'))
+    expect(found.map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
+    expect(found.map(entry => entry.idSelector)).toEqual([undefined, undefined])
+  })
+
   it('reports the rendered text where the engine provides it', () => {
     mount('<button id="save">Save<span hidden>draft copy</span></button>')
     Object.defineProperty(find('#save'), 'innerText', { value: 'Save' })
