@@ -384,7 +384,18 @@ export class BasicCompactionEngine extends CompactionEngine {
 
     let result: CompactionResult | null = null
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
+      // Node prices count visible content only, and a route can bill more for the same nodes (replayed
+      // encrypted reasoning, for one), so a tail kept at full retention can cost more than the threshold
+      // leaves room for. Each further attempt halves the tail, so a retry shadows new nodes instead of
+      // summarizing the previous checkpoint again.
+      const retainTokens = Math.floor(spec.retainTokens / 2 ** attempt)
+      if (attempt > 0) {
+        this.ctx.logger.info(
+          `compaction: ${measurement.totalTokens} estimated tokens still >= threshold ${spec.thresholdTokens} `
+          + `after attempt ${attempt}; retrying with a ${retainTokens}-token verbatim tail`,
+        )
+      }
+      const range = selectCompactableRange(agent.session, measurement, retainTokens)
       if (range === null) {
         if (result === null && !requireBelowThreshold) return null
         throw new Error(

@@ -885,6 +885,23 @@ describe('pressure measurement and retention', () => {
       .rejects.toThrow(/still above threshold after 1 compaction attempts/)
   })
 
+  it('halves the verbatim tail on a retry, so a tail that lands above threshold still compacts', async () => {
+    // Full retention keeps more than the threshold leaves room for, as on a route that bills replayed reasoning
+    // the node prices miss: the first checkpoint lands above threshold, and the retry must shadow new nodes
+    // rather than summarize that checkpoint again.
+    const ctx = createContext()
+    const compact = service({ auto: false, thresholdRatio: 0.5, retainTokens: 450 }, ctx)
+    const session = conversation(8)
+    const info = vi.spyOn(ctx.logger, 'info')
+
+    const result = await compactIfNeeded(compact, session)
+
+    expect(result).not.toBeNull()
+    expect(compact.calls).toHaveLength(2)
+    expect(ctx.tokenMeter.measure(session, session.requestHeader()).totalTokens).toBeLessThan(500)
+    expect(info.mock.calls.flat().join('\n')).toMatch(/after attempt 1; retrying with a 225-token verbatim tail/)
+  })
+
   it('rounds a retention cut head-ward to preserve tool-call/result pairing', async () => {
     const compact = service({
       auto: false,
