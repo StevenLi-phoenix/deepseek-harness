@@ -21,19 +21,19 @@ export const inject = ['web']
 /** Settings of the SearXNG search provider. */
 export interface Config {
   /** Instance base URL, with an optional path prefix; `/search` is appended. Defaults to `http://127.0.0.1:8888`. */
-  baseURL: string
+  baseURL?: string
   /** Results kept per search, from 1 through 50; a smaller request bound wins. Defaults to 10. */
-  count: number
+  count?: number
   /** SearXNG categories, comma-separated. Defaults to `general`. */
-  categories: string
+  categories?: string
   /** Result language, or `auto`. Defaults to `auto`. */
-  language: string
+  language?: string
   /** Safe-search level: 0 off, 1 moderate, 2 strict. Defaults to 0. */
-  safesearch: SearxngSafeSearch
+  safesearch?: SearxngSafeSearch
   /** Comma-separated engines to query; omitted uses the instance defaults. */
   engines?: string
   /** Deadline of one search in milliseconds. Defaults to 15000. */
-  timeoutMs: number
+  timeoutMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -48,11 +48,13 @@ export const Config: z<Config> = z.object({
 
 /** Register the SearXNG provider with `ctx.web`. */
 export function apply(ctx: Context, config: Config): void {
-  const provider = new SearxngProvider(config, {
+  // schemastery (Config) has already filled every defaulted field.
+  const resolved = config as Required<Omit<Config, 'engines'>> & Pick<Config, 'engines'>
+  const provider = new SearxngProvider(resolved, {
     debug: (message) => { ctx.logger.debug(message) },
     warn: (message) => { ctx.logger.warn(message) },
   })
-  ctx.logger.info(`web-search-searxng: ${provider.available() ? 'registered' : 'registered but unavailable (baseURL is not an http(s) URL)'} for ${config.baseURL}`)
+  ctx.logger.info(`web-search-searxng: ${provider.available() ? 'registered' : 'registered but unavailable (baseURL is not an http(s) URL)'} for ${resolved.baseURL}`)
   ctx.web.registerSearchProvider({
     id: provider.id,
     description: provider.description,
