@@ -1089,7 +1089,7 @@ describe('attaching files', () => {
     document.body.innerHTML = '<input type="file" id="one"><input type="file" id="many" multiple>'
     const { session, page } = await withTab()
     const files = ['/tmp/a.pdf', '/tmp/b.pdf']
-    await expect(session.attachFiles({ selector: 'input[type=file]', index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s); index 5 is out of range')
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s), so index runs from 0 to 1 (0: id=one; 1: id=many); index 5 is out of range.')
     await expect(session.attachFiles({ selector: 'input[type=file]' }, files)).rejects.toThrow('input[type=file] takes one file; attach the files one call each')
     expect(await session.attachFiles({ selector: 'input[type=file]', index: 1 }, files)).toMatchObject({ ref: 'input[type=file]', inputs: 2 })
     expect(page.attached.get(element('#many'))).toEqual(files)
@@ -1176,7 +1176,7 @@ describe('a trigger that names the file input itself', () => {
     const { session, page } = await withTab()
     const files = ['/tmp/a.pdf', '/tmp/b.pdf']
     const trigger = { selector: 'input[type=file]' }
-    await expect(session.attachFiles({ trigger, index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s); index 5 is out of range')
+    await expect(session.attachFiles({ trigger, index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s), so index runs from 0 to 1 (0: id=one; 1: id=many); index 5 is out of range.')
     await expect(session.attachFiles({ trigger }, files)).rejects.toThrow('input[type=file] takes one file; attach the files one call each')
     expect(await session.attachFiles({ trigger, index: 1 }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 2 })
     expect(page.attached.get(element('#many'))).toEqual(files)
@@ -1465,8 +1465,8 @@ describe('job-apply calls over the fake page', () => {
     await typeInto(element('#letter') as HTMLElement)
     await typeInto(shadow.querySelector('#inner') as HTMLElement)
     expect(page.inserted).toEqual(['text', 'text', 'text'])
-    await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow('The viewport point did not focus an editable field.')
-    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow('The viewport point did not focus an editable field.')
+    await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
+    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*axId from a page read/u)
     await session.close()
   })
 

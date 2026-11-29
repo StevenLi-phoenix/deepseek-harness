@@ -162,8 +162,20 @@ describe('JobRepository.read', () => {
     await writeFile(join(root, '.agents/skills/job-apply/references/Guide v2.md'), 'one\n二\nthree\n')
     await expect(repo.read('.agents/skills/job-apply/references/Guide v2.md', 2, 1)).resolves.toBe('二\n')
     await expect(repo.read('.agents/skills/job-apply/references/Guide v2.md', 8)).resolves.toBe('')
-    await expect(repo.read('TODO.md', 0)).rejects.toThrow('positive line number')
-    await expect(repo.read('TODO.md', 1, 401)).rejects.toThrow('1 through 400')
+    await writeFile(join(root, 'TODO.md'), 'a\nb\n')
+    // The nearest window answers a start below 1 or a limit above the cap; a limit below 1 still names what was given.
+    await expect(repo.read('TODO.md', 0)).resolves.toBe('a\nb\n')
+    await expect(repo.read('TODO.md', 2, 401)).resolves.toBe('b\n')
+    await expect(repo.read('TODO.md', 1, 0)).rejects.toThrow('(got start 1, limit 0); omit both to read the first 400 lines.')
+    await expect(repo.read('TODO.md', 1.5)).rejects.toThrow('whole line number')
+  })
+
+  it('names the missing parent and the directories beside it', async () => {
+    await mkdir(join(root, 'cover_letters/Acme'), { recursive: true })
+    await mkdir(join(root, 'cover_letters/Globex'), { recursive: true })
+    await expect(repo.read('cover_letters/Acme Corp/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/Acme Corp/ does not exist.'
+      + ' Directories there: cover_letters/Acme/, cover_letters/Globex/.')
   })
 
   it('limits both output lines and UTF-8 bytes, and rejects binary files', async () => {
@@ -195,7 +207,7 @@ describe('JobRepository.read', () => {
     const alias = join(fixture, 'clone-link')
     await symlink(root, alias)
     await expect(new JobRepository(alias, run).read('TODO.md')).rejects.toThrow('canonical directory')
-    await expect(repo.read('logs/secret.txt')).rejects.toThrow('real directories')
+    await expect(repo.read('logs/secret.txt')).rejects.toThrow('real directories within the clone: logs/ is reached through a link')
     await expect(repo.read('TODO.md')).rejects.toThrow('no links')
     await expect(repo.read('answers.md')).rejects.toThrow('no links')
   })

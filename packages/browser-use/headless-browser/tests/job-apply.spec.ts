@@ -583,10 +583,14 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_tabs', 'tabs')).toEqual(unsupported)
     expect(await call('headless_browser_tabs', [])).toEqual(unsupported)
     expect(await call('headless_browser_open', { url: 'https://jobs.example.test/', allowOrigin: true })).toEqual(unsupported)
-    const engines = { error: 'job-apply requires a single selector without internal browser engines' }
-    expect(await call('headless_browser_click', { tab: 't1', selector: 'form >> button' })).toEqual(engines)
-    expect(await call('headless_browser_upload', { tab: 't1', files: ['Resume.pdf'], trigger: 'internal:label="Resume"' })).toEqual(engines)
-    expect(await call('headless_browser_credential', { tab: 't1', action: 'fill', selector: '#password', confirmSelector: 'a >> b' })).toEqual(engines)
+    const refused = (key: string, part: string) => ({ error: `job-apply takes one plain selector per call; ${key} was refused because ${part}.`
+      + ' Pass one CSS selector (for example button:has-text("Apply") or form input[name="email"]), or the axId from a page read.' })
+    const chained = '`>>` chains several selectors'
+    expect(await call('headless_browser_click', { tab: 't1', selector: 'form >> button' })).toEqual(refused('selector', chained))
+    expect(await call('headless_browser_upload', { tab: 't1', files: ['Resume.pdf'], trigger: 'internal:label="Resume"' }))
+      .toEqual(refused('trigger', '`internal:` names a Playwright-internal engine'))
+    expect(await call('headless_browser_credential', { tab: 't1', action: 'fill', selector: '#password', confirmSelector: 'a >> b' }))
+      .toEqual(refused('confirmSelector', chained))
   })
 
   it('requires a non-blank owned tab id on every call but open and tabs', async () => {
@@ -599,7 +603,8 @@ describe('the job-apply browser scope', () => {
 
   it('refuses to open a denied URL before the browser sees it, naming only its host', async () => {
     const { call, opened, warnings } = await mount()
-    expect(await call('headless_browser_open', { url: 'https://mail.google.com/mail/u/0/#inbox' })).toEqual({ error: 'navigation_refused: mail.google.com' })
+    expect(await call('headless_browser_open', { url: 'https://mail.google.com/mail/u/0/#inbox' })).toEqual({ error: 'navigation_refused: mail.google.com.'
+      + ' The job browser never opens this host; do not retry it here. Read a public page on it with web_fetch (the owner\'s résumé site included).' })
     expect(opened).toEqual([])
     expect(warnings).toEqual(['headless-browser: %s navigation_refused: mail.google.com'])
   })

@@ -36,6 +36,31 @@ const docxType = 'application/vnd.openxmlformats-officedocument.wordprocessingml
 const SNAPSHOT_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const satisfies readonly ImageMediaType[]
 const REQUIRED_INTEGER = { type: 'integer', required: true } as const
 
+/**
+ * What a worker does after a refused host, added to the tool's answer only (the log keeps the bare host). Workers retried
+ * readme.lishuyu.app 69 times in one round, which the job-apply skill names as the owner's résumé, and stopped there.
+ */
+const REFUSED_HOST_HINT = '. The job browser never opens this host; do not retry it here. Read a public page on it with web_fetch'
+  + ' (the owner\'s résumé site included).'
+
+/** Add {@link REFUSED_HOST_HINT} to a tool answer that is a navigation refusal. */
+function withRefusalHint<T>(result: T): T {
+  if (typeof result !== 'object' || result === null || !('error' in result)) return result
+  const { error } = result
+  if (typeof error !== 'string' || !error.startsWith('navigation_refused: ') || error.includes(REFUSED_HOST_HINT)) return result
+  return { ...result, error: error + REFUSED_HOST_HINT }
+}
+
+/**
+ * Say which part of a selector job-apply refuses and what to pass instead.
+ * @param key - the argument that carried it.
+ * @param value - the refused selector.
+ */
+function selectorRefusal(key: string, value: string): string {
+  const part = value.includes('>>') ? '`>>` chains several selectors' : '`internal:` names a Playwright-internal engine'
+  return `job-apply takes one plain selector per call; ${key} was refused because ${part}. Pass one CSS selector`
+    + ' (for example button:has-text("Apply") or form input[name="email"]), or the axId from a page read.'
+}
 /** Strict upload policy for exact PDF names; never give Chromium a local filesystem path. */
 export class JobApplyUploads {
   /** Absolute `private/` and `cover_letters/` directories under the configured root, where approved upload files live. */
@@ -160,7 +185,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
           || Object.keys(args).some(key => !Object.hasOwn(scoped, key))) return { error: 'unsupported job-apply browser arguments' }
         for (const key of ['selector', 'trigger', 'confirmSelector']) {
           const value: unknown = Object.hasOwn(args, key) ? Object.entries(args).find(([name]) => name === key)?.[1] : undefined
-          if (typeof value === 'string' && (value.includes('>>') || value.includes('internal:'))) return { error: 'job-apply requires a single selector without internal browser engines' }
+          if (typeof value === 'string' && (value.includes('>>') || value.includes('internal:'))) return { error: selectorRefusal(key, value) }
         }
         if (needsTab && (!('tab' in args) || typeof args.tab !== 'string' || args.tab.trim() === '')) {
           return { error: 'supply the id of an owned tab' }
@@ -168,7 +193,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
         if (isOpen && 'url' in args && typeof args.url === 'string' && deniedJobUrl(args.url)) {
           const error = new JobNavigationRefused(args.url).message
           ctx.logger.warn('headless-browser: %s', error)
-          return { error }
+          return { error: error + REFUSED_HOST_HINT }
         }
         const guard = new ActionGuard({ sensitivePolicy: 'job-apply',
           onEvent: (event) => {
@@ -178,7 +203,8 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
             ctx.emit('headless-browser/security', event)
           },
         })
-        return await bridge.browser.runJob(owner, guard, () => definition.execute(isOpen ? { ...args, newTab: true } : args, exec))
+        const answer = await bridge.browser.runJob(owner, guard, () => definition.execute(isOpen ? { ...args, newTab: true } : args, exec))
+        return withRefusalHint(answer)
       },
     })
   }

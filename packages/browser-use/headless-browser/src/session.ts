@@ -278,6 +278,56 @@ type Actionable = (Locator | ElementHandle<Element>) & {
   evaluate<R>(probe: (node: Element) => R): Promise<R>
 }
 
+/** Untrusted page text cut to one short line for an error. */
+function shortText(text: string, max = 60): string {
+  const line = text.replace(/\s+/gu, ' ').trim()
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/**
+ * The error for an upload index past the file inputs a target found: the valid range, what each input is, and why one
+ * may be missing (workers passed index 1 for a cover-letter field 44 times in one round, and most forms show that
+ * field only after the résumé is attached).
+ * @param ref - the selector or reference the inputs came from.
+ * @param inputs - candidate indices of the file inputs.
+ * @param index - the index the call gave.
+ * @param element - the candidate at an index.
+ */
+async function indexOutOfRange(ref: string, inputs: readonly number[], index: number | undefined,
+  element: (index: number) => Actionable): Promise<string> {
+  const described: string[] = []
+  for (const [position, candidate] of inputs.slice(0, 6).entries()) {
+    const facts = await element(candidate).evaluate((node) => {
+      const input = node as HTMLInputElement
+      const forLabel = input.id === '' ? undefined : [...document.querySelectorAll('label')].find(label => label.htmlFor === input.id)
+      const label = forLabel?.textContent ?? input.closest('label')?.textContent ?? input.getAttribute('aria-label') ?? ''
+      return [input.name && `name=${input.name}`, input.id && `id=${input.id}`, input.accept && `accept=${input.accept}`, label]
+        .filter(Boolean).join(' ')
+    }).catch(() => '')
+    described.push(`${String(position)}: ${shortText(facts) || 'unnamed'}`)
+  }
+  return `${ref} matches ${String(inputs.length)} file input(s), so index runs from 0 to ${String(inputs.length - 1)} (${described.join('; ')});`
+    + ` index ${String(index)} is out of range. A second upload field often appears only after the first takes a file:`
+    + ' attach to index 0, read the form again, then upload to the field that appeared.'
+}
+
+/**
+ * What holds focus after a point click that reached no editable field, as a short tag, type, role and name.
+ * @param page - the tab's page.
+ */
+async function focusedDescription(page: Page): Promise<string> {
+  const described = await page.evaluate(() => {
+    let element = document.activeElement
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+    if (element === null || element === document.body || element === document.documentElement) return ''
+    const type = element instanceof HTMLInputElement ? ` type=${element.type}` : ''
+    const role = element.getAttribute('role')
+    const name = element.getAttribute('aria-label') ?? element.getAttribute('name') ?? element.textContent
+    return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
+  }).catch(() => '')
+  return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+}
+
 /**
  * @param resolution - the candidates a target resolved to.
  * @returns indices of the candidates that are `input[type=file]`, in document order.
@@ -1500,7 +1550,9 @@ export class HeadlessBrowserSession {
           // The trigger named the hidden file input itself, as SAP SuccessFactors labels its own with "Upload from Device";
           // it takes the files the way a selector-named input does.
           const pick = inputs[target.index ?? 0]
-          if (pick === undefined) throw new Error(`${resolution.ref} matches ${String(inputs.length)} file input(s); index ${String(target.index)} is out of range`)
+          if (pick === undefined) {
+            throw new Error(await indexOutOfRange(resolution.ref, inputs, target.index, index => resolution.element(index)))
+          }
           const input = resolution.element(pick)
           if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
             throw new Error(`${resolution.ref} takes one file; attach the files one call each`)
@@ -1539,7 +1591,7 @@ export class HeadlessBrowserSession {
         throw new Error(`${selector} matches no input[type=file] (${String(count)} element(s) matched); name the file input, or pass trigger for the button that opens the chooser`)
       }
       const pick = inputs[target.index ?? 0]
-      if (pick === undefined) throw new Error(`${selector} matches ${String(inputs.length)} file input(s); index ${String(target.index)} is out of range`)
+      if (pick === undefined) throw new Error(await indexOutOfRange(selector, inputs, target.index, index => locator.nth(index)))
       const input = locator.nth(pick)
       if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
         throw new Error(`${selector} takes one file; attach the files one call each`)
@@ -1827,7 +1879,10 @@ export class HeadlessBrowserSession {
     })
     try {
       const field = handle.asElement()
-      if (field === null) throw new Error('The viewport point did not focus an editable field.')
+      if (field === null) {
+        throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(page)}.`
+          + ' Type by the field\'s selector or its axId from a page read; a select or combobox takes its option text that way too.')
+      }
       const hit = readElementFacts(await field.evaluate(probeElement))
       this.#authorizeTarget(url, hit)
       this.#accept(this.#activeGuard().decideTarget({ action: 'type', url, ref: 'focused field', candidates: [hit], allowOrigin: false }))
