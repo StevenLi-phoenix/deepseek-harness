@@ -220,9 +220,14 @@ describe('the watch', () => {
       await serviceWrite(ctx, dir, { a: task('check disk daily') })
       await vi.advanceTimersByTimeAsync(60_000)
       await settle()
+      // The last scan runs on the real clock: on a loaded runner it can outlast the fixed settle, so wait for the baseline it writes.
+      const baselineTasks = async (): Promise<string[]> => {
+        const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { scheduleTasks: Record<string, string> }
+        return Object.keys(baseline.scheduleTasks)
+      }
+      for (let waited = 0; waited < 10_000 && (await baselineTasks()).join() !== 'a'; waited += 50) await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+      expect(await baselineTasks()).toEqual(['a'])
       expect(notices).toEqual([])
-      const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { scheduleTasks: Record<string, string> }
-      expect(Object.keys(baseline.scheduleTasks)).toEqual(['a'])
     })
 
     it('tells the owner, with counts and no content, when the file is edited behind the service', async () => {
