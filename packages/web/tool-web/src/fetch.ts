@@ -13,6 +13,7 @@ import type { GenericCallView, ToolResult, WebFetchResultView } from '@deepseek-
 import type { WebFetchBody, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { EXTERNAL_WEB_CONTENT_NOTICE } from './trust.ts'
+import type { PageDigest } from './digest.ts'
 
 /**
  * The shared HTML→markdown converter: turndown over its bundled domino DOM,
@@ -103,13 +104,19 @@ turndown.addRule('tableRowWithoutSpanExpansion', {
  * @param args - the schema-validated `web_fetch` arguments.
  * @returns the arguments as the seam's request fields.
  */
-export function parseFetchArgs(args: { url: string; start?: number }): { url: string; start?: number } {
+export function parseFetchArgs(args: { url: string; start?: number; prompt?: string }): { url: string; start?: number; prompt?: string } {
   if (args.url.trim().length === 0) throw new ToolArgsError(['url must be a non-empty string'])
   // Strict-schema providers fill an unused integer with 0, which reads from the beginning like an absent start.
   const start = args.start ?? 0
   if (!Number.isSafeInteger(start) || start < 0) throw new ToolArgsError(['start must be a non-negative integer'])
-  return start === 0 ? { url: args.url } : { url: args.url, start }
+  // Strict-schema providers fill an unused string with '', which asks for the page text like an absent prompt.
+  const prompt = args.prompt?.trim() ?? ''
+  if (prompt.length > MAX_PROMPT_CHARS) throw new ToolArgsError([`prompt must be at most ${String(MAX_PROMPT_CHARS)} characters`])
+  return { url: args.url, ...start === 0 ? {} : { start }, ...prompt === '' ? {} : { prompt } }
 }
+
+/** Longest `prompt` a `web_fetch` call accepts, in characters. */
+const MAX_PROMPT_CHARS = 2000
 
 /**
  * The `web_fetch` output value: the seam's result, narrowed to one window of its text when the text is longer than one
@@ -496,6 +503,40 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
 }
 
 /**
+ * Answer a `web_fetch` prompt with the page digest: the page's converted text, from `start`, goes to the helper model
+ * and only its answer returns. A digest that cannot be made returns the page text instead, with a one-line note.
+ * @param result - the seam's fetch outcome.
+ * @param input - the parsed call; `prompt` is set.
+ * @returns the output value: the answer as a text body, or the page window when there is no answer.
+ */
+export async function digestFetchResult(result: WebFetchResult, input: { start?: number; prompt: string }, digest: PageDigest,
+  maxOutputChars: number, signal: AbortSignal): Promise<WebFetchValue> {
+  const text = renderBody(result.body, maxOutputChars).text
+  const from = Math.min(input.start ?? 0, text.length)
+  const page = text.slice(from, from + digest.maxInputChars)
+  const end = from + page.length
+  const outcome = page.trim() === ''
+    ? { ok: false as const, reason: 'the page has no text', ms: 0 }
+    : await digest.digest({ url: result.url, prompt: input.prompt, page, note: `(page text characters ${String(from)}-${String(end)} of ${String(text.length)})` }, signal)
+  if (outcome.ok) {
+    const rest = end < text.length
+      ? `\n\n(The helper read characters ${String(from)}-${String(end)} of ${String(text.length)}. Call web_fetch again with the same url and prompt and start: ${String(end)} for the rest.)`
+      : ''
+    const content = `Digest of the page for: ${input.prompt}\n\n${outcome.answer}${rest}\n\n(Written by a helper model from the page; call web_fetch without prompt to read the page itself.)`
+    return { url: result.url, statusCode: result.statusCode, truncated: false, body: { kind: 'text', content } }
+  }
+  const value = pageFetchResult(result, input.start ?? 0, maxOutputChars)
+  const note = `No digest (${outcome.reason}); the page text follows.`
+  const content = value.body.kind === 'html' ? `<p>${escapeHtml(note)}</p>\n${value.body.content}` : `${note}\n\n${value.body.content}`
+  return { ...value, body: { ...value.body, content } }
+}
+
+/** Escape text for an HTML text node, so a note prepended to markup renders as text. */
+function escapeHtml(text: string): string {
+  return text.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;')
+}
+
+/**
  * Register the `web_fetch` tool and its scope-aware system-prompt guidance. A model step admits the
  * tool, and so declares, dispatches, and describes it, only while `ctx.web.fetchReady()` answers true
  * for the step's chat route.
@@ -508,7 +549,7 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
  *   {@link formatFetchOutput}) and on source characters converted synchronously.
  * @param publicOnly - whether the provider must enforce public-only connections on every hop.
  */
-export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChars: number, publicOnly = false): void {
+export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChars: number, publicOnly = false, digest?: PageDigest): void {
   ctx.systemPrompt.section({
     name: 'tool:web_fetch',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
@@ -520,14 +561,23 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
 
   ctx.tools.register(defineTool({
     name: 'web_fetch',
-    description: publicOnly
+    description: (publicOnly
       ? 'Fetch the content of a public HTTP(S) URL and return it decoded to text. Non-public destinations are refused.'
-      : 'Fetch the content of a specific HTTP(S) URL and return it decoded to text.',
+      : 'Fetch the content of a specific HTTP(S) URL and return it decoded to text.')
+      + (digest === undefined ? '' : ' With `prompt`, a helper model reads the whole page and only its answer returns: use it to pull facts or'
+        + ' listings out of a long page (postings with title, location, URL and date; a deadline; requirements) so the page does not stay in'
+        + ' your context. Omit `prompt` when you need the exact page text.'),
     parameters: {
       url: { type: 'string', required: true, description: 'The HTTP(S) URL to fetch.' },
       start: {
         type: 'integer',
         description: 'Character offset to read a long text from, as the previous output\'s continuation note names; omit or 0 to read from the beginning.',
+      },
+      ...digest === undefined ? {} : {
+        prompt: {
+          type: 'string',
+          description: 'What to extract from the page, for example "every posting from the last 14 days: title, company, location, URL, date". Omit for the page text.',
+        },
       },
     },
     output: {
@@ -576,6 +626,9 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         { url: input.url, ...publicOnly ? { publicOnly } : {} },
         exec.signal,
       )
+      if (input.prompt !== undefined && digest !== undefined) {
+        return await digestFetchResult(result, { ...input, prompt: input.prompt }, digest, maxOutputChars, exec.signal)
+      }
       const value = pageFetchResult(result, input.start ?? 0, maxOutputChars)
       if (value.start !== undefined) {
         ctx.logger.info('tool-web: web_fetch window %d-%d of %d characters%s', value.start, value.start + value.body.content.length,

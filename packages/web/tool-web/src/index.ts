@@ -13,11 +13,16 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
 import { applyWebSearchTool, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, WEB_SEARCH_SUMMARY_MAX_CHARS } from './search.ts'
 import { applyWebFetchTool } from './fetch.ts'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { DIGEST_DEFAULTS, PageDigest, type FetchDigestConfig } from './digest.ts'
 
 export { WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, applyWebSearchTool, formatSearchOutput, presentSearchCall, presentSearchResult, searchMetaFromValue, searchMetaFromResult } from './search.ts'
 export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
+export { DIGEST_DEFAULTS, DIGEST_SYSTEM_PROMPT, PageDigest, magicPacket } from './digest.ts'
+export type { FetchDigestConfig, DigestOutcome } from './digest.ts'
+export { digestFetchResult } from './fetch.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-web'
@@ -55,6 +60,11 @@ export interface Config {
   searchTimeoutMs?: number
   /** Cap on source characters converted and complete `web_fetch` output characters. Defaults to 200000. */
   fetchMaxOutputChars?: number
+  /**
+   * Helper model that answers a `web_fetch` `prompt` from the page (an OpenAI-compatible endpoint such as a self-hosted
+   * vLLM). Unset: `web_fetch` has no `prompt` parameter.
+   */
+  fetchDigest?: FetchDigestConfig | undefined
 }
 
 export const Config: z<Config> = z.object({
@@ -67,10 +77,20 @@ export const Config: z<Config> = z.object({
   fetchTimeoutMs: z.number().default(DEFAULT_WEB_TOOL_TIMEOUT_MS),
   searchTimeoutMs: z.number().default(DEFAULT_WEB_TOOL_TIMEOUT_MS),
   fetchMaxOutputChars: z.number().default(DEFAULT_FETCH_MAX_OUTPUT_CHARS),
+  fetchDigest: z.union([z.object({
+    baseURL: z.string().required(),
+    model: z.string().required(),
+    apiKeyEnv: z.string(),
+    maxInputChars: z.number().default(DIGEST_DEFAULTS.maxInputChars),
+    maxOutputTokens: z.number().default(DIGEST_DEFAULTS.maxOutputTokens),
+    timeoutMs: z.number().default(DIGEST_DEFAULTS.timeoutMs),
+    retryAfterMs: z.number().default(DIGEST_DEFAULTS.retryAfterMs),
+    wakeOnLan: z.union([z.object({ mac: z.string().required(), broadcast: z.string(), port: z.number() }), z.const(undefined)]),
+  }), z.const(undefined)]),
 })
 
 /** Complete config after schemastery applies every field default. */
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Required<Omit<Config, 'fetchDigest'>> & Pick<Config, 'fetchDigest'>
 
 /** Configured count, timeout, and character caps must be positive integers. */
 function assertPositiveInteger(name: string, value: number): void {
@@ -102,5 +122,18 @@ export function apply(ctx: Context, config: Config): void {
       ctx, resolved.searchMaxResults, resolved.searchMaxQueries, resolved.searchSummaryMaxChars, resolved.searchTimeoutMs, resolved.fetch,
     )
   }
-  if (resolved.fetch) applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly)
+  const digestConfig = resolved.fetchDigest
+  let digest: PageDigest | undefined
+  if (resolved.fetch && digestConfig !== undefined) {
+    if (!/^https?:\/\//u.test(digestConfig.baseURL)) throw new Error('tool-web: fetchDigest.baseURL must be an http(s) URL')
+    for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs'] as const) {
+      const value = digestConfig[field]
+      if (value !== undefined) assertPositiveInteger(`fetchDigest.${field}`, value)
+    }
+    const keyName = digestConfig.apiKeyEnv
+    const apiKey = (): string | undefined => keyName === undefined ? undefined : launchEnvironmentOf(ctx).get(keyName)?.value || undefined
+    digest = new PageDigest(digestConfig, apiKey, ctx.logger)
+    ctx.logger.info('tool-web: web_fetch digest via %s (%s)', digestConfig.baseURL, digestConfig.model)
+  }
+  if (resolved.fetch) applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly, digest)
 }
