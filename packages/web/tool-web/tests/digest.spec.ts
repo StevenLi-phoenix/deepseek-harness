@@ -216,6 +216,17 @@ describe('web_fetch page digest', () => {
     await none.fiber.dispose()
   })
 
+  it('offers no prompt when fetchDigest names no base URL at all, and sends no key when its variable is unset', async () => {
+    const nameless = await mount({ fetchDigest: { model: 'm' } })
+    expect(nameless.schema()).not.toContain('"prompt"')
+    await nameless.fiber.dispose()
+    const keyless = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', apiKeyEnv: 'NOT_SET' } })
+    await keyless.call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.auth).toBeUndefined()
+    await keyless.fiber.dispose()
+  })
+
   it('flattens a text page\'s inline HTML table before the helper reads it', async () => {
     const readme = '# New Grad\n\n<table><tr><th>Company</th><th>Location</th><th>Apply</th></tr>\n'
       + '<tr><td><strong><a href="https://simplify.jobs/c/Acme">Acme</a></strong></td><td>SF</br>NYC</td>'

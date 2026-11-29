@@ -91,7 +91,12 @@ export const Config: z<Config> = z.object({
 })
 
 /** Complete config after schemastery applies every field default. */
-type ResolvedConfig = Required<Omit<Config, 'fetchDigest'>> & Pick<Config, 'fetchDigest'>
+type ResolvedConfig = Required<Omit<Config, 'fetchDigest'>> & {
+  fetchDigest: (FetchDigestConfig & Required<Pick<FetchDigestConfig, DigestNumberField>>) | undefined
+}
+
+/** The `fetchDigest` limits the schema always fills in. */
+type DigestNumberField = 'maxInputChars' | 'maxOutputTokens' | 'timeoutMs' | 'retryAfterMs' | 'healthTimeoutMs'
 
 /** Configured count, timeout, and character caps must be positive integers. */
 function assertPositiveInteger(name: string, value: number): void {
@@ -127,8 +132,7 @@ export function apply(ctx: Context, config: Config): void {
   let digest: PageDigest | undefined
   if (resolved.fetch && digestConfig !== undefined) {
     for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs', 'healthTimeoutMs'] as const) {
-      const value = digestConfig[field]
-      if (value !== undefined) assertPositiveInteger(`fetchDigest.${field}`, value)
+      assertPositiveInteger(`fetchDigest.${field}`, digestConfig[field])
     }
     const env = launchEnvironmentOf(ctx)
     const baseURL = (digestConfig.baseURLEnv === undefined ? undefined : env.get(digestConfig.baseURLEnv)?.value) || digestConfig.baseURL

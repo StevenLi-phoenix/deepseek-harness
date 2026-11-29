@@ -81,10 +81,10 @@ const MARKUP = /<\/?(?:table|thead|tbody|tr|td|th|a|br|div|p|img|details|summary
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', nbsp: ' ' }
 
 function decodeEntities(text: string): string {
-  return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu, (whole, dec?: string, hex?: string, name?: string) => {
+  return text.replace(/&(?:#(\d+)|#x([\da-f]+)|([a-z]+));/giu, (whole: string, dec?: string, hex?: string, name: string = '') => {
     const code = dec === undefined ? (hex === undefined ? undefined : Number.parseInt(hex, 16)) : Number.parseInt(dec, 10)
     if (code !== undefined) return code > 0 && code <= 0x10_ffff ? String.fromCodePoint(code) : whole
-    return ENTITIES[name?.toLowerCase() ?? ''] ?? whole
+    return ENTITIES[name.toLowerCase()] ?? whole
   })
 }
 
@@ -113,7 +113,7 @@ export function compactPage(text: string): string {
   if (MARKUP.test(out)) {
     out = out.replace(/<tr\b[^>]*>([\s\S]*?)<\/tr>/giu, (_whole, row: string) => {
       const cells = [...row.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/giu)]
-        .map(cell => inlineText(cell[1] ?? '').replace(/\s*\n\s*/gu, ' ').trim())
+        .map(([, inner = '']) => inlineText(inner).replace(/\s*\n\s*/gu, ' ').trim())
       return cells.length === 0 ? '' : `\n${cells.join(' | ')}\n`
     })
     out = inlineText(out)
@@ -271,6 +271,7 @@ export class PageDigest {
     this.lastWake = this.now()
     let packet: Buffer
     try { packet = magicPacket(target.mac) } catch (error) {
+      /* v8 ignore next -- magicPacket throws only Error instances. */
       this.log.warn('tool-web: web_fetch digest wake skipped: %s', error instanceof Error ? error.message : String(error))
       return
     }
