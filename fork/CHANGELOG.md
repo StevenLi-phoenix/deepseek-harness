@@ -11,6 +11,9 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
   trades capability for tokens, which is the wrong trade; real savings come
   from what a turn sends, not from forgetting.
 
+### Added
+- `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
+
 ### Fixed
 - Gmail verification reads a five-character code of letters and digits (2026-11-28): on 866c38f2ae, Waymo's Clinch Talent identity email still gave no code at 17:06 ET; its one token holding a digit near "code" had the shape AAA99 and the message had no digit run, while a mixed code had to be 6–8 capital letters and digits. Under a verification-worded subject, the one 5–8 character token of letters (either case) and digits within 80 characters of the word "code" now counts where nothing else does, unless it reads as a quantity (`10min`), and no-code shapes tell capital from small letters and give each token's signed offset from "code".
 - Gmail verification reads a code the word "code" introduces, and a code of capital letters and digits (2026-11-28): after 71dba5d8d5, Waymo's Clinch Talent identity email was read under its pinned sender host at 15:23 ET but gave no code, since a code had to sit next to verification wording in its own text and be digits only. Under a verification-worded subject the body's word "code" now counts as that wording, a 6–8 character token of capital letters and digits counts where no digit code does, and a worded message that gives neither a code nor a link logs where one could have been (counts and A/9 character shapes, never a token).
