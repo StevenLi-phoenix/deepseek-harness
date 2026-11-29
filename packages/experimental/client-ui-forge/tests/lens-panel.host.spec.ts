@@ -155,7 +155,16 @@ describe('forgePanel lenses over local changes', () => {
     expect(lens.classify).toHaveBeenCalledTimes(1)
   })
 
-  it('reads the old side at HEAD, at the index, and before the first chosen commit', async () => {
+  /**
+   * A project whose `tracked.txt` is `staged` in the index and `working` in the checkout, with the panel open and a
+   * lens that records both sides of every file. Each scope below gets its own, so a slow Git host spends its time on
+   * one scope per test rather than all of them in one.
+   */
+  async function stagedAndWorking(): Promise<{
+    readonly repo: string
+    readonly reads: string[]
+    readonly ask: (scope: Extract<ForgeLensRequest['source'], { kind: 'local' }>['scope']) => Promise<void>
+  }> {
     const repo = await project()
     await writeFile(join(repo, 'tracked.txt'), 'staged\n')
     await git(repo, 'add', 'tracked.txt')
@@ -167,20 +176,26 @@ describe('forgePanel lenses over local changes', () => {
       const { files } = await opened.ctx.forgePanel.localDiff(opened.session, scope, signal)
       await frames(opened.ctx, opened.session, { source: { kind: 'local', scope }, version: lensVersion(files), lens: 'fixture/exports' })
     }
-    await ask({ kind: 'branch', base: 'refs/remotes/origin/main', commits: null })
-    await ask({ kind: 'uncommitted' })
-    await ask({ kind: 'staged' })
-    await ask({ kind: 'unstaged' })
+    return { repo, reads, ask }
+  }
+
+  it.each([
+    ['the branch against its base', { kind: 'branch', base: 'refs/remotes/origin/main', commits: null }, 'tracked.txt old="initial\\n" new="working\\n"'],
+    ['every uncommitted change, at HEAD', { kind: 'uncommitted' }, 'tracked.txt old="initial\\n" new="working\\n"'],
+    ['the staged changes, at HEAD', { kind: 'staged' }, 'tracked.txt old="initial\\n" new="staged\\n"'],
+    ['the unstaged changes, at the index', { kind: 'unstaged' }, 'tracked.txt old="staged\\n" new="working\\n"'],
+  ] as const)('reads the old side of %s', async (_name, scope, read) => {
+    const { reads, ask } = await stagedAndWorking()
+    await ask(scope)
+    expect(reads).toEqual([read])
+  })
+
+  it('reads the old side before the first chosen commit', async () => {
+    const { repo, reads, ask } = await stagedAndWorking()
     await git(repo, 'commit', '--quiet', '-m', 'staged')
     const commit = await git(repo, 'rev-parse', 'HEAD')
     await ask({ kind: 'branch', base: null, commits: { from: commit, to: commit } })
-    expect(reads).toEqual([
-      'tracked.txt old="initial\\n" new="working\\n"',
-      'tracked.txt old="initial\\n" new="working\\n"',
-      'tracked.txt old="initial\\n" new="staged\\n"',
-      'tracked.txt old="staged\\n" new="working\\n"',
-      'tracked.txt old="initial\\n" new="staged\\n"',
-    ])
+    expect(reads).toEqual(['tracked.txt old="initial\\n" new="staged\\n"'])
   })
 
   it('reads a renamed file\'s old side at its previous path and a deleted file\'s new side as missing', async () => {
