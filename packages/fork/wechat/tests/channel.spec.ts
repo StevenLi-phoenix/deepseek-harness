@@ -297,6 +297,8 @@ function assistant(text: string): unknown {
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'wechat-channel-'))
+  // The relay reads its job-lead target from $DSH_HOME; a real Host's state file must not leak into these tests.
+  vi.stubEnv('DSH_HOME', dir)
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-10-21T18:00:00.000Z'))
 })

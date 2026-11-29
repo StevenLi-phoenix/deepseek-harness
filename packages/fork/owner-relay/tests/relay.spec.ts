@@ -6,7 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { MainAgentMessage, OwnerNote } from '@deepseek-ai/dsh-event-bus'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceActiveSessionError } from '@deepseek-ai/dsh-workspace'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readJobLeadState } from '../src/job-lead-state.ts'
 import OwnerRelay, { type RelayAnswer, type RelayChannel, type RelayDecision, type RelayDelivery } from '../src/index.ts'
 
@@ -18,6 +18,13 @@ interface LogLine {
 
 const contexts: Context[] = []
 const cleanups: Array<() => Promise<void>> = []
+
+// The relay reads its job-lead target from $DSH_HOME; a real Host's state file must not leak into these tests.
+beforeEach(async () => {
+  const home = await mkdtemp(join(tmpdir(), 'relay-home-'))
+  vi.stubEnv('DSH_HOME', home)
+  cleanups.push(async () => { await rm(home, { recursive: true }) })
+})
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
