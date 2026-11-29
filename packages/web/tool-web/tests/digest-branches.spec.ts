@@ -42,7 +42,7 @@ describe('PageDigest transport', () => {
   })
 
   it('names a failure whose answer body cannot be read', async () => {
-    const broken = { ok: false, status: 502, text: () => Promise.reject(new Error('reset')) } as unknown as Response
+    const broken = Object.assign(new Response(null, { status: 502 }), { text: () => Promise.reject(new Error('reset')) })
     const out = await digestOver(vi.fn<typeof fetch>().mockResolvedValue(broken)).digest(CALL, new AbortController().signal)
     expect(out).toMatchObject({ ok: false, reason: 'HTTP 502' })
   })
