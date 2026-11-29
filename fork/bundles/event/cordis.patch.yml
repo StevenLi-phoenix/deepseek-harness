@@ -34,18 +34,11 @@
 # Read-before-write for write and edit (upgrade guide v0.2.2-alpha.2/fs-observation-policy-default-off).
 - id: fs-observation-policy
   disabled: false
-# Search through DeepSeek's Search API: one priced request per query (about ¥0.005), no model call.
-# `deepseek-official` sent every query through a deepseek-v4-flash Messages request with up to 5 server-side
-# searches (about ¥0.01 each, outside the gateway ledger); job-apply ran 4,395 of them on 2026-11-28 (¥45.64).
+# Search through the Messages route (upgrade guide v0.2.2-alpha.2/web-search-default-provider).
 - id: web
   config:
-    searchProvider: deepseek-search-api
+    searchProvider: deepseek-official
     fetchProvider: http
-# The API key in .credentials.yaml pays; the Sessions here chat on codex, never on the DeepSeek account route.
-- id: web-deepseek-api
-  config:
-    searchBilling: api-key
-    fetchBilling: api-key
 # web_fetch reads a long text in windows (its `start` parameter), which needs the whole text: SimplifyJobs'
 # internship and new-grad READMEs are about 850,000 characters, and the 100,000-character default cut them.
 - id: web-fetch-http

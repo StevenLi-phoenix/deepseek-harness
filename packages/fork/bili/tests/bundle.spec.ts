@@ -59,11 +59,9 @@ describe('event bundle', () => {
   it('keeps what this service did before upstream changed its defaults', () => {
     const edit = (id: string) => bundle.find(row => row.id === id && row.insert === undefined)
     const root = composedRoot()
-    // Read-before-write and the search limits stay as the agents have them; search is the priced Search API, not a
-    // model request per query.
+    // Read-before-write, legacy web search, and the search limits stay as the agents have them.
     expect(root.get('fs-observation-policy')?.enabled).toBe(true)
-    expect(edit('web')?.config).toEqual({ searchProvider: 'deepseek-search-api', fetchProvider: 'http' })
-    expect(edit('web-deepseek-api')?.config).toEqual({ searchBilling: 'api-key', fetchBilling: 'api-key' })
+    expect(edit('web')?.config).toEqual({ searchProvider: 'deepseek-official', fetchProvider: 'http' })
     // run_code programs and workflow-ptc scripts keep a top-level `return`.
     expect(edit('ptc-runtime')?.config).toEqual({ executionMode: 'per-call' })
     const unattended = inserted.find(row => row.id === 'preset-unattended')!
