@@ -156,7 +156,7 @@ export interface SelectorEngine {
 /**
  * The `field=` engine: the fields under a root whose words, as {@link readField}
  * reads them, contain the selector's words, case-insensitively with whitespace
- * folded. A body in quotes is taken without them. The engine runs in the page,
+ * folded and asterisks (required markers) ignored. A body in quotes is taken without them. The engine runs in the page,
  * so this factory gets the reader and the field list as arguments and must not
  * reference anything outside itself.
  * @param read - {@link readField}.
@@ -164,16 +164,18 @@ export interface SelectorEngine {
  * @returns the engine.
  */
 export function createFieldEngine(read: typeof readField, fields: string): SelectorEngine {
+  // A required marker drawn by CSS (`label::after { content: "*" }`) is in the accessible name a
+  // snapshot shows ("First name *") but not in the label's text, so neither side keeps asterisks.
+  const bare = (text: string): string => text.replace(/\*/gu, ' ').replace(/\s+/gu, ' ').trim().toLowerCase()
   const wanted = (body: string): string => {
     const trimmed = body.trim()
-    const words = trimmed.replace(/^(["'])(.*)\1$/su, (_whole: string, _quote: string, inner: string) => inner.replace(/\\(.)/gu, '$1'))
-    return words.replace(/\s+/gu, ' ').trim().toLowerCase()
+    return bare(trimmed.replace(/^(["'])(.*)\1$/su, (_whole: string, _quote: string, inner: string) => inner.replace(/\\(.)/gu, '$1')))
   }
   const queryAll = (root: Element | Document, body: string): Element[] => {
     const want = wanted(body)
     if (want === '') return []
     return Array.from(root.querySelectorAll(fields))
-      .filter(element => read(element, fields).words.some(words => words.toLowerCase().includes(want)))
+      .filter(element => read(element, fields).words.some(words => bare(words).includes(want)))
   }
   return { queryAll, query: (root, body) => queryAll(root, body)[0] ?? null }
 }

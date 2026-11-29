@@ -159,7 +159,9 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   const LIMIT = 3
   const MAX_TEXT = 300
   const fold = (text: string): string => text.replace(/\s+/gu, ' ').trim()
-  const loose = fold(key.text).toLowerCase()
+  // Asterisks are required markers, often drawn by CSS, so a key that names one still finds the field.
+  const bare = (text: string): string => fold(text.replace(/\*/gu, ' ')).toLowerCase()
+  const loose = key.flags === undefined ? bare(key.text) : fold(key.text).toLowerCase()
   let test: (name: string) => boolean
   let maxLength = MAX_TEXT
   if (key.flags !== undefined) {
@@ -172,7 +174,7 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     test = name => pattern.test(name)
   } else {
     if (loose === '') return []
-    test = key.exact ? name => name.toLowerCase() === loose : name => name.toLowerCase().includes(loose)
+    test = key.exact ? name => bare(name) === loose : name => bare(name).includes(loose)
     if (!key.exact) maxLength = Math.max(80, loose.length * 3)
   }
   const CONTROL = 'input:not([type=hidden]), select, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]'
@@ -220,7 +222,7 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     } else if (tag !== 'select' && tag !== 'textarea') {
       // textContent is cheap and holds every rendered word, so it rules an element out before layout is asked for.
       const raw = fold(element.textContent)
-      if (raw !== '' && (key.flags !== undefined ? test(raw) : raw.toLowerCase().includes(loose))) push('text', textOf(element))
+      if (raw !== '' && (key.flags !== undefined ? test(raw) : bare(raw).includes(loose))) push('text', textOf(element))
     }
     return names
   }

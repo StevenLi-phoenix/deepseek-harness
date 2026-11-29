@@ -123,6 +123,19 @@ describe('the field= engine', () => {
   })
 })
 
+describe('the field= engine and required markers', () => {
+  it('matches a label whose asterisk is drawn by CSS, and one whose asterisk is text, with or without it in the selector', () => {
+    document.body.innerHTML = '<style>.req::after { content: " *" }</style>'
+      + '<label class="req" for="first">First name</label><input id="first">'
+      + '<label for="last">Last name *</label><input id="last">'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'First name *').map(element => element.id)).toEqual(['first'])
+    expect(engine.queryAll(document, '"Last name"').map(element => element.id)).toEqual(['last'])
+    expect(engine.queryAll(document, 'Last name*').map(element => element.id)).toEqual(['last'])
+    expect(engine.queryAll(document, '*')).toEqual([])
+  })
+})
+
 describe('quoting a field= selector for Playwright', () => {
   it('quotes words that hold a quote mark, so a locator\'s appended >> nth=0 stays outside them', () => {
     expect(quoteFieldSelector('field=Please acknowledge Roblox\'s Job Applicant Privacy Notice'))

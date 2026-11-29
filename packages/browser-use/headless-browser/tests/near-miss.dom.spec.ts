@@ -147,6 +147,12 @@ describe('the name an element is reported by', () => {
     expect(findNamedElements(words('work email')).map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
   })
 
+  it('finds a field when the words name its required asterisk and its label text has none', () => {
+    mount('<label for="first">First name</label><input id="first">')
+    expect(findNamedElements(words('First name *')).map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
+    expect(findNamedElements({ text: 'First name*', exact: true }).map(entry => entry.tag)).toEqual(['label', 'input'])
+  })
+
   it('reports the rendered text where the engine provides it', () => {
     mount('<button id="save">Save<span hidden>draft copy</span></button>')
     Object.defineProperty(find('#save'), 'innerText', { value: 'Save' })

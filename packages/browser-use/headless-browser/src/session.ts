@@ -1498,7 +1498,10 @@ export class HeadlessBrowserSession {
         this.#assertJobUrl(page.url())
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
       }
-      if (await element.evaluate(isSpinButton)) {
+      const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
+      if (slots.count > 1) {
+        await this.#typeIntoCodeSlots(page, element, resolution.ref, text, slots.count)
+      } else if (await element.evaluate(isSpinButton)) {
         // A spin-button segment (Workday's date parts) takes digits from keydown and paints
         // them in a display on top: a click lands on the display and a written value leaves
         // it at "YYYY", so focus the field and send keystrokes.
@@ -1529,6 +1532,40 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
       return { url: page.url(), target }
     })
+  }
+
+  /**
+   * Type a code into a row of one-character boxes (Greenhouse's eight-box
+   * security code) one character per box, as a person does. Writing the whole
+   * code into the first box leaves seven characters in a box that holds one, and
+   * the page's own spreading then scrambles them; so each box is focused and
+   * given one keystroke, and the boxes are read back against the code.
+   * @param page - the tab's page, whose keyboard types.
+   * @param element - the first box to fill.
+   * @param ref - the selector, for the log and errors.
+   * @param text - the code.
+   * @param count - how many boxes there are from this one on.
+   * @throws Error - when the code is longer than the boxes, or the boxes read back otherwise.
+   */
+  async #typeIntoCodeSlots(page: Page, element: Actionable, ref: string, text: string, count: number): Promise<void> {
+    const characters = Array.from(text)
+    if (characters.length > count) {
+      throw new Error(`${ref} is the first of ${String(count)} one-character boxes and the text has ${String(characters.length)} characters;`
+        + ' nothing was typed. Type the code into the first box of its row, or check the code.')
+    }
+    for (const [index, character] of characters.entries()) {
+      await element.evaluate(codeSlots, index)
+      await this.#guardJobFocus(page)
+      await page.keyboard.type(character)
+    }
+    const typed = (await element.evaluate(codeSlots, -1)).value.slice(0, characters.length)
+    const matches = typed === text
+    this.#log.info('headless-browser: typed %d character(s) one per box into %d one-character boxes from %s; read back %s',
+      characters.length, count, ref, matches ? 'matches' : 'differs')
+    if (!matches) {
+      throw new Error(`${ref}: typed ${String(characters.length)} characters one per box, but the boxes read back ${JSON.stringify(typed)};`
+        + ' read the page, clear the boxes and type the code again into the first box.')
+    }
   }
 
   /**
@@ -2734,6 +2771,42 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
     if (innerCount > 0) return { locator: inner, count: innerCount, frame }
   }
   return undefined
+}
+
+/**
+ * The row of one-character boxes a field starts, as a security-code form draws
+ * one: the inputs that hold one character each under the nearest ancestor (four
+ * levels at most) holding more than one input, when every input there is such a
+ * box. Optionally focuses one box and selects its contents, so the keystroke
+ * sent next replaces it. Playwright serialises this function.
+ * @param element - the field about to be typed into.
+ * @param focus - the box to focus, counted from this one; -1 focuses none.
+ * @returns how many boxes there are from this one on (0 when it starts no row) and their values joined.
+ */
+function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
+  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.maxLength === 1
+    && !node.readOnly && !node.disabled && /^(?:text|tel|number|password|search)$/u.test(node.type)
+  if (!box(element)) return { count: 0, value: '' }
+  let row: HTMLInputElement[] = [element]
+  let node = element.parentElement
+  for (let depth = 0; node !== null && depth < 4; depth += 1, node = node.parentElement) {
+    const inputs = Array.from(node.querySelectorAll('input:not([type=hidden])'))
+    if (inputs.length < 2) continue
+    if (inputs.every(box)) row = inputs
+    break
+  }
+  const from = row.slice(row.indexOf(element))
+  if (from.length < 2) return { count: 0, value: '' }
+  const target = from[focus]
+  if (target !== undefined) {
+    target.focus()
+    try {
+      target.select()
+    } catch {
+      // A number input has no selection; its one character is replaced by the keystroke's input anyway.
+    }
+  }
+  return { count: from.length, value: from.map(input => input.value).join('') }
 }
 
 /**

@@ -411,6 +411,23 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(await (await app.browser.page()).locator('#display').textContent()).toBe('2023')
   }, 120_000)
 
+  it('types a code one character per box into a Greenhouse-style row of one-character boxes', async () => {
+    const app = await boot()
+    await load(app, [
+      '<div><label for="code0">Security code</label><div id="row">',
+      ...Array.from({ length: 8 }, (_, index) => `<input id="code${String(index)}" type="text" maxlength="1" style="width:24px;margin:2px">`),
+      '</div></div><script>',
+      'const boxes = Array.from(document.querySelectorAll("#row input"));',
+      // The page moves focus on after each character and spreads a longer value over the boxes from the one written.
+      'boxes.forEach((b, i) => b.addEventListener("input", () => { const v = b.value; if (v.length > 1) { for (let k = 0; k < v.length && i + k < boxes.length; k++) boxes[i + k].value = v[v.length - 1 - k] } else if (v && boxes[i + 1]) boxes[i + 1].focus() }));',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: 'field=Security code' }, 'A1b2C3d4')
+    const page = await app.browser.page()
+    expect(await page.locator('#row input').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value).join(''))).toBe('A1b2C3d4')
+    await expect(app.browser.fill({ selector: '#code0' }, 'A1b2C3d4E')).rejects.toThrow('first of 8 one-character boxes')
+  }, 120_000)
+
   it('types a month into a Workday-style segment whose display pads the number', async () => {
     const app = await boot()
     await load(app, [
