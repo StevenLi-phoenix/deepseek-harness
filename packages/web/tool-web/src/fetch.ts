@@ -13,7 +13,7 @@ import type { GenericCallView, ToolResult, WebFetchResultView } from '@deepseek-
 import type { WebFetchBody, WebFetchResult } from '@deepseek-ai/dsh-web'
 import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { EXTERNAL_WEB_CONTENT_NOTICE } from './trust.ts'
-import type { PageDigest } from './digest.ts'
+import { compactPage, DIGEST_SOURCE_FACTOR, type PageDigest } from './digest.ts'
 
 /**
  * The shared HTML→markdown converter: turndown over its bundled domino DOM,
@@ -511,18 +511,25 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
  */
 export async function digestFetchResult(result: WebFetchResult, input: { start?: number; prompt: string }, digest: PageDigest,
   maxOutputChars: number, signal: AbortSignal): Promise<WebFetchValue> {
-  const text = renderBody(result.body, maxOutputChars).text
+  // The helper reads more than the calling model would be shown, so convert more source; the bound keeps the
+  // synchronous turndown walk to about a second on a large page.
+  const rendered = renderBody(result.body, Math.max(maxOutputChars, digest.maxInputChars * DIGEST_SOURCE_FACTOR))
+  const text = compactPage(rendered.text)
   const from = Math.min(input.start ?? 0, text.length)
   const page = text.slice(from, from + digest.maxInputChars)
-  const end = from + page.length
   const outcome = page.trim() === ''
     ? { ok: false as const, reason: 'the page has no text', ms: 0 }
-    : await digest.digest({ url: result.url, prompt: input.prompt, page, note: `(page text characters ${String(from)}-${String(end)} of ${String(text.length)})` }, signal)
+    : await digest.digest({ url: result.url, prompt: input.prompt, page, from, total: text.length }, signal)
   if (outcome.ok) {
+    const end = from + outcome.read
     const rest = end < text.length
-      ? `\n\n(The helper read characters ${String(from)}-${String(end)} of ${String(text.length)}. Call web_fetch again with the same url and prompt and start: ${String(end)} for the rest.)`
-      : ''
-    const content = `Digest of the page for: ${input.prompt}\n\n${outcome.answer}${rest}\n\n(Written by a helper model from the page; call web_fetch without prompt to read the page itself.)`
+      ? `\n\n(The helper read characters ${String(from)}-${String(end)} of ${String(text.length)}.`
+        + ` Call web_fetch again with the same url and prompt and start: ${String(end)} for the rest.)`
+      : rendered.sourceTruncated || result.truncated
+        ? '\n\n(The page is longer than the helper could read; fetch a narrower URL, such as a filtered or paged listing, for the rest.)'
+        : ''
+    const content = `Digest of the page for: ${input.prompt}\n\n${outcome.answer}${rest}`
+      + '\n\n(Written by a helper model from the page; it can miss items. Call web_fetch without prompt to read the page itself.)'
     return { url: result.url, statusCode: result.statusCode, truncated: false, body: { kind: 'text', content } }
   }
   const value = pageFetchResult(result, input.start ?? 0, maxOutputChars)
@@ -564,9 +571,9 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
     description: (publicOnly
       ? 'Fetch the content of a public HTTP(S) URL and return it decoded to text. Non-public destinations are refused.'
       : 'Fetch the content of a specific HTTP(S) URL and return it decoded to text.')
-      + (digest === undefined ? '' : ' With `prompt`, a helper model reads the whole page and only its answer returns: use it to pull facts or'
-        + ' listings out of a long page (postings with title, location, URL and date; a deadline; requirements) so the page does not stay in'
-        + ' your context. Omit `prompt` when you need the exact page text.'),
+      + (digest === undefined ? '' : ' With `prompt`, a helper model reads the page (a very long one in windows the output names) and only'
+        + ' its answer returns: use it to pull facts or listings out of a long page (postings with title, location, URL and date; a deadline;'
+        + ' requirements) so the page does not stay in your context. Omit `prompt` when you need the exact page text or a form.'),
     parameters: {
       url: { type: 'string', required: true, description: 'The HTTP(S) URL to fetch.' },
       start: {
@@ -576,7 +583,8 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
       ...digest === undefined ? {} : {
         prompt: {
           type: 'string',
-          description: 'What to extract from the page, for example "every posting from the last 14 days: title, company, location, URL, date". Omit for the page text.',
+          description: 'What to list from the page: the fields you need and filters the page itself shows, for example "every posting'
+            + ' whose location includes NYC: company, role, location, application URL, age". Omit for the page text.',
         },
       },
     },

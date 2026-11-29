@@ -21,7 +21,7 @@ import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebFetchProvider } from '@deepseek-ai/dsh-web'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
-import { DIGEST_SYSTEM_PROMPT, PageDigest, magicPacket } from '@deepseek-ai/dsh-tool-web'
+import { DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from '@deepseek-ai/dsh-tool-web'
 
 const SELECTION: ModelSelection = { provider: 'test', model: 'test' }
 const PAGE = '<h1>Careers</h1><ul><li><a href="https://jobs.example.test/1">SWE New Grad</a> NYC, posted 2026-11-20</li>'
@@ -35,11 +35,16 @@ let helper: Server
 let helperURL: string
 let seen: Seen[]
 let respond: (res: ServerResponse) => void
+let health: (res: ServerResponse) => void
+let healthChecks: number
 
 beforeEach(async () => {
   seen = []
+  healthChecks = 0
+  health = (res) => { res.writeHead(200); res.end() }
   respond = (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { content: '1. SWE New Grad — NYC — https://jobs.example.test/1 — 2026-11-20' } }] })) }
   helper = createServer((req: IncomingMessage, res) => {
+    if (req.method === 'GET') { healthChecks++; health(res); return }
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => chunks.push(chunk))
     req.on('end', () => {
@@ -135,19 +140,81 @@ describe('web_fetch page digest', () => {
     await fiber.dispose()
   })
 
-  it.each([
-    ['an HTTP error', (res: ServerResponse) => { res.writeHead(503); res.end('busy') }, 'HTTP 503'],
-    ['an empty answer', (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { content: ' ' } }] })) }, 'empty answer'],
-  ])('returns the page text with a note after %s, then skips the helper while it is paused', async (_name, reply, reason) => {
-    respond = reply
+  it('returns the page text with a note after an HTTP error, then skips the helper while it is paused', async () => {
+    respond = (res) => { res.writeHead(503); res.end('busy') }
     const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm' } })
     const out = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
     expect(out.isError).toBeFalsy()
-    expect(out.text).toContain(`No digest (${reason}); the page text follows.`)
+    expect(out.text).toContain('No digest (HTTP 503); the page text follows.')
     expect(out.text).toContain('Data Intern')
     const again = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
     expect(again.text).toContain('No digest (helper paused after a recent failure); the page text follows.')
     expect(seen).toHaveLength(1)
+    await fiber.dispose()
+  })
+
+  it.each([
+    ['an empty answer', (res: ServerResponse) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { content: ' ' } }] })) }, 'the helper gave an empty answer'],
+    ['a refused request', (res: ServerResponse) => { res.writeHead(422); res.end('bad') }, 'the helper refused the request (HTTP 422)'],
+  ])('returns the page text after %s and keeps the helper in use for the next page', async (_name, reply, reason) => {
+    respond = reply
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm' } })
+    const out = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(out.text).toContain(`No digest (${reason}); the page text follows.`)
+    expect(out.text).toContain('Data Intern')
+    await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(seen).toHaveLength(2)
+    await fiber.dispose()
+  })
+
+  it('retries a page the helper refuses as too long once at half length and names where the rest starts', async () => {
+    const text = Array.from({ length: 1000 }, (_, row) => `row ${String(row).padStart(4, '0')}\n`).join('')
+    let calls = 0
+    respond = (res) => {
+      if (++calls === 1) { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":{"message":"maximum context length"}}'); return }
+      res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ choices: [{ message: { content: 'rows 0000-0799' } }] }))
+    }
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', maxInputChars: 8000 } }, pageProvider(text, 'text'))
+    const out = await call({ url: 'https://a.test/list', prompt: 'rows' })
+    expect(seen).toHaveLength(2)
+    expect(seen[0]!.body.messages[1]!.content).toContain('(page text characters 0-8000 of 9000)')
+    expect(seen[1]!.body.messages[1]!.content).toContain('(page text characters 0-4000 of 9000)')
+    expect(out.text).toContain('rows 0000-0799')
+    expect(out.text).toContain('start: 4000 for the rest')
+    await fiber.dispose()
+  })
+
+  it('checks healthURL before the first page and skips the check while the helper keeps answering', async () => {
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', healthURL: helperURL.replace(/\/v1$/u, '/health') } })
+    await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(healthChecks).toBe(1)
+    expect(seen).toHaveLength(2)
+    await fiber.dispose()
+  })
+
+  it('sends no page to a helper whose health check fails, and pauses it', async () => {
+    health = (res) => { res.writeHead(503); res.end() }
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', healthURL: helperURL.replace(/\/v1$/u, '/health') } })
+    const out = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(out.text).toContain('No digest (helper not ready (health HTTP 503)); the page text follows.')
+    expect(seen).toHaveLength(0)
+    const again = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(again.text).toContain('helper paused after a recent failure')
+    expect(healthChecks).toBe(1)
+    await fiber.dispose()
+  })
+
+  it('flattens a text page\'s inline HTML table before the helper reads it', async () => {
+    const readme = '# New Grad\n\n<table><tr><th>Company</th><th>Location</th><th>Apply</th></tr>\n'
+      + '<tr><td><strong><a href="https://simplify.jobs/c/Acme">Acme</a></strong></td><td>SF</br>NYC</td>'
+      + '<td><a href="https://jobs.acme.test/1"><img src="https://i.imgur.com/x.png" alt="Apply"></a></td></tr></table>\n'
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm' } }, pageProvider(readme, 'text'))
+    await call({ url: 'https://raw.example.test/README.md', prompt: 'NYC postings' })
+    const user = seen[0]!.body.messages[1]!.content
+    expect(user).toContain('Company | Location | Apply')
+    expect(user).toContain('[Acme](https://simplify.jobs/c/Acme) | SF / NYC | [Apply](https://jobs.acme.test/1)')
+    expect(user).not.toContain('<td>')
     await fiber.dispose()
   })
 
@@ -160,6 +227,7 @@ describe('web_fetch page digest', () => {
     await ctx.plugin(WebRuntime, {})
     await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: 'ftp://x', model: 'm' } })).rejects.toThrow(/fetchDigest.baseURL/)
     await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', timeoutMs: 0 } })).rejects.toThrow(/fetchDigest.timeoutMs must be a positive integer/)
+    await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', healthURL: 'file:///x' } })).rejects.toThrow(/fetchDigest.healthURL/)
   })
 })
 
@@ -175,10 +243,10 @@ describe('PageDigest', () => {
     const down = new PageDigest({ baseURL: 'http://127.0.0.1:1/v1', model: 'm', retryAfterMs: 60_000, wakeOnLan: { mac: 'd8:43:ae:a3:0b:1f', broadcast: '127.0.0.1', port: (wake.address()).port } },
       () => undefined, log, () => now)
     const signal = new AbortController().signal
-    const first = await down.digest({ url: 'u', prompt: 'p', page: 'x', note: '' }, signal)
+    const first = await down.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, signal)
     expect(first.ok).toBe(false)
     expect(down.paused()).toBe(true)
-    await expect(down.digest({ url: 'u', prompt: 'p', page: 'x', note: '' }, signal)).resolves.toMatchObject({ ok: false, reason: 'helper paused after a recent failure' })
+    await expect(down.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, signal)).resolves.toMatchObject({ ok: false, reason: 'helper paused after a recent failure' })
     await new Promise(resolve => setTimeout(resolve, 100))
     expect(packets).toHaveLength(1)
     expect(packets[0]).toEqual(magicPacket('d8:43:ae:a3:0b:1f'))
@@ -191,10 +259,23 @@ describe('PageDigest', () => {
     respond = () => { /* never answers */ }
     const digest = new PageDigest({ baseURL: helperURL, model: 'm' }, () => undefined, log)
     const controller = new AbortController()
-    const pending = digest.digest({ url: 'u', prompt: 'p', page: 'x', note: '' }, controller.signal)
+    const pending = digest.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, controller.signal)
     setTimeout(() => { controller.abort() }, 50)
     await expect(pending).rejects.toThrow()
     expect(digest.paused()).toBe(false)
+  })
+
+  it('names an unreachable health check and pauses the helper', async () => {
+    const digest = new PageDigest({ baseURL: 'http://127.0.0.1:1/v1', model: 'm', healthURL: 'http://127.0.0.1:1/health' }, () => undefined, log)
+    const out = await digest.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, new AbortController().signal)
+    expect(out).toMatchObject({ ok: false, reason: expect.stringMatching(/^helper host not reachable/) as unknown })
+    expect(digest.paused()).toBe(true)
+  })
+
+  it('compacts markup without touching plain text', () => {
+    expect(compactPage('plain\nrows\n')).toBe('plain\nrows\n')
+    expect(compactPage('[![Apply](https://i.test/a.png)](https://jobs.test/1) ![logo](https://i.test/l.png)')).toBe('[Apply](https://jobs.test/1) logo')
+    expect(compactPage('<p>A &amp; B&nbsp;&#8211; C</p>')).toBe('\nA & B – C\n')
   })
 
   it('builds a magic packet of six 0xFF bytes and sixteen copies of the MAC, and refuses a bad MAC', () => {

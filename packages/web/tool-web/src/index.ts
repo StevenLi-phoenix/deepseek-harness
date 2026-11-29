@@ -20,7 +20,7 @@ export { WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, applyWebSearchTool, for
 export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
-export { DIGEST_DEFAULTS, DIGEST_SYSTEM_PROMPT, PageDigest, magicPacket } from './digest.ts'
+export { DIGEST_DEFAULTS, DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from './digest.ts'
 export type { FetchDigestConfig, DigestOutcome } from './digest.ts'
 export { digestFetchResult } from './fetch.ts'
 
@@ -85,6 +85,8 @@ export const Config: z<Config> = z.object({
     maxOutputTokens: z.number().default(DIGEST_DEFAULTS.maxOutputTokens),
     timeoutMs: z.number().default(DIGEST_DEFAULTS.timeoutMs),
     retryAfterMs: z.number().default(DIGEST_DEFAULTS.retryAfterMs),
+    healthURL: z.string(),
+    healthTimeoutMs: z.number().default(DIGEST_DEFAULTS.healthTimeoutMs),
     wakeOnLan: z.union([z.object({ mac: z.string().required(), broadcast: z.string(), port: z.number() }), z.const(undefined)]),
   }), z.const(undefined)]),
 })
@@ -126,7 +128,10 @@ export function apply(ctx: Context, config: Config): void {
   let digest: PageDigest | undefined
   if (resolved.fetch && digestConfig !== undefined) {
     if (!/^https?:\/\//u.test(digestConfig.baseURL)) throw new Error('tool-web: fetchDigest.baseURL must be an http(s) URL')
-    for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs'] as const) {
+    if (digestConfig.healthURL !== undefined && !/^https?:\/\//u.test(digestConfig.healthURL)) {
+      throw new Error('tool-web: fetchDigest.healthURL must be an http(s) URL')
+    }
+    for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs', 'healthTimeoutMs'] as const) {
       const value = digestConfig[field]
       if (value !== undefined) assertPositiveInteger(`fetchDigest.${field}`, value)
     }
