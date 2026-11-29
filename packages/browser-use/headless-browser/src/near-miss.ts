@@ -74,6 +74,8 @@ const KEY_PATTERNS: readonly { readonly pattern: RegExp; readonly exact: boolean
   { pattern: new RegExp(String.raw`\[\s*name\s*=\s*(?:${QUOTED}|${REGEX})\s*[is]?\s*\]`, 'gu'), exact: false, inRole: true },
   { pattern: new RegExp(String.raw`\[\s*(?:aria-label|placeholder|title)\s*[*^$~|]?=\s*(?:${QUOTED})\s*[is]?\s*\]`, 'gu'), exact: false },
   { pattern: new RegExp(String.raw`internal:label=(?:${QUOTED}|${REGEX})`, 'gu'), exact: false },
+  // `field=` compares the words of a field's label or question, as `:has-text` compares text.
+  { pattern: new RegExp(String.raw`(?:^|\s)field=(?:${QUOTED}|${REGEX}|(.+?))\s*$`, 'gu'), exact: false },
 ]
 
 /**
@@ -124,6 +126,25 @@ export function selectorKey(selector: string): NameKey | undefined {
     }
   }
   return best?.key
+}
+
+/**
+ * The words an id or name in a selector spells, for a selector that names no
+ * words otherwise: a worker guesses a field's id from its label (Roblox's
+ * Greenhouse form had no `input#legal_name`), so `#legal_name` asks for
+ * "legal name" and `[name*='city']` for "city". The last one in the selector
+ * counts. An id that is a number, a hex token or an escaped character
+ * (Avature's `6823`, Ashby's UUIDs) spells nothing.
+ * @param selector - the model's selector.
+ * @returns the key, compared like `:has-text`, or nothing.
+ */
+export function identifierKey(selector: string): NameKey | undefined {
+  const IDENTIFIER = /#((?:[\w-]|\\.)+)|\[\s*(?:id|name)\s*[*^$~|]?=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*[is]?\s*\]/gu
+  let last: string | undefined
+  for (const match of selector.matchAll(IDENTIFIER)) last = match[1] ?? match[2] ?? match[3] ?? match[4]
+  if (last === undefined || last.includes('\\') || /^[\da-f-]+$/iu.test(last)) return undefined
+  const words = last.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[\d_\-[\].]+/gu, ' ').replace(/\s+/gu, ' ').trim().toLowerCase()
+  return /[a-z]{3}/u.test(words) ? { text: words, exact: false } : undefined
 }
 
 /**
@@ -249,7 +270,12 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     const role = implicitRole(element)
     const idSelector = unique(element)
     const field = element.matches(INTERACTIVE) ? undefined : fieldOf(element)
-    const fieldSelector = field === undefined ? undefined : unique(field)
+    // A field with no id (Lever's custom-question textareas) is named by its unique name attribute.
+    const named = field?.getAttribute('name') ?? ''
+    const byName = field === undefined || named === '' ? undefined : `${field.tagName.toLowerCase()}[name=${JSON.stringify(named)}]`
+    const fieldSelector = field === undefined
+      ? undefined
+      : unique(field) ?? (byName !== undefined && element.ownerDocument.querySelectorAll(byName).length === 1 ? byName : undefined)
     return {
       tag: element.tagName.toLowerCase(),
       ...role === undefined ? {} : { role },
@@ -318,11 +344,13 @@ function describe(miss: NearMiss): string {
  * The advice a selector miss carries.
  * @param key - the words the selector named, if it named any.
  * @param misses - the elements the page names that way.
+ * @param embedded - the origin of the embedded page the misses are in, when the page itself named nothing that way.
  * @returns one line for the model.
  */
-export function missAdvice(key: NameKey | undefined, misses: readonly NearMiss[]): string {
+export function missAdvice(key: NameKey | undefined, misses: readonly NearMiss[], embedded?: string): string {
   if (key === undefined) return DEFAULT_MISS_ADVICE
   const words = key.flags === undefined ? JSON.stringify(key.text) : `/${key.text}/${key.flags}`
   if (misses.length === 0) return `nothing on the page is named ${words} either, so the step may not have loaded; read the page before retrying`
-  return `the page names ${words} on ${misses.map(describe).join('; ')}. Retry with one of these selectors`
+  const where = embedded === undefined ? 'the page' : `the embedded page ${embedded}`
+  return `${where} names ${words} on ${misses.map(describe).join('; ')}. Retry with one of these selectors`
 }

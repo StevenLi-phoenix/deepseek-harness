@@ -584,7 +584,7 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_tabs', [])).toEqual(unsupported)
     expect(await call('headless_browser_open', { url: 'https://jobs.example.test/', allowOrigin: true })).toEqual(unsupported)
     const refused = (key: string, part: string) => ({ error: `job-apply takes one plain selector per call; ${key} was refused because ${part}.`
-      + ' Pass one CSS selector (for example button:has-text("Apply") or form input[name="email"]), or the axId from a page read.' })
+      + ' Pass one CSS selector (for example button:has-text("Apply") or form input[name="email"]), or field=<words of the field\'s label or question>.' })
     const chained = '`>>` chains several selectors'
     expect(await call('headless_browser_click', { tab: 't1', selector: 'form >> button' })).toEqual(refused('selector', chained))
     expect(await call('headless_browser_upload', { tab: 't1', files: ['Resume.pdf'], trigger: 'internal:label="Resume"' }))

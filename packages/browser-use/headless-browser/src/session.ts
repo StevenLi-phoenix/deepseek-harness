@@ -16,19 +16,20 @@ import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { chromium, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Locator, type Page, type Request, type Response } from 'playwright-core'
+import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
 import type { Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { firstLine } from './error.ts'
 import {
-  ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf,
+  ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf, untrusted,
   type Decision, type PointChoice, type PointDecisionInput, type TargetChoice, type TargetDecisionInput,
 } from './guard.ts'
 import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
-import { findNearMisses, missAdvice, selectorKey } from './near-miss.ts'
+import { FIELD_SELECTOR, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
+import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
 import { MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError, type FrameRef, type ReadPage, type ReadRequest, type ReadResult } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
@@ -39,7 +40,8 @@ import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
 import {
-  findHiddenTextHolder, findSameNameCover, findToggleAim, findToggleStandIn, probeElement, readElementFacts, scoreVisibility, undrawn,
+  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  scoreVisibility, undrawn,
   VISIBILITY_THRESHOLD,
   type ElementFacts,
 } from './visibility.ts'
@@ -276,6 +278,7 @@ export interface AxTargetResolver {
 /** What a locator or an element handle both offer a guarded action. */
 type Actionable = (Locator | ElementHandle<Element>) & {
   evaluate<R>(probe: (node: Element) => R): Promise<R>
+  evaluate<R, A>(probe: (node: Element, arg: A) => R, arg: A): Promise<R>
 }
 
 /** Untrusted page text cut to one short line for an error. */
@@ -315,7 +318,7 @@ async function indexOutOfRange(ref: string, inputs: readonly number[], index: nu
  * What holds focus after a point click that reached no editable field, as a short tag, type, role and name.
  * @param page - the tab's page.
  */
-async function focusedDescription(page: Page): Promise<string> {
+async function focusedDescription(page: Page | Frame): Promise<string> {
   const described = await page.evaluate(() => {
     let element = document.activeElement
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
@@ -326,6 +329,147 @@ async function focusedDescription(page: Page): Promise<string> {
     return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
   }).catch(() => '')
   return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+}
+
+/** How many embedded pages deep a point is followed, as the mouse event that lands there is. */
+const MAX_POINT_FRAMES = 3
+
+/** Most fields one error or refusal lists. */
+const MAX_LISTED_FIELDS = 6
+
+/** Most fields a refusal reads to find the visible ones of the refused kind. */
+const MAX_SCANNED_FIELDS = 80
+
+/** What a viewport point reaches. */
+interface PointHit {
+  /** The element there, measured; nothing for a blank point. */
+  readonly facts?: ElementFacts
+  /** The embedded page the element is in, when the point was over one. */
+  readonly frame?: Frame
+}
+
+/**
+ * The element a click at a point reaches. Playwright serialises this function.
+ * @param at - the point in this document's viewport, and whether job-apply runs it.
+ * @returns the element, following open shadow roots down; in job-apply, the control or the labelled field it belongs to.
+ */
+function hitElement(at: { x: number; y: number; job: boolean }): Element | null {
+  // Follow open shadow roots down, as the probe does, to the element a click there reaches.
+  let hit = document.elementFromPoint(at.x, at.y)
+  while (hit?.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint(at.x, at.y)
+    if (inner === null || inner === hit) break
+    hit = inner
+  }
+  if (at.job && hit !== null && hit.tagName !== 'IFRAME' && hit.tagName !== 'FRAME') {
+    const control = 'a,button,input,textarea,select,label,[role=button],[role=link],[role=checkbox],[contenteditable=true]'
+    let from: Element | null = hit
+    while (from !== null) {
+      const action: Element | null = from.closest(control)
+      if (action instanceof HTMLLabelElement && action.control !== null) return action.control
+      if (action !== null) return action
+      const root = from.getRootNode()
+      from = root instanceof ShadowRoot ? root.host : null
+    }
+  }
+  return hit
+}
+
+/**
+ * A document's window scroll. Playwright serialises this function.
+ * @returns the scroll offsets in CSS pixels.
+ */
+function windowScroll(): { x: number; y: number } {
+  return { x: window.scrollX, y: window.scrollY }
+}
+
+/**
+ * Put a document's window scroll back. Playwright serialises this function.
+ * @param to - the offsets {@link windowScroll} read.
+ */
+function scrollWindowTo(to: { x: number; y: number }): void {
+  if (window.scrollX !== to.x || window.scrollY !== to.y) window.scrollTo({ left: to.x, top: to.y, behavior: 'instant' })
+}
+
+/**
+ * Whether an element holds an embedded page. Playwright serialises this function.
+ * @param element - the element a hit test or the focus reached.
+ * @returns true for an iframe or frame.
+ */
+function isFrameElement(element: Element): boolean {
+  return element.tagName === 'IFRAME' || element.tagName === 'FRAME'
+}
+
+/**
+ * Where an embedded page's viewport starts, in its frame element's document: inside the frame's border and padding.
+ * Playwright serialises this function.
+ * @param frame - the iframe.
+ * @returns the offset in CSS pixels.
+ */
+function frameContentOffset(frame: Element): { x: number; y: number } {
+  const box = frame.getBoundingClientRect()
+  const style = frame.ownerDocument.defaultView?.getComputedStyle(frame)
+  const padding = (value: string | undefined): number => Number.parseFloat(value ?? '') || 0
+  return { x: box.left + frame.clientLeft + padding(style?.paddingLeft), y: box.top + frame.clientTop + padding(style?.paddingTop) }
+}
+
+/**
+ * The element that has the focus in a document, followed down open shadow roots. Playwright serialises this function.
+ * @returns the focused element, or nothing.
+ */
+function focusedElement(): Element | null {
+  let element = document.activeElement
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+  return element
+}
+
+/**
+ * Whether a focused element takes typed text. Playwright serialises this function.
+ * @param element - the focused element.
+ * @returns true for a writable text input, textarea, or contenteditable element.
+ */
+function isEditableField(element: Element): boolean {
+  return element instanceof HTMLElement && element.isContentEditable
+    || element instanceof HTMLTextAreaElement && !element.readOnly
+    || element instanceof HTMLInputElement && !element.readOnly && /^(?:text|search|email|tel|url|password|number)$/u.test(element.type)
+}
+
+/**
+ * Whether a field is a plain one-line text input, the kind a typeahead without ARIA roles is built on (Lever's Current
+ * location searches on keydown). Playwright serialises this function.
+ * @param element - the field a type wrote.
+ * @returns true for a writable text or search input.
+ */
+function isPlainTextInput(element: Element): boolean {
+  return element instanceof HTMLInputElement && !element.readOnly && (element.type === 'text' || element.type === 'search')
+}
+
+/** A selector matched several fields a person can see, so typing would choose one of them by page order. */
+export class AmbiguousTargetError extends Error {
+  /**
+   * @param ref - the selector.
+   * @param count - how many visible fields it matched.
+   * @param fields - one line per listed field: its words and a selector for it alone.
+   */
+  constructor(ref: string, count: number, fields: readonly string[]) {
+    super(`${ref} matches ${String(count)} fields a person can see, so nothing was typed: page order would pick one of them,`
+      + ` and an answer can land in the wrong field. The fields, as the page names them: ${fields.join('; ')}.`
+      + ' Type again with the selector of the field you mean, or name it with field=<words of its label or question>.')
+    this.name = 'AmbiguousTargetError'
+  }
+}
+
+/**
+ * One listed field: its words and a selector that names only it.
+ * @param field - what the page reported.
+ * @param fallback - a selector for it when it has no unique id or name, such as `:nth-match(textarea, 2)`.
+ * @returns e.g. `"How did you hear about us?" → #q1`, or nothing when the field has neither words nor a selector.
+ */
+function fieldLine(field: FieldFacts, fallback?: string): string | undefined {
+  const words = field.words[0]
+  const selector = field.selector ?? fallback ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
+  if (selector === undefined) return undefined
+  return `${words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))} → ${selector}`
 }
 
 /**
@@ -409,6 +553,10 @@ interface Resolution {
   readonly url: string
   /** Where follow-up lookups for the same element run, such as a dropdown's options: the page or that embedded page. */
   readonly scope: Page | Frame
+  /** How many elements the selector itself matched; the candidates after them stand in for those matches. */
+  readonly matches?: number
+  /** The hidden native select a candidate is the drawn dropdown of (select2), which a type chooses its option in. */
+  readonly select?: (index: number) => Actionable | undefined
 }
 
 /**
@@ -1232,7 +1380,7 @@ export class HeadlessBrowserSession {
         return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
       }
       const resolution = await this.#resolveSettled(page, request)
-      const target = this.#decideOn('click', resolution, request.allowOrigin === true)
+      const target = await this.#decideVisible('click', resolution, request.allowOrigin === true)
       this.#authorizeTarget(resolution.url, resolution.facts[target.index])
       const mark = this.#downloads.mark()
       const popupMark = this.tabs().popupMark()
@@ -1324,9 +1472,17 @@ export class HeadlessBrowserSession {
         return { url: page.url(), point }
       }
       const resolution = await this.#resolveSettled(page, request)
-      const target = this.#decideOn('type', resolution, request.allowOrigin === true)
+      const target = await this.#decideVisible('type', resolution, request.allowOrigin === true)
       this.#authorizeTarget(resolution.url, resolution.facts[target.index])
+      await this.#refuseAmbiguous(resolution)
       const element = resolution.element(target.index)
+      const hiddenSelect = resolution.select?.(target.index)
+      if (hiddenSelect !== undefined) {
+        const selected = await this.#chooseThroughDropdown(page, resolution, hiddenSelect, element, text, request.allowOrigin === true)
+        this.#activeGuard().anchor(page.url())
+        this.#assertJobUrl(page.url())
+        return { url: page.url(), target, selected }
+      }
       if (resolution.facts[target.index]?.tag === 'select') {
         const selected = await this.#choose(element, resolution.ref, text)
         this.#activeGuard().anchor(page.url())
@@ -1349,7 +1505,18 @@ export class HeadlessBrowserSession {
         await page.keyboard.type(text)
         this.#log.info('headless-browser: typed %d keystroke(s) into spin button %s', text.length, resolution.ref)
       } else {
-        await element.fill(text)
+        const characters = Array.from(text)
+        const last = characters.at(-1)
+        if (last !== undefined && await element.evaluate(isPlainTextInput)) {
+          // A written value fires no keydown, and a typeahead that searches on keydown (Lever's Current location) then
+          // lists nothing, so the last character goes in as a keystroke, as a person's typing ends. A key that moves only
+          // the caret is no substitute: End at the end of the text is left to the page, and Chrome scrolls it to the bottom.
+          await element.fill(characters.slice(0, -1).join(''))
+          await page.keyboard.type(last)
+          this.#log.info('headless-browser: typed the last character of %s as a keystroke, for a field that searches on keys', resolution.ref)
+        } else {
+          await element.fill(text)
+        }
       }
       if (enter) {
         await element.press('Enter')
@@ -1450,6 +1617,122 @@ export class HeadlessBrowserSession {
     await element.selectOption({ index }, { timeout: SELECT_TIMEOUT_MS })
     this.#log.info('headless-browser: %s chose option %d of %d', ref, index + 1, options.length)
     return option.label
+  }
+
+  /**
+   * Choose an option of a select the page hides behind the dropdown it draws (select2), as that dropdown does: in the
+   * select itself when it lists an option the text names, since the widget redraws from the select's change event;
+   * otherwise, for a list the widget loads while a person searches (Avature's Institution), open it with the trigger
+   * the guard cleared, type into the search box it focuses, and click the one listed option the text names.
+   * @param page - the tab's page, whose keyboard types.
+   * @param resolution - how the select was found.
+   * @param select - the hidden select.
+   * @param trigger - the dropdown's trigger, already cleared by the guard.
+   * @param text - the option's label or value.
+   * @param allowOrigin - whether the agent allowed a site change for this action.
+   * @returns the chosen option's label.
+   * @throws Error - when neither the select nor the dropdown's search lists one option the text names.
+   */
+  async #chooseThroughDropdown(page: Page, resolution: Resolution, select: Actionable, trigger: Actionable, text: string,
+    allowOrigin: boolean): Promise<string> {
+    const ref = resolution.ref
+    const options = readSelectOptions(await select.evaluate(readOptions))
+    const index = matchOption(options, text)
+    const option = index === undefined ? undefined : options[index]
+    if (index !== undefined && option !== undefined) {
+      // The select is hidden on purpose, so Playwright's visibility wait would only time out.
+      await select.selectOption({ index }, { force: true, timeout: SELECT_TIMEOUT_MS })
+      this.#log.info('headless-browser: %s chose option %d of %d in the select behind its drawn dropdown', ref, index + 1, options.length)
+      return option.label
+    }
+    await trigger.click()
+    const handle = await resolution.scope.evaluateHandle(focusedElement)
+    const search = handle.asElement()
+    if (search === null || !await search.evaluate(isComboboxInput)) {
+      await handle.dispose()
+      throw new Error(`no option of ${ref} matches ${JSON.stringify(text)}, and its dropdown opened no search box;`
+        + ' read the page to see the options it lists, then click the one you mean')
+    }
+    const facts = readElementFacts(await search.evaluate(probeElement))
+    this.#accept(this.#activeGuard().decideTarget({ action: 'type', url: resolution.url, ref: `${ref} search`, candidates: [facts], allowOrigin }))
+    this.#authorizeTarget(resolution.url, facts)
+    this.#log.info('headless-browser: %s lists %d option(s) itself; searching its dropdown for the text', ref, options.length)
+    const selected = await this.#typeIntoCombobox(page, resolution, search, text, allowOrigin, false)
+    if (selected === undefined) {
+      throw new Error(`${ref}'s dropdown lists no single option named ${JSON.stringify(text)} after the search; the list is open,`
+        + ' so read the page to see what it lists and click the option you mean')
+    }
+    return selected
+  }
+
+  /**
+   * Let the guard choose a candidate; a visibility refusal of a selector also lists the visible fields of the same kind
+   * in that document, each with a selector for it alone, so the next call can name the field the agent meant (Nuro's
+   * `[role='combobox']:nth-child(2)` matched only intl-tel-input's hidden country search, beside three visible questions).
+   * @param action - click or type.
+   * @param resolution - the candidates.
+   * @param allowOrigin - whether the agent allowed a site change.
+   * @returns the chosen candidate.
+   * @throws ActionRefusedError - when the guard refuses.
+   */
+  async #decideVisible(action: TargetDecisionInput['action'], resolution: Resolution, allowOrigin: boolean): Promise<TargetChoice> {
+    try {
+      return this.#decideOn(action, resolution, allowOrigin)
+    } catch (error: unknown) {
+      if (!(error instanceof ActionRefusedError) || error.blocked.rule !== 'visibility' || (resolution.matches ?? 0) === 0) throw error
+      const visible = await this.#visibleFieldsLike(resolution).catch((reason: unknown) => {
+        this.#log.debug('headless-browser: listing the visible fields beside %s failed: %s', resolution.ref, firstLine(reason))
+        return []
+      })
+      if (visible.length === 0) throw error
+      this.#log.info('headless-browser: %s was refused for visibility; the refusal lists %d visible field(s) of its kind',
+        resolution.ref, visible.length)
+      throw new ActionRefusedError({ ...error.blocked, visible: untrusted(resolution.url, visible.join('\n')) })
+    }
+  }
+
+  /**
+   * The visible fields of the same kind as a refused selector's first match, in its document.
+   * @param resolution - the refused candidates.
+   * @returns one line per field, at most {@link MAX_LISTED_FIELDS}; none when the match is no field.
+   */
+  async #visibleFieldsLike(resolution: Resolution): Promise<string[]> {
+    const refused = readFieldFacts(await resolution.element(0).evaluate(readField, FIELD_SELECTOR))
+    if (refused.kind === 'other') return []
+    const fields = resolution.scope.locator(FIELD_SELECTOR)
+    const count = Math.min(await fields.count(), MAX_SCANNED_FIELDS)
+    const lines: string[] = []
+    for (let index = 0; index < count && lines.length < MAX_LISTED_FIELDS; index += 1) {
+      const field = readFieldFacts(await fields.nth(index).evaluate(readField, FIELD_SELECTOR))
+      const line = field.visible && field.kind === refused.kind ? fieldLine(field) : undefined
+      if (line !== undefined) lines.push(line)
+    }
+    return lines
+  }
+
+  /**
+   * Refuse a type whose selector matched several fields a person can see: the guard would choose the first by page
+   * order, and Ashby's three `input[placeholder='Type here...']` put a sponsorship answer into Name (XDOF, Etched).
+   * @param resolution - the candidates the guard chose among.
+   * @throws AmbiguousTargetError - when more than one match clears the visibility threshold.
+   */
+  async #refuseAmbiguous(resolution: Resolution): Promise<void> {
+    const seen: number[] = []
+    for (let index = 0; index < (resolution.matches ?? 0); index += 1) {
+      const facts = resolution.facts[index]
+      if (facts !== undefined && scoreVisibility(facts).score >= VISIBILITY_THRESHOLD) seen.push(index)
+    }
+    if (seen.length < 2) return
+    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) cannot.
+    const css = !/^[a-z][\w-]*=/iu.test(resolution.ref.trim())
+    const lines: string[] = []
+    for (const index of seen.slice(0, MAX_LISTED_FIELDS)) {
+      const field = readFieldFacts(await resolution.element(index).evaluate(readField, FIELD_SELECTOR))
+      const line = fieldLine(field, css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : undefined)
+      if (line !== undefined) lines.push(line)
+    }
+    this.#log.info('headless-browser: %s matches %d visible fields; refusing to type into one by page order', resolution.ref, seen.length)
+    throw new AmbiguousTargetError(resolution.ref, seen.length, lines)
   }
 
   /**
@@ -1608,41 +1891,49 @@ export class HeadlessBrowserSession {
   /**
    * What a viewport point hits, measured with the same probe a selector target
    * gets, so the guard can apply the sensitive-name and origin rules to the
-   * element a person would actually reach there.
+   * element a person would actually reach there. A point over an embedded page
+   * (Greenhouse's application inside careers.roblox.com) is followed into it, as
+   * the mouse event is, down to {@link MAX_POINT_FRAMES} embedded pages deep. The
+   * probe scrolls what it measures into view; the point names where the element
+   * is now, so each document's scroll is put back before the click lands.
+   * @param page - the page the point is on.
    * @param point - viewport coordinates in CSS pixels.
-   * @returns the facts of the element there, or nothing for a blank point.
+   * @returns the facts of the element there (nothing for a blank point), and the embedded page it is in, if any.
    */
-  async #hitFacts(page: Page, point: { readonly x: number; readonly y: number }): Promise<ElementFacts | undefined> {
-    const handle = await page.evaluateHandle(
-      (at: { x: number; y: number; job: boolean }) => {
-        // Follow open shadow roots down, as the probe does, to the element a click there reaches.
-        let hit = document.elementFromPoint(at.x, at.y)
-        while (hit?.shadowRoot) {
-          const inner = hit.shadowRoot.elementFromPoint(at.x, at.y)
-          if (inner === null || inner === hit) break
-          hit = inner
-        }
-        if (at.job && hit !== null) {
-          const control = 'a,button,input,textarea,select,label,[role=button],[role=link],[role=checkbox],[contenteditable=true]'
-          let from: Element | null = hit
-          while (from !== null) {
-            const action: Element | null = from.closest(control)
-            if (action instanceof HTMLLabelElement && action.control !== null) return action.control
-            if (action !== null) return action
-            const root = from.getRootNode()
-            from = root instanceof ShadowRoot ? root.host : null
+  async #hitAt(page: Page, point: { readonly x: number; readonly y: number }): Promise<PointHit> {
+    let scope: Page | Frame = page
+    let frame: Frame | undefined
+    let at = { x: point.x, y: point.y }
+    const job = this.#job.getStore() !== undefined
+    // Every document on the way down, since a scroll into view inside an embedded page scrolls the pages around it too.
+    const chain: (Page | Frame)[] = [page]
+    for (let depth = 0; ; depth += 1) {
+      const handle: JSHandle = await scope.evaluateHandle(hitElement, { x: at.x, y: at.y, job })
+      try {
+        const element: ElementHandle<Element> | null = handle.asElement()
+        if (element === null) return frame === undefined ? {} : { frame }
+        if (await element.evaluate(isFrameElement) && depth < MAX_POINT_FRAMES) {
+          const inner: Frame | null = await element.contentFrame()
+          if (inner !== null) {
+            const offset = await element.evaluate(frameContentOffset)
+            at = { x: at.x - offset.x, y: at.y - offset.y }
+            this.#log.info('headless-browser: point (%d, %d) is over the embedded page %s; hit-testing it at (%d, %d)',
+              point.x, point.y, pageOrigin(inner.url()), Math.round(at.x), Math.round(at.y))
+            scope = inner
+            frame = inner
+            chain.push(inner)
+            continue
           }
         }
-        return hit
-      },
-      { x: point.x, y: point.y, job: this.#job.getStore() !== undefined },
-    )
-    try {
-      const element = handle.asElement()
-      if (element === null) return undefined
-      return readElementFacts(await element.evaluate(probeElement))
-    } finally {
-      await handle.dispose()
+        const scrolled = await Promise.all(chain.map(async document => await document.evaluate(windowScroll)))
+        const facts = readElementFacts(await element.evaluate(probeElement))
+        await Promise.all(chain.map(async (document, index) => {
+          await document.evaluate(scrollWindowTo, scrolled[index] ?? { x: 0, y: 0 })
+        }))
+        return { facts, ...frame === undefined ? {} : { frame } }
+      } finally {
+        await handle.dispose()
+      }
     }
   }
 
@@ -1655,13 +1946,26 @@ export class HeadlessBrowserSession {
    * @returns one line for the miss.
    */
   async #missAdvice(page: Page, selector: string): Promise<string> {
-    const key = selectorKey(selector)
+    const named = selectorKey(selector)
+    // A guessed id (Roblox's `input#legal_name`) still says what the field is called.
+    const key = named ?? identifierKey(selector)
     if (key === undefined) return missAdvice(undefined, [])
     try {
-      const misses = await findNearMisses(page, key)
-      this.#log.info('headless-browser: %s matches nothing on %s; the page names %s on %d element(s)%s', selector, pageOrigin(page.url()),
-        JSON.stringify(key.text), misses.length, misses.length === 0 ? '' : `: ${misses.map(miss => miss.selector).join(' | ')}`)
-      return missAdvice(key, misses)
+      let misses = await findNearMisses(page, key)
+      let embedded: string | undefined
+      // A selector the page does not match is looked up in its embedded application pages, so a name found there helps too.
+      for (const { frame } of misses.length === 0 ? await formFrames(page) : []) {
+        misses = await findNearMisses(frame, key)
+        if (misses.length > 0) {
+          embedded = pageOrigin(frame.url())
+          break
+        }
+      }
+      this.#log.info('headless-browser: %s matches nothing on %s; %s names %s on %d element(s)%s', selector, pageOrigin(page.url()),
+        embedded ?? 'the page', JSON.stringify(key.text), misses.length, misses.length === 0 ? '' : `: ${misses.map(miss => miss.selector).join(' | ')}`)
+      // Words read off an id are a guess, so finding nothing by them says nothing about whether the step loaded.
+      if (misses.length === 0 && named === undefined) return missAdvice(undefined, [])
+      return missAdvice(key, misses, embedded)
     } catch (error: unknown) {
       this.#log.debug('headless-browser: looking for what %s meant failed: %s', selector, firstLine(error))
       return missAdvice(undefined, [])
@@ -1711,11 +2015,28 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: %s matches nothing on %s; acting in its embedded page %s', selector, pageOrigin(page.url()), pageOrigin(frame.url()))
     }
     const facts: ElementFacts[] = []
-    const covers: { readonly facts: ElementFacts; readonly element: Actionable; readonly aim?: ClickPoint }[] = []
+    const covers: {
+      readonly facts: ElementFacts
+      readonly element: Actionable
+      readonly aim?: ClickPoint
+      /** The hidden select this candidate is the drawn dropdown of. */
+      readonly select?: Actionable
+    }[] = []
     const aims = new Map<number, ClickPoint>()
     for (let index = 0; index < count; index += 1) {
       const candidate = readElementFacts(await locator.nth(index).evaluate(probeElement))
       facts.push(candidate)
+      if (candidate.tag === 'select' && scoreVisibility(candidate).score < VISIBILITY_THRESHOLD) {
+        // A select the page hides behind the dropdown it draws (select2) is chosen through that dropdown.
+        const trigger = (await locator.nth(index).evaluateHandle(findSelectStandIn)).asElement()
+        if (trigger !== null) {
+          const triggerFacts = readElementFacts(await trigger.evaluate(probeElement))
+          this.#log.info('headless-browser: %s match %d is a hidden select; scoring the %s named %s the page draws for it',
+            selector, index, triggerFacts.role ?? triggerFacts.tag, JSON.stringify(triggerFacts.name))
+          covers.push({ facts: triggerFacts, element: trigger, select: locator.nth(index) })
+          continue
+        }
+      }
       if (candidate.labelAim !== undefined) {
         // Label text partly under its own transparent input is clicked where the text is on top.
         aims.set(index, candidate.labelAim)
@@ -1759,6 +2080,8 @@ export class HeadlessBrowserSession {
       ref: selector,
       url: frame?.url() ?? page.url(),
       scope: frame ?? page,
+      matches: count,
+      select: index => (index < count ? undefined : covers[index - count]?.select),
       facts: [...facts, ...covers.map(cover => cover.facts)],
       element: (index) => {
         if (index < count) return locator.nth(index)
@@ -1848,14 +2171,19 @@ export class HeadlessBrowserSession {
     allowOrigin: boolean,
     tabId: string | undefined,
   ): Promise<PointChoice> {
-    const hit = await this.#hitFacts(page, at)
+    const { facts: hit, frame } = await this.#hitAt(page, at)
+    const url = frame?.url() ?? page.url()
     if (this.#job.getStore() !== undefined) {
-      if (hit?.tag === 'iframe' || hit?.tag === 'frame') throw new Error('Use a selector for controls inside an embedded frame.')
-      this.#authorizeTarget(page.url(), hit)
+      if (hit?.tag === 'iframe' || hit?.tag === 'frame') {
+        throw new Error('the point is over an embedded page this browser cannot reach into. Act on its fields by selector instead:'
+          + ' a selector the page itself does not match is looked up in its embedded application pages (field=<words of the label>'
+          + ' or the field\'s id); read the whole page to see their text after a [frame <url>] line.')
+      }
+      this.#authorizeTarget(url, hit)
     }
     return this.#acceptPoint(this.#activeGuard().decidePoint({
       action,
-      url: page.url(),
+      url,
       x: at.x,
       y: at.y,
       ...tabId === undefined ? {} : { tabId },
@@ -1866,27 +2194,40 @@ export class HeadlessBrowserSession {
 
   async #guardJobFocus(page: Page): Promise<void> {
     if (this.#job.getStore() === undefined) return
-    const url = page.url()
-    this.#assertJobUrl(url)
-    const handle = await page.evaluateHandle(() => {
-      let element = document.activeElement
-      while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-      const editable = element instanceof HTMLElement && element.isContentEditable
-        || element instanceof HTMLTextAreaElement && !element.readOnly
-        || element instanceof HTMLInputElement && !element.readOnly
-          && /^(?:text|search|email|tel|url|password|number)$/u.test(element.type)
-      return editable ? element : null
-    })
-    try {
-      const field = handle.asElement()
-      if (field === null) {
-        throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(page)}.`
-          + ' Type by the field\'s selector or its axId from a page read; a select or combobox takes its option text that way too.')
+    this.#assertJobUrl(page.url())
+    // The click focused a field inside an embedded page when the page's own focus is that page's frame element.
+    let scope: Page | Frame = page
+    for (let depth = 0; ; depth += 1) {
+      const handle: JSHandle = await scope.evaluateHandle(focusedElement)
+      const element: ElementHandle<Element> | null = handle.asElement()
+      const embedded = element !== null && depth < MAX_POINT_FRAMES && await element.evaluate(isFrameElement)
+      const inner: Frame | null = embedded ? await element.contentFrame() : null
+      if (inner === null) {
+        try {
+          await this.#guardFocused(scope, element)
+        } finally { await handle.dispose() }
+        return
       }
-      const hit = readElementFacts(await field.evaluate(probeElement))
-      this.#authorizeTarget(url, hit)
-      this.#accept(this.#activeGuard().decideTarget({ action: 'type', url, ref: 'focused field', candidates: [hit], allowOrigin: false }))
-    } finally { await handle.dispose() }
+      await handle.dispose()
+      scope = inner
+    }
+  }
+
+  /**
+   * Refuse to type unless the element a point focused is an editable field the guard clears in its own document.
+   * @param scope - the page or embedded page that holds the focus.
+   * @param element - the focused element, if any.
+   */
+  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null): Promise<void> {
+    const url = scope.url()
+    this.#assertJobUrl(url)
+    if (element === null || !await element.evaluate(isEditableField)) {
+      throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(scope)}.`
+        + ' Type by the field\'s selector, or name it with field=<words of its label or question>; a select or combobox takes its option text that way too.')
+    }
+    const hit = readElementFacts(await element.evaluate(probeElement))
+    this.#authorizeTarget(url, hit)
+    this.#accept(this.#activeGuard().decideTarget({ action: 'type', url, ref: 'focused field', candidates: [hit], allowOrigin: false }))
   }
 
   /**
@@ -2149,6 +2490,10 @@ export class HeadlessBrowserSession {
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
       ...stealth === undefined ? {} : stealthLaunch(stealth),
     }
+    // `field=<words>` must exist before the context does; without it a field= selector is refused as an unknown engine.
+    await registerFieldEngine(selectors).catch((error: unknown) => {
+      this.#log.warn('headless-browser: registering the field= selector engine failed: %s', firstLine(error))
+    })
     try {
       return this.#deps.launch === undefined
         ? await chromium.launchPersistentContext(this.#config.profileDir, options)

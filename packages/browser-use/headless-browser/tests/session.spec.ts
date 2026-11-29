@@ -34,7 +34,7 @@ import {
   type SessionDeps,
 } from '../src/session.ts'
 import { TabNavigationError } from '../src/tabs.ts'
-import { findHiddenTextHolder, findSameNameCover, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 
 const LOG = {
   info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(),
@@ -160,6 +160,8 @@ class FakePage {
   /** The label or box a person clicks for a checkbox or radio the page hides, per element. */
   readonly standIns = new Map<Element, Element>()
   readonly holders = new Map<Element, Element>()
+  /** The dropdown a page draws for a select it hides, per select. */
+  readonly selectStandIns = new Map<Element, Element>()
   readonly frames: FakeFrameSpec[] = []
   chooser: FakeChooser | undefined
   readonly mouseClicks: [number, number][] = []
@@ -233,6 +235,8 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(node) },
+      // jsdom has no embedded page to enter, as an iframe Playwright cannot reach reports none.
+      contentFrame: async (): Promise<Frame | null> => null,
       ownerFrame: async (): Promise<Frame | null> => {
         const url = this.ownerFrameUrl === undefined ? this.address : this.ownerFrameUrl
         return url === null ? null : { url: (): string => url } as Partial<Frame> as Frame
@@ -305,6 +309,7 @@ class FakePage {
   #coverHandle(fn: OnElement, node: Element): JSHandle {
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
+    if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
     if (fn !== findSameNameCover) throw new Error('the fake page only hands out cover, stand-in and holder handles')
     return this.#jsHandle(this.covers.get(node) ?? null)
   }
@@ -1018,7 +1023,9 @@ describe('pressing Enter after a type', () => {
     await session.fill({ selector: '#school' }, 'New York University', 't1')
     expect(page.pressed).toEqual([])
     await session.fill({ selector: '#school' }, 'New York University', 't1', { enter: true })
-    expect(page.filled.get(element('#school'))).toBe('New York University')
+    // A plain text input gets its last character as a keystroke, for a field that searches on keydown.
+    expect(page.filled.get(element('#school'))).toBe('New York Universit')
+    expect(page.typed).toEqual(['y', 'y'])
     expect(page.pressed).toEqual(['school:Enter'])
     stub(document, 'elementFromPoint', () => element('#school'))
     await session.fill({ point: { x: 12, y: 34 } }, 'Computer Science', 't1', { enter: true })
@@ -1445,7 +1452,7 @@ describe('job-apply calls over the fake page', () => {
     expect(await at(element('#agree-text'))).toBe('Agree')
     expect(await at(arrow)).toBe('Next')
     expect(await at(element('#plain'))).toBe('Plain text')
-    await expect(at(element('#frame'))).rejects.toThrow('Use a selector for controls inside an embedded frame.')
+    await expect(at(element('#frame'))).rejects.toThrow(/^the point is over an embedded page this browser cannot reach into\. Act on its fields by selector/u)
     await session.close()
   })
 
@@ -1466,7 +1473,7 @@ describe('job-apply calls over the fake page', () => {
     await typeInto(shadow.querySelector('#inner') as HTMLElement)
     expect(page.inserted).toEqual(['text', 'text', 'text'])
     await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
-    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*axId from a page read/u)
+    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*field=<words of its label or question>/u)
     await session.close()
   })
 

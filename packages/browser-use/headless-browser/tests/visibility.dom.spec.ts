@@ -292,8 +292,9 @@ describe('measuring what a person sees', () => {
       .place(find('#pane'), { left: 0, top: 0, width: 400, height: 40 })
       .place(input, { left: 50, top: 20, width: 100, height: 40 })
       .paint(input)
-    // Visible x runs 50..98 inside the list's client box, visible y 20..40 inside the pane.
-    expect(probeElement(input)).toMatchObject({ clippedBy: 2, clippingFraction: 0.24, viewportFraction: 0.24, occlusion: 1 })
+    // Visible x runs 50..98 inside the list's client box, visible y 20..40 inside the pane. That part is all in the
+    // viewport, so the viewport test does not charge for the clipped rest again (Kairos Power's Country*, 2026-11-29).
+    expect(probeElement(input)).toMatchObject({ clippedBy: 2, clippingFraction: 0.24, viewportFraction: 1, occlusion: 1 })
   })
 
   it('skips an inline or display:contents ancestor, whose overflow clips nothing and whose client box reads as zero', () => {

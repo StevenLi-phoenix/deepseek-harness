@@ -472,6 +472,11 @@ export interface BlockedAction {
   readonly coveredBy?: Untrusted<string>
   /** Opening tags of the target, its parent and its cover, wrapped as page data. */
   readonly markup?: Untrusted<string>
+  /**
+   * For a selector refused because no match can be seen: the visible fields of the same kind in that document, one
+   * per line with their words and a selector for each, wrapped as page data.
+   */
+  readonly visible?: Untrusted<string>
 }
 
 /** A guard refusal, carried as an error so the tool layer reports it once. */
@@ -819,7 +824,7 @@ export class ActionGuard {
  * What the agent should do when something on top covers the target: a person
  * closes a cookie banner or dialog first, with its own visible button.
  */
-const COVERED_HINT = 'Something on top covers this element (coveredBy names it). If it is a cookie banner, consent prompt or dialog the owner would close first, close it with its own visible button (accept, reject or close), then retry this action. Do not reach the covered element another way (another selector or id for it, or its coordinates).'
+const COVERED_HINT = 'Something on top covers this element (coveredBy names it). If that is the box the page draws for this same control (a styled dropdown, picker or upload button over the real one), act on that box, since it is what a person clicks: click it, then type into the search box or pick the option it opens. If it is a cookie banner, consent prompt or dialog the owner would close first, close it with its own visible button (accept, reject or close), then retry this action. Do not reach the covered element itself another way (another selector or id for it, or its coordinates).'
 
 /**
  * What the agent should do when the target had no box although nothing hid it: the page may still have been drawing it,
@@ -829,7 +834,7 @@ const UNDRAWN_HINT = 'This element had no size when it was measured, though no s
 
 /** What the agent should do after each kind of refusal. */
 const HINTS: Readonly<Record<GuardRule, string>> = {
-  visibility: 'The owner cannot see or hit this element: do not reach it another way (another selector or id for it, or its coordinates). If you meant a visible field this selector did not single out, name that field by its label and act on it; otherwise report the blocked action.',
+  visibility: 'The owner cannot see or hit this element: do not reach it another way (another selector or id for it, or its coordinates). If you meant a visible field this selector did not single out, use its selector from visible when listed, or name it by the words of its label or question with field=<words> (field=How did you hear about us); otherwise report the blocked action.',
   sensitive: 'This target moves money or destroys something. Call headless_browser_hand_over so the owner decides.',
   origin: 'The target is on another site. Call again with allowOrigin: true only after the owner agreed, or hand over.',
   'ax-id': 'The id names no element on the current page. Read the page again for fresh ids; do not fall back to a selector or coordinates.',
