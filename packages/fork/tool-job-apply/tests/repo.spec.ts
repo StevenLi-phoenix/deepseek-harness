@@ -178,6 +178,30 @@ describe('JobRepository.read', () => {
       + ' Directories there: cover_letters/Acme/, cover_letters/Globex/.')
   })
 
+  it('names the directories beside a missing parent at the clone root, and how many more there are past twenty', async () => {
+    await mkdir(join(root, 'logs'))
+    await expect(repo.read('cover_letters/Acme/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/ does not exist. Directories there: logs/.')
+    await Promise.all(Array.from({ length: 22 }, async (_, index) => mkdir(join(root, 'cover_letters', `Company ${String(index).padStart(2, '0')}`), { recursive: true })))
+    await expect(repo.read('cover_letters/Missing/letter.md')).rejects.toThrow(/Company 19\/, and 2 more\.$/u)
+  })
+
+  it('says a parent that is a file is not a directory, and names nothing beside it', async () => {
+    await writeFile(join(root, 'cover_letters'), 'not a directory\n')
+    await expect(repo.read('cover_letters/Acme/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/ is not a directory.')
+  })
+
+  it.skipIf(process.getuid?.() === 0)('names a missing parent without a listing when the directory beside it cannot be read', async () => {
+    await mkdir(join(root, 'cover_letters'))
+    await chmod(join(root, 'cover_letters'), 0o300)
+    try {
+      await expect(repo.read('cover_letters/Missing/letter.md')).rejects.toThrow(/cover_letters\/Missing\/ does not exist\.$/u)
+    } finally {
+      await chmod(join(root, 'cover_letters'), 0o700)
+    }
+  })
+
   it('limits both output lines and UTF-8 bytes, and rejects binary files', async () => {
     await writeFile(join(root, 'SKILL.md'), '行\n'.repeat(410))
     await expect(repo.read('SKILL.md')).resolves.toBe('行\n'.repeat(400))
@@ -670,6 +694,20 @@ describe('JobRepository.git', () => {
     await git('config', '--global', '--unset', 'url.https://example.test/.insteadOf')
     await writeFile(join(root, '.git', 'commondir'), '../main/.git\n')
     await expect(repo.git('status', undefined, undefined, signal)).rejects.toThrow('ordinary clone')
+  })
+
+  it('syncs with a commit, a pull and a push, and says "done" for a quiet commit and an up-to-date pull', async () => {
+    await fakeClone()
+    const quiet = new JobRepository(root, fakeGit())
+    await expect(quiet.sync('Log batch', undefined, signal)).resolves.toBe('commit: done\npull: up to date\npush: done')
+  })
+
+  it('syncs only the pull and push when nothing changed, and asks for a message when something did', async () => {
+    await fakeClone()
+    const unchanged = new JobRepository(root, fakeGit(command => command[0] === 'status' ? '' : command[0] === 'pull' ? 'Already up to date.\n' : undefined))
+    await expect(unchanged.sync(undefined, undefined, signal)).resolves.toBe('commit: nothing to commit\npull: Already up to date.\npush: done')
+    const changed = new JobRepository(root, fakeGit())
+    await expect(changed.sync(undefined, undefined, signal)).rejects.toThrow('Sync needs a commit message when job-tracking files changed.')
   })
 
   it('refuses incomplete or unexpected Git records', async () => {

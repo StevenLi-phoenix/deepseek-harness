@@ -317,6 +317,26 @@ describe('job_repo tool', () => {
     }
   })
 
+  it('syncs a log line, a commit, a pull and a push in one call, and syncs without a line when none is given', async () => {
+    await fakeClone()
+    processes.answer = async ({ args }) => cloneGit(gitCommand(args))
+    const { call } = await mount('apply')
+    expect(await call('job_repo', { operation: 'sync', path: 'TODO.md', text: 'applied\n', message: 'Log batch' })).toMatchObject({
+      isError: false,
+      value: expect.stringMatching(
+        /append: TODO\.md[\s\S]*commit: \[main 1234567\] Update TODO[\s\S]*pull: up to date\npush: done$/u,
+      ) as string,
+    })
+    expect(await call('job_repo', { operation: 'sync', message: 'Log batch' })).toMatchObject({
+      isError: false, value: expect.not.stringContaining('append:') as string,
+    })
+    processes.answer = async ({ args }) => gitCommand(args)[0] === 'status' ? '' : cloneGit(gitCommand(args))
+    expect(await call('job_repo', { operation: 'sync' })).toMatchObject({
+      isError: false, value: expect.stringContaining('commit: nothing to commit') as string,
+    })
+    expect(await call('job_repo', { operation: 'sync', path: 'TODO.md' })).toMatchObject(failure('Sync appends only with both path and text; give both or neither.'))
+  })
+
   it('stops running Git once the configured clone path is no longer canonical', async () => {
     await fakeClone()
     processes.answer = async ({ args }) => {
