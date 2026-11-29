@@ -21,7 +21,7 @@ export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
 export { DIGEST_DEFAULTS, DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from './digest.ts'
-export type { FetchDigestConfig, DigestOutcome } from './digest.ts'
+export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig } from './digest.ts'
 export { digestFetchResult } from './fetch.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
@@ -78,9 +78,10 @@ export const Config: z<Config> = z.object({
   searchTimeoutMs: z.number().default(DEFAULT_WEB_TOOL_TIMEOUT_MS),
   fetchMaxOutputChars: z.number().default(DEFAULT_FETCH_MAX_OUTPUT_CHARS),
   fetchDigest: z.union([z.object({
-    baseURL: z.string().required(),
+    baseURL: z.string(),
+    baseURLEnv: z.string(),
     model: z.string().required(),
-    apiKeyEnv: z.string(),
+    apiKeyEnv: z.string().role('credential-ref'),
     maxInputChars: z.number().default(DIGEST_DEFAULTS.maxInputChars),
     maxOutputTokens: z.number().default(DIGEST_DEFAULTS.maxOutputTokens),
     timeoutMs: z.number().default(DIGEST_DEFAULTS.timeoutMs),
@@ -127,18 +128,23 @@ export function apply(ctx: Context, config: Config): void {
   const digestConfig = resolved.fetchDigest
   let digest: PageDigest | undefined
   if (resolved.fetch && digestConfig !== undefined) {
-    if (!/^https?:\/\//u.test(digestConfig.baseURL)) throw new Error('tool-web: fetchDigest.baseURL must be an http(s) URL')
-    if (digestConfig.healthURL !== undefined && !/^https?:\/\//u.test(digestConfig.healthURL)) {
-      throw new Error('tool-web: fetchDigest.healthURL must be an http(s) URL')
-    }
     for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs', 'healthTimeoutMs'] as const) {
       const value = digestConfig[field]
       if (value !== undefined) assertPositiveInteger(`fetchDigest.${field}`, value)
     }
-    const keyName = digestConfig.apiKeyEnv
-    const apiKey = (): string | undefined => keyName === undefined ? undefined : launchEnvironmentOf(ctx).get(keyName)?.value || undefined
-    digest = new PageDigest(digestConfig, apiKey, ctx.logger)
-    ctx.logger.info('tool-web: web_fetch digest via %s (%s)', digestConfig.baseURL, digestConfig.model)
+    const env = launchEnvironmentOf(ctx)
+    const baseURL = (digestConfig.baseURLEnv === undefined ? undefined : env.get(digestConfig.baseURLEnv)?.value) || digestConfig.baseURL
+    if (baseURL === undefined || baseURL === '') {
+      ctx.logger.warn('tool-web: fetchDigest has no base URL (set baseURL or %s); web_fetch has no prompt', digestConfig.baseURLEnv ?? 'baseURLEnv')
+    } else {
+      if (!/^https?:\/\//u.test(baseURL)) throw new Error('tool-web: fetchDigest.baseURL must be an http(s) URL')
+      const healthURL = digestConfig.healthURL === undefined ? undefined : new URL(digestConfig.healthURL, baseURL).href
+      if (healthURL !== undefined && !/^https?:\/\//u.test(healthURL)) throw new Error('tool-web: fetchDigest.healthURL must be an http(s) URL')
+      const keyName = digestConfig.apiKeyEnv
+      const apiKey = (): string | undefined => keyName === undefined ? undefined : launchEnvironmentOf(ctx).get(keyName)?.value || undefined
+      digest = new PageDigest({ ...digestConfig, baseURL, ...healthURL === undefined ? {} : { healthURL } }, apiKey, ctx.logger)
+      ctx.logger.info('tool-web: web_fetch digest via %s (%s)', baseURL, digestConfig.model)
+    }
   }
   if (resolved.fetch) applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly, digest)
 }

@@ -663,6 +663,21 @@
               searchTimeoutMs: 60000
               searchMaxQueries: 4
               searchMaxResults: 8
+              # web_fetch `prompt`: Qwen3.5-9B on n8's vLLM reads the page and only its answer returns, so a listing
+              # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
+              # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
+              # VLLM_DIGEST_URL in the host's .env names n8 on the LAN (the tailnet admits only SSH from the mini to n8).
+              fetchTimeoutMs: 150000
+              fetchDigest:
+                baseURLEnv: VLLM_DIGEST_URL
+                model: qwen-digest
+                apiKeyEnv: VLLM_DIGEST_KEY
+                maxInputChars: 96000
+                timeoutMs: 90000
+                healthURL: /health
+                wakeOnLan:
+                  mac: d8:43:ae:a3:0b:1f
+                  broadcast: 192.168.1.255
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
 
@@ -742,6 +757,21 @@
               publicOnly: true
               fetch: true
               fetchMaxOutputChars: 48000
+              # web_fetch `prompt`: Qwen3.5-9B on n8's vLLM reads the page and only its answer returns, so a listing
+              # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
+              # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
+              # VLLM_DIGEST_URL in the host's .env names n8 on the LAN (the tailnet admits only SSH from the mini to n8).
+              fetchTimeoutMs: 150000
+              fetchDigest:
+                baseURLEnv: VLLM_DIGEST_URL
+                model: qwen-digest
+                apiKeyEnv: VLLM_DIGEST_KEY
+                maxInputChars: 96000
+                timeoutMs: 90000
+                healthURL: /health
+                wakeOnLan:
+                  mac: d8:43:ae:a3:0b:1f
+                  broadcast: 192.168.1.255
           - id: defer-delivery
             name: '@deepseek-ai/dsh-tool-wechat'
             config:

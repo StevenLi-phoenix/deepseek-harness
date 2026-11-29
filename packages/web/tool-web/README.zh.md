@@ -52,7 +52,7 @@ kind: "package-reference"
 | `fetchTimeoutMs` | `30000` | `web_fetch` 的协作式工具调用超时预算（ms） |
 | `searchTimeoutMs` | `30000` | `web_search` 的协作式工具调用超时预算（ms） |
 | `fetchMaxOutputChars` | `200000` | 同步转换的源字符数与单次完整 `web_fetch` 输出的上限 |
-| `fetchDigest` | 未设 | 根据页面回答 `web_fetch` `prompt` 的辅助模型：`{ baseURL, model, apiKeyEnv?, maxInputChars?（120000）, maxOutputTokens?（1500）, timeoutMs?（25000）, retryAfterMs?（60000）, healthURL?, healthTimeoutMs?（2500）, wakeOnLan?: { mac, broadcast?, port? } }`；不设时 `web_fetch` 没有 `prompt` |
+| `fetchDigest` | 未设 | 根据页面回答 `web_fetch` `prompt` 的辅助模型：`{ baseURL? 或 baseURLEnv?, model, apiKeyEnv?, maxInputChars?（120000）, maxOutputTokens?（1500）, timeoutMs?（25000）, retryAfterMs?（60000）, healthURL?, healthTimeoutMs?（2500）, wakeOnLan?: { mac, broadcast?, port? } }`；不设时 `web_fetch` 没有 `prompt` |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-web)是每个受支持字段及其 JSDoc 的穷尽式真源。`searchMaxQueries` 在完全相同的字符串去重与提供方请求扇出之前限制可接受的数组；校验会在任何搜索开始前拒绝超限数组。超时预算附加到每个工具定义，由 [`@deepseek-ai/dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.zh.md) 强制执行；面向模型的 schema 不公开超时参数。
 
@@ -72,7 +72,7 @@ web_search({ queries: ['deepseek harness documentation'] })
 
 超过一次输出长度的文本按窗口返回：结果带上本窗口的 `start`、下一个窗口的 `next` 偏移和整段文本的 `totalChars`，标题行写明字符范围，结尾说明还剩多少字符、用哪个 `start` 接着读。带上这个 `start` 再调用会重新抓取该 URL 并返回下一个窗口，所以工人可以分段读完 SimplifyJobs 约 85 万字符的 README，而不是只看到开头。能装进一次输出、又从头读的文本照旧返回。窗口能覆盖的文本仍受提供方自身的主体上限约束。模型读不到溢出文件的场合，`fetchMaxOutputChars` 要低于 spill policy 的内联上限（约四个字符算一个 token），否则每个窗口只剩预览：DSH 的 job-apply preset 在 base 的 12,500 token 上限下设为 48,000。
 
-设了 `fetchDigest` 时，`web_fetch` 多一个可选的 `prompt`（如「地点含 NYC 的每个岗位：公司、职位、地点、URL、发布时长」）。页面转换后的文本先压缩（文本页里内嵌的 HTML 表格每行变成一行 `a | b | c`，其余内嵌 HTML 变成文本，链接里的图片换成链接文字），再从 `start` 起、至多 `maxInputChars` 个字符交给 OpenAI 兼容 `baseURL` 上的辅助模型（例如自托管的 vLLM），只有它的回答返回，仍带 `Fetched … (HTTP …)` 标题行和外部内容提示；页面更长时附一句剩余部分从哪个 `start` 开始。这样一个长页面在之后的会话里只占它的回答，而不是整页文本。不带 `prompt` 时照旧返回页面文本。`maxInputChars` 要让一个窗口放得进辅助模型的上下文（URL 多的文本约 3 字符/token）；辅助模型以 HTTP 400 拒绝的窗口减半重试一次。单个请求的失败（HTTP 400/413/422、空回答）返回该页文本并附一行 `No digest (…)` 说明，辅助模型照常使用。辅助模型本身的失败（其他 HTTP 错误、超时、主机不可达、`healthURL` 检查失败）同样返回页面文本，并让辅助模型暂停 `retryAfterMs`，之后的调用不再等它；配了 `wakeOnLan` 时发一个魔术包唤醒它所在的主机。配了 `healthURL`（vLLM 提供 `/health`）时，距上次回答超过 30 秒的调用先检查它，主机睡着时只花 `healthTimeoutMs` 而不是 `timeoutMs`。辅助模型的回答仍属外部内容。
+设了 `fetchDigest` 时，`web_fetch` 多一个可选的 `prompt`（如「地点含 NYC 的每个岗位：公司、职位、地点、URL、发布时长」）。页面转换后的文本先压缩（文本页里内嵌的 HTML 表格每行变成一行 `a | b | c`，其余内嵌 HTML 变成文本，链接里的图片换成链接文字），再从 `start` 起、至多 `maxInputChars` 个字符交给 OpenAI 兼容 `baseURL` 上的辅助模型（例如自托管的 vLLM），只有它的回答返回，仍带 `Fetched … (HTTP …)` 标题行和外部内容提示；页面更长时附一句剩余部分从哪个 `start` 开始。这样一个长页面在之后的会话里只占它的回答，而不是整页文本。不带 `prompt` 时照旧返回页面文本。`maxInputChars` 要让一个窗口放得进辅助模型的上下文（URL 多的文本约 3 字符/token）；辅助模型以 HTTP 400 拒绝的窗口减半重试一次。单个请求的失败（HTTP 400/413/422、空回答）返回该页文本并附一行 `No digest (…)` 说明，辅助模型照常使用。辅助模型本身的失败（其他 HTTP 错误、超时、主机不可达、`healthURL` 检查失败）同样返回页面文本，并让辅助模型暂停 `retryAfterMs`，之后的调用不再等它；配了 `wakeOnLan` 时发一个魔术包唤醒它所在的主机。`baseURLEnv` 指定一个 launch environment 变量，变量有值时以它为 base URL，主机地址因此可以不写进共享配置；两者都没有时 `web_fetch` 没有 `prompt`，并记一条警告。配了 `healthURL`（vLLM 提供 `/health`；写成 `/health` 这样的路径时相对 base URL 解析）时，距上次回答超过 30 秒的调用先检查它，主机睡着时只花 `healthTimeoutMs` 而不是 `timeoutMs`。辅助模型的回答仍属外部内容。
 
 ```text
 web_fetch({ url: 'https://example.com' })

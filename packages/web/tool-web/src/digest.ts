@@ -10,8 +10,10 @@ import { createSocket } from 'node:dgram'
 
 /** Where the helper model runs and how much of a page it reads. */
 export interface FetchDigestConfig {
-  /** OpenAI-compatible base including `/v1`; `/chat/completions` is appended. */
-  baseURL: string
+  /** OpenAI-compatible base including `/v1`; `/chat/completions` is appended. `baseURLEnv`, when set and present, wins. */
+  baseURL?: string
+  /** Name of a launch environment variable holding the base URL, for a host address kept out of shared config. */
+  baseURLEnv?: string
   /** Model id the endpoint serves. */
   model: string
   /** Name of the launch environment variable holding the endpoint's bearer key; none sends no key. */
@@ -25,8 +27,9 @@ export interface FetchDigestConfig {
   /** After a failure, calls skip the helper for this long (ms) and return the page text. Defaults to 60000. */
   retryAfterMs?: number
   /**
-   * A quick readiness URL (vLLM serves `/health` beside `/v1`). When set, a call made after a quiet spell checks it
-   * first, so a sleeping host costs `healthTimeoutMs` instead of the full `timeoutMs`.
+   * A quick readiness URL (vLLM serves `/health` beside `/v1`); a path starting with `/` resolves against the base URL.
+   * When set, a call made after a quiet spell checks it first, so a sleeping host costs `healthTimeoutMs` instead of
+   * the full `timeoutMs`.
    */
   healthURL?: string
   /** Budget for the readiness check (ms). Defaults to 2500. */
@@ -111,6 +114,9 @@ export function compactPage(text: string): string {
     .replace(/\n{3,}/gu, '\n\n')
 }
 
+/** A digest config whose base and health URLs are resolved to absolute URLs. */
+export type ResolvedDigestConfig = FetchDigestConfig & { baseURL: string }
+
 /** One digest call's outcome: the answer and how many page characters it covers, or why there is none. */
 export type DigestOutcome = { ok: true; answer: string; ms: number; read: number } | { ok: false; reason: string; ms: number }
 
@@ -135,7 +141,7 @@ export class PageDigest {
   private lastWake = Number.NEGATIVE_INFINITY
   private lastAnswer = Number.NEGATIVE_INFINITY
   constructor(
-    private readonly config: FetchDigestConfig,
+    private readonly config: ResolvedDigestConfig,
     private readonly apiKey: () => string | undefined,
     private readonly log: DigestLog,
     private readonly now: () => number = Date.now,

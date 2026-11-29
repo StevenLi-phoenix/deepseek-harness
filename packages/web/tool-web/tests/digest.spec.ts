@@ -71,7 +71,7 @@ async function mount(config: ToolWeb.Config, provider = pageProvider()) {
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
-  ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DIGEST_KEY: 'digest-key' } }]))
+  ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DIGEST_KEY: 'digest-key', DIGEST_URL: helperURL } }]))
   await ctx.plugin(WebRuntime, { fetchProvider: 'stub-fetch' })
   ctx.web.registerFetchProvider(provider)
   const fiber = await ctx.plugin(ToolWeb, config)
@@ -195,7 +195,7 @@ describe('web_fetch page digest', () => {
 
   it('sends no page to a helper whose health check fails, and pauses it', async () => {
     health = (res) => { res.writeHead(503); res.end() }
-    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', healthURL: helperURL.replace(/\/v1$/u, '/health') } })
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', healthURL: '/health' } })
     const out = await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
     expect(out.text).toContain('No digest (helper not ready (health HTTP 503)); the page text follows.')
     expect(seen).toHaveLength(0)
@@ -203,6 +203,17 @@ describe('web_fetch page digest', () => {
     expect(again.text).toContain('helper paused after a recent failure')
     expect(healthChecks).toBe(1)
     await fiber.dispose()
+  })
+
+  it('takes the base URL from baseURLEnv over baseURL, and offers no prompt when neither gives one', async () => {
+    const viaEnv = await mount({ fetchDigest: { baseURLEnv: 'DIGEST_URL', baseURL: 'http://127.0.0.1:1/v1', model: 'm', healthURL: '/health' } })
+    const out = await viaEnv.call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(out.text).toContain('Digest of the page for: postings')
+    expect(healthChecks).toBe(1)
+    await viaEnv.fiber.dispose()
+    const none = await mount({ fetchDigest: { baseURLEnv: 'NOT_SET', model: 'm' } })
+    expect(none.schema()).not.toContain('"prompt"')
+    await none.fiber.dispose()
   })
 
   it('flattens a text page\'s inline HTML table before the helper reads it', async () => {
