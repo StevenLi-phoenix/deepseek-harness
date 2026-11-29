@@ -280,7 +280,7 @@ export function probeElement(element: Element): ElementFacts {
     const textOutside = (node: Element): boolean => {
       const walker = doc.createTreeWalker(node, 4)
       for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
-        if (text.parentElement !== null && !element.contains(text.parentElement) && (text.textContent ?? '').trim() !== '') return true
+        if (text.parentElement !== null && !element.contains(text.parentElement) && (text as Text).data.trim() !== '') return true
       }
       return false
     }

@@ -162,6 +162,10 @@ class FakePage {
   readonly holders = new Map<Element, Element>()
   /** The dropdown a page draws for a select it hides, per select. */
   readonly selectStandIns = new Map<Element, Element>()
+  /** The address of the embedded page an iframe holds, per iframe the browser can reach into. */
+  readonly embedded = new Map<Element, string>()
+  /** Whether a page function is running inside an embedded page, for a stub that answers differently there. */
+  inFrame = false
   readonly frames: FakeFrameSpec[] = []
   chooser: FakeChooser | undefined
   readonly mouseClicks: [number, number][] = []
@@ -173,6 +177,8 @@ class FakePage {
   /** Text typed as keystrokes on the page keyboard. */
   readonly typed: string[] = []
   readonly filled = new Map<Element, string>()
+  /** The option index each select was set to, and whether the call skipped Playwright's visibility wait. */
+  readonly selected = new Map<Element, { readonly index: number; readonly force: boolean }>()
   readonly attached = new Map<Element, readonly string[]>()
   /** The address an element handle's frame reports; the page's own when unset, none when `null`. */
   ownerFrameUrl: string | null | undefined
@@ -235,8 +241,12 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(node) },
-      // jsdom has no embedded page to enter, as an iframe Playwright cannot reach reports none.
-      contentFrame: async (): Promise<Frame | null> => null,
+      // jsdom has no embedded page to enter: one the test registers runs page functions in this document with inFrame set,
+      // and any other iframe reports none, as one Playwright cannot reach does.
+      contentFrame: async (): Promise<Frame | null> => {
+        const url = this.embedded.get(node)
+        return url === undefined ? null : this.#embeddedFrame(url)
+      },
       ownerFrame: async (): Promise<Frame | null> => {
         const url = this.ownerFrameUrl === undefined ? this.address : this.ownerFrameUrl
         return url === null ? null : { url: (): string => url } as Partial<Frame> as Frame
@@ -265,6 +275,10 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(only(), value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${only().id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(only()) },
+      selectOption: async (option: { index: number }, options: { force?: boolean } = {}): Promise<string[]> => {
+        this.selected.set(only(), { index: option.index, force: options.force === true })
+        return []
+      },
       setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(only(), files) },
       innerText: async (): Promise<string> => only().textContent,
       elementHandle: async (): Promise<ElementHandle<Element>> => {
@@ -312,6 +326,23 @@ class FakePage {
     if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
     if (fn !== findSameNameCover) throw new Error('the fake page only hands out cover, stand-in and holder handles')
     return this.#jsHandle(this.covers.get(node) ?? null)
+  }
+
+  #embeddedFrame(url: string): Frame {
+    const inside = async <T>(run: () => T): Promise<T> => {
+      this.inFrame = true
+      try {
+        return run()
+      } finally { this.inFrame = false }
+    }
+    return {
+      url: (): string => url,
+      evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => await inside(() => (fn as (value: unknown) => unknown)(arg)),
+      evaluateHandle: async (fn: InPage, arg?: unknown): Promise<JSHandle> => await inside(() => {
+        const value = (fn as (value: unknown) => unknown)(arg)
+        return this.#jsHandle(value instanceof Element ? value : null)
+      }),
+    } as Partial<Frame> as Frame
   }
 
   #emit(event: string, ...payload: never[]): void {
@@ -1034,6 +1065,19 @@ describe('pressing Enter after a type', () => {
     await session.close()
   })
 
+  it('writes a search box\'s last character as a keystroke, and a read-only field\'s value whole', async () => {
+    document.body.innerHTML = '<input id="find" type="search" aria-label="Find"><input id="locked" aria-label="Locked" readonly>'
+      + '<input id="mail" type="email" aria-label="Mail">'
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#find' }, 'NYU', 't1')
+    await session.fill({ selector: '#locked' }, 'NYU', 't1')
+    await session.fill({ selector: '#mail' }, 'cv@example.com', 't1')
+    expect([page.filled.get(element('#find')), page.filled.get(element('#locked')), page.filled.get(element('#mail'))])
+      .toEqual(['NY', 'NYU', 'cv@example.com'])
+    expect(page.typed).toEqual(['U'])
+    await session.close()
+  })
+
   it('presses nothing when the guard refuses the field', async () => {
     document.body.innerHTML = '<input id="school" aria-label="School or University">'
     const { session, page } = await withTab()
@@ -1453,6 +1497,96 @@ describe('job-apply calls over the fake page', () => {
     expect(await at(arrow)).toBe('Next')
     expect(await at(element('#plain'))).toBe('Plain text')
     await expect(at(element('#frame'))).rejects.toThrow(/^the point is over an embedded page this browser cannot reach into\. Act on its fields by selector/u)
+    await session.close()
+  })
+
+  it('follows a point into an embedded page the browser reaches, and types into the field the click focused there', async () => {
+    document.body.innerHTML = '<iframe id="board" style="border:2px solid black;padding:6px"></iframe>'
+      + '<button id="next">Next</button><input id="first" aria-label="First Name">'
+    const { session, page, tab } = await withJobTab()
+    page.embedded.set(element('#board'), 'https://boards.example.com/embed')
+    // Measuring what is under the point scrolls it into view (each document reads 0 before it, 120 after); the scroll is
+    // put back before the click lands.
+    let reads = 0
+    const scrolls: unknown[] = []
+    stub(window, 'scrollY', 0)
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: (): number => (reads++ < 2 ? 0 : 120) })
+    stub(window, 'scrollTo', (options?: ScrollToOptions | number) => { scrolls.push(options) })
+    let blank = true
+    stub(document, 'elementFromPoint', (): Element | null => {
+      if (!page.inFrame) return element('#board')
+      return blank ? null : element(page.focused.length > 0 ? '#first' : '#next')
+    })
+    // A blank point inside the embedded page is allowed and noted, as one on the page itself is.
+    expect((await asJob(session, async () => await session.click({ point: { x: 40, y: 20 } }, tab))).point?.name).toBe('')
+    blank = false
+    const clicked = await asJob(session, async () => await session.click({ point: { x: 40, y: 50 } }, tab))
+    expect(clicked.point?.name).toBe('Next')
+    expect(page.mouseClicks).toEqual([[40, 20], [40, 50]])
+    expect(scrolls).toContainEqual({ left: 0, top: 0, behavior: 'instant' })
+    page.focused.push(element('#first'))
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: (): Element => element(page.inFrame ? '#first' : '#board') })
+    try {
+      await asJob(session, async () => await session.fill({ point: { x: 40, y: 80 } }, 'Shuyu', tab))
+    } finally { Reflect.deleteProperty(document, 'activeElement') }
+    expect(page.inserted).toEqual(['Shuyu'])
+    await session.close()
+  })
+
+  it('chooses a hidden select\'s option through the dropdown the page draws for it, and says when that dropdown has no search', async () => {
+    document.body.innerHTML = '<select id="country" aria-hidden="true"><option value=""></option><option value="US">United States</option></select>'
+      + '<span id="trigger" role="combobox">Select an option</span>'
+      + '<select id="school" aria-hidden="true"><option value=""></option></select><button id="school-trigger" aria-haspopup="listbox">Select</button>'
+    const { session, page, tab } = await withJobTab()
+    const hidden = { display: 'none', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 }
+    page.facts.set(element('#country'), hidden)
+    page.facts.set(element('#school'), hidden)
+    page.selectStandIns.set(element('#country'), element('#trigger'))
+    page.selectStandIns.set(element('#school'), element('#school-trigger'))
+    const outcome = await asJob(session, async () => await session.fill({ selector: '#country' }, 'United States', tab))
+    expect(outcome).toMatchObject({ selected: 'United States', target: { name: 'Select an option' } })
+    expect(page.selected.get(element('#country'))).toEqual({ index: 1, force: true })
+    // The option is not in the select, and the dropdown the click opens leaves the focus on the page: there is nothing to search.
+    await expect(asJob(session, async () => await session.fill({ selector: '#school' }, 'New York University', tab)))
+      .rejects.toThrow(/^no option of #school matches "New York University", and its dropdown opened no search box/u)
+    expect(page.clicked).toEqual([element('#school-trigger')])
+    await session.close()
+  })
+
+  it('types nothing into one of several visible fields a selector matches, and names each by page order where it has no id', async () => {
+    document.body.innerHTML = '<label>Name <input id="name" placeholder="Type here..."></label>'
+      + '<div>How did you hear about us?<input placeholder="Type here..."></div><input placeholder="Type here..."><input id="bare">'
+    const { session, page, tab } = await withJobTab()
+    await expect(asJob(session, async () => await session.fill({ selector: 'input' }, 'LinkedIn', tab))).rejects.toThrow(
+      'input matches 4 fields a person can see, so nothing was typed: page order would pick one of them, and an answer can land in the wrong'
+      + ' field. The fields, as the page names them: "Name" → #name; "How did you hear about us?" → :nth-match(input, 2);'
+      + ' "Type here..." → :nth-match(input, 3); (no label) → #bare. Type again with the selector of the field you mean, or name it with field=<words of its label'
+      + ' or question>.')
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('lists the visible fields of a refused field\'s kind, and nothing beside a refused control that is no field', async () => {
+    document.body.innerHTML = '<textarea id="captcha"></textarea><button id="hidden">Verify</button><label>Notes <textarea id="notes"></textarea></label>'
+      + '<label>Email <input id="email"></label><select id="country" aria-label="Country"></select>'
+    const { session, page, tab } = await withJobTab()
+    const hidden = { display: 'none', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 }
+    page.facts.set(element('#captcha'), hidden)
+    page.facts.set(element('#hidden'), hidden)
+    // jsdom has no layout: give the visible fields a box, and the hidden ones none.
+    stub(Element.prototype, 'getBoundingClientRect', function (this: Element): DOMRect {
+      return ['captcha', 'hidden'].includes(this.id) ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, 200, 30)
+    })
+    const refused = await asJob(session, async () => await session.fill({ selector: '#captcha' }, 'x', tab)).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ActionRefusedError)
+    expect((refused as ActionRefusedError).blocked.visible).toEqual({ untrusted: 'https://jobs.example.com', content: '"Notes" → #notes\n"Email" → #email' })
+    const button = await asJob(session, async () => await session.click({ selector: '#hidden' }, tab)).catch((error: unknown) => error)
+    expect((button as ActionRefusedError).blocked.visible).toBeUndefined()
+    // A listing that fails costs only the list: the refusal stands as the guard gave it.
+    stub(Element.prototype, 'getBoundingClientRect', (): DOMRect => { throw new Error('layout is gone') })
+    const bare = await asJob(session, async () => await session.fill({ selector: '#captcha' }, 'x', tab)).catch((error: unknown) => error)
+    expect((bare as ActionRefusedError).blocked).toMatchObject({ rule: 'visibility' })
+    expect((bare as ActionRefusedError).blocked.visible).toBeUndefined()
     await session.close()
   })
 

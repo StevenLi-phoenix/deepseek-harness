@@ -1,0 +1,157 @@
+// @vitest-environment jsdom
+
+/**
+ * The field reader and the `field=` engine inside a document: the words a person reads for a field (its label, else
+ * the question around it), its kind, whether it is drawn, and a selector for it alone. jsdom has no layout, so a drawn
+ * field gets its box from a stub. A real Chromium runs both in `application-controls.browser.spec.ts`.
+ */
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createFieldEngine, FIELD_ENGINE, FIELD_SELECTOR, readField, readFieldFacts, registerFieldEngine } from '../src/fields.ts'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  document.body.innerHTML = ''
+})
+
+/** The element a selector names; a missing one fails the test. */
+function find(selector: string): Element {
+  const found = document.querySelector(selector)
+  if (found === null) throw new Error(`the fixture has no ${selector}`)
+  return found
+}
+
+/** Read one field of the current document. */
+function read(selector: string): ReturnType<typeof readField> {
+  return readField(find(selector), FIELD_SELECTOR)
+}
+
+describe('the words a person reads for a field', () => {
+  it('takes its own label first: aria-labelledby, aria-label, a <label>, placeholder, title, without repeats', () => {
+    document.body.innerHTML = '<span id="q">Country*</span><input id="a" aria-labelledby="q missing" aria-label="Country*">'
+      + '<label for="b">Email</label><input id="b" placeholder="you@example.com" title="Email">'
+      + '<label>Visa <select id="c"><option>Yes</option><option>No</option></select></label>'
+    expect(read('#a').words).toEqual(['Country*'])
+    expect(read('#b').words).toEqual(['Email', 'you@example.com'])
+    // A select's own option labels are no part of what its label says.
+    expect(read('#c').words).toEqual(['Visa'])
+  })
+
+  it('reads the question an unlabelled field sits under, as Lever writes its custom questions', () => {
+    document.body.innerHTML = '<ul><li><div class="text">Describe a problem you solved.</div><div><textarea name="cards[a][field0]">draft</textarea>'
+      + '</div><script>ignored()</script></li><li><div>What interests you?</div><div><textarea name="cards[a][field1]"></textarea></div></li></ul>'
+    expect(read('[name="cards[a][field0]"]').words).toEqual(['Describe a problem you solved.'])
+    expect(read('[name="cards[a][field1]"]').words).toEqual(['What interests you?'])
+  })
+
+  it('gives a radio or checkbox only its own label, since the question belongs to the group', () => {
+    document.body.innerHTML = '<fieldset><legend>Are you authorized?</legend><label>Yes <input type="radio" id="yes" name="auth"></label>'
+      + '<label>No <input type="radio" id="no" name="auth"></label></fieldset><div>Subscribe<span role="switch" id="toggle"></span></div>'
+    expect(read('#yes').words).toEqual(['Yes'])
+    expect(read('#toggle').words).toEqual([])
+  })
+
+  it('stops below the body and at an ancestor that holds another field', () => {
+    document.body.innerHTML = '<p>Page text</p><input id="lone"><div>Pair<input id="one"><input id="two"></div>'
+    expect(read('#lone').words).toEqual([])
+    expect(read('#one').words).toEqual([])
+    // A browser gives a hidden input no labels list at all; a label around it still reads as the question it sits under.
+    document.body.innerHTML = '<input type="hidden" id="token" title="Token"><label>Session <input type="hidden" id="session"></label>'
+    for (const selector of ['#token', '#session']) Object.defineProperty(find(selector), 'labels', { value: null })
+    expect(read('#token').words).toEqual(['Token'])
+    expect(read('#session').words).toEqual(['Session'])
+  })
+})
+
+describe('the kind, the drawing and the selector of a field', () => {
+  it('sorts fields into text boxes, dropdowns, checkboxes, radios and others', () => {
+    document.body.innerHTML = '<input id="text"><textarea id="area"></textarea><div id="rich" contenteditable="true"></div>'
+      + '<div id="box" role="textbox"></div><input id="search" role="searchbox"><input id="spin" role="spinbutton">'
+      + '<select id="select"></select><input id="combo" role="combobox"><div id="list" role="listbox"></div><input id="auto" aria-autocomplete="list">'
+      + '<input id="check" type="checkbox"><div id="aria-check" role="checkbox"></div><input id="radio" type="radio"><div id="aria-radio" role="radio"></div>'
+      + '<div id="other" role="slider"></div>'
+    Object.defineProperty(find('#rich'), 'isContentEditable', { value: true })
+    const kinds = ['#text', '#area', '#rich', '#box', '#search', '#spin', '#select', '#combo', '#list', '#auto', '#check', '#aria-check',
+      '#radio', '#aria-radio', '#other'].map(selector => read(selector).kind)
+    expect(kinds).toEqual(['textbox', 'textbox', 'textbox', 'textbox', 'textbox', 'textbox', 'combobox', 'combobox', 'combobox', 'combobox',
+      'checkbox', 'checkbox', 'radio', 'radio', 'other'])
+  })
+
+  it('calls a field drawn when it has a box, passes the style check where the engine has one, and is outside aria-hidden', () => {
+    document.body.innerHTML = '<input id="shown"><input id="faded"><div aria-hidden="true"><input id="hidden"></div><input id="flat">'
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element): DOMRect {
+      return this.id === 'flat' ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, 200, 30)
+    })
+    Object.defineProperty(find('#faded'), 'checkVisibility', { value: () => false })
+    Object.defineProperty(find('#shown'), 'checkVisibility', { value: () => true })
+    expect(['#shown', '#faded', '#hidden', '#flat'].map(selector => read(selector).visible)).toEqual([true, false, false, false])
+  })
+
+  it('names a field by its unique id, else its unique name, else not at all', () => {
+    document.body.innerHTML = '<input id="email"><input id="dup"><input id="dup"><textarea name="cards[a][field0]"></textarea>'
+      + '<input name="twice"><input name="twice"><input id="6823" name="6823"><input id="a b" name="q&quot;1">'
+    expect(read('#email').selector).toBe('#email')
+    expect(read('[name="cards[a][field0]"]').selector).toBe('textarea[name="cards[a][field0]"]')
+    expect(readField(document.querySelectorAll('[name="twice"]')[0] as Element, FIELD_SELECTOR).selector).toBeUndefined()
+    expect(readField(document.querySelectorAll('[id="dup"]')[0] as Element, FIELD_SELECTOR).selector).toBeUndefined()
+    // An id CSS cannot name as written (it starts with a digit) falls back to the name.
+    expect(read('[id="6823"]').selector).toBe('input[name="6823"]')
+    expect(read('[id="a b"]').selector).toBe('#a\\ b')
+  })
+
+  it('escapes the id with CSS.escape where the engine has it', () => {
+    document.body.innerHTML = '<input id="8ca22ac5-x">'
+    vi.stubGlobal('CSS', { escape: (value: string) => `\\38 ${value.slice(1)}` })
+    try {
+      expect(read('[id="8ca22ac5-x"]').selector).toBe('#\\38 ca22ac5-x')
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
+describe('the field= engine', () => {
+  it('finds the fields whose words hold the selector\'s, case and spaces folded, a quoted body without its quotes', () => {
+    document.body.innerHTML = '<label for="hear">How did you hear about this role?</label><input id="hear">'
+      + '<label for="name">Name</label><input id="name"><label>Escaped "quote" <input id="quote"></label>'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'how  DID you hear').map(element => element.id)).toEqual(['hear'])
+    expect(engine.queryAll(document, '"How did you hear"').map(element => element.id)).toEqual(['hear'])
+    expect(engine.queryAll(document, '\'Escaped \\"quote\\"\'').map(element => element.id)).toEqual(['quote'])
+    expect(engine.query(document, 'name')?.id).toBe('name')
+    expect(engine.query(document, 'Nowhere')).toBeNull()
+    expect(engine.queryAll(document, '  ')).toEqual([])
+    expect(engine.queryAll(document, '""')).toEqual([])
+  })
+})
+
+describe('a field that crossed the page boundary', () => {
+  it('passes a well-formed field and refuses anything else', () => {
+    expect(readFieldFacts({ words: ['Email'], kind: 'textbox', visible: true, selector: '#email' }))
+      .toEqual({ words: ['Email'], kind: 'textbox', visible: true, selector: '#email' })
+    expect(readFieldFacts({ words: [], kind: 'other', visible: false })).toEqual({ words: [], kind: 'other', visible: false })
+    expect(() => readFieldFacts(null)).toThrow('no object')
+    expect(() => readFieldFacts({ words: [1], kind: 'textbox', visible: true })).toThrow('no words')
+    expect(() => readFieldFacts({ words: 'Email', kind: 'textbox', visible: true })).toThrow('no words')
+    expect(() => readFieldFacts({ words: [], kind: 'slider', visible: true })).toThrow('no kind')
+    expect(() => readFieldFacts({ words: [], kind: 'textbox', visible: 'yes' })).toThrow('no kind')
+    expect(() => readFieldFacts({ words: [], kind: 'textbox', visible: true, selector: 1 })).toThrow('no string')
+  })
+})
+
+describe('registering the engine', () => {
+  it('retries after a failure, takes an earlier registration as done, and registers once per process', async () => {
+    const register = vi.fn()
+      .mockRejectedValueOnce(new Error('the registry is closed'))
+      .mockRejectedValueOnce(new Error('selectors.register: "field" selector engine has been already registered'))
+    await expect(registerFieldEngine({ register })).rejects.toThrow('the registry is closed')
+    await registerFieldEngine({ register })
+    await registerFieldEngine({ register })
+    expect(register).toHaveBeenCalledTimes(2)
+    const [name, script, options] = register.mock.calls[1] as [string, { content: string }, { contentScript: boolean }]
+    expect(name).toBe(FIELD_ENGINE)
+    expect(options).toEqual({ contentScript: true })
+    // The registered source is the engine built from the reader, which the page evaluates on its own.
+    const engine = (0, eval)(script.content) as ReturnType<typeof createFieldEngine>
+    document.body.innerHTML = '<label for="city">City</label><input id="city">'
+    expect(engine.query(document, 'city')?.id).toBe('city')
+  })
+})

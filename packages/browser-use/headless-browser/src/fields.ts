@@ -27,7 +27,7 @@ export type FieldKind = 'textbox' | 'combobox' | 'checkbox' | 'radio' | 'other'
 
 /** One field as the page reports it. */
 export interface FieldFacts {
-  /** The words a person reads for it, its own label first, then the question around it; whitespace folded. */
+  /** The words a person reads for it: its own label, the question around it, then its placeholder and title; folded. */
   readonly words: readonly string[]
   /** Its kind. */
   readonly kind: FieldKind
@@ -41,8 +41,9 @@ export interface FieldFacts {
  * Read one field. Playwright serialises this function and the `field=` engine
  * embeds its source, so it must not reference anything outside itself.
  *
- * The question around a field is the text of the largest ancestor (six levels
- * at most) that holds no other field, without the field's own text; a radio or
+ * Its own label comes first, then the question around it, then its placeholder
+ * and title. The question is the text of the largest ancestor (six levels at
+ * most) that holds no other field, without the field's own text; a radio or
  * checkbox has none, since its question belongs to the whole group and only its
  * own label tells one choice from another.
  * @param element - the field.
@@ -58,7 +59,7 @@ export function readField(element: Element, fields: string): FieldFacts {
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const parent = node.parentElement
       if (parent === null || skip.contains(parent) || parent.closest('script, style, noscript, template, option') !== null) continue
-      parts.push(node.textContent ?? '')
+      parts.push((node as Text).data)
     }
     return fold(parts.join(' '))
   }
@@ -89,8 +90,6 @@ export function readField(element: Element, fields: string): FieldFacts {
     ? Array.from(element.labels ?? [])
     : []
   for (const label of labels) push(textOutside(label, element))
-  push(element.getAttribute('placeholder'))
-  push(element.getAttribute('title'))
   if (kind !== 'checkbox' && kind !== 'radio') {
     let question: Element | undefined
     let node = element.parentElement
@@ -103,6 +102,9 @@ export function readField(element: Element, fields: string): FieldFacts {
     }
     if (question !== undefined) push(textOutside(question, element).slice(0, 300))
   }
+  // A placeholder or tooltip names a field less surely than the question it sits under ("Type here..." at Ashby).
+  push(element.getAttribute('placeholder'))
+  push(element.getAttribute('title'))
   const box = element.getBoundingClientRect()
   const styled = !('checkVisibility' in element)
     || element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, opacityProperty: true, visibilityProperty: true })
@@ -164,8 +166,7 @@ export interface SelectorEngine {
 export function createFieldEngine(read: typeof readField, fields: string): SelectorEngine {
   const wanted = (body: string): string => {
     const trimmed = body.trim()
-    const quoted = /^(["'])(.*)\1$/su.exec(trimmed)
-    const words = quoted === null ? trimmed : (quoted[2] ?? '').replace(/\\(.)/gu, '$1')
+    const words = trimmed.replace(/^(["'])(.*)\1$/su, (_whole: string, _quote: string, inner: string) => inner.replace(/\\(.)/gu, '$1'))
     return words.replace(/\s+/gu, ' ').trim().toLowerCase()
   }
   const queryAll = (root: Element | Document, body: string): Element[] => {

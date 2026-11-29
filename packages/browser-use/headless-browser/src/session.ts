@@ -408,9 +408,12 @@ function isFrameElement(element: Element): boolean {
  */
 function frameContentOffset(frame: Element): { x: number; y: number } {
   const box = frame.getBoundingClientRect()
-  const style = frame.ownerDocument.defaultView?.getComputedStyle(frame)
-  const padding = (value: string | undefined): number => Number.parseFloat(value ?? '') || 0
-  return { x: box.left + frame.clientLeft + padding(style?.paddingLeft), y: box.top + frame.clientTop + padding(style?.paddingTop) }
+  // A computed padding is always a length in pixels.
+  const style = window.getComputedStyle(frame)
+  return {
+    x: box.left + frame.clientLeft + Number.parseFloat(style.paddingLeft),
+    y: box.top + frame.clientTop + Number.parseFloat(style.paddingTop),
+  }
 }
 
 /**
@@ -553,8 +556,8 @@ interface Resolution {
   readonly url: string
   /** Where follow-up lookups for the same element run, such as a dropdown's options: the page or that embedded page. */
   readonly scope: Page | Frame
-  /** How many elements the selector itself matched; the candidates after them stand in for those matches. */
-  readonly matches?: number
+  /** How many elements a selector itself matched, 0 for an accessibility id; the candidates after them stand in for those. */
+  readonly matches: number
   /** The hidden native select a candidate is the drawn dropdown of (select2), which a type chooses its option in. */
   readonly select?: (index: number) => Actionable | undefined
 }
@@ -1679,7 +1682,7 @@ export class HeadlessBrowserSession {
     try {
       return this.#decideOn(action, resolution, allowOrigin)
     } catch (error: unknown) {
-      if (!(error instanceof ActionRefusedError) || error.blocked.rule !== 'visibility' || (resolution.matches ?? 0) === 0) throw error
+      if (!(error instanceof ActionRefusedError) || error.blocked.rule !== 'visibility' || resolution.matches === 0) throw error
       const visible = await this.#visibleFieldsLike(resolution).catch((reason: unknown) => {
         this.#log.debug('headless-browser: listing the visible fields beside %s failed: %s', resolution.ref, firstLine(reason))
         return []
@@ -1718,7 +1721,7 @@ export class HeadlessBrowserSession {
    */
   async #refuseAmbiguous(resolution: Resolution): Promise<void> {
     const seen: number[] = []
-    for (let index = 0; index < (resolution.matches ?? 0); index += 1) {
+    for (let index = 0; index < resolution.matches; index += 1) {
       const facts = resolution.facts[index]
       if (facts !== undefined && scoreVisibility(facts).score >= VISIBILITY_THRESHOLD) seen.push(index)
     }
@@ -1925,11 +1928,9 @@ export class HeadlessBrowserSession {
             continue
           }
         }
-        const scrolled = await Promise.all(chain.map(async document => await document.evaluate(windowScroll)))
+        const scrolled = await Promise.all(chain.map(async document => ({ document, at: await document.evaluate(windowScroll) })))
         const facts = readElementFacts(await element.evaluate(probeElement))
-        await Promise.all(chain.map(async (document, index) => {
-          await document.evaluate(scrollWindowTo, scrolled[index] ?? { x: 0, y: 0 })
-        }))
+        await Promise.all(scrolled.map(async ({ document, at }) => { await document.evaluate(scrollWindowTo, at) }))
         return { facts, ...frame === undefined ? {} : { frame } }
       } finally {
         await handle.dispose()
@@ -1996,13 +1997,15 @@ export class HeadlessBrowserSession {
           staleAxId: request.axId,
           url: page.url(),
           scope: page,
+          matches: 0,
         }
       }
       const frame = this.#job.getStore() === undefined ? null : await handle.ownerFrame()
       const url = frame?.url() ?? page.url()
       this.#assertJobUrl(url)
       const facts = readElementFacts(await handle.evaluate(probeElement))
-      return { ref: request.axId, facts: [facts], element: () => handle, url, scope: frame ?? page }
+      // An accessibility id names one element, not a selector's matches.
+      return { ref: request.axId, facts: [facts], element: () => handle, url, scope: frame ?? page, matches: 0 }
     }
     const selector = request.selector
     if (selector === undefined) throw new Error('a guarded action needs a selector, an accessibility id, or a point')
@@ -2490,10 +2493,8 @@ export class HeadlessBrowserSession {
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
       ...stealth === undefined ? {} : stealthLaunch(stealth),
     }
-    // `field=<words>` must exist before the context does; without it a field= selector is refused as an unknown engine.
-    await registerFieldEngine(selectors).catch((error: unknown) => {
-      this.#log.warn('headless-browser: registering the field= selector engine failed: %s', firstLine(error))
-    })
+    // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
+    await registerFieldEngine(selectors)
     try {
       return this.#deps.launch === undefined
         ? await chromium.launchPersistentContext(this.#config.profileDir, options)

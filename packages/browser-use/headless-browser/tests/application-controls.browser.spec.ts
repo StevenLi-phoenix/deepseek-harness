@@ -120,7 +120,8 @@ const ASHBY = `<!doctype html><title>Application</title><body>
 <div class="grecaptcha-badge" style="width:256px;height:60px;display:block;position:fixed;bottom:14px;right:-186px"><textarea id="g-recaptcha-response-100000" name="g-recaptcha-response" class="g-recaptcha-response" style="width:250px;height:40px;display:none"></textarea></div>
 <label for="_systemfield_name">Name</label><input id="_systemfield_name" placeholder="Type here..." style="width:300px;height:28px">
 <label for="hear">How did you hear about this role?</label><input id="hear" placeholder="Type here..." style="width:300px;height:28px">
-<label for="linkedin">Linkedin URL</label><input id="linkedin" placeholder="Type here..." style="width:300px;height:28px">`
+<label for="linkedin">Linkedin URL</label><input id="linkedin" placeholder="Type here..." style="width:300px;height:28px">
+<input style="width:300px;height:28px">`
 
 const lever = (index: number, text: string): string => `<li class="application-question custom-question"><div class="application-label"><div class="text">${text}</div></div><div class="application-field"><textarea name="cards[c1][field${String(index)}]" style="width:400px;height:60px"></textarea></div></li>`
 
@@ -259,6 +260,11 @@ describe.skipIf(!AVAILABLE)('application controls job-apply workers could not op
     expect(institution.selected).toBe('New York University')
     expect(await page.locator('[id="7895"]').inputValue()).toBe('nyu')
     expect(await page.locator('#changes').textContent()).toBe('6823=US 7895=nyu ')
+    // A search that lists nothing by that name leaves the list open and says so.
+    await expect(job(async () => await browser.fill({ selector: '[id="7895"]' }, 'Harvard', tab)))
+      .rejects.toThrow(/\[id="7895"\]'s dropdown lists no single option named "Harvard" after the search/u)
+    await page.keyboard.press('Escape')
+    await page.evaluate(() => { document.querySelector('.select2-dropdown')?.remove() })
     // A click on the hidden select opens the dropdown a person would click.
     const opened = await job(async () => await browser.click({ selector: 'select[id=\'6823\']' }, tab))
     expect(opened.target?.name).toBe('United States')
@@ -299,6 +305,9 @@ describe.skipIf(!AVAILABLE)('application controls job-apply workers could not op
     await expect(alike).rejects.toThrow(AmbiguousTargetError)
     await expect(alike).rejects.toThrow(/matches 3 fields.*"Name" → #_systemfield_name.*"How did you hear about this role\?" → #hear/u)
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
+    // An engine selector has no :nth-match form, so a field without an id, a name or words is left out of the list.
+    await expect(job(async () => await browser.fill({ selector: 'role=textbox' }, 'LinkedIn', tab)))
+      .rejects.toThrow(/^role=textbox matches 4 fields .*"Linkedin URL" → #linkedin\. Type again/u)
     await job(async () => await browser.fill({ selector: 'field=How did you hear' }, 'LinkedIn', tab))
     expect(await page.locator('#hear').inputValue()).toBe('LinkedIn')
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')

@@ -59,6 +59,15 @@ describe('which element a miss meant', () => {
     ])
   })
 
+  it('names the field next to a question by its unique name when it has no id, as Lever\'s question textareas', () => {
+    mount('<ul><li><div class="text">Describe a problem you solved.</div><div><textarea name="cards[a][field1]"></textarea></div></li>'
+      + '<li><div class="text">Describe a goal.</div><div><textarea name="same"></textarea></div></li><li><textarea name="same"></textarea></li>'
+      + '<li><div class="text">Describe nothing.</div><div><textarea></textarea></div></li></ul>')
+    expect(findNamedElements(words('describe')).map(entry => [entry.name, entry.field])).toEqual([
+      ['Describe a problem you solved.', 'textarea[name="cards[a][field1]"]'], ['Describe a goal.', undefined], ['Describe nothing.', undefined],
+    ])
+  })
+
   it('names no field when two sit next to the question, or none sits within four levels of it', () => {
     mount('<div><p>Phone number</p><input id="area"><input id="local"></div>'
       + '<div><input id="far"><div><div><div><div><p>Fax number</p></div></div></div></div></div>'
