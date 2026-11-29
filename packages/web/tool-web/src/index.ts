@@ -21,7 +21,7 @@ export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
 export { DIGEST_DEFAULTS, DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from './digest.ts'
-export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig } from './digest.ts'
+export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig, WakeOnLanConfig } from './digest.ts'
 export { digestFetchResult } from './fetch.ts'
 
 /** Cordis plugin name used by loader diagnostics. */

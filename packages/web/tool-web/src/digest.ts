@@ -35,7 +35,17 @@ export interface FetchDigestConfig {
   /** Budget for the readiness check (ms). Defaults to 2500. */
   healthTimeoutMs?: number
   /** Wake the helper's host on the first failure (Wake-on-LAN magic packet). */
-  wakeOnLan?: { mac: string; broadcast?: string; port?: number } | undefined
+  wakeOnLan?: WakeOnLanConfig | undefined
+}
+
+/** Where a Wake-on-LAN magic packet goes. */
+export interface WakeOnLanConfig {
+  /** The host's MAC address, `aa:bb:cc:dd:ee:ff` or `aa-bb-…`. */
+  mac: string
+  /** Broadcast address of the host's LAN. Defaults to 255.255.255.255. */
+  broadcast?: string
+  /** UDP port. Defaults to 9. */
+  port?: number
 }
 
 export const DIGEST_DEFAULTS = {

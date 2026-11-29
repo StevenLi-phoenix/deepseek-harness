@@ -6725,7 +6725,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-web`
 
 - `inject`: `tools` · `web` · `systemPrompt`
-- `source`: [`packages/web/tool-web/src/index.ts:39`](../packages/web/tool-web/src/index.ts)
+- `source`: [`packages/web/tool-web/src/index.ts:44`](../packages/web/tool-web/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: which web tools to register, search bounds, per-tool budgets, and the fetch output cap. */
@@ -6748,6 +6748,51 @@ export interface Config {
   searchTimeoutMs?: number
   /** Cap on source characters converted and complete `web_fetch` output characters. Defaults to 200000. */
   fetchMaxOutputChars?: number
+  /**
+   * Helper model that answers a `web_fetch` `prompt` from the page (an OpenAI-compatible endpoint such as a self-hosted
+   * vLLM). Unset: `web_fetch` has no `prompt` parameter.
+   */
+  fetchDigest?: FetchDigestConfig | undefined
+}
+
+/** Where the helper model runs and how much of a page it reads. */
+export interface FetchDigestConfig {
+  /** OpenAI-compatible base including `/v1`; `/chat/completions` is appended. `baseURLEnv`, when set and present, wins. */
+  baseURL?: string
+  /** Name of a launch environment variable holding the base URL, for a host address kept out of shared config. */
+  baseURLEnv?: string
+  /** Model id the endpoint serves. */
+  model: string
+  /** Name of the launch environment variable holding the endpoint's bearer key; none sends no key. */
+  apiKeyEnv?: string
+  /** Page characters the helper reads per call, from `start`. Defaults to 120000. */
+  maxInputChars?: number
+  /** Longest answer, in tokens. Defaults to 1500. */
+  maxOutputTokens?: number
+  /** Budget for the helper's answer (ms). Defaults to 25000. */
+  timeoutMs?: number
+  /** After a failure, calls skip the helper for this long (ms) and return the page text. Defaults to 60000. */
+  retryAfterMs?: number
+  /**
+   * A quick readiness URL (vLLM serves `/health` beside `/v1`); a path starting with `/` resolves against the base URL.
+   * When set, a call made after a quiet spell checks it first, so a sleeping host costs `healthTimeoutMs` instead of
+   * the full `timeoutMs`.
+   */
+  healthURL?: string
+  /** Budget for the readiness check (ms). Defaults to 2500. */
+  healthTimeoutMs?: number
+  /** Wake the helper's host on the first failure (Wake-on-LAN magic packet). */
+  wakeOnLan?: WakeOnLanConfig | undefined
+}
+
+/** Where a Wake-on-LAN magic packet goes. */
+export interface WakeOnLanConfig {
+  /** The host's MAC address, `aa:bb:cc:dd:ee:ff` or `aa-bb-…`. */
+  mac: string
+  /** Broadcast address of the host's LAN. Defaults to 255.255.255.255. */
+  broadcast?: string
+  /** UDP port. Defaults to 9. */
+  port?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-web -->
@@ -7189,19 +7234,19 @@ export interface Config {
 /** Settings of the SearXNG search provider. */
 export interface Config {
   /** Instance base URL, with an optional path prefix; `/search` is appended. Defaults to `http://127.0.0.1:8888`. */
-  baseURL: string
+  baseURL?: string
   /** Results kept per search, from 1 through 50; a smaller request bound wins. Defaults to 10. */
-  count: number
+  count?: number
   /** SearXNG categories, comma-separated. Defaults to `general`. */
-  categories: string
+  categories?: string
   /** Result language, or `auto`. Defaults to `auto`. */
-  language: string
+  language?: string
   /** Safe-search level: 0 off, 1 moderate, 2 strict. Defaults to 0. */
-  safesearch: SearxngSafeSearch
+  safesearch?: SearxngSafeSearch
   /** Comma-separated engines to query; omitted uses the instance defaults. */
   engines?: string
   /** Deadline of one search in milliseconds. Defaults to 15000. */
-  timeoutMs: number
+  timeoutMs?: number
 }
 
 /** SearXNG's `safesearch` levels: 0 off, 1 moderate, 2 strict. */
