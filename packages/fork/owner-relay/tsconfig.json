@@ -27,9 +27,6 @@
       "path": "../../session/working-directory"
     },
     {
-      "path": "../../subagent/subagent"
-    },
-    {
       "path": "../../util/atomic-write"
     },
     {

@@ -34,9 +34,7 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 
 在私有的 profile 叠加配置中设 `config.jobLeadSessionId`，为 `job-lead` 路由指定初始根 Session。只用 `ownerNotifier.tellMainAgent` 转发该轮最后的 assistant 文本；最后一句是 `NO_REPLY` 就不发。主 agent 接不到时不发送直接通知，也不走退回路径。未配置 ID 时关闭此路由。`config.jobLeadMaxForwardBytes` 限制每条转发文本（含失败详情）的 UTF-8 字节数，默认 8192 字节，截断后以 `…[truncated N bytes]` 结尾；工具原始结果不转发。
 
-若 job-lead 回合以结构化的上下文溢出错误码结束，中继会切换到相同目录、相同预设的新 Session，并用一条短提示从求职仓库、tracker 和 issues 继续。中继先把旧 Session 的日程移到新 Session（`schedule.handOverSessions`），再归档旧 Session，不删除或改名日志；若其他活动阻止归档，只关闭 Agent，并报告仍绑定的日程 ID。中继不编辑 profile patch，而是将当前目标和重置记录原子写入 `$DSH_HOME/data/owner-relay/job-lead.json`，启动时优先于初始 ID 读取。每 30 分钟最多重置一次，滚动 24 小时最多三次，每次重置和首次触及日限额的拒绝只通知主 agent。
-
-中继还会给 job-lead 的上下文设上限，但不压缩：一轮投递的进度都在求职仓库、tracker 和 issues 里。完成的 job-lead 回合里，最后一次模型请求的上下文达到 `jobLeadHandoffTokens`（默认 150,000；设 0 关闭）且这棵树下没有在跑的工人时，中继按交接执行同样的替换：日程移过去，旧 Session 归档，不计入重置窗口。以汇报结束的回合不用启动新会话，下一次日程投递会在新会话开始；还有工人在跑时，中继只排一条消息，让 job-lead 停止派新工人、收完在跑的工人后回答 `NO_REPLY`，工人都结束后再启动新会话接着跑这一轮。每一步都写日志（`owner-relay: job-lead Session … handed off to … at … tokens; moved … schedule(s); …`）；只有归档或启动失败时才通知主人。
+若 job-lead 回合以结构化的上下文溢出错误码结束，中继会切换到相同目录、相同预设的新 Session，并用一条短提示从求职仓库、tracker 和 issues 继续。旧 Session 归档时不会删除或改名日志；若有活动阻止归档，只关闭 Agent，不改变日程并报告仍绑定的日程 ID。中继不编辑 profile patch，而是将当前目标和重置记录原子写入 `$DSH_HOME/data/owner-relay/job-lead.json`，启动时优先于初始 ID 读取。每 30 分钟最多重置一次，滚动 24 小时最多三次，每次重置和首次触及日限额的拒绝只通知主 agent。
 
 ### 何时选用
 

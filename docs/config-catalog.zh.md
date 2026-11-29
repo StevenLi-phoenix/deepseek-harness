@@ -3816,7 +3816,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:41`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:32`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -3825,11 +3825,6 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
-  /**
-   * Context size (tokens of the last model request) past which the job lead hands its batch to a fresh Session once
-   * its workers finish; 0 turns handoff off. Defaults to 150,000.
-   */
-  jobLeadHandoffTokens?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->

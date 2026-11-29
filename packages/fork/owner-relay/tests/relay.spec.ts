@@ -37,7 +37,6 @@ async function mount(options: {
   jobLeadSessionId?: string
   tellMainAgent?: (message: MainAgentMessage) => Promise<string>
   jobLeadMaxForwardBytes?: number
-  jobLeadHandoffTokens?: number
   host?: (ctx: Context) => void
 } = {}) {
   const ctx = new Context()
@@ -56,7 +55,6 @@ async function mount(options: {
   await ctx.plugin(OwnerRelay, {
     ...(options.jobLeadSessionId === undefined ? {} : { jobLeadSessionId: options.jobLeadSessionId }),
     ...(options.jobLeadMaxForwardBytes === undefined ? {} : { jobLeadMaxForwardBytes: options.jobLeadMaxForwardBytes }),
-    ...(options.jobLeadHandoffTokens === undefined ? {} : { jobLeadHandoffTokens: options.jobLeadHandoffTokens }),
   })
   const relay = ctx.ownerRelay
   const emit = (sessionId: string, event: unknown, preset = 'job-lead'): void => {
@@ -89,13 +87,6 @@ function recorder(name: string, options: { fallbackLabel?: string; deliver?: (an
 const turnStart = { type: 'turn/start', seq: 0, data: { turn: 1 } }
 function assistant(text: string): unknown {
   return { type: 'assistant/message', seq: 1, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text }] } } }
-}
-/** An assistant message whose model request carried `tokens` of context (uncached input plus cache reads). */
-function measured(text: string, tokens: number): unknown {
-  return {
-    type: 'assistant/message', seq: 1,
-    data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text }] }, usage: { inputTokens: 1000, cacheReadTokens: tokens - 1000, outputTokens: 10 } },
-  }
 }
 function turnEnd(reason: Record<string, unknown> = { kind: 'completed' }): unknown {
   return { type: 'turn/end', seq: 9, data: { turn: 1, reason } }
@@ -237,19 +228,15 @@ describe('job-lead overflow recovery', () => {
     const prompt = vi.fn(async (_request: { sessionId: string; content: { text: string }[] }) => ({ accepted: true }))
     const archiveSession = vi.fn<(id: string) => Promise<void>>(async () => {})
     const close = vi.fn(async () => {})
-    const capacity = { running: 0 }
-    const handOverSessions = vi.fn(async (_from: readonly string[], _to: string) => [{ id: 'schedule-batch' }])
     const setup = () => mount({ ...config, jobLeadSessionId: 'seed', tellMainAgent, host: (ctx) => {
       ctx.provide('sessionController', { create, prompt } as never)
-      ctx.provide('subagents', { capacityOf: () => ({ running: capacity.running, limit: 27 }) } as never)
-      ctx.provide('schedule', { handOverSessions } as never)
       ctx.provide('workspaceRegistry', { archiveSession } as never)
       if (noDirectory !== true) ctx.provide('workingDirectory', { get: () => '/current' } as never)
       ctx.provide('agents', { get: () => ({ whenIdle: async () => {}, ctx: { fiber: { dispose: close } } }) } as never)
     } })
     const h = await setup()
     const fail = (id: string, reason = overflow) => { h.emit(id, turnEnd(reason)) }
-    return { h, setup, file, profile, told, create, prompt, archiveSession, close, fail, tellMainAgent, capacity, handOverSessions }
+    return { h, setup, file, profile, told, create, prompt, archiveSession, close, fail, tellMainAgent }
   }
 
   it('replaces the active root once, preserves the profile, and restores the new target on remount', async () => {
@@ -569,81 +556,5 @@ describe('OwnerRelay delivery', () => {
     h.relay.claim('chat-1', 'wechat')
     await turn(h.emit, 'chat-1', 'answer')
     expect(h.logs.some(line => line.type === 'warn' && line.text === 'owner-relay: wechat could not deliver the answer of Session chat-1: plain string failure')).toBe(true)
-  })
-})
-
-describe('job-lead handoff', () => {
-  async function fixture(config: { jobLeadHandoffTokens?: number } = {}) {
-    const home = await mkdtemp(join(tmpdir(), 'relay-handoff-'))
-    vi.stubEnv('DSH_HOME', home)
-    cleanups.push(async () => { await rm(home, { recursive: true }) })
-    const told: string[] = []
-    const tellMainAgent = vi.fn(async (message: MainAgentMessage) => { told.push(message.text); return 'main' })
-    const create = vi.fn(async (_request: { cwd: string; agentPreset: string }) => ({ sessionId: SessionId(`new-${create.mock.calls.length}`) }))
-    const prompt = vi.fn(async (_request: { sessionId: string; requestId: string; content: { text: string }[] }) => ({ accepted: true }))
-    const archiveSession = vi.fn<(id: string) => Promise<void>>(async () => {})
-    const capacity = { running: 0 }
-    const handOverSessions = vi.fn(async (_from: readonly string[], _to: string) => [{ id: 'schedule-batch' }])
-    const h = await mount({ ...config, jobLeadSessionId: 'seed', tellMainAgent, host: (ctx) => {
-      ctx.provide('sessionController', { create, prompt } as never)
-      ctx.provide('workspaceRegistry', { archiveSession } as never)
-      ctx.provide('workingDirectory', { get: () => '/current' } as never)
-      ctx.provide('agents', { get: () => ({ whenIdle: async () => {}, ctx: { fiber: { dispose: async () => {} } } }) } as never)
-      ctx.provide('subagents', { capacityOf: () => ({ running: capacity.running, limit: 27 }) } as never)
-      ctx.provide('schedule', { handOverSessions } as never)
-    } })
-    const lead = async (id: string, text: string, tokens: number) => {
-      h.emit(id, turnStart)
-      h.emit(id, measured(text, tokens))
-      h.emit(id, turnEnd())
-      await drain()
-    }
-    return { h, told, create, prompt, archiveSession, capacity, handOverSessions, lead, file: join(home, 'data', 'owner-relay', 'job-lead.json') }
-  }
-
-  it('hands a large lead to a fresh Session after its batch report, moving its schedules, without a boot or a notice', async () => {
-    const f = await fixture()
-    await f.lead('seed', 'submitted 3', 200_000)
-    await vi.waitFor(() => { expect(f.h.relay.jobLeadSessionId).toBe('new-1') })
-    expect(f.told).toEqual(['submitted 3'])
-    expect(f.create.mock.calls).toEqual([[{ cwd: '/current', agentPreset: 'job-lead' }]])
-    expect(f.handOverSessions.mock.calls).toEqual([[['seed'], 'new-1']])
-    expect(f.archiveSession.mock.calls).toEqual([['seed']])
-    expect(f.prompt).not.toHaveBeenCalled()
-    // A handoff is not an overflow: the reset window stays empty.
-    expect(JSON.parse(await readFile(f.file, 'utf8'))).toMatchObject({ jobLeadSessionId: 'new-1', resets: [] })
-    expect(f.h.logs.some(line => line.text === 'owner-relay: job-lead Session seed handed off to new-1 at 200000 tokens; moved 1 schedule(s); the next schedule delivery starts there')).toBe(true)
-    // The new lead starts small, so its next report keeps it.
-    await f.lead('new-1', 'submitted 1', 40_000)
-    expect(f.create).toHaveBeenCalledTimes(1)
-  })
-
-  it('asks a large lead with running workers to stop dispatching once, then boots the replacement when they finish', async () => {
-    const f = await fixture()
-    f.capacity.running = 2
-    await f.lead('seed', 'NO_REPLY', 180_000)
-    await f.lead('seed', 'NO_REPLY', 185_000)
-    expect(f.prompt).toHaveBeenCalledTimes(1)
-    expect(f.prompt.mock.calls[0]?.[0]).toMatchObject({ sessionId: 'seed', content: [{ text: expect.stringMatching(/不再派新的工人.*NO_REPLY/su) as string }] })
-    expect(f.create).not.toHaveBeenCalled()
-    f.capacity.running = 0
-    await f.lead('seed', 'NO_REPLY', 190_000)
-    await vi.waitFor(() => { expect(f.prompt).toHaveBeenCalledTimes(2) })
-    expect(f.prompt.mock.calls[1]?.[0]).toMatchObject({ sessionId: 'new-1', content: [{ text: expect.stringMatching(/Continue the job pipeline/u) as string }] })
-    expect(f.handOverSessions.mock.calls).toEqual([[['seed'], 'new-1']])
-    expect(f.told).toEqual([])
-    expect(f.h.notes).toEqual([])
-  })
-
-  it('keeps a lead under the handoff size, and never hands off when the size is 0', async () => {
-    const small = await fixture()
-    await small.lead('seed', 'submitted 2', 149_000)
-    const off = await fixture({ jobLeadHandoffTokens: 0 })
-    await off.lead('seed', 'submitted 2', 400_000)
-    for (const f of [small, off]) {
-      expect(f.create).not.toHaveBeenCalled()
-      expect(f.prompt).not.toHaveBeenCalled()
-      expect(f.h.relay.jobLeadSessionId).toBe('seed')
-    }
   })
 })

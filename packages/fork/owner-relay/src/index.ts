@@ -11,7 +11,6 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { failureDetail } from '@deepseek-ai/dsh-event-bus/prompt'
 import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
-import type {} from '@deepseek-ai/dsh-subagent'
 import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/origin'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -28,14 +27,6 @@ const RESET_COOLDOWN_MS = 30 * 60_000
 const RESET_WINDOW_MS = 24 * 60 * 60_000
 const RESET_LIMIT = 3
 const BOOT_PROMPT = 'Read the batch runbook via job_repo and recover durable state from the job repo, tracker, and issues. Continue the job pipeline.'
-const DEFAULT_HANDOFF_TOKENS = 150_000
-/** Queued to a job lead whose context passed the handoff size while workers still run. */
-const HANDOFF_PROMPT = (tokens: number) => `【owner-relay】本会话上下文已到约 ${Math.round(tokens / 1000)}k tokens，换新会话接着跑这一轮：从现在起不再派新的工人；在跑的工人照常验收、用 job_repo sync 记账；全部结束后最终回答只写 NO_REPLY。宿主随后开新的 job-lead 会话，从 tracker、issue 和 logs 读回进度继续投，不用交代进度。`
-
-/** Model-request context of one assistant message: uncached input plus cache reads and writes. */
-function contextOf(usage: { inputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined): number | undefined {
-  return usage === undefined ? undefined : usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
-}
 
 /** Host configuration of the dedicated job-lead route. */
 export interface Config {
@@ -43,11 +34,6 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
-  /**
-   * Context size (tokens of the last model request) past which the job lead hands its batch to a fresh Session once
-   * its workers finish; 0 turns handoff off. Defaults to 150,000.
-   */
-  jobLeadHandoffTokens?: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -122,7 +108,6 @@ export class OwnerRelay extends Service {
   static Config: z<Config> = z.object({
     jobLeadSessionId: z.string(),
     jobLeadMaxForwardBytes: z.natural().min(32).description('UTF-8 byte limit for forwarded job-lead text, including its truncation marker. Defaults to 8192.'),
-    jobLeadHandoffTokens: z.natural().description('Context tokens past which the job lead hands its batch to a fresh Session once its workers finish; 0 turns it off. Defaults to 150000.'),
   })
 
   /** The sole target of the job-lead route, updated when a replacement is committed. */
@@ -131,9 +116,6 @@ export class OwnerRelay extends Service {
   private jobLeadState: JobLeadState | undefined
   private readonly jobLeadFile: string | undefined
   private readonly maxForwardBytes: number
-  private readonly handoffTokens: number
-  /** Context of the job lead's latest model request, and whether it was asked to stop dispatching for a handoff. */
-  private jobLeadContext: { sessionId: string; tokens: number; asked: boolean } | undefined
   private recoveringJobLead = false
   private lastFailedResetAt = Number.NEGATIVE_INFINITY
   private readonly channels = new Map<string, RelayChannel>()
@@ -151,7 +133,6 @@ export class OwnerRelay extends Service {
     super(ctx, 'ownerRelay')
     const id = config.jobLeadSessionId?.trim()
     this.maxForwardBytes = config.jobLeadMaxForwardBytes ?? DEFAULT_FORWARD_BYTES
-    this.handoffTokens = config.jobLeadHandoffTokens ?? DEFAULT_HANDOFF_TOKENS
     if (id !== undefined && id !== '') {
       this.jobLeadFile = jobLeadStateFile()
       this.jobLeadState = readJobLeadState(this.jobLeadFile, SessionId(id))
@@ -236,11 +217,6 @@ export class OwnerRelay extends Service {
       return
     }
     if (event.type === 'assistant/message') {
-      const tokens = owner === JOB_LEAD ? contextOf(event.data.usage) : undefined
-      if (tokens !== undefined) {
-        const asked = this.jobLeadContext?.sessionId === session.id && this.jobLeadContext.asked
-        this.jobLeadContext = { sessionId: session.id, tokens, asked }
-      }
       const text = contentText(event.data.message.content)
       if (text !== undefined) {
         this.texts.set(session.id, owner === JOB_LEAD ? [text] : [...this.texts.get(session.id) ?? [], text])
@@ -268,54 +244,7 @@ export class OwnerRelay extends Service {
       this.ctx.logger.warn(`owner-relay: Session ${session.id} ended a turn (${ended}), but ${why}`)
       return
     }
-    const decision = decideRelay(texts, reason, owner === JOB_LEAD ? Number.POSITIVE_INFINITY : undefined)
-    this.turnEnded(session.id, channel, ended, decision)
-    if (owner === JOB_LEAD && reason.kind === 'completed') this.considerHandoff(session, decision)
-  }
-
-  /**
-   * Bound the job lead's context without condensing it. Its batch state lives in the repo, the tracker and the
-   * issues, so past the handoff size the lead is asked to stop dispatching, and once no worker runs a fresh job-lead
-   * Session takes over: the old one's schedules move to it and it is archived. A lead that ends its batch with a
-   * report needs no boot (the next schedule delivery starts the next batch there); one that handed off mid-batch is
-   * booted to continue it.
-   * @param session - the job lead whose completed turn just ended.
-   * @param decision - what that turn's final answer was.
-   */
-  private considerHandoff(session: Session, decision: RelayDecision): void {
-    const context = this.jobLeadContext
-    if (this.handoffTokens === 0 || context === undefined || context.sessionId !== session.id || context.tokens < this.handoffTokens) return
-    const state = this.jobLeadState
-    const file = this.jobLeadFile
-    if (state === undefined || file === undefined || this.recoveringJobLead) return
-    const agent = this.ctx.get('agents')?.get(session.id)
-    const running = agent === undefined ? 0 : this.ctx.get('subagents')?.capacityOf(agent).running ?? 0
-    if (running > 0) {
-      if (context.asked) return
-      context.asked = true
-      this.ctx.logger.info(`owner-relay: job-lead Session ${session.id} is at ${context.tokens} tokens with ${running} worker(s) running; asked it to stop dispatching for a handoff`)
-      this.track(this.queueToJobLead(session.id, 'job-lead-handoff', HANDOFF_PROMPT(context.tokens)).catch((error: unknown) => {
-        context.asked = false
-        this.ctx.logger.warn(`owner-relay: cannot ask job-lead Session ${session.id} to hand off: ${errorText(error)}`)
-      }))
-      return
-    }
-    const boot = context.asked && decision.kind !== 'answer'
-    this.recoveringJobLead = true
-    const work = this.replaceJobLead(session, 'handoff', file, state, state.resets, { boot, tokens: context.tokens }).catch((error: unknown) => {
-      this.lastFailedResetAt = Date.now()
-      this.ctx.logger.warn(`owner-relay: job-lead handoff of Session ${session.id} failed: ${errorText(error)}`)
-    }).finally(() => { this.recoveringJobLead = false })
-    this.track(work)
-  }
-
-  private async queueToJobLead(sessionId: SessionId, tag: string, text: string): Promise<void> {
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) throw new Error('no Session controller is mounted')
-    await controller.prompt({
-      requestId: untrustedRequestId(tag) as SessionRequestId,
-      sessionId, mode: 'queue', content: [{ type: 'text', text }],
-    }, new AbortController().signal)
+    this.turnEnded(session.id, channel, ended, decideRelay(texts, reason, owner === JOB_LEAD ? Number.POSITIVE_INFINITY : undefined))
   }
 
   private recoverJobLead(session: Session, code: string): void {
@@ -337,16 +266,11 @@ export class OwnerRelay extends Service {
     this.track(work)
   }
 
-  /**
-   * Retire the job lead's Session for a fresh one: after a context overflow (counted against the reset limit, booted,
-   * the owner told), or for a handoff (not counted, booted only mid-batch, logged). The old Session's schedules move
-   * to the new one before it is archived, so the batch schedule keeps one live target.
-   */
   private async replaceJobLead(
     session: Session, code: string, file: string, state: JobLeadState,
-    resets: JobLeadState['resets'], handoff?: { boot: boolean; tokens: number },
+    resets: JobLeadState['resets'],
   ): Promise<void> {
-    if (handoff === undefined && resets.length >= RESET_LIMIT) {
+    if (resets.length >= RESET_LIMIT) {
       const stopped = { ...state, resets, limitReported: true } as const
       await writeJobLeadState(file, stopped)
       this.jobLeadState = stopped
@@ -366,20 +290,12 @@ export class OwnerRelay extends Service {
     const { sessionId } = await controller.create({ cwd, agentPreset: JOB_LEAD })
     const replacement: JobLeadState = {
       ...state, jobLeadSessionId: sessionId,
-      resets: handoff === undefined ? [...resets, { at: Date.now(), oldSessionId: session.id, reason: code }] : resets,
+      resets: [...resets, { at: Date.now(), oldSessionId: session.id, reason: code }],
     }
     delete replacement.limitReported
     await writeJobLeadState(file, replacement)
     this.jobLeadState = replacement
-    this.jobLeadContext = undefined
 
-    let moved = 0
-    let followup = ''
-    try {
-      moved = (await this.ctx.get('schedule')?.handOverSessions([session.id], sessionId))?.length ?? 0
-    } catch (error: unknown) {
-      this.ctx.logger.warn(`owner-relay: cannot move the schedules of Session ${session.id} to ${sessionId}: ${errorText(error)}`)
-    }
     let scheduleIds: string[] = []
     let retirementFailed = false
     try {
@@ -398,7 +314,7 @@ export class OwnerRelay extends Service {
       retirementFailed = true
       this.ctx.logger.warn(`owner-relay: cannot close Agent ${session.id}: ${errorText(error)}`)
     }
-    if (retirementFailed) followup += '；旧会话归档或关闭失败，请查看中继日志'
+    let followup = retirementFailed ? '；旧会话归档或关闭失败，请查看中继日志' : ''
     if (scheduleIds.length > 0) {
       followup += `；旧会话仍绑定日程：${truncateForwardedText(scheduleIds.join('、'), this.maxForwardBytes)}`
       const attached = new Set([...state.poisonedSessionStillscheduled ?? [], ...scheduleIds])
@@ -410,19 +326,14 @@ export class OwnerRelay extends Service {
         this.ctx.logger.warn(`owner-relay: could not record schedules still on Session ${session.id}: ${errorText(error)}`)
       }
     }
-    if (handoff === undefined || handoff.boot) {
-      try {
-        await this.queueToJobLead(sessionId, handoff === undefined ? 'job-lead-reset' : 'job-lead-handoff-boot', BOOT_PROMPT)
-      } catch (error: unknown) {
-        followup += '；启动指令未入队，请查看中继日志'
-        this.ctx.logger.warn(`owner-relay: cannot boot replacement Session ${sessionId}: ${errorText(error)}`)
-      }
-    }
-    if (handoff !== undefined) {
-      this.ctx.logger.info(`owner-relay: job-lead Session ${session.id} handed off to ${sessionId} at ${handoff.tokens} tokens; moved ${moved} schedule(s); ${handoff.boot ? 'booted to continue the batch' : 'the next schedule delivery starts there'}`)
-      // A clean handoff is routine; only a failed retirement or boot needs the owner.
-      if (followup !== '') await this.jobLeadNotice(sessionId, `job-lead 换新会话（上下文约 ${Math.round(handoff.tokens / 1000)}k）${followup}`)
-      return
+    try {
+      await controller.prompt({
+        requestId: untrustedRequestId('job-lead-reset') as SessionRequestId,
+        sessionId, mode: 'queue', content: [{ type: 'text', text: BOOT_PROMPT }],
+      }, new AbortController().signal)
+    } catch (error: unknown) {
+      followup += '；启动指令未入队，请查看中继日志'
+      this.ctx.logger.warn(`owner-relay: cannot boot replacement Session ${sessionId}: ${errorText(error)}`)
     }
     await this.jobLeadNotice(sessionId, `job-lead 上下文溢出，已换新会话（第 ${replacement.resets.length} 次/24h）${followup}`)
   }
