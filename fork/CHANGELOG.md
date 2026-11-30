@@ -25,6 +25,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
 
 ### Changed
+- Page screening is off (2026-11-30): its token cost was not measured before it shipped (about 3.8M input tokens a typical day on the codex subscription the job agents share, about 13M on the heaviest); the bundle switches and the owner patch are off until the owner decides, and `.agents/notes/proposed/feature/2026-11-30-web-page-screening-cost.md` holds the measurements and options.
 - job-inbox reads the Handshake inbox and saves reply drafts (2026-11-29): its preset mounts the shared job browser read-only (new `jobApply.readOnly`: open, tabs, resume, snapshot, read, click, scroll, close; no typing, uploads or passwords) and `tool-gmail` in the new `inbox-draft` mode (search, read, and `gmail_draft` without attachments; nothing is sent), so recruiter replies no longer wait for a job-apply worker's browser or for the owner to write them.
 
 ### Fixed

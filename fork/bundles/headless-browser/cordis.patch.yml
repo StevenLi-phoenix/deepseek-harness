@@ -16,9 +16,10 @@
     # same sentences are covered in a screenshot, so a page's sentences written to an AI reader never reach an agent.
     # screenWrites: text is checked through ctx.contentGuard.checkWrite before it is typed, and not typed when it
     # carries out one of those sentences that reached the agent some other way.
+    # Both are off until the token cost is decided: .agents/notes/proposed/feature/2026-11-30-web-page-screening-cost.md.
     # The owner's profile patch replaces this config when it sets one, so it restates both there.
     - id: headless-browser
       name: '@deepseek-ai/dsh-headless-browser'
       config:
-        screenReads: true
-        screenWrites: true
+        screenReads: false
+        screenWrites: false

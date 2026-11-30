@@ -51,13 +51,13 @@
 - id: ptc-runtime
   config:
     executionMode: per-call
-# web_fetch of the main agent: fetched text goes through ctx.contentGuard.screen before the agent reads it (the base
-# row's own values restated, since a row's config is replaced).
+# web_fetch of the main agent (the base row's own values restated, since a row's config is replaced). Page screening
+# (`screen`) is off until its token cost is decided: .agents/notes/proposed/feature/2026-11-30-web-page-screening-cost.md.
 - id: tool-web
   config:
     fetch: true
     searchTimeoutMs: 60000
-    screen: true
+    screen: false
 # Agent Teams stay out: root rows reach every preset, and the Web menu switch would do nothing without the tools.
 - id: agent-team
   disabled: true
@@ -668,8 +668,8 @@
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:
-              # Fetched text, and the page the digest helper reads, go through ctx.contentGuard.screen first.
-              screen: true
+              # Page screening is off (see the tool-web root row).
+              screen: false
               fetch: true
               searchTimeoutMs: 60000
               searchMaxQueries: 4
@@ -742,8 +742,8 @@
             name: '@deepseek-ai/dsh-tool-job-apply'
             config:
               root: /Users/dsh-runtime/work/jobapplication
-              # job_cover_convert checks the letter through ctx.contentGuard.checkWrite before it writes the DOCX.
-              screenWrites: true
+              # The cover-letter write check is off with page screening (see the tool-web root row).
+              screenWrites: false
           - id: job-apply-browser
             name: '@deepseek-ai/dsh-headless-browser'
             isolate:
@@ -766,8 +766,8 @@
           - id: tool-web
             name: '@deepseek-ai/dsh-tool-web'
             config:
-              # Fetched text, and the page the digest helper reads, go through ctx.contentGuard.screen first.
-              screen: true
+              # Page screening is off (see the tool-web root row).
+              screen: false
               publicOnly: true
               fetch: true
               fetchMaxOutputChars: 48000

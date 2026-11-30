@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-11-30-web-page-screening-cost.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-11-30-web-page-screening-cost.md
+/agent-note-web-page-screening-and-its-token-cost:
+  en: 1037da83260d8a59
+  zh: bd0c7e0eba2a92bf
+/agent-note-web-page-screening-and-its-token-cost/problem:
+  en: 7f801ec781909db4
+  zh: ef019253a51e6dfb
+/agent-note-web-page-screening-and-its-token-cost/proposal:
+  en: 48c7992219fe3fa8
+  zh: 34044b7dcc77a9bf
+/agent-note-web-page-screening-and-its-token-cost/proposal/turning-it-on-again:
+  en: a5299cc5a7caaa35
+  zh: da6aeb5aae6c20ee
+/agent-note-web-page-screening-and-its-token-cost/measurements:
+  en: f77b892bd572a818
+  zh: 63f241dfa36d294f
+/agent-note-web-page-screening-and-its-token-cost/the-cost-that-matters:
+  en: 5a072f2923945cbc
+  zh: 654661281609699e
+/agent-note-web-page-screening-and-its-token-cost/alternatives-considered:
+  en: 6ac60611b621cff6
+  zh: 9ce344b7e69c5826
+/agent-note-web-page-screening-and-its-token-cost/acceptance-criteria:
+  en: 964f8cf239393d9d
+  zh: 288f7fc0f4195203
+/agent-note-web-page-screening-and-its-token-cost/risks:
+  en: 8ebf880c2b433e09
+  zh: 31eeb960f3af576e
