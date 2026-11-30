@@ -252,7 +252,9 @@ describe('the watch', () => {
         return Object.keys(baseline.scheduleTasks).sort().join()
       }
       const baselineIs = async (keys: string): Promise<void> => {
-        for (let waited = 0; waited < 10_000 && await baselineTasks() !== keys; waited += 50) await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+        for (let waited = 0; waited < 10_000 && await baselineTasks() !== keys; waited += 50) {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+        }
         expect(await baselineTasks()).toBe(keys)
       }
       await baselineIs('a,c,d,e')
