@@ -665,12 +665,28 @@ describe('JobRepository.git', () => {
     ])
   })
 
-  it('still reports the pull failure when aborting the rebase also fails', async () => {
+  it('names the conflicting files when a rebase pull stops on a conflict', async () => {
+    await initialize()
+    const calls: Array<readonly string[]> = []
+    const intercepted = new JobRepository(root, (file, args, abort) => {
+      const command = args.slice(args.indexOf('-C') + 2)
+      if (command[0] === 'pull') return Promise.reject(new Error('The fixed git command did not succeed (1)'))
+      if (command[0] === 'diff') return Promise.resolve('TODO.md\0logs/run.md\0')
+      if (command[0] === 'rebase') calls.push(command)
+      return command[0] === 'rebase' ? Promise.resolve('') : run(file, args, abort)
+    })
+    const failure = intercepted.git('pull', undefined, undefined, signal)
+    await expect(failure).rejects.toThrow('rebase conflict in TODO.md, logs/run.md; the rebase was aborted and local commits are kept')
+    expect(calls).toEqual([['rebase', '--abort']])
+  })
+
+  it('still reports the pull failure when listing conflicts and aborting the rebase also fail', async () => {
     await initialize()
     const intercepted = new JobRepository(root, (file, args, abort) => {
       const command = args.slice(args.indexOf('-C') + 2)
       if (command[0] === 'pull') return Promise.reject(new Error('The fixed git command did not succeed (1)'))
       if (command[0] === 'rebase') return Promise.reject(new Error('No rebase in progress'))
+      if (command[0] === 'diff') return Promise.reject(new Error('Not a conflicted index'))
       return run(file, args, abort)
     })
     await expect(intercepted.git('pull', undefined, undefined, signal)).rejects.toThrow('did not succeed (1)')

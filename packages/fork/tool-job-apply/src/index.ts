@@ -200,7 +200,7 @@ export function apply(ctx: Context, config: Config): void {
   }))
   ctx.tools.register(defineTool({
     name: 'job_repo',
-    description: 'Read or edit one allowlisted file, or run fixed Git status, pull, commit or push. Pull rebases local commits onto origin main (aborting cleanly on a conflict); push after pull when the remote moved. Sync does the whole bookkeeping step in one call: append text to path when both are given, commit (message, optional paths), pull, push; use it instead of separate append, commit, pull and push calls. No shell, arbitrary refs or worktrees.',
+    description: 'Read or edit one allowlisted file, or run fixed Git status, pull, commit or push. Pull rebases local commits onto origin main (aborting cleanly on a conflict and naming the conflicting files); push after pull when the remote moved. Sync does the whole bookkeeping step in one call: append text to path when both are given, commit (message, optional paths), pull, push; use it instead of separate append, commit, pull and push calls. No shell, arbitrary refs or worktrees.',
     parameters: {
       operation: { type: 'string', enum: batchRunbook === undefined ? repoOps : leadRepoOps, required: true },
       path: { type: 'string', description: 'Read .agents/skills/job-apply/**, private/resume.txt, SKILL.md, jobtracker references, references/*.md, or writable files. Write TODO.md, answers.md, logs/**, or Markdown files under cover_letters/.' },

@@ -584,8 +584,14 @@ export class JobRepository {
         try {
           return await this.#git(['pull', '--rebase', '--autostash', '--no-tags', '--no-recurse-submodules', '--', ORIGIN, MAIN], signal)
         } catch (error) {
+          // Name the conflicting files: a bare exit code left the job lead retrying a pull that could never succeed.
+          const conflicted = await this.#git(['diff', '--name-only', '-z', '--diff-filter=U'], signal).then(nulRecords, () => [])
           await this.#git(['rebase', '--abort'], signal).catch(() => undefined)
-          throw error
+          if (conflicted.length === 0) throw error
+          const files = conflicted.slice(0, 10).join(', ')
+          throw new Error(`Pull stopped on a rebase conflict in ${files}; the rebase was aborted and local commits are kept. `
+            + 'Another runner edited the same lines: re-read those files, commit any edits, and pull again; '
+            + 'a repeat conflict is a repository gap to record, not a reason to stop committing.', { cause: error })
         }
       case 'push':
         return this.#git(['push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--', ORIGIN, `${MAIN}:${MAIN}`], signal)
