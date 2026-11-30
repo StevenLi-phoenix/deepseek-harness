@@ -97,10 +97,13 @@ export function readField(element: Element, fields: string): FieldFacts {
     let question: Element | undefined
     let node = element.parentElement
     const top = (candidate: Element): boolean => candidate === doc.body || candidate === doc.documentElement
-    // A choice button's value input with no box (Workday keeps the choice in one beside the button) asks no other question.
+    // Some inputs ask no question of their own: a choice button's value input with no box (Workday keeps the choice
+    // in one beside the button), and a widget's read-only presentation input (Dojo's validation icon at ADP).
     const chooser = element.getAttribute('aria-haspopup') === 'listbox'
     const boxed = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0
-    const drawn = (other: Element): boolean => !chooser || other.tagName !== 'INPUT' || boxed(other.getBoundingClientRect())
+    const decor = (other: Element): boolean => other.getAttribute('role') === 'presentation' && other.hasAttribute('readonly')
+    const drawn = (other: Element): boolean => !decor(other)
+      && (!chooser || other.tagName !== 'INPUT' || boxed(other.getBoundingClientRect()))
     for (let depth = 0; node !== null && depth < 6 && !top(node); depth += 1, node = node.parentElement) {
       const others = Array.from(node.querySelectorAll(fields))
         .filter(other => other !== element && !element.contains(other) && !other.contains(element) && drawn(other))

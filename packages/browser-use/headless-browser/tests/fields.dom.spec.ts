@@ -228,3 +228,15 @@ describe('the field= engine and Workday choice buttons', () => {
     expect(read('#country').words).toEqual([])
   })
 })
+
+describe('the field= engine and Dojo text boxes', () => {
+  it('reads the question above a dijit text box past its read-only validation icon input', () => {
+    // dijit.form.ValidationTextBox, as ADP's Workforce Now application draws it.
+    document.body.innerHTML = '<div><span>Email Address</span><div id="widget_box" role="presentation">'
+      + '<div class="dijitValidationContainer"><input class="dijitValidationIcon" value="&#935; " type="text" tabindex="-1" readonly role="presentation"></div>'
+      + '<div class="dijitInputContainer"><input id="dijit_form_ValidationTextBox_0" type="text"></div></div></div>'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'Email Address').map(element => element.id)).toContain('dijit_form_ValidationTextBox_0')
+    expect(read('#dijit_form_ValidationTextBox_0').words).toEqual(['Email Address'])
+  })
+})
