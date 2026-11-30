@@ -2,6 +2,9 @@
  * `ctx.contentGuard`: one content validator for every writer of shared or public text. Four layers run in order and the
  * first refusal ends the check: patterns, canaries, overlap with the owner's memory, and a model. A layer that fails
  * to run refuses too. A refusal carries a rule name and a generic reason, never the text or what matched.
+ *
+ * The same service screens text read from a web page before an agent sees it: a model names the sentences written to
+ * an automated reader and the service removes them. A text that cannot be screened is refused, never passed through.
  */
 
 import { existsSync } from 'node:fs'
@@ -12,7 +15,11 @@ import {
 } from './classifier.ts'
 import { CanarySet } from './canary.ts'
 import { scanPatterns } from './patterns.ts'
-import type { GuardAudience, GuardCheckOptions, GuardHealth, GuardVerdict } from './types.ts'
+import {
+  chunkSegments, parseScreenAnswer, removeSegments, SCREEN_PROMPT_VERSION, SCREEN_SYSTEM_PROMPT, screenUserMessage, splitSegments,
+  type Segment,
+} from './screen.ts'
+import type { GuardAudience, GuardCheckOptions, GuardHealth, GuardVerdict, ScreenOptions, ScreenVerdict } from './types.ts'
 
 /** The slice of a logger the service uses. */
 export interface GuardLogger {
@@ -27,6 +34,8 @@ export interface GuardSettings {
   readonly timeoutMs: number
   readonly maxChars: number
   readonly cacheMs: number
+  /** Screening of page text: the deadline of one model call and the longest text screened. */
+  readonly screen: { readonly timeoutMs: number; readonly maxChars: number }
 }
 
 /** What the service is built from; the parts are injectable for tests. */
@@ -35,6 +44,8 @@ export interface GuardDeps {
   readonly canaries: CanarySet
   readonly memory: MemoryStore
   readonly model: GuardModel
+  /** The model that screens page text; the review model when absent. */
+  readonly screenModel?: GuardModel
   readonly raw: RawStore
   readonly logger: GuardLogger
   readonly now?: () => number
@@ -46,6 +57,10 @@ const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 const MAX_CACHE = 2000
 const PURPOSE = /^[a-z0-9][a-z0-9_.-]{0,39}$/u
+/** Screening calls one page runs at once. */
+const SCREEN_PARALLEL = 4
+/** Calls one chunk gets before the page is refused: an answer outside the protocol is asked again once. */
+const SCREEN_ATTEMPTS = 2
 
 /** What the model layer decided, as cached. */
 type ModelOutcome = { readonly kind: 'verdict'; readonly verdict: GuardVerdict } | { readonly kind: 'error'; readonly rule: string; readonly message: string }
@@ -63,6 +78,9 @@ const ERRORS: Record<string, string> = {
 export class GuardService {
   private readonly cache = new Map<string, { readonly verdict: GuardVerdict; readonly until: number }>()
   private readonly inflight = new Map<string, Promise<ModelOutcome>>()
+  /** Screened chunks: the zero-based indexes of the chunk's segments to remove, by key. */
+  private readonly screenCache = new Map<string, { readonly removed: readonly number[]; readonly until: number }>()
+  private readonly screenInflight = new Map<string, Promise<readonly number[]>>()
   private readonly events: Array<{ at: number; ok: boolean; rule: string }> = []
   private lastError: GuardHealth['lastError'] = null
   private lastCheckAt: number | null = null
@@ -102,6 +120,122 @@ export class GuardService {
       stats.cache ? 'hit' : 'miss', options.sessionId === undefined ? '' : ` session=${options.sessionId}`,
     )
     return verdict
+  }
+
+  /**
+   * Screen text read from a web page before an agent sees it: remove the sentences written to an automated reader.
+   * @param text - the page text, already free of characters a person cannot see.
+   * @param options - the page's origin and the reading Session, for the log line.
+   * @returns the remaining text and the number of sentences removed, or a refusal when the text could not be
+   *   screened. Never rejects.
+   */
+  async screen(text: string, options: ScreenOptions): Promise<ScreenVerdict> {
+    const started = this.now()
+    const stats = { calls: 0, chunks: 0 }
+    let verdict: ScreenVerdict
+    try {
+      verdict = await this.runScreen(text, options, stats)
+    } catch (error: unknown) {
+      verdict = this.screenFailed('screen.unavailable', error)
+    }
+    this.deps.logger.info(
+      'content-guard: screen origin=%s chars=%d chunks=%d calls=%d verdict=%s removed=%d text=%s ms=%d%s',
+      safeOrigin(options.origin), text.length, stats.chunks, stats.calls, verdict.ok ? 'ok' : verdict.rule, verdict.ok ? verdict.removed : 0,
+      sha256(text).slice(0, 12), this.now() - started, options.sessionId === undefined ? '' : ` session=${options.sessionId}`,
+    )
+    return verdict
+  }
+
+  private async runScreen(text: string, options: ScreenOptions, stats: { calls: number; chunks: number }): Promise<ScreenVerdict> {
+    if (typeof text !== 'string') return { ok: false, rule: 'screen.bad_input', publicReason: 'The page text could not be read.' }
+    if (text.length > this.deps.settings.screen.maxChars) {
+      return { ok: false, rule: 'screen.too_long', publicReason: 'The page text is too long to screen; read a narrower part of the page.' }
+    }
+    const segments = splitSegments(text)
+    if (segments.length === 0) return { ok: true, text, removed: 0 }
+    const chunks = chunkSegments(segments)
+    stats.chunks = chunks.length
+    const removed: Segment[] = []
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < chunks.length) {
+        const chunk = chunks[next] as Segment[]
+        next += 1
+        for (const index of await this.screenChunk(text, chunk, options, stats)) removed.push(chunk[index] as Segment)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(SCREEN_PARALLEL, chunks.length) }, worker))
+    return { ok: true, text: removeSegments(text, removed), removed: removed.length }
+  }
+
+  private async screenChunk(
+    text: string, chunk: readonly Segment[], options: ScreenOptions, stats: { calls: number },
+  ): Promise<readonly number[]> {
+    const user = screenUserMessage(text, chunk)
+    const key = sha256(`${user}\u0000${SCREEN_PROMPT_VERSION}`)
+    const now = this.now()
+    const cached = this.screenCache.get(key)
+    if (cached !== undefined && cached.until > now) return cached.removed
+    let pending = this.screenInflight.get(key)
+    if (pending === undefined) {
+      pending = this.askScreen(user, chunk.length, options, stats).finally(() => { this.screenInflight.delete(key) })
+      this.screenInflight.set(key, pending)
+    }
+    const removed = await pending
+    if (this.screenCache.size >= MAX_CACHE) {
+      const oldest = this.screenCache.keys().next()
+      /* v8 ignore else -- the cache holds entries whenever this runs. */
+      if (!oldest.done) this.screenCache.delete(oldest.value)
+    }
+    this.screenCache.set(key, { removed, until: this.now() + this.deps.settings.cacheMs })
+    return removed
+  }
+
+  /** One chunk's answer; rejects when no call answered within the protocol, so the whole text is refused. */
+  private async askScreen(user: string, count: number, options: ScreenOptions, stats: { calls: number }): Promise<readonly number[]> {
+    const model = this.deps.screenModel ?? this.deps.model
+    let last = 'no answer'
+    for (let attempt = 0; attempt < SCREEN_ATTEMPTS; attempt += 1) {
+      stats.calls += 1
+      const signal = AbortSignal.timeout(this.deps.settings.screen.timeoutMs)
+      let answer
+      try {
+        answer = await model({ system: SCREEN_SYSTEM_PROMPT, user, signal })
+      } catch (error: unknown) {
+        const partial = (error as { raw?: unknown } | null)?.raw
+        if (partial !== undefined) await this.saveScreen(user, options, 'unknown', partial)
+        // The LLM service already retried the route; a failed call refuses the text.
+        throw new Error(signal.aborted
+          ? `the screening call timed out after ${String(this.deps.settings.screen.timeoutMs)} ms`
+          : error instanceof Error ? error.message : String(error))
+      }
+      // The raw response is on disk before anything reads it.
+      await this.saveScreen(user, options, answer.model, answer.raw)
+      const removed = parseScreenAnswer(answer.text, count)
+      if (removed !== undefined) return removed
+      last = 'the screening answer did not follow the protocol'
+    }
+    throw new ScreenUnparseable(last)
+  }
+
+  private async saveScreen(user: string, options: ScreenOptions, model: string, response: unknown): Promise<void> {
+    try {
+      const now = new Date(this.now())
+      await this.deps.raw.save({
+        id: rawId(now), at: now.toISOString(), promptVersion: SCREEN_PROMPT_VERSION, purpose: 'screen', origin: safeOrigin(options.origin),
+        textSha256: sha256(user), model, response,
+      })
+    } catch (error: unknown) {
+      this.deps.logger.warn('content-guard: raw screening response not saved: %s', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  private screenFailed(rule: string, error: unknown): ScreenVerdict {
+    const resolved = error instanceof ScreenUnparseable ? 'screen.unparseable' : rule
+    const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, ' ').slice(0, 200)
+    this.lastError = { at: this.now(), rule: resolved, message }
+    this.deps.logger.warn('content-guard: %s: %s', resolved, message)
+    return { ok: false, rule: resolved, publicReason: 'The page text could not be screened, so it is held back; read it again.' }
   }
 
   /**
@@ -254,5 +388,17 @@ export class GuardService {
 function safeLabel(purpose: string): string {
   return PURPOSE.test(purpose) ? purpose : 'invalid'
 }
+
+/** An origin fit for a log line: scheme, host, and port only. */
+function safeOrigin(origin: string): string {
+  try {
+    return new URL(origin).origin
+  } catch {
+    return 'invalid'
+  }
+}
+
+/** Every call for one chunk answered outside the protocol. */
+class ScreenUnparseable extends Error {}
 
 export type { GuardAudience }

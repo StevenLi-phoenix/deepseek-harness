@@ -57,7 +57,8 @@ async function harness(options: {
   const memory = new MemoryStore(join(dir, 'memory', 'memory.jsonl'), () => '2026-11-01')
   const settings: GuardSettings = {
     layers: { patterns: true, canary: true, memory: true, llm: true, ...options.layers },
-    blockLinks: true, timeoutMs: 5000, maxChars: 20_000, cacheMs: 24 * 3_600_000, ...options.settings,
+    blockLinks: true, timeoutMs: 5000, maxChars: 20_000, cacheMs: 24 * 3_600_000,
+    screen: { timeoutMs: 5000, maxChars: 400_000 }, ...options.settings,
   }
   const guard = new GuardService({
     settings: options.settingsObject ?? settings,

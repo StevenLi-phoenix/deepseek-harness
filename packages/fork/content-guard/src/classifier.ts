@@ -111,7 +111,10 @@ export interface RawRecord {
   readonly at: string
   readonly promptVersion: string
   readonly purpose: string
-  readonly audience: GuardAudience
+  /** Who would read a checked text; absent for a screened page text. */
+  readonly audience?: GuardAudience
+  /** Origin of a screened page text; absent for a checked text. */
+  readonly origin?: string
   readonly textSha256: string
   readonly model: string
   readonly response: unknown

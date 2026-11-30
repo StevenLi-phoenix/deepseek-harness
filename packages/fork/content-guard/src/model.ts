@@ -30,11 +30,13 @@ export interface ModelSettings {
   readonly provider?: string | undefined
   readonly model?: string | undefined
   readonly maxOutputTokens: number
+  /** Reasoning effort to ask for when the model offers it. */
+  readonly reasoningEffort?: string | undefined
 }
 
 /**
  * Build the model call over the LLM service. A classification needs no deep reasoning, so an explicit route runs at the
- * lightest effort the model offers.
+ * lightest effort the model offers unless the settings ask for another.
  * @param ctx - the context holding `llm` and, for the default route, `agentDefaultModel`; both are read per call.
  * @param settings - route override and output cap.
  * @returns a function that rejects when no route exists, the call fails, or the stream ends abnormally.

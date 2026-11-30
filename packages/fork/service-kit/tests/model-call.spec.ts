@@ -54,6 +54,21 @@ describe('callModelOnce', () => {
     expect(streamed[0]).toMatchObject({ reasoningEffort: 'low' })
   })
 
+  it('asks for a requested effort the model offers, on an explicit or the default route', async () => {
+    const explicit = setup(textResponse('好'), ['low', 'medium', 'high'])
+    await callModelOnce(explicit.ctx, { ...settings, provider: 'p', model: 'm', reasoningEffort: 'medium' }, request())
+    expect(explicit.streamed[0]).toMatchObject({ reasoningEffort: 'medium' })
+    const fallback = setup(textResponse('好'), ['low', 'high'])
+    await callModelOnce(fallback.ctx, { ...settings, provider: 'p', model: 'm', reasoningEffort: 'medium' }, request())
+    expect(fallback.streamed[0]).toMatchObject({ reasoningEffort: 'low' })
+    const selected = setup(textResponse('好'), ['medium', 'high'], { provider: 'dp', model: 'dm', reasoningEffort: 'high' })
+    await callModelOnce(selected.ctx, { ...settings, reasoningEffort: 'medium' }, request())
+    expect(selected.streamed[0]).toMatchObject({ provider: 'dp', reasoningEffort: 'medium' })
+    const kept = setup(textResponse('好'), ['high'], { provider: 'dp', model: 'dm', reasoningEffort: 'high' })
+    await callModelOnce(kept.ctx, { ...settings, reasoningEffort: 'medium' }, request())
+    expect(kept.streamed[0]).toMatchObject({ reasoningEffort: 'high' })
+  })
+
   it('names the failure of an error finish', async () => {
     const reason = { kind: 'error', failure: { code: 'RATE_LIMIT', message: 'slow down' } }
     const { ctx } = setup([{ type: 'finish', reason } as StreamChunk], undefined, { provider: 'dp', model: 'dm' })
