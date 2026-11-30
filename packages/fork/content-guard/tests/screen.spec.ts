@@ -21,6 +21,11 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(async (dir) => { await rm(dir, { recursive: true, force: true }) }))
 })
 
+/** Throws a bare string, which is what a misbehaving dependency may do. */
+function throwText(): never {
+  throw 'relay gone'
+}
+
 /** The sentences of a text, as strings. */
 const sentences = (text: string): string[] => splitSegments(text).map(segment => text.slice(segment.start, segment.end))
 
@@ -188,7 +193,7 @@ describe('GuardService.screen', () => {
     }), 400_000, undefined, 20)
     expect(await slow.guard.screen(PAGE, { origin: 'https://a.example' })).toMatchObject({ ok: false, rule: 'screen.unavailable' })
     expect(slow.logs.join('\n')).toContain('WARN content-guard: screen.unavailable: the screen call timed out after 20 ms')
-    const text = await harness(() => { throw 'relay gone' as unknown as Error })
+    const text = await harness(throwText)
     expect(await text.guard.screen(PAGE, { origin: 'https://a.example' })).toMatchObject({ ok: false, rule: 'screen.unavailable' })
     expect(text.logs.join('\n')).toContain('WARN content-guard: screen.unavailable: relay gone')
     expect(await text.guard.screen(undefined as never, { origin: 'https://a.example' })).toEqual({

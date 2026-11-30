@@ -1106,6 +1106,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: '`{ ok: true }`, or the rule that refused it and a reason that never repeats the text. Never rejects.',
       },
       {
+        signature: 'async screen(text: string, options: ScreenOptions): Promise<ScreenVerdict>',
+        description: 'Screen text read from a web page before an agent sees it: remove the sentences written to an automated reader.',
+        parameters: [{ name: 'text', description: 'the page text, already free of characters a person cannot see.' }, { name: 'options', description: 'the page\'s origin and the reading Session, for the log line.' }],
+        returns: 'the remaining text and the number of sentences removed, or a refusal when the text could not be screened. Never rejects.',
+      },
+      {
+        signature: 'async checkWrite(text: string, options: WriteCheckOptions): Promise<WriteVerdict>',
+        description: 'Check a text an agent is about to type into a page or save as a document against the sentences screening removed recently: refuse it when it carries one of them out. With no sentence removed recently, nothing is called.',
+        parameters: [{ name: 'text', description: 'the text as it would be written.' }, { name: 'options', description: 'what the write is, the page\'s origin, and the writing Session, for the log line.' }],
+        returns: '`ok` with the number of sentences compared, or a refusal whose reason may quote the text\'s own words and never a page\'s sentence. Never rejects.',
+      },
+      {
         signature: 'health(): GuardHealth',
         description: 'Counts for the Settings overview, last 24 hours, without any text.',
         parameters: [],
@@ -11198,6 +11210,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ScopeKey = object;',
   },
   {
+    name: 'ScreenOptions',
+    declaration: 'export interface ScreenOptions {\n    readonly origin: string;\n    readonly sessionId?: string | undefined;\n}',
+  },
+  {
+    name: 'ScreenVerdict',
+    declaration: 'export type ScreenVerdict = {\n    readonly ok: true;\n    readonly text: string;\n    readonly removed: number;\n    readonly removedSentences: readonly string[];\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
+  },
+  {
     name: 'SearchFileMatches',
     declaration: 'export interface SearchFileMatches {\n    path: string;\n    matches: SearchLineMatch[];\n}',
   },
@@ -13606,8 +13626,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WriteAnswer = {\n    readonly status: \'recorded\' | \'refreshed\';\n} | {\n    readonly status: \'rejected\';\n    readonly reason: string;\n};',
   },
   {
+    name: 'WriteCheckOptions',
+    declaration: 'export interface WriteCheckOptions {\n    readonly purpose: string;\n    readonly origin?: string | undefined;\n    readonly sessionId?: string | undefined;\n}',
+  },
+  {
     name: 'WriteOutcome',
     declaration: 'export type WriteOutcome = {\n    readonly outcome: \'sent\';\n    readonly detail: string;\n    readonly receipt?: string;\n} | {\n    readonly outcome: \'already\';\n    readonly detail: string;\n} | {\n    readonly outcome: \'refused\';\n    readonly detail: string;\n    readonly verification?: string;\n} | {\n    readonly outcome: \'uncertain\';\n    readonly detail: string;\n};',
+  },
+  {
+    name: 'WriteVerdict',
+    declaration: 'export type WriteVerdict = {\n    readonly ok: true;\n    readonly sentences: number;\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
   },
 ]
 

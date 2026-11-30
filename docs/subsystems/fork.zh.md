@@ -295,6 +295,25 @@ The validator.
 async check(text: string, options: GuardCheckOptions): Promise<GuardVerdict>
 
 /**
+ * Screen text read from a web page before an agent sees it: remove the sentences written to an automated reader.
+ * @param text - the page text, already free of characters a person cannot see.
+ * @param options - the page's origin and the reading Session, for the log line.
+ * @returns the remaining text and the number of sentences removed, or a refusal when the text could not be
+ *   screened. Never rejects.
+ */
+async screen(text: string, options: ScreenOptions): Promise<ScreenVerdict>
+
+/**
+ * Check a text an agent is about to type into a page or save as a document against the sentences screening removed
+ * recently: refuse it when it carries one of them out. With no sentence removed recently, nothing is called.
+ * @param text - the text as it would be written.
+ * @param options - what the write is, the page's origin, and the writing Session, for the log line.
+ * @returns `ok` with the number of sentences compared, or a refusal whose reason may quote the text's own words and
+ *   never a page's sentence. Never rejects.
+ */
+async checkWrite(text: string, options: WriteCheckOptions): Promise<WriteVerdict>
+
+/**
  * Counts for the Settings overview, last 24 hours, without any text.
  * @returns checks, refusals by rule, the last layer failure, and the latest check.
  */
