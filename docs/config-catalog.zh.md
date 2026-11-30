@@ -2564,14 +2564,14 @@ export interface Config {
    * when the guard is not mounted or cannot screen the text. Off, reads return the page text as it is.
    * @default false
    */
-  screenReads: boolean
+  screenReads?: boolean
   /**
    * Check text before it is typed into a page through `ctx.contentGuard.checkWrite`: a text that carries out a sentence
    * a screened read removed is not typed, and the refusal tells the agent to write it again. A type fails when the
    * guard is not mounted or cannot check the text. Off, text is typed as given.
    * @default false
    */
-  screenWrites: boolean
+  screenWrites?: boolean
   /** Page viewport width in CSS pixels; live-view frames are scaled to it. @default 1280 */
   viewportWidth: number
   /** Page viewport height in CSS pixels. @default 800 */
@@ -6278,7 +6278,7 @@ interface Config {
    * Check a cover letter through `ctx.contentGuard.checkWrite` before `job_cover_convert` turns it into a file: a letter
    * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
    */
-  screenWrites: boolean
+  screenWrites?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

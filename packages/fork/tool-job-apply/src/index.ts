@@ -25,7 +25,7 @@ interface Config {
    * Check a cover letter through `ctx.contentGuard.checkWrite` before `job_cover_convert` turns it into a file: a letter
    * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
    */
-  screenWrites: boolean
+  screenWrites?: boolean
 }
 
 /** Trusted clone and task-specific tool roster; neither depends on the Session's working directory. */
@@ -117,7 +117,7 @@ function textOutput(source: string, result: string): string {
  */
 export function apply(ctx: Context, config: Config): void {
   const mode = config.mode ?? 'apply'
-  const check = config.screenWrites ? coverLetterCheck(ctx) : undefined
+  const check = config.screenWrites === true ? coverLetterCheck(ctx) : undefined
   const allowed = mode === 'lead' ? LEAD : mode === 'inbox' ? INBOX : APPLY
   const repoOps = ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] as const
   const leadRepoOps = [...repoOps, 'read_runbook', 'write_runbook'] as const
