@@ -109,6 +109,14 @@ describe('course tools', () => {
     expect(api.call.mock.calls.map(call => (call[1]['submission'] as { platform: string }).platform)).toEqual(['Gradescope', 'canvas.example.edu', 'platform'])
   })
 
+  it('never sends submission unknown: a deadline-only observation leaves the saved submission alone', async () => {
+    const { run, api } = await mount(() => ({ id: 'hw5', kind: 'task', version: 5 }))
+    await run('courses_observe', { id: 'hw5', expected_version: 4, url: 'https://brightspace.nyu.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1', observed: 'Due on Sep 21, 2026 11:59 PM', due_at: '2026-09-21T23:59:59-04:00', submission_status: 'unknown' })
+    const sent = api.call.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(sent['due_at']).toBe('2026-09-21T23:59:59-04:00')
+    expect(sent).not.toHaveProperty('submission')
+  })
+
   it('saves a late date and moves an existing task to another course, and refuses an update that names no task', async () => {
     const { run, api } = await mount(() => ({ id: 'hw5', kind: 'task', version: 5 }))
     const url = 'https://brightspace.nyu.edu/d2l/home'
