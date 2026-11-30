@@ -53,6 +53,7 @@ kind: "package-reference"
 | `searchTimeoutMs` | `30000` | `web_search` 的协作式工具调用超时预算（ms） |
 | `fetchMaxOutputChars` | `200000` | 同步转换的源字符数与单次完整 `web_fetch` 输出的上限 |
 | `fetchDigest` | 未设 | 根据页面回答 `web_fetch` `prompt` 的辅助模型：`{ baseURL? 或 baseURLEnv?, model, apiKeyEnv?, maxInputChars?（120000）, maxOutputTokens?（1500）, timeoutMs?（25000）, retryAfterMs?（60000）, healthURL?, healthTimeoutMs?（2500） }`；不设时 `web_fetch` 没有 `prompt` |
+| `screen` | `false` | 每个 `web_fetch` 窗口、以及 `prompt` 发给辅助模型的页面文字，都先经过 `ctx.contentGuard.screen` 筛查；守卫不存在或筛查不了时 fetch 失败 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-web)是每个受支持字段及其 JSDoc 的穷尽式真源。`searchMaxQueries` 在完全相同的字符串去重与提供方请求扇出之前限制可接受的数组；校验会在任何搜索开始前拒绝超限数组。超时预算附加到每个工具定义，由 [`@deepseek-ai/dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.zh.md) 强制执行；面向模型的 schema 不公开超时参数。
 
@@ -78,6 +79,8 @@ web_search({ queries: ['deepseek harness documentation'] })
 web_fetch({ url: 'https://example.com' })
 web_fetch({ url: 'https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md', start: 199500 })
 ```
+
+开启 `screen` 后，`web_fetch` 返回的窗口先转成模型会读到的文字，再经过 `ctx.contentGuard.screen`（[content-guard](../../fork/content-guard/README.zh.md)）删掉网页写给 AI 读者的句子，结果作为文字返回。带 `prompt` 时，辅助模型读的页面文字发出前先筛查，辅助模型失败时返回的页面文字也一样。筛查不了的 fetch 以守卫给的理由失败，不会原样返回抓到的页面。窗口按字符数切页，被窗口边界切开的句子分成两半各自判断。
 
 ### 稳定注册
 

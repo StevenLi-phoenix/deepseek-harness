@@ -22,7 +22,7 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 
-将此包挂载在预设内，而不是宿主根作用域。将 `root` 设为部署维护的正规求职仓库路径；`lead` 还接受一个已存在的可信 `job-apply-batch.md` 路径 `batchRunbook`。固定的进度表客户端从宿主读取 `JOBTRACKER_PAT`，Git 和 GitHub 沿用宿主凭证；不要把凭证放进仓库。
+将此包挂载在预设内，而不是宿主根作用域。将 `root` 设为部署维护的正规求职仓库路径；`lead` 还接受一个已存在的可信 `job-apply-batch.md` 路径 `batchRunbook`。固定的进度表客户端从宿主读取 `JOBTRACKER_PAT`，Git 和 GitHub 沿用宿主凭证；不要把凭证放进仓库。设 `screenWrites: true` 时，`job_cover_convert` 在写任何东西之前先把求职信的 Markdown 交给 `ctx.contentGuard.checkWrite`（[content-guard](../content-guard/README.zh.md)）检查，照做了筛查删掉的句子的求职信不会被转换；工具报错就是守卫给的理由，只引用求职信自己的词。守卫不存在时拒绝转换。
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -62,6 +62,7 @@ kind: "package-reference"
 - **不是信息流策略**——限定的仓库和进度表写入发往固定目的地，这些目的地仍须仅对主人开放。
 - **上传文件名属于浏览器配置**——如已安装的简历和成绩单文件名不同，请通过私有部署补丁设置。
 - **只生成 DOCX**——求职信转换只生成 DOCX，但指定目录中已有的 PDF 仍可上传。
+- **只检查转换**——`screenWrites` 在求职信转成 DOCX 时检查；不经转换直接上传的文件、写进仓库的文字不检查。
 
 <a id="dev-note"></a>
 ### 开发备注

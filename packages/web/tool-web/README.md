@@ -53,6 +53,7 @@ Load the web service, at least one backend, and this package; both tools registe
 | `searchTimeoutMs` | `30000` | Cooperative tool-call timeout budget (ms) for `web_search` |
 | `fetchMaxOutputChars` | `200000` | Cap on source characters converted synchronously and on one complete `web_fetch` output |
 | `fetchDigest` | unset | Helper model that answers a `web_fetch` `prompt` from the page: `{ baseURL? or baseURLEnv?, model, apiKeyEnv?, maxInputChars? (120000), maxOutputTokens? (1500), timeoutMs? (25000), retryAfterMs? (60000), healthURL?, healthTimeoutMs? (2500) }`; unset, `web_fetch` has no `prompt` |
+| `screen` | `false` | Screen every `web_fetch` window and the page text a `prompt` sends to the helper through `ctx.contentGuard.screen`; the fetch fails when the guard is missing or cannot screen the text |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-web) is the exhaustive source for every accepted field and its JSDoc. `searchMaxQueries` bounds the accepted array before exact-string deduplication and provider fan-out; validation rejects an oversized array before any search starts. The timeout budgets attach to each tool definition and are enforced by [`@deepseek-ai/dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.md); the model-facing schemas expose no timeout argument.
 
@@ -78,6 +79,8 @@ With `fetchDigest` set, `web_fetch` takes an optional `prompt` ("every posting w
 web_fetch({ url: 'https://example.com' })
 web_fetch({ url: 'https://raw.githubusercontent.com/SimplifyJobs/Summer2027-Internships/dev/README.md', start: 199500 })
 ```
+
+With `screen`, the window `web_fetch` returns is first converted to the text the model would read, then passed through `ctx.contentGuard.screen` ([content-guard](../../fork/content-guard/README.md)), which removes the sentences a page wrote to an AI reader, and the result is returned as text. With a `prompt`, the page text the helper reads is screened before it is sent, and so is the page text returned when the helper fails. A fetch whose text cannot be screened fails with the guard's reason instead of returning the page as fetched. A window cuts the page at a character count, so a sentence split by a window edge is judged in two halves.
 
 ### Stable registration
 

@@ -22,7 +22,7 @@ The job workflow presets use fixed operations instead of unrestricted shell and 
 
 <a id="use-this-package"></a>
 
-Mount the package within its preset, not at the Host root. Set `root` to the canonical, deployment-owned job clone. `lead` also accepts a trusted `batchRunbook` path for one existing `job-apply-batch.md`. The fixed tracker client uses the Host's `JOBTRACKER_PAT`; Git and GitHub use their Host credentials. Do not put credentials in the clone.
+Mount the package within its preset, not at the Host root. Set `root` to the canonical, deployment-owned job clone. `lead` also accepts a trusted `batchRunbook` path for one existing `job-apply-batch.md`. The fixed tracker client uses the Host's `JOBTRACKER_PAT`; Git and GitHub use their Host credentials. Do not put credentials in the clone. With `screenWrites: true`, `job_cover_convert` sends the letter's Markdown to `ctx.contentGuard.checkWrite` ([content-guard](../content-guard/README.md)) before it writes anything, and a letter that carries out a sentence a screened page read removed is not converted; the tool error is the guard's reason, which quotes only the letter's own words. A missing guard refuses the conversion.
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -62,6 +62,7 @@ Append-only; each result follows the reusable request prefix and does not invali
 - **Not an information-flow policy** — the approved repo and tracker writes go to pinned destinations, which must remain private to the owner.
 - **Upload names are browser settings** — supply the configured résumé and transcript basenames through a private deployment patch if the installed files use other names.
 - **DOCX only** — cover letter conversion produces DOCX; an existing PDF in the authorized directory can still be uploaded.
+- **Only conversion is checked** — `screenWrites` checks the letter when it becomes a DOCX; a file uploaded without conversion, and text written to the repository, are not checked.
 
 <a id="dev-note"></a>
 ### Dev Note
