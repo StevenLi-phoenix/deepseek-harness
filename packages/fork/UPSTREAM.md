@@ -24,6 +24,7 @@ Every edit outside `packages/fork/` and `/fork` is listed here so an upgrade can
 
 | File | Change |
 |---|---|
+| `packages/browser-use/headless-browser/` (`src/{guard,read,session,tools,visible-text}.ts`, `tests/{session,visible-text.browser}.spec.ts`, `README.md`, `README.zh.md`, `README.i18n.yaml`) | Reads leave out text a person cannot see and strip invisible characters from page-derived fields. |
 | `scripts/fork/registrations.ts`, `pnpm-lock.yaml`, `tsconfig.{base,host}.json`, `docs/config-catalog.md`, `docs/config-catalog.zh.md`, `docs/module-graph.md`, `docs/module-graph.zh.md`, `packages/preset/agent-preset/skills/dsh-doc/references/packages.md` | Register the SearXNG search provider package (`packages/fork/web-search-searxng`), its build and workspace entries, and the regenerated catalogs. |
 | `pnpm-lock.yaml`, `docs/config-catalog.md`, `docs/config-catalog.zh.md`, `packages/extensions/tool-cordis/src/api-catalog.ts` | Owner relay's recovery dependencies and regenerated catalogs for the byte limit and runtime job-lead target. |
 | `packages/core/tools/src/{contracts,index}.ts` | Opt-in `preserveLocal` to mask inherited capabilities without hiding a preset's scoped replacements from its Sessions. |
