@@ -1253,6 +1253,67 @@ describe('a trigger that names the file input itself', () => {
   })
 })
 
+describe('typing a code into a row of one-character boxes', () => {
+  const ROW = `<div id="row">${Array.from({ length: 4 }, (_, index) => `<input id="c${String(index)}" maxlength="1">`).join('')}</div>`
+  /** Make the fake keyboard write into the focused box, as a real one does. */
+  const typing = (page: { typed: string[] }): void => {
+    page.typed.push = (...texts: string[]): number => {
+      for (const text of texts) (document.activeElement as HTMLInputElement).value = text
+      return Array.prototype.push.apply(page.typed, texts)
+    }
+  }
+
+  it('types one keystroke per box and reads the boxes back', async () => {
+    document.body.innerHTML = ROW
+    const { session, page } = await withTab()
+    typing(page)
+    await session.fill({ selector: '#c0' }, 'A1b2', 't1')
+    expect([...page.typed]).toEqual(['A', '1', 'b', '2'])
+    expect(Array.from(document.querySelectorAll('#row input'), box => (box as HTMLInputElement).value).join('')).toBe('A1b2')
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('refuses a code longer than the boxes, and reports boxes that read back otherwise', async () => {
+    document.body.innerHTML = ROW
+    const { session, page } = await withTab()
+    await expect(session.fill({ selector: '#c0' }, 'A1b2C', 't1')).rejects.toThrow('#c0 is the first of 4 one-character boxes and the text has 5 characters')
+    expect(page.typed).toEqual([])
+    await expect(session.fill({ selector: '#c1' }, 'xyz', 't1')).rejects.toThrow('#c1: typed 3 characters one per box, but the boxes read back ""')
+    await session.close()
+  })
+
+  it('writes a single character, a lone box, and a row that holds another field as before', async () => {
+    document.body.innerHTML = `${ROW}<div><input id="lone" maxlength="1"></div><div><input id="mixed" maxlength="1"><input id="wide"></div>`
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#c0' }, 'A', 't1')
+    await session.fill({ selector: '#lone' }, 'AB', 't1')
+    await session.fill({ selector: '#mixed' }, 'AB', 't1')
+    expect(page.typed).toEqual(['A', 'B', 'B'])
+    await session.close()
+  })
+})
+
+describe('choosing the file input by what it accepts', () => {
+  it('passes over an input whose accept refuses the file, refuses an index that does, and admits types and unknown files', async () => {
+    document.body.innerHTML = '<input type="file" id="avatar" accept=".png, image/*"><input type="file" id="resume" accept=".doc,application/pdf">'
+      + '<input type="file" id="any">'
+    const { session, page } = await withTab()
+    const files = ['/tmp/Resume.pdf']
+    expect(await session.attachFiles({ selector: 'input[type=file]' }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 3, index: 1 })
+    expect(page.attached.get(element('#resume'))).toEqual(files)
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 0 }, files))
+      .rejects.toThrow('input[type=file] index 0 does not accept Resume.pdf (0: id=avatar accept=.png, image/*; 1: id=resume accept=.doc,application/pdf; 2: id=any)')
+    await expect(session.attachFiles({ selector: '#avatar' }, ['/tmp/notes.txt'])).rejects.toThrow('#avatar: none of its 1 file input(s) accepts notes.txt')
+    expect(await session.attachFiles({ selector: '#avatar' }, ['/tmp/photo.jpg'])).toMatchObject({ inputs: 1 })
+    expect(await session.attachFiles({ selector: '#resume' }, ['/tmp/scan.xyz'])).toMatchObject({ inputs: 1 })
+    expect(await session.attachFiles({ selector: '#resume' }, ['/tmp/README'])).toMatchObject({ inputs: 1 })
+    const payload = { name: 'Letter.docx', mimeType: 'application/msword', buffer: Buffer.from('x') }
+    expect(await session.attachFiles({ trigger: { selector: 'input[type=file]' } }, [payload])).toMatchObject({ inputs: 3, index: 2 })
+    await session.close()
+  })
+})
+
 describe('a selector that matches late', () => {
   it('reads and acts on an element that attaches within the settle wait', async () => {
     document.body.innerHTML = '<p>Loading</p>'

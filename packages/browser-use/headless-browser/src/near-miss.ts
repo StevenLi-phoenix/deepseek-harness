@@ -258,13 +258,12 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   const all: Element[] = []
   const collect = (root: ParentNode): void => {
     for (const element of Array.from(root.querySelectorAll('*'))) {
-      if (all.length >= 25_000) return
       all.push(element)
       if (element.shadowRoot !== null) collect(element.shadowRoot)
     }
   }
   collect(body)
-  for (const element of all) {
+  for (const element of all.slice(0, 25_000)) {
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'path'].includes(element.tagName)) continue
     const hit = namesOf(element).find(({ name }) => test(name))
     if (hit !== undefined) matches.push({ element, ...hit })

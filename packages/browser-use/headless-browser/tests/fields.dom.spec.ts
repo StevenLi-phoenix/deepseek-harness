@@ -146,6 +146,7 @@ describe('the field= engine and shadow roots', () => {
     const found = engine.queryAll(document, 'First name *')
     expect(found).toEqual([root.querySelector('input')])
     expect(readField(found[0] as Element, FIELD_SELECTOR).selector).toBeUndefined()
+    expect(engine.queryAll(document.getElementById('first') as Element, 'First name')).toEqual([root.querySelector('input')])
   })
 })
 

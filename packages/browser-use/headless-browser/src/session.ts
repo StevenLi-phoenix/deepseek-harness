@@ -359,8 +359,7 @@ async function pickFileInput(ref: string, inputs: readonly number[], index: numb
   const pick = inputs[position]
   if (pick !== undefined && admits[position] === true) return { pick, position }
   const names = files.map(file => file.name).join(', ')
-  const listing = await indexOutOfRange(ref, inputs, undefined, element)
-  const which = /\(([^)]*)\);/u.exec(listing)?.[1] ?? ''
+  const which = await describeFileInputs(inputs, element)
   throw new Error(index === undefined
     ? `${ref}: none of its ${String(inputs.length)} file input(s) accepts ${names} (${which}); nothing was attached. Name the upload field the form asks for this file in.`
     : `${ref} index ${String(index)} does not accept ${names} (${which}); nothing was attached. Choose the index whose accept lists this file type.`)
@@ -377,6 +376,17 @@ async function pickFileInput(ref: string, inputs: readonly number[], index: numb
  */
 async function indexOutOfRange(ref: string, inputs: readonly number[], index: number | undefined,
   element: (index: number) => Actionable): Promise<string> {
+  return `${ref} matches ${String(inputs.length)} file input(s), so index runs from 0 to ${String(inputs.length - 1)} (${await describeFileInputs(inputs, element)});`
+    + ` index ${String(index)} is out of range. A second upload field often appears only after the first takes a file:`
+    + ' attach to index 0, read the form again, then upload to the field that appeared.'
+}
+
+/**
+ * The first few file inputs, one entry each: position, name, id, accept and label.
+ * @param inputs - candidate indices of the file inputs.
+ * @param element - the candidate at an index.
+ */
+async function describeFileInputs(inputs: readonly number[], element: (index: number) => Actionable): Promise<string> {
   const described: string[] = []
   for (const [position, candidate] of inputs.slice(0, 6).entries()) {
     const facts = await element(candidate).evaluate((node) => {
@@ -388,9 +398,7 @@ async function indexOutOfRange(ref: string, inputs: readonly number[], index: nu
     }).catch(() => '')
     described.push(`${String(position)}: ${shortText(facts) || 'unnamed'}`)
   }
-  return `${ref} matches ${String(inputs.length)} file input(s), so index runs from 0 to ${String(inputs.length - 1)} (${described.join('; ')});`
-    + ` index ${String(index)} is out of range. A second upload field often appears only after the first takes a file:`
-    + ' attach to index 0, read the form again, then upload to the field that appeared.'
+  return described.join('; ')
 }
 
 /**
@@ -2881,7 +2889,7 @@ function codeSlots(element: Element, focus: number): { readonly count: number; r
     target.focus()
     try {
       target.select()
-    } catch {
+    } catch (_noSelection) {
       // A number input has no selection; its one character is replaced by the keystroke's input anyway.
     }
   }

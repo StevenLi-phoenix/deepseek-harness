@@ -71,6 +71,13 @@ describe('inbox-draft mode', () => {
     expect(Object.keys((draft as { parameters: { properties: object } }).parameters.properties)).not.toContain('attachments')
     expect(ctx.tools.get('gmail_send')).toBeUndefined()
     expect(gmail.accounts).not.toHaveBeenCalled()
+    const draftOf = vi.fn(async () => ({ draftId: 'd1', threadId: 'th1', recipients: ['recruiter@example.org'] }))
+    Object.assign(gmail, { draft: draftOf })
+    const value = await ctx.tools.get('gmail_draft')!.execute({ account: 'work', to: ['recruiter@example.org'], subject: 'Re: Interview', body: 'Thanks', attachments: ['/etc/passwd'] },
+      { agent: { session: SESSION }, signal: new AbortController().signal } as never)
+    expect(value).toMatchObject({ draft_id: 'd1' })
+    expect(draftOf).toHaveBeenCalledOnce()
+    expect(JSON.stringify(draftOf.mock.calls[0])).not.toContain('/etc/passwd')
   })
 })
 

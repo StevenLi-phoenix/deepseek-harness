@@ -276,10 +276,10 @@ describe('headless_browser_credential', () => {
 
 describe('headless_browser_upload', () => {
   it('attaches the cleared files to the file input and reports names and sizes', async () => {
-    const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({ url: 'https://jobs.example.com/apply', ref: '#resume', inputs: 2 }))
+    const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({ url: 'https://jobs.example.com/apply', ref: '#resume', inputs: 2, index: 1 }))
     const bench = setup({ attachFiles })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'], selector: '#resume', index: 1 })).toEqual({
-      attached: [{ name: 'resume.pdf', bytes: 10 }], ref: '#resume', url: 'https://jobs.example.com/apply', inputs: 2,
+      attached: [{ name: 'resume.pdf', bytes: 10 }], ref: '#resume', url: 'https://jobs.example.com/apply', inputs: 2, index: 1,
     })
     expect(attachFiles).toHaveBeenCalledWith({ selector: '#resume', index: 1 }, ['/up/resume.pdf'], undefined)
   })
