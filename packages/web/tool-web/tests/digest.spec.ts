@@ -7,7 +7,6 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createSocket } from 'node:dgram'
 import type { AddressInfo } from 'node:net'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
@@ -21,7 +20,7 @@ import WebRuntime from '@deepseek-ai/dsh-web'
 import type { WebFetchProvider } from '@deepseek-ai/dsh-web'
 import { DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import * as ToolWeb from '@deepseek-ai/dsh-tool-web'
-import { DIGEST_SYSTEM_PROMPT, PageDigest, compactPage, magicPacket } from '../src/digest.ts'
+import { DIGEST_SYSTEM_PROMPT, PageDigest, compactPage } from '../src/digest.ts'
 
 const SELECTION: ModelSelection = { provider: 'test', model: 'test' }
 const PAGE = '<h1>Careers</h1><ul><li><a href="https://jobs.example.test/1">SWE New Grad</a> NYC, posted 2026-11-20</li>'
@@ -256,25 +255,16 @@ describe('web_fetch page digest', () => {
 describe('PageDigest', () => {
   const log = { info: () => {}, warn: () => {} }
 
-  it('pauses after a failure for retryAfterMs, wakes the host once per pause, and resumes after it', async () => {
-    const wake = createSocket('udp4')
-    const packets: Buffer[] = []
-    wake.on('message', (message) => { packets.push(message) })
-    await new Promise<void>(resolve => wake.bind(0, '127.0.0.1', resolve))
+  it('pauses after a failure for retryAfterMs and resumes after it', async () => {
     let now = 1_000
-    const down = new PageDigest({ baseURL: 'http://127.0.0.1:1/v1', model: 'm', retryAfterMs: 60_000, wakeOnLan: { mac: 'd8:43:ae:a3:0b:1f', broadcast: '127.0.0.1', port: (wake.address()).port } },
-      () => undefined, log, () => now)
+    const down = new PageDigest({ baseURL: 'http://127.0.0.1:1/v1', model: 'm', retryAfterMs: 60_000 }, () => undefined, log, () => now)
     const signal = new AbortController().signal
     const first = await down.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, signal)
     expect(first.ok).toBe(false)
     expect(down.paused()).toBe(true)
     await expect(down.digest({ url: 'u', prompt: 'p', page: 'x', from: 0, total: 1 }, signal)).resolves.toMatchObject({ ok: false, reason: 'helper paused after a recent failure' })
-    await new Promise(resolve => setTimeout(resolve, 100))
-    expect(packets).toHaveLength(1)
-    expect(packets[0]).toEqual(magicPacket('d8:43:ae:a3:0b:1f'))
     now += 60_001
     expect(down.paused()).toBe(false)
-    wake.close()
   })
 
   it('stops on the caller’s abort instead of pausing', async () => {
@@ -299,13 +289,5 @@ describe('PageDigest', () => {
     expect(compactPage('plain\nrows\n')).toBe('plain\nrows\n')
     expect(compactPage('[![Apply](https://i.test/a.png)](https://jobs.test/1) ![logo](https://i.test/l.png)')).toBe('[Apply](https://jobs.test/1) logo')
     expect(compactPage('<p>A &amp; B&nbsp;&#8211; C</p>')).toBe('\nA & B – C\n')
-  })
-
-  it('builds a magic packet of six 0xFF bytes and sixteen copies of the MAC, and refuses a bad MAC', () => {
-    const packet = magicPacket('d8-43-ae-a3-0b-1f')
-    expect(packet).toHaveLength(102)
-    expect(packet.subarray(0, 6)).toEqual(Buffer.alloc(6, 0xff))
-    expect(packet.subarray(96)).toEqual(Buffer.from([0xd8, 0x43, 0xae, 0xa3, 0x0b, 0x1f]))
-    expect(() => magicPacket('d8:43:ae')).toThrow(/invalid MAC/)
   })
 })

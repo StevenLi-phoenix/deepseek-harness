@@ -665,14 +665,14 @@
               searchTimeoutMs: 60000
               searchMaxQueries: 4
               searchMaxResults: 8
-              # web_fetch `prompt`: Qwen3.5-9B on n8's vLLM reads the page and only its answer returns, so a listing
+              # web_fetch `prompt`: Gemma 4 E4B (4-bit, mini's digest-llm AMS service, loaded on demand) reads the page and only its answer returns, so a listing
               # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
               # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
-              # VLLM_DIGEST_URL in the host's .env names n8 on the LAN (the tailnet admits only SSH from the mini to n8). No wakeOnLan: n8 wakes only when its owner wakes it; asleep, the page text returns.
+              # VLLM_DIGEST_URL in the host's .env names that service on loopback.
               fetchTimeoutMs: 150000
               fetchDigest:
                 baseURLEnv: VLLM_DIGEST_URL
-                model: qwen-digest
+                model: gemma-digest
                 apiKeyEnv: VLLM_DIGEST_KEY
                 maxInputChars: 96000
                 timeoutMs: 90000
@@ -758,14 +758,14 @@
               publicOnly: true
               fetch: true
               fetchMaxOutputChars: 48000
-              # web_fetch `prompt`: Qwen3.5-9B on n8's vLLM reads the page and only its answer returns, so a listing
+              # web_fetch `prompt`: Gemma 4 E4B (4-bit, mini's digest-llm AMS service, loaded on demand) reads the page and only its answer returns, so a listing
               # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
               # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
-              # VLLM_DIGEST_URL in the host's .env names n8 on the LAN (the tailnet admits only SSH from the mini to n8). No wakeOnLan: n8 wakes only when its owner wakes it; asleep, the page text returns.
+              # VLLM_DIGEST_URL in the host's .env names that service on loopback.
               fetchTimeoutMs: 150000
               fetchDigest:
                 baseURLEnv: VLLM_DIGEST_URL
-                model: qwen-digest
+                model: gemma-digest
                 apiKeyEnv: VLLM_DIGEST_KEY
                 maxInputChars: 96000
                 timeoutMs: 90000

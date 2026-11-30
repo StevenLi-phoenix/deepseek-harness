@@ -6,8 +6,6 @@
  * @module @deepseek-ai/dsh-tool-web/digest
  */
 
-import { createSocket } from 'node:dgram'
-
 /** Where the helper model runs and how much of a page it reads. */
 export interface FetchDigestConfig {
   /** OpenAI-compatible base including `/v1`; `/chat/completions` is appended. `baseURLEnv`, when set and present, wins. */
@@ -34,18 +32,6 @@ export interface FetchDigestConfig {
   healthURL?: string
   /** Budget for the readiness check (ms). Defaults to 2500. */
   healthTimeoutMs?: number
-  /** Wake the helper's host on the first failure (Wake-on-LAN magic packet). */
-  wakeOnLan?: WakeOnLanConfig | undefined
-}
-
-/** Where a Wake-on-LAN magic packet goes. */
-export interface WakeOnLanConfig {
-  /** The host's MAC address, `aa:bb:cc:dd:ee:ff` or `aa-bb-…`. */
-  mac: string
-  /** Broadcast address of the host's LAN. Defaults to 255.255.255.255. */
-  broadcast?: string
-  /** UDP port. Defaults to 9. */
-  port?: number
 }
 
 /** Defaults for the optional `fetchDigest` limits: input characters, output tokens, and the request, retry and health-check times (ms). */
@@ -149,7 +135,6 @@ interface DigestLog { info(format: string, ...args: unknown[]): void; warn(forma
  */
 export class PageDigest {
   private downUntil = 0
-  private lastWake = Number.NEGATIVE_INFINITY
   private lastAnswer = Number.NEGATIVE_INFINITY
   constructor(
     private readonly config: ResolvedDigestConfig,
@@ -215,7 +200,6 @@ export class PageDigest {
         : String(error)
       this.downUntil = this.now() + (this.config.retryAfterMs ?? DIGEST_DEFAULTS.retryAfterMs)
       this.log.warn('tool-web: web_fetch digest unavailable (%s); page text returned, helper paused', reason)
-      this.wake()
       return { ok: false, reason, ms: this.now() - started }
     }
   }
@@ -263,40 +247,4 @@ export class PageDigest {
     await response.body?.cancel()
     if (!response.ok) throw new Error(`helper not ready (health HTTP ${String(response.status)})`)
   }
-
-  /** Send one Wake-on-LAN packet per pause, when configured; failures are only logged. */
-  private wake(): void {
-    const target = this.config.wakeOnLan
-    if (target === undefined || this.now() - this.lastWake < (this.config.retryAfterMs ?? DIGEST_DEFAULTS.retryAfterMs)) return
-    this.lastWake = this.now()
-    let packet: Buffer
-    try { packet = magicPacket(target.mac) } catch (error) {
-      /* v8 ignore next -- magicPacket throws only Error instances. */
-      this.log.warn('tool-web: web_fetch digest wake skipped: %s', error instanceof Error ? error.message : String(error))
-      return
-    }
-    const socket = createSocket('udp4')
-    socket.once('error', (error) => { this.log.warn('tool-web: web_fetch digest wake failed: %s', error.message); socket.close() })
-    socket.bind(() => {
-      socket.setBroadcast(true)
-      socket.send(packet, target.port ?? 9, target.broadcast ?? '255.255.255.255', (error) => {
-        if (error) this.log.warn('tool-web: web_fetch digest wake failed: %s', error.message)
-        else this.log.info('tool-web: web_fetch digest sent a wake packet to %s', target.broadcast ?? '255.255.255.255')
-        socket.close()
-      })
-    })
-  }
-}
-
-/**
- * Build a Wake-on-LAN magic packet: six 0xFF bytes, then the MAC sixteen times.
- * @param mac - `aa:bb:cc:dd:ee:ff` or `aa-bb-…`.
- * @returns the 102-byte packet.
- * @throws Error when the MAC is not six hex octets.
- */
-export function magicPacket(mac: string): Buffer {
-  const octets = mac.split(/[:-]/u)
-  if (octets.length !== 6 || octets.some(octet => !/^[\da-f]{2}$/iu.test(octet))) throw new Error(`invalid MAC address ${mac}`)
-  const address = Buffer.from(octets.map(octet => Number.parseInt(octet, 16)))
-  return Buffer.concat([Buffer.alloc(6, 0xff), ...Array.from({ length: 16 }, () => address)])
 }

@@ -20,7 +20,7 @@ export { WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, applyWebSearchTool, for
 export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
-export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig, WakeOnLanConfig } from './digest.ts'
+export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig } from './digest.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-web'
@@ -86,7 +86,6 @@ export const Config: z<Config> = z.object({
     retryAfterMs: z.number().default(DIGEST_DEFAULTS.retryAfterMs),
     healthURL: z.string(),
     healthTimeoutMs: z.number().default(DIGEST_DEFAULTS.healthTimeoutMs),
-    wakeOnLan: z.union([z.object({ mac: z.string().required(), broadcast: z.string(), port: z.number() }), z.const(undefined)]),
   }), z.const(undefined)]),
 })
 
