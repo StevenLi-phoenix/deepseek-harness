@@ -117,6 +117,22 @@ describe('narrow tracker calls', () => {
     expect(one.rows[0]!.notes).toHaveLength(900)
   })
 
+  it('pages past the first 40 rows with offset and names the next offset', async () => {
+    const signal = new AbortController().signal
+    const rows = Array.from({ length: 90 }, (_, index) => stored(index, `Company ${index}`, 'Engineer', 'queued'))
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => envelope(rows))
+    const first = JSON.parse(await listTrackerRows({ status: 'queued' }, 'test-bearer', signal, request)) as Listed & { hint: string }
+    expect(first.hint).toBe('Newest first; list again with offset 40 for the next 40 rows, or add company, role or url to narrow.')
+    const second = JSON.parse(await listTrackerRows({ status: 'queued', offset: 40 }, 'test-bearer', signal, request)) as Listed & { hint: string; offset: number }
+    expect(second).toMatchObject({ matched: 90, offset: 40, omitted: 50 })
+    expect(second.rows[0]!.id).toBe(rows[40]!.id)
+    expect(second.hint).toBe('Newest first; list again with offset 80 for the next 10 rows, or add company, role or url to narrow.')
+    const last = JSON.parse(await listTrackerRows({ status: 'queued', offset: 80 }, 'test-bearer', signal, request)) as Listed & { hint: string }
+    expect(last.rows).toHaveLength(10)
+    expect(last.hint).toBe('Newest first; add company, role or url to narrow.')
+    await expect(listTrackerRows({ status: 'queued', offset: -1 }, 'test-bearer', signal, request)).rejects.toThrow('Offset must be a whole number of rows from 0 (got -1).')
+  })
+
   it('names a tracker response over the size cap instead of reporting a failed request', async () => {
     const signal = new AbortController().signal
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('x'.repeat(8_000_001)))
