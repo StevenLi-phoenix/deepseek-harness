@@ -93,6 +93,11 @@ describe('Gmail verification proofs', () => {
     expect(h.calls.slice(1).every(url => url.searchParams.get('format') === 'metadata')).toBe(true)
   })
 
+  it('takes a sender whose display name repeats its own address, as TransUnion\'s Workday mail does', async () => {
+    const h = fixture([message('repeat', 'Verification: 9876', { sender: 'Verify@Mail.Example.co.uk <verify@mail.example.co.uk>' })])
+    expect(await h.run()).toMatchObject({ code: '9876' })
+  })
+
   it.each([
     ['Your verification is ready', 'ID 123456789 and A3456; verification code: 00001111', '00001111'],
     ['Login', '  0123  ', '0123'],

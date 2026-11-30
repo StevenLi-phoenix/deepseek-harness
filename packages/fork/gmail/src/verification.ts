@@ -97,7 +97,9 @@ function senderAddress(headers: Headers): string | null {
   if (senders.length !== 1 || senders[0] === undefined) return null
   try {
     const mailbox = parseMailbox(senders[0].value)
-    if (mailbox.name.includes('@')) return null // A display-name address is not a second sender.
+    // A display-name address is not a second sender, unless it repeats the address: TransUnion's Workday mails as
+    // "Workday@transunionapps.com <Workday@transunionapps.com>" (2026-11-30), and its activation mail was never a candidate.
+    if (mailbox.name.includes('@') && mailbox.name.toLowerCase() !== mailbox.address.toLowerCase()) return null
     return mailbox.address.toLowerCase()
   } catch (error: unknown) {
     /* v8 ignore else -- parseMailbox throws only AddressProblem. */
