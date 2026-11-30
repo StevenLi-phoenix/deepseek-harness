@@ -170,6 +170,19 @@ describe('JobRepository.read', () => {
     await expect(repo.read('TODO.md', 1.5)).rejects.toThrow('whole line number')
   })
 
+  it('searches an allowlisted file for the lines that contain a query', async () => {
+    await writeFile(join(root, 'answers.md'), '# Answers\nSponsorship: no\nWork authorization: F-1 OPT\n' + `${'x'.repeat(450)} sponsorship\n`)
+    await expect(repo.search('answers.md', ' SPONSORSHIP ')).resolves.toBe(
+      `2 matching line(s) in answers.md:\n2: Sponsorship: no\n4: ${'x'.repeat(400)}…`)
+    await expect(repo.search('answers.md', 'salary')).resolves.toBe('No line of answers.md contains "salary" (5 lines).')
+    await expect(repo.search('answers.md', '  ')).rejects.toThrow('Search needs a nonempty query.')
+    await expect(repo.search('.env', 'x')).rejects.toThrow('not readable')
+    await writeFile(join(root, 'TODO.md'), Array.from({ length: 45 }, (_, index) => `item ${String(index)}`).join('\n'))
+    const many = await repo.search('TODO.md', 'item')
+    expect(many).toMatch(/^45 matching line\(s\) in TODO\.md:\n1: item 0\n/u)
+    expect(many).toContain('40: item 39\n(5 more matches; narrow the query, or read from a line number with start and limit.)')
+  })
+
   it('names the missing parent and the directories beside it', async () => {
     await mkdir(join(root, 'cover_letters/Acme'), { recursive: true })
     await mkdir(join(root, 'cover_letters/Globex'), { recursive: true })

@@ -9,6 +9,8 @@ import { TextDecoder } from 'node:util'
 const ORIGIN = 'https://github.com/StevenLi-phoenix/jobapplication.git'
 const MAIN = 'refs/heads/main'
 const MAX_LINES = 400
+const SEARCH_MATCHES = 40
+const SEARCH_LINE_CHARS = 400
 const MAX_SCAN = 1024 * 1024
 const MAX_RESULT = 64 * 1024
 const MAX_COMMIT_PATHS = 100
@@ -333,6 +335,32 @@ export class JobRepository {
     // window is what they meant.
     const first = Math.max(start, 1)
     const count = Math.min(limit, MAX_LINES)
+    return sliceLines(await this.#readText(path, parts), first, count)
+  }
+
+  /**
+   * Finds the lines of one allowlisted file that contain a literal, case-insensitive query, so a long answers or
+   * skill file can be consulted without reading it whole: the job lead re-read answers.md (22k characters) and the
+   * skill (26k) after each compaction to look up one entry.
+   * @param path Slash-separated path relative to the repository root.
+   * @param query Nonempty literal text to look for.
+   * @returns Up to 40 matching lines with their line numbers, each cut to 400 characters, and the match count.
+   */
+  async search(path: string, query: string): Promise<string> {
+    const parts = pathParts(path)
+    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const needle = query.trim().toLowerCase()
+    if (needle === '') throw new Error('Search needs a nonempty query.')
+    const lines = (await this.#readText(path, parts)).subarray(0, MAX_SCAN).toString('utf8').split('\n')
+    const hits = lines.flatMap((line, index) => line.toLowerCase().includes(needle) ? [{ number: index + 1, line }] : [])
+    if (hits.length === 0) return `No line of ${path} contains "${query.trim()}" (${String(lines.length)} lines).`
+    const shown = hits.slice(0, SEARCH_MATCHES).map(({ number, line }) =>
+      `${String(number)}: ${line.length > SEARCH_LINE_CHARS ? `${line.slice(0, SEARCH_LINE_CHARS)}…` : line}`)
+    const more = hits.length > SEARCH_MATCHES ? `\n(${String(hits.length - SEARCH_MATCHES)} more matches; narrow the query, or read from a line number with start and limit.)` : ''
+    return `${String(hits.length)} matching line(s) in ${path}:\n${shown.join('\n')}${more}`
+  }
+
+  async #readText(path: string, parts: readonly string[]): Promise<Buffer> {
     const root = await this.#rootStat()
     await this.#parents(parts, root)
     const file = join(this.#root, path)
@@ -340,7 +368,7 @@ export class JobRepository {
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       await this.#verifyOpen(handle, file, parts, root)
-      return sliceLines(await readAtMost(handle), first, count)
+      return await readAtMost(handle)
     } finally {
       await handle.close()
     }

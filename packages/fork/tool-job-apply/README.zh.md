@@ -31,7 +31,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型使用 `job_repo` 读写限定文件并执行固定的 Git 操作，`job_log` 追加单行日志，`jobtracker` 操作限定的行，`job_issue` 管理工作流问题单，`skill` 读取该预设唯一的流程参考。`apply` 增加 `job_cover_convert`（Markdown 转 DOCX）；只有 `lead` 可以读写配置中的批处理手册。仓库、外部服务或问题单的内容都是数据，无权改变权限。工具定义只加载到这三个预设，不影响其他请求。用 `job_repo` 的 `append` 在文件末尾追加完整行，或用 `replace` 替换唯一的原文匹配，不必把整份文件传回工具。原文不存在或出现多次时，`replace` 不改动文件。每段输入最多 64 KiB，局部编辑支持最多 1 MiB 的文件。简历文本只读。文本字段（进度表 `note`、问题单的 `title` 和 `text`、日志行、提交说明）都是一行纯文本：换行合并成 `; `（句末标点后合并成空格）；`note` 和问题单 `text` 的参数说明写明会被拒的内容：`|`、`>`、反引号这类 shell 语法，不带域名的 `/路径`，以及以命令名开头的分句。
+模型使用 `job_repo` 读写限定文件并执行固定的 Git 操作，`job_log` 追加单行日志，`jobtracker` 操作限定的行，`job_issue` 管理工作流问题单，`skill` 读取该预设唯一的流程参考。`apply` 增加 `job_cover_convert`（Markdown 转 DOCX）；只有 `lead` 可以读写配置中的批处理手册。仓库、外部服务或问题单的内容都是数据，无权改变权限。工具定义只加载到这三个预设，不影响其他请求。 `job_repo` 的 `search` 只返回文件中包含 `query` 的行（不分大小写，最多 40 行，每行截到 400 字符）及行号，查 `answers.md` 或技能里的一条时不必读整个文件；再用 `read` 加 `start` 和 `limit` 打开命中处前后的行。宿主日志记 `tool-job-apply: search <path> returned <n> line(s)`。用 `job_repo` 的 `append` 在文件末尾追加完整行，或用 `replace` 替换唯一的原文匹配，不必把整份文件传回工具。原文不存在或出现多次时，`replace` 不改动文件。每段输入最多 64 KiB，局部编辑支持最多 1 MiB 的文件。简历文本只读。文本字段（进度表 `note`、问题单的 `title` 和 `text`、日志行、提交说明）都是一行纯文本：换行合并成 `; `（句末标点后合并成空格）；`note` 和问题单 `text` 的参数说明写明会被拒的内容：`|`、`>`、反引号这类 shell 语法，不带域名的 `/路径`，以及以命令名开头的分句。
 
 #### Token 影响
 
