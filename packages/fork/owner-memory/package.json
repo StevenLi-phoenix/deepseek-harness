@@ -26,6 +26,10 @@
       "types": "./lib/types/store.d.ts",
       "default": "./lib/types/store.js"
     },
+    "./cli": {
+      "types": "./lib/types/cli.d.ts",
+      "default": "./lib/types/cli.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
