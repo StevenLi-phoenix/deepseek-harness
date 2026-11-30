@@ -171,7 +171,8 @@ export interface SelectorEngine {
 /**
  * The `field=` engine: the fields under a root whose words, as {@link readField}
  * reads them, contain the selector's words, case-insensitively with whitespace
- * folded and asterisks (required markers) ignored, open shadow roots included. A body
+ * folded and asterisks (required markers) ignored, open shadow roots included; when some
+ * field's words are exactly the selector's, only those fields match. A body
  * in quotes is taken without them. The engine runs in the page,
  * so this factory gets the reader and the field list as arguments and must not
  * reference anything outside itself.
@@ -198,8 +199,12 @@ export function createFieldEngine(read: typeof readField, fields: string): Selec
   const queryAll = (root: Element | Document, body: string): Element[] => {
     const want = wanted(body)
     if (want === '') return []
-    return deep(root)
-      .filter(element => read(element, fields).words.some(words => bare(words).includes(want)))
+    const matched = deep(root).map(element => ({ element, words: read(element, fields).words.map(bare) }))
+      .filter(entry => entry.words.some(words => words.includes(want)))
+    // A field whose own words are exactly the selector's is the one meant: field=Email names the Email box, not a
+    // question that mentions email further on (Lucid's SMS consent question).
+    const exact = matched.filter(entry => entry.words.includes(want))
+    return (exact.length > 0 ? exact : matched).map(entry => entry.element)
   }
   return { queryAll, query: (root, body) => queryAll(root, body)[0] ?? null }
 }

@@ -220,6 +220,25 @@ describe('verification-only mode', () => {
     expect(h.logs).toContain('tool-gmail: gmail_verification_code dropped a link for another tenant of %s')
   })
 
+  it('takes a Workday tenant\'s mail from the employer domain it is named for, linking only to that tenant', async () => {
+    // 2026-11-30 00:52: Colliers' "Verify your candidate account" came from myworkday@colliers.com.
+    const h = await mount('colliers.wd3.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.domain).toBe('colliers.com')
+      expect(lookup.allowsLinkHost('colliers.wd3.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('www.colliers.com')).toBe(false)
+      expect(lookup.allowsLinkHost('other.wd3.myworkdayjobs.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://colliers.wd3.myworkdayjobs.com/activate?t=1', domain: 'colliers.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'colliers.com' })).value).toMatchObject({ found: true, from_domain: 'colliers.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s named by the %s tenant')
+    for (const sender_domain of ['colliersx.com', 'notcolliers.com']) {
+      const other = await mount('colliers.wd3.myworkdayjobs.com')
+      expect((await other.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+      expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+    }
+  })
+
   it('logs each spam-filed message the reader weighs, as Draper\'s Workday account email went to spam', async () => {
     const h = await mount('draper.wd5.myworkdayjobs.com')
     h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {

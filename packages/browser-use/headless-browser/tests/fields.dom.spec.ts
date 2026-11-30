@@ -240,3 +240,15 @@ describe('the field= engine and Dojo text boxes', () => {
     expect(read('#dijit_form_ValidationTextBox_0').words).toEqual(['Email Address'])
   })
 })
+
+describe('the field= engine and exact words', () => {
+  it('names only the field labelled exactly so when another field\'s question mentions the words', () => {
+    document.body.innerHTML = '<label for="email">Email</label><input id="email">'
+      + '<label for="sms">Would you like to receive communications via SMS and/or WhatsApp to the number and Email you gave?</label><input id="sms">'
+      + '<label for="alt">Alternate email address</label><input id="alt">'
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'Email').map(element => element.id)).toEqual(['email'])
+    expect(engine.queryAll(document, 'email address').map(element => element.id)).toEqual(['alt'])
+    expect(engine.queryAll(document, 'WhatsApp').map(element => element.id)).toEqual(['sms'])
+  })
+})
