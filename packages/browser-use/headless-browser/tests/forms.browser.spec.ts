@@ -410,6 +410,20 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     await expect(app.browser.fill({ selector: '#nowhere' }, 'x')).rejects.toThrow(/no element matches #nowhere/u)
   }, 120_000)
 
+  it('types a field named by its words into the embedded form before the page\'s own field of that name', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/apply`)
+    await expect.poll(async () => (await app.browser.read({})).text).toContain(`[frame ${app.base}/inner]`)
+    await app.browser.fill({ selector: 'field=Email' }, 'cv@example.com')
+    const page = await app.browser.page()
+    const frame = page.frames().find(candidate => candidate.url().endsWith('/inner'))
+    expect(await frame?.locator('#inner-email').inputValue()).toBe('cv@example.com')
+    expect(await page.locator('#email').inputValue()).toBe('')
+    // A CSS selector still names the page's own field first.
+    await app.browser.fill({ selector: 'input[type=email]' }, 'page@example.com')
+    expect(await page.locator('#email').inputValue()).toBe('page@example.com')
+  }, 120_000)
+
   it('lists an embedded form page in a whole-page read', async () => {
     const app = await boot()
     await app.browser.open(`${app.base}/apply`)

@@ -171,6 +171,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
               ref: { type: 'string', required: true },
               url: { type: 'string', required: true },
               inputs: { type: 'integer' },
+              index: { type: 'integer' },
               target: TARGET_SCHEMA,
             },
           },

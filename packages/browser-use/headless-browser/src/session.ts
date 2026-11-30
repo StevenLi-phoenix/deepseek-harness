@@ -2141,7 +2141,7 @@ export class HeadlessBrowserSession {
     this.#assertJobUrl(frame?.url() ?? page.url())
     if (located.waited) this.#log.info('headless-browser: %s appeared on %s within the settle wait', selector, pageOrigin(page.url()))
     if (frame !== undefined) {
-      this.#log.info('headless-browser: %s matches nothing on %s; acting in its embedded page %s', selector, pageOrigin(page.url()), pageOrigin(frame.url()))
+      this.#log.info('headless-browser: %s acts in the embedded page %s of %s', selector, pageOrigin(frame.url()), pageOrigin(page.url()))
     }
     const facts: ElementFacts[] = []
     const covers: {
@@ -2843,21 +2843,30 @@ async function locate(page: Page, modelSelector: string): Promise<Located | unde
 }
 
 /**
- * One look for a selector's matches on the page, then in its embedded form pages.
+ * One look for a selector's matches on the page, then in its embedded form pages; a `field=` selector looks in the
+ * embedded form pages first.
  * @param page - the tab's page.
  * @param selector - the model's selector.
  * @returns the matches and the frame they are in, or nothing when no document matches.
  */
 async function locateNow(page: Page, selector: string): Promise<Located | undefined> {
+  // A field named by its words belongs to the application form, so an embedded one is asked first: Lucid's and
+  // Zipline's careers pages embed Greenhouse's form under their own newsletter form, whose Email took field=Email.
+  const fieldFirst = /^\s*field\s*=/u.test(selector)
+  const inFrames = async (): Promise<Located | undefined> => {
+    for (const { frame } of await formFrames(page)) {
+      const inner = frame.locator(selector)
+      const innerCount = await inner.count().catch(() => 0)
+      if (innerCount > 0) return { locator: inner, count: innerCount, frame }
+    }
+    return undefined
+  }
+  const embedded = fieldFirst ? await inFrames() : undefined
+  if (embedded !== undefined) return embedded
   const locator = page.locator(selector)
   const count = await locator.count()
   if (count > 0) return { locator, count }
-  for (const { frame } of await formFrames(page)) {
-    const inner = frame.locator(selector)
-    const innerCount = await inner.count().catch(() => 0)
-    if (innerCount > 0) return { locator: inner, count: innerCount, frame }
-  }
-  return undefined
+  return fieldFirst ? undefined : await inFrames()
 }
 
 /**

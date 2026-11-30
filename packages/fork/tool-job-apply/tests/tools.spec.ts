@@ -135,6 +135,23 @@ describe('job tool roster', () => {
     })
     expect(shell).not.toHaveBeenCalled()
   })
+
+  it('lets the inbox read Handshake and save drafts, but never type, upload or fill a password', async () => {
+    const ran = vi.fn(async () => 'ran')
+    const { call } = await mount(async (scope) => {
+      await scope.plugin(JobTools, { root, mode: 'inbox' })
+      for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+        scope.tools.register(defineTool({
+          name, description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
+        }))
+      }
+    })
+    for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft']) expect(await call(name, {})).not.toMatchObject({ isError: true })
+    for (const name of ['headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+      expect(await call(name, {})).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
+    }
+    expect(ran).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('job_cover_convert tool', () => {

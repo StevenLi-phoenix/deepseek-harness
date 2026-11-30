@@ -38,7 +38,12 @@ const APPLY = new Set([
   'headless_browser_type', 'headless_browser_upload', 'read_image',
   'web_search', 'web_fetch',
 ])
-const INBOX = new Set([...COMMON, 'defer_deliver', 'gmail_search', 'gmail_read'])
+// The inbox reads Handshake through a read-only browser (no type, upload or credential) and saves Gmail reply drafts it cannot send.
+const INBOX = new Set([
+  ...COMMON, 'defer_deliver', 'gmail_search', 'gmail_read', 'gmail_draft', 'read_image',
+  'headless_browser_open', 'headless_browser_tabs', 'headless_browser_resume', 'headless_browser_snapshot', 'headless_browser_read',
+  'headless_browser_click', 'headless_browser_scroll', 'headless_browser_close',
+])
 const LEAD = new Set([...COMMON, ...DELEGATION])
 
 function makeRunner(root: string): CommandRunner {

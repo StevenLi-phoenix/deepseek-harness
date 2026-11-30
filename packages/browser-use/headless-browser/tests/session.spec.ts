@@ -19,6 +19,7 @@ import type { BrowserContext, CDPSession, ElementHandle, FileChooser, Frame, JSH
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Config } from '../src/config.ts'
 import { DOWNLOAD_START_WAIT_MS } from '../src/downloads.ts'
+import { createFieldEngine, FIELD_SELECTOR, readField } from '../src/fields.ts'
 import { ActionGuard, ActionRefusedError, type Decision, type TargetDecisionInput } from '../src/guard.ts'
 import { OWNER_FILE, type ProfileProbe, type ProfileProcess } from '../src/profile.ts'
 import { DEFAULT_MISS_ADVICE } from '../src/near-miss.ts'
@@ -35,6 +36,12 @@ import {
 } from '../src/session.ts'
 import { TabNavigationError } from '../src/tabs.ts'
 import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+
+/** The fake's selector engine: CSS through the DOM, and `field=` through the real field engine, as Playwright runs it. */
+function queryAll(root: Document, selector: string): Element[] {
+  const field = /^\s*field\s*=(.*)$/su.exec(selector)?.[1]
+  return field === undefined ? [...root.querySelectorAll(selector)] : createFieldEngine(readField, FIELD_SELECTOR).queryAll(root, field)
+}
 
 const LOG = {
   info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(),
@@ -305,7 +312,7 @@ class FakePage {
       isDetached: (): boolean => this.countFailure === 'detached',
       locator: (selector: string): Locator => {
         const failure = this.countFailure
-        const locator = this.locator(() => [...document.querySelectorAll(selector)])
+        const locator = this.locator(() => queryAll(document, selector))
         if (failure === undefined) return locator
         return { ...locator, count: async (): Promise<number> => { throw new Error('frame.locator: Frame was detached') } }
       },
@@ -364,7 +371,7 @@ class FakePage {
         if (box === 'detached') throw new Error('frame.frameElement: Frame has been detached')
         return element
       },
-      locator: (selector: string): Locator => this.locator(() => [...doc.querySelectorAll(selector)], spec.faults),
+      locator: (selector: string): Locator => this.locator(() => queryAll(doc, selector), spec.faults),
     } as Partial<Frame> as Frame
   }
 
@@ -435,7 +442,7 @@ class FakePage {
         const value = fn(arg)
         return this.#jsHandle(value instanceof Element ? value : null)
       },
-      locator: (selector: string): Locator => this.locator(() => [...document.querySelectorAll(selector)]),
+      locator: (selector: string): Locator => this.locator(() => queryAll(document, selector)),
       mainFrame: (): Frame => this.#main,
       frames: (): Frame[] => [this.#main],
       routeWebSocket: async (): Promise<void> => {},
@@ -1198,6 +1205,16 @@ describe('keepalive pages', () => {
 
 describe('reading embedded pages', () => {
   const box = { width: 400, height: 300 }
+
+  it('asks the embedded form first for a field named by its words, and misses only when no document has it', async () => {
+    document.body.innerHTML = '<label>Email <input id="news"></label>'
+    const { session, page } = await withTab({}, 'https://careers.example.com/job')
+    page.frames.push({ url: 'https://job-boards.greenhouse.io/embed/job_app', box, body: '<label>Email <input id="form-email"></label>' })
+    expect(await session.fieldUrl({ selector: 'field=Email' })).toBe('https://job-boards.greenhouse.io/embed/job_app')
+    expect(await session.fieldUrl({ selector: 'input' })).toBe('https://careers.example.com/job')
+    await expect(session.fieldUrl({ selector: 'field=Nowhere' })).rejects.toBeInstanceOf(SelectorMissError)
+    await session.close()
+  })
 
   it('finds a selector in the first embedded page that has it, past frames it cannot measure or read', async () => {
     document.body.innerHTML = '<p>Outer page</p>'
