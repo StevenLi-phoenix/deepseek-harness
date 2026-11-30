@@ -22,7 +22,7 @@ import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
 import { LiveView } from './live-view.ts'
 import { PAGE_PATH, mountTakeoverRoutes } from './routes.ts'
 import { HeadlessBrowserSession } from './session.ts'
-import { guardScreen, guardWriteCheck } from './content-guard.ts'
+import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
 import { registerBrowserTools } from './tools.ts'
@@ -93,8 +93,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
-    ...config.screenReads ? { screen: guardScreen(ctx) } : {},
-    ...config.screenWrites ? { checkWrite: guardWriteCheck(ctx) } : {},
+    ...guardDeps(ctx, config),
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))

@@ -1452,7 +1452,8 @@ export class HeadlessBrowserSession {
   async #coverScreened(page: Page): Promise<boolean> {
     const screen = this.#deps.screen
     if (screen === undefined) return false
-    const { removed } = await screen(stripInvisible((await readable(page).innerText()) ?? ''), page.url())
+    // Without a selector the read always answers text, the empty string for a page with none.
+    const { removed } = await screen(stripInvisible((await readable(page).innerText()) as string), page.url())
     if (removed.length === 0) return false
     const found = new Set<number>()
     for (const frame of page.frames()) {

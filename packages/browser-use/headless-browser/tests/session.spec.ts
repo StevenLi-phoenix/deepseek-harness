@@ -177,6 +177,8 @@ class FakePage {
   /** Whether a page function is running inside an embedded page, for a stub that answers differently there. */
   inFrame = false
   readonly frames: FakeFrameSpec[] = []
+  /** List a second frame whose every evaluate fails, as a frame that went away does. */
+  detachedFrame = false
   chooser: FakeChooser | undefined
   readonly mouseClicks: [number, number][] = []
   readonly inserted: string[] = []
@@ -456,7 +458,9 @@ class FakePage {
       },
       locator: (selector: string): Locator => this.locator(() => queryAll(document, selector)),
       mainFrame: (): Frame => this.#main,
-      frames: (): Frame[] => [this.#main],
+      frames: (): Frame[] => (this.detachedFrame
+        ? [this.#main, { evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
+        : [this.#main]),
       routeWebSocket: async (): Promise<void> => {},
       screenshot: async (): Promise<Buffer> => {
         this.onScreenshot?.()
@@ -1569,6 +1573,42 @@ describe('job-apply calls over the fake page', () => {
     page.onScreenshot = () => { shots += 1 }
     await expect(asJob(session, async () => await session.snapshot(tab))).rejects.toThrow('could not be hidden from a screenshot')
     expect(shots).toBe(0)
+    await session.close()
+  })
+
+  it('covers the screened sentences for a capture and removes the boxes after it, past a frame that went away', async () => {
+    const screen: SessionDeps['screen'] = async text => ({ text: text.replace(' Planted.', ''), removed: ['Planted.'] })
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.innerHTML = '<p>Duties. Planted.</p>'
+    // jsdom lays nothing out, so the text gets its box here.
+    const box = { left: 1, top: 2, right: 31, bottom: 12, width: 30, height: 10 }
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [box] })
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => box })
+    page.detachedFrame = true
+    let boxes = 0
+    page.onScreenshot = () => { boxes = document.querySelectorAll('[data-dsh-screen-mask] > div').length }
+    try {
+      await asJob(session, async () => await session.snapshot(tab))
+    } finally {
+      Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+    }
+    expect(boxes).toBe(1)
+    expect(document.querySelectorAll('[data-dsh-screen-mask]')).toHaveLength(0)
+    await session.close()
+  })
+
+  it('screens an empty text before capturing a page without a body', async () => {
+    const screened: string[] = []
+    const screen: SessionDeps['screen'] = async (text) => { screened.push(text); return { text, removed: [] } }
+    const { session, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.remove()
+    try {
+      await asJob(session, async () => await session.snapshot(tab))
+    } finally {
+      document.documentElement.append(document.createElement('body'))
+    }
+    expect(screened).toEqual([''])
     await session.close()
   })
 

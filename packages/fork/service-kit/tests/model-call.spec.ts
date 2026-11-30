@@ -67,6 +67,9 @@ describe('callModelOnce', () => {
     const kept = setup(textResponse('好'), ['high'], { provider: 'dp', model: 'dm', reasoningEffort: 'high' })
     await callModelOnce(kept.ctx, { ...settings, reasoningEffort: 'medium' }, request())
     expect(kept.streamed[0]).toMatchObject({ reasoningEffort: 'high' })
+    const unknown = setup(textResponse('好'), undefined, { provider: 'dp', model: 'dm', reasoningEffort: 'low' })
+    await callModelOnce(unknown.ctx, { ...settings, reasoningEffort: 'medium' }, request())
+    expect(unknown.streamed[0]).toMatchObject({ reasoningEffort: 'low' })
   })
 
   it('names the failure of an error finish', async () => {

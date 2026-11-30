@@ -1,7 +1,7 @@
 /** Screened reads and checked writes over `ctx.contentGuard`: what is asked, what comes back, and the refusals. */
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
-import { guardScreen, guardWriteCheck } from '../src/content-guard.ts'
+import { guardDeps, guardScreen, guardWriteCheck } from '../src/content-guard.ts'
 
 /** A context whose `contentGuard` is the given value, read on every call. */
 function contextWith(holder: { guard: unknown }): Context {
@@ -33,5 +33,16 @@ describe('guardWriteCheck', () => {
     await expect(check('x', 'https://jobs.example/apply')).rejects.toThrow('carries out a request')
     holder.guard = undefined
     await expect(check('x', 'https://jobs.example/apply')).rejects.toThrow('could not be checked, so it was not typed')
+  })
+})
+
+describe('guardDeps', () => {
+  it('adds the screen and the write check only for the switches that are on', () => {
+    const ctx = contextWith({ guard: undefined })
+    expect(guardDeps(ctx, {})).toEqual({})
+    expect(guardDeps(ctx, { screenReads: false, screenWrites: false })).toEqual({})
+    expect(Object.keys(guardDeps(ctx, { screenReads: true }))).toEqual(['screen'])
+    expect(Object.keys(guardDeps(ctx, { screenWrites: true }))).toEqual(['checkWrite'])
+    expect(Object.keys(guardDeps(ctx, { screenReads: true, screenWrites: true }))).toEqual(['screen', 'checkWrite'])
   })
 })
