@@ -361,11 +361,13 @@
               result: event
               # One Session per repository (the event subject), so a repository's runs share its history; each
               # Session is titled "CI: <owner/repo>". A persistent Session is left out of the auto-archive sweep;
-              # it is archived when it rolls over after `rolloverDays`.
+              # it is archived when it rolls over after `rolloverDays`. A day of runs is the history the
+              # "main failed twice in a row" check needs; the `unattended` preset compacts only near the 1M
+              # window, so a 30-day Session grew to 460k tokens and re-sent all of it to answer NO_REPLY.
               persistent:
                 enabled: true
                 key: subject
-                rolloverDays: 30
+                rolloverDays: 1
               # Canary (2026-10-31, 24 h): this subscription's Sessions run on the route `opencode`, which
               # the owner's profile patch points at the Cloudflare edge copy of llmgateway with the key
               # LLMGW_EDGE_CANARY_KEY (the route is named `opencode` because pi-ai sends the
@@ -708,6 +710,8 @@
             name: '@deepseek-ai/dsh-time-context'
           # A job Session condenses near its window like the unattended preset: the lead is one Session the
           # schedule feeds every two hours, and without this it passed the 500k Codex window (2026-11-28).
+          # The tail is a share of the route's window: these presets run on 272k and 500k Codex routes, where a
+          # fixed 128k tail left the first pass above the 217.6k threshold, so every compaction summarized twice.
           - id: compaction
             name: cordis:group
             group: true
@@ -720,7 +724,7 @@
                 config:
                   thresholdRatio: 0.8
                   headroomTokens: 8192
-                  retainTokens: 131072
+                  retainRatio: 0.24
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -811,6 +815,8 @@
             name: '@deepseek-ai/dsh-time-context'
           # A job Session condenses near its window like the unattended preset: the lead is one Session the
           # schedule feeds every two hours, and without this it passed the 500k Codex window (2026-11-28).
+          # The tail is a share of the route's window: these presets run on 272k and 500k Codex routes, where a
+          # fixed 128k tail left the first pass above the 217.6k threshold, so every compaction summarized twice.
           - id: compaction
             name: cordis:group
             group: true
@@ -823,7 +829,7 @@
                 config:
                   thresholdRatio: 0.8
                   headroomTokens: 8192
-                  retainTokens: 131072
+                  retainRatio: 0.24
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -880,6 +886,8 @@
             name: '@deepseek-ai/dsh-time-context'
           # A job Session condenses near its window like the unattended preset: the lead is one Session the
           # schedule feeds every two hours, and without this it passed the 500k Codex window (2026-11-28).
+          # The tail is a share of the route's window: these presets run on 272k and 500k Codex routes, where a
+          # fixed 128k tail left the first pass above the 217.6k threshold, so every compaction summarized twice.
           - id: compaction
             name: cordis:group
             group: true
@@ -892,7 +900,7 @@
                 config:
                   thresholdRatio: 0.8
                   headroomTokens: 8192
-                  retainTokens: 131072
+                  retainRatio: 0.24
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
