@@ -21,8 +21,8 @@ export const MASK_ATTRIBUTE = 'data-dsh-screen-mask'
 export function coverSentences(sentences: readonly string[]): number[] {
   const attribute = 'data-dsh-screen-mask'
   const doc = document
-  const root = doc.body ?? doc.documentElement
-  if (root === null || sentences.length === 0) return []
+  const root = doc.querySelector('body') ?? doc.documentElement
+  if (sentences.length === 0) return []
   // The characters a read keeps (visible-text.ts strips the same invisible ones), so a sentence a page broke up with
   // zero-width characters still matches.
   const invisible = /[\u00AD\u200B\u2060-\u2064\u202A-\u202E\u2066-\u2069\uFEFF\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u

@@ -682,3 +682,25 @@ export function applyWebFetchTool(
     presentResult: (args, result) => presentFetchResult(args, result),
   }), { when: ({ modelSelection }) => ctx.web.fetchReady(modelSelection.provider) })
 }
+
+/** The slice of `ctx.contentGuard` a screened fetch uses; the guard is a fork service this package does not import. */
+interface ScreenGuard {
+  screen(text: string, options: { readonly origin: string }): Promise<
+    { readonly ok: true; readonly text: string } | { readonly ok: false; readonly publicReason: string }
+  >
+}
+
+/**
+ * The fetch screen over `ctx.contentGuard`, looked up per call so a guard that reloads is picked up.
+ * @param ctx - the plugin's context.
+ * @returns a screen that rejects with a reason the model may read when the guard is missing or refuses the text.
+ */
+export function guardScreen(ctx: Context): FetchScreen {
+  return async (text, url) => {
+    const guard = ctx.get('contentGuard') as ScreenGuard | undefined
+    if (guard === undefined) throw new Error('The page text could not be screened, so it is held back: the content guard is not running.')
+    const verdict = await guard.screen(text, { origin: url })
+    if (!verdict.ok) throw new Error(verdict.publicReason)
+    return verdict.text
+  }
+}

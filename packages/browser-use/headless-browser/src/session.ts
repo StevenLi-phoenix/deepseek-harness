@@ -142,7 +142,17 @@ export interface SessionDeps {
   readonly now?: () => number
   /** Screens page text before a read returns it or a screenshot shows it; reads are not screened without it. */
   readonly screen?: PageScreen
+  /** Checks text before it is typed into a page; text is typed unchecked without it. */
+  readonly checkWrite?: PageWriteCheck
 }
+
+/**
+ * Checks text an agent is about to type into a page.
+ * @param text - the text as it would be typed.
+ * @param url - the page typed into.
+ * @throws with a reason the model may read when the text must not be typed or could not be checked.
+ */
+export type PageWriteCheck = (text: string, url: string) => Promise<void>
 
 const JOB_OWNER_PREFIX = 'job-apply:'
 /**
@@ -1587,12 +1597,14 @@ export class HeadlessBrowserSession {
    * @param options - whether to press Enter in the field once the text is in; a native select ignores it.
    * @returns the page URL after typing and the element or point it acted on.
    * @throws ActionRefusedError - when visibility, a sensitive name, or origin refuses the type.
+   * @throws when the write check refuses the text or cannot run; nothing is typed.
    */
   async fill(request: TargetRequest, text: string, tabId?: string, options: FillOptions = {}): Promise<ActionOutcome> {
     const enter = options.enter === true
     return await this.#guarded('typing', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
+      await this.#deps.checkWrite?.(text, page.url())
       if (request.point !== undefined) {
         const point = await this.#decideAtPoint(page, request.point, 'type', request.allowOrigin === true, tabId)
         await page.mouse.click(request.point.x, request.point.y)

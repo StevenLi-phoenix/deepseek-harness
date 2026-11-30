@@ -567,6 +567,7 @@ interface HarnessOptions {
   readonly launch?: SessionDeps['launch']
   readonly guard?: ActionGuard
   readonly screen?: SessionDeps['screen']
+  readonly checkWrite?: SessionDeps['checkWrite']
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -592,6 +593,7 @@ function harness(options: HarnessOptions = {}): Harness {
     }),
     probe,
     ...options.screen === undefined ? {} : { screen: options.screen },
+    ...options.checkWrite === undefined ? {} : { checkWrite: options.checkWrite },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -1565,6 +1567,24 @@ describe('job-apply calls over the fake page', () => {
     page.onScreenshot = () => { shots += 1 }
     await expect(asJob(session, async () => await session.snapshot(tab))).rejects.toThrow('could not be hidden from a screenshot')
     expect(shots).toBe(0)
+    await session.close()
+  })
+
+  it('checks text before typing it, and types nothing the check refuses', async () => {
+    const checked: Array<[string, string]> = []
+    const checkWrite: SessionDeps['checkWrite'] = async (text, url) => {
+      checked.push([text, url])
+      if (text.includes('perspicacious')) throw new Error('This text carries out a request a web page made of AI readers.')
+    }
+    document.body.innerHTML = '<input id="letter" aria-label="Cover letter">'
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { checkWrite })
+    await asJob(session, async () => await session.fill({ selector: '#letter' }, 'Careful work.', tab))
+    const typed = page.filled.get(element('#letter'))
+    expect(typed).toBeDefined()
+    await expect(asJob(session, async () => await session.fill({ selector: '#letter' }, 'Some perspicacious work.', tab)))
+      .rejects.toThrow('carries out a request a web page made of AI readers')
+    expect(page.filled.get(element('#letter'))).toBe(typed)
+    expect(checked).toEqual([['Careful work.', 'https://jobs.example.com/apply'], ['Some perspicacious work.', 'https://jobs.example.com/apply']])
     await session.close()
   })
 

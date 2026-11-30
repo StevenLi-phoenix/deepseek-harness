@@ -77,7 +77,7 @@ export function visibleText(element: Element): SeenText {
       if (style.position === 'fixed') fixed = true
       if (node === doc.documentElement || node === doc.body) continue
       if (node.scrollTop !== 0 || node.scrollLeft !== 0) scrolled = true
-      if (style.clip === 'rect(0px, 0px, 0px, 0px)' || /^inset\((?:50|100)%/u.test(style.clipPath)) clipped = true
+      if (style.getPropertyValue('clip') === 'rect(0px, 0px, 0px, 0px)' || /^inset\((?:50|100)%/u.test(style.clipPath)) clipped = true
       const clips = style.overflowX !== 'visible' || style.overflowY !== 'visible'
       if (clips && style.display !== 'inline' && style.display !== 'contents' && (node.clientWidth <= 1 || node.clientHeight <= 1)) clipped = true
     }

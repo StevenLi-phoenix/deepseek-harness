@@ -162,6 +162,25 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter.docx' })
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/already exists/u))
   })
+  it('checks the letter through the content guard first and converts nothing it refuses', async () => {
+    await mkdir(join(root, 'cover_letters'))
+    await writeFile(join(root, 'cover_letters', 'Letter.md'), '# Letter\n\nSome perspicacious work.\n')
+    const checkWrite = vi.fn(async (text: string) => (text.includes('perspicacious')
+      ? { ok: false, publicReason: 'This text carries out a request a web page made of AI readers ("perspicacious").' }
+      : { ok: true }))
+    const guarded = async (guard: unknown) => await mount(async (scope) => {
+      if (guard !== undefined) scope.provide('contentGuard' as never, guard as never)
+      await scope.plugin(JobTools, { root, mode: 'apply', screenWrites: true })
+    })
+    const { call } = await guarded({ checkWrite })
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/carries out a request a web page made of AI readers/u))
+    expect(checkWrite).toHaveBeenCalledWith('# Letter\n\nSome perspicacious work.\n', { purpose: 'cover_letter' })
+    await expect(readFile(join(root, 'cover_letters', 'Letter.docx'))).rejects.toThrow('ENOENT')
+    await writeFile(join(root, 'cover_letters', 'Letter.md'), '# Letter\n\nCareful work.\n')
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter.docx' })
+    const missing = await guarded(undefined)
+    expect(await missing.call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/content guard is not running/u))
+  })
 })
 
 describe('jobtracker tool', () => {

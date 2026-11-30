@@ -14,8 +14,11 @@
     # overrides a row that already exists.
     # screenReads: page text goes through ctx.contentGuard.screen (the guard bundle) before a read returns it, and the
     # same sentences are covered in a screenshot, so a page's sentences written to an AI reader never reach an agent.
-    # The owner's profile patch replaces this config when it sets one, so it restates screenReads there.
+    # screenWrites: text is checked through ctx.contentGuard.checkWrite before it is typed, and not typed when it
+    # carries out one of those sentences that reached the agent some other way.
+    # The owner's profile patch replaces this config when it sets one, so it restates both there.
     - id: headless-browser
       name: '@deepseek-ai/dsh-headless-browser'
       config:
         screenReads: true
+        screenWrites: true

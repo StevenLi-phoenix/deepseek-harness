@@ -1090,7 +1090,7 @@ export interface ToolResultPruneConfig {
 
 ## `@deepseek-ai/dsh-content-guard`
 
-- `source`: [`packages/fork/content-guard/src/index.ts:35`](../packages/fork/content-guard/src/index.ts)
+- `source`: [`packages/fork/content-guard/src/index.ts:40`](../packages/fork/content-guard/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1130,6 +1130,25 @@ export interface Config {
   dir?: string
   /** Days the model's raw responses are kept. */
   rawRetentionDays: number
+  /** Screening of web page text before an agent reads it, and checks of text an agent writes against what it removed. */
+  screen: {
+    /** Provider of the screening route; set together with `model`. Unset uses the review route. */
+    provider?: string
+    /** Model id of the screening route; set together with `provider`. */
+    model?: string
+    /** Reasoning effort of a screening call, when the route's model offers it. */
+    reasoningEffort: string
+    /** Deadline of one screening call, in milliseconds. */
+    timeoutMs: number
+    /** Output cap of one screening call, in tokens. */
+    maxOutputTokens: number
+    /** Longest page text screened, or written text checked, in characters; a longer one is refused. */
+    maxChars: number
+    /** Hours a sentence screening removed is kept for checks of written text. */
+    writeWindowHours: number
+    /** Most removed sentences kept for checks of written text; the oldest go first. */
+    writeMaxSentences: number
+  }
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-content-guard -->
@@ -2537,6 +2556,20 @@ export interface Config {
    * @default true
    */
   sensitiveActions: boolean
+  /**
+   * Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a
+   * screenshot: a page's sentences written to an automated reader never reach the agent. A read or screenshot fails
+   * when the guard is not mounted or cannot screen the text. Off, reads return the page text as it is.
+   * @default false
+   */
+  screenReads: boolean
+  /**
+   * Check text before it is typed into a page through `ctx.contentGuard.checkWrite`: a text that carries out a sentence
+   * a screened read removed is not typed, and the refusal tells the agent to write it again. A type fails when the
+   * guard is not mounted or cannot check the text. Off, text is typed as given.
+   * @default false
+   */
+  screenWrites: boolean
   /** Page viewport width in CSS pixels; live-view frames are scaled to it. @default 1280 */
   viewportWidth: number
   /** Page viewport height in CSS pixels. @default 800 */
@@ -6239,6 +6272,11 @@ interface Config {
   mode?: 'apply' | 'inbox' | 'lead'
   /** Trusted path of the existing batch runbook `lead` hands to its workers; ignored by the other modes. */
   batchRunbook?: string
+  /**
+   * Check a cover letter through `ctx.contentGuard.checkWrite` before `job_cover_convert` turns it into a file: a letter
+   * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
+   */
+  screenWrites: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->
@@ -6760,6 +6798,12 @@ export interface Config {
    * vLLM). Unset: `web_fetch` has no `prompt` parameter.
    */
   fetchDigest?: FetchDigestConfig | undefined
+  /**
+   * Screen fetched page text through `ctx.contentGuard.screen` before `web_fetch` returns it or a helper model reads
+   * it: a page's sentences written to an automated reader never reach the agent. A fetch fails when the guard is not
+   * mounted or cannot screen the text. Defaults to false.
+   */
+  screen?: boolean
 }
 
 /** Where the helper model runs and how much of a page it reads. */

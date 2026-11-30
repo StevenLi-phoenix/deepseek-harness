@@ -273,9 +273,13 @@ async function writeOutput(parent: ParentDirectory, name: string, content: Buffe
  * @param root Trusted, normalized absolute clone path from deployment settings, not a tool argument.
  * @param path Repository-relative, slash-separated Markdown path under cover_letters/ (64 KiB source limit).
  * @param signal Cancellation before output creation. An already-started exclusive creation is finished.
+ * @param check Asked with the Markdown before anything is written: a reason the letter must not be converted, or
+ *   undefined to convert it. The reason is the error's message.
  * @returns The repository-relative path of the new sibling DOCX.
  */
-export async function convertCoverLetter(root: string, path: string, signal: AbortSignal): Promise<string> {
+export async function convertCoverLetter(
+  root: string, path: string, signal: AbortSignal, check?: (markdown: string) => Promise<string | undefined>,
+): Promise<string> {
   const segments = path.split('/')
   const name = segments.pop()
   if (segments[0] !== 'cover_letters' || name === undefined || !name.endsWith('.md') || path.length > MAX_SOURCE_PATH
@@ -289,6 +293,8 @@ export async function convertCoverLetter(root: string, path: string, signal: Abo
     parent = await openParent(join(root, ...segments))
     try {
       const markdown = await readSource(parent, name, signal)
+      const refused = await check?.(markdown)
+      if (refused !== undefined) throw new CoverConvertError(refused)
       signal.throwIfAborted()
       const target = `${name.slice(0, -3)}.docx`
       await writeOutput(parent, target, docx(markdown), signal)

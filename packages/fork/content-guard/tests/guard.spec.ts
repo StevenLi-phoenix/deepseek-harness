@@ -58,7 +58,7 @@ async function harness(options: {
   const settings: GuardSettings = {
     layers: { patterns: true, canary: true, memory: true, llm: true, ...options.layers },
     blockLinks: true, timeoutMs: 5000, maxChars: 20_000, cacheMs: 24 * 3_600_000,
-    screen: { timeoutMs: 5000, maxChars: 400_000 }, ...options.settings,
+    screen: { timeoutMs: 5000, maxChars: 400_000, writeWindowMs: 3_600_000, writeMaxSentences: 100 }, ...options.settings,
   }
   const guard = new GuardService({
     settings: options.settingsObject ?? settings,

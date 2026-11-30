@@ -3,7 +3,8 @@
  * other people can read (a persona update, a style note, a QQ group note, a Bilibili channel note). Patterns, canaries,
  * overlap with the owner's memory, and a model each get a say, and any layer that cannot run refuses.
  * `ctx.contentGuard.screen(text, { origin })` removes the sentences of a web page written to an automated reader
- * before an agent reads the page.
+ * before an agent reads the page, and `ctx.contentGuard.checkWrite(text, { purpose })` refuses a text an agent is about
+ * to write when it carries out one of the sentences removed recently.
  *
  * @module @deepseek-ai/dsh-content-guard
  */
@@ -21,7 +22,9 @@ import { GuardService, type GuardSettings } from './service.ts'
 export type { GuardModel, GuardModelAnswer, ParsedAnswer, RawRecord } from './classifier.ts'
 export type { PatternOptions, PatternRule } from './patterns.ts'
 export type { GuardDeps, GuardLogger, GuardService, GuardSettings } from './service.ts'
-export type { GuardAudience, GuardCheckOptions, GuardHealth, GuardVerdict, ScreenOptions, ScreenVerdict } from './types.ts'
+export type {
+  GuardAudience, GuardCheckOptions, GuardHealth, GuardVerdict, ScreenOptions, ScreenVerdict, WriteCheckOptions, WriteVerdict,
+} from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -70,7 +73,7 @@ export interface Config {
   dir?: string
   /** Days the model's raw responses are kept. */
   rawRetentionDays: number
-  /** Screening of web page text before an agent reads it. */
+  /** Screening of web page text before an agent reads it, and checks of text an agent writes against what it removed. */
   screen: {
     /** Provider of the screening route; set together with `model`. Unset uses the review route. */
     provider?: string
@@ -82,8 +85,12 @@ export interface Config {
     timeoutMs: number
     /** Output cap of one screening call, in tokens. */
     maxOutputTokens: number
-    /** Longest page text screened, in characters; a longer one is refused. */
+    /** Longest page text screened, or written text checked, in characters; a longer one is refused. */
     maxChars: number
+    /** Hours a sentence screening removed is kept for checks of written text. */
+    writeWindowHours: number
+    /** Most removed sentences kept for checks of written text; the oldest go first. */
+    writeMaxSentences: number
   }
 }
 
@@ -113,8 +120,11 @@ export const Config: z<Config> = z.object({
     reasoningEffort: z.string().default('medium').description('Reasoning effort of a screening call, used when the model offers it.'),
     timeoutMs: z.natural().min(1000).default(60_000).description('Deadline of one screening call, in milliseconds.'),
     maxOutputTokens: z.natural().min(64).default(2000).description('Output cap of one screening call, in tokens.'),
-    maxChars: z.natural().min(1000).default(400_000).description('Longest page text screened, in characters. A longer one is refused.'),
-  }).description('Screening of web page text: the sentences written to an automated reader are removed before an agent reads the page.'),
+    maxChars: z.natural().min(1000).default(400_000).description('Longest page text screened, or written text checked, in characters. A longer one is refused.'),
+    writeWindowHours: z.natural().min(1).default(24).description('Hours a removed sentence is kept to check what agents write against it.'),
+    writeMaxSentences: z.natural().min(1).max(500).default(100).description('Most removed sentences kept for checks of written text; the oldest go first.'),
+  }).description('Screening of web page text: the sentences written to an automated reader are removed before an agent reads the page, '
+    + 'and text an agent writes is refused when it carries one of them out.'),
 })
 
 /** Fail at load on configuration that cannot work. */
@@ -143,7 +153,10 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: config.timeoutMs,
     maxChars: config.maxChars,
     cacheMs: config.cacheHours * 3_600_000,
-    screen: { timeoutMs: config.screen.timeoutMs, maxChars: config.screen.maxChars },
+    screen: {
+      timeoutMs: config.screen.timeoutMs, maxChars: config.screen.maxChars,
+      writeWindowMs: config.screen.writeWindowHours * 3_600_000, writeMaxSentences: config.screen.writeMaxSentences,
+    },
   }
   const raw = new RawStore(dir, config.rawRetentionDays)
   const service = new GuardService({
@@ -166,8 +179,11 @@ export function apply(ctx: Context, config: Config): void {
     config.layers.patterns, config.layers.canary, config.layers.memory, config.layers.llm,
     config.provider === undefined ? 'the profile default' : `${config.provider}/${config.model ?? ''}`, join(dir, 'raw'), config.rawRetentionDays,
   )
-  ctx.logger.info('content-guard: page screening on %s at effort %s, %d characters at most', config.screen.provider === undefined
-    ? 'the review route' : `${config.screen.provider}/${config.screen.model ?? ''}`, config.screen.reasoningEffort, config.screen.maxChars)
+  ctx.logger.info(
+    'content-guard: page screening on %s at effort %s, %d characters at most; written text checked against removed sentences for %d hours',
+    config.screen.provider === undefined ? 'the review route' : `${config.screen.provider}/${config.screen.model ?? ''}`,
+    config.screen.reasoningEffort, config.screen.maxChars, config.screen.writeWindowHours,
+  )
   /* v8 ignore next -- prune rejects only with fs errors, which are Error instances. */
   void raw.prune().catch((error: unknown) => { ctx.logger.warn('content-guard: pruning raw responses failed: %s', error instanceof Error ? error.message : String(error)) })
   // ctx.provide is itself an effect: the service goes when this plugin unloads.

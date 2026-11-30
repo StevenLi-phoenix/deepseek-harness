@@ -21,12 +21,39 @@ interface Config {
   mode?: 'apply' | 'inbox' | 'lead'
   /** Trusted path of the existing batch runbook `lead` hands to its workers; ignored by the other modes. */
   batchRunbook?: string
+  /**
+   * Check a cover letter through `ctx.contentGuard.checkWrite` before `job_cover_convert` turns it into a file: a letter
+   * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
+   */
+  screenWrites: boolean
 }
 
 /** Trusted clone and task-specific tool roster; neither depends on the Session's working directory. */
 export const Config: z<Config> = z.object({
   root: z.string().required(), mode: z.union(['apply', 'inbox', 'lead']).default('apply'), batchRunbook: z.string(),
+  screenWrites: z.boolean().default(false),
 })
+
+/** The slice of `ctx.contentGuard` the cover-letter check uses; the guard is a fork service this package does not import. */
+interface WriteGuard {
+  checkWrite(text: string, options: { readonly purpose: string }): Promise<
+    { readonly ok: true } | { readonly ok: false; readonly publicReason: string }
+  >
+}
+
+/**
+ * The cover-letter check over `ctx.contentGuard`, looked up per conversion so a guard that reloads is picked up.
+ * @param ctx - the plugin's context.
+ * @returns a check that answers the guard's reason, or a reason when the guard is missing; undefined lets the letter through.
+ */
+function coverLetterCheck(ctx: Context): (markdown: string) => Promise<string | undefined> {
+  return async (markdown) => {
+    const guard = ctx.get('contentGuard') as WriteGuard | undefined
+    if (guard === undefined) return 'The cover letter could not be checked, so it was not converted: the content guard is not running.'
+    const verdict = await guard.checkWrite(markdown, { purpose: 'cover_letter' })
+    return verdict.ok ? undefined : verdict.publicReason
+  }
+}
 
 const exec = promisify(execFile)
 const COMMON = ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill', 'todo_write']
@@ -90,6 +117,7 @@ function textOutput(source: string, result: string): string {
  */
 export function apply(ctx: Context, config: Config): void {
   const mode = config.mode ?? 'apply'
+  const check = config.screenWrites ? coverLetterCheck(ctx) : undefined
   const allowed = mode === 'lead' ? LEAD : mode === 'inbox' ? INBOX : APPLY
   const repoOps = ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] as const
   const leadRepoOps = [...repoOps, 'read_runbook', 'write_runbook'] as const
@@ -124,7 +152,7 @@ export function apply(ctx: Context, config: Config): void {
     parameters: { path: { type: 'string', required: true } },
     output: TEXT_OUTPUT,
     async execute({ path }, { signal }) {
-      return serial(signal, () => convertCoverLetter(config.root, path, signal))
+      return serial(signal, () => convertCoverLetter(config.root, path, signal, check))
     },
   }))
 

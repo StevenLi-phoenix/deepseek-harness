@@ -65,6 +65,13 @@ export interface Config {
    * @default false
    */
   screenReads: boolean
+  /**
+   * Check text before it is typed into a page through `ctx.contentGuard.checkWrite`: a text that carries out a sentence
+   * a screened read removed is not typed, and the refusal tells the agent to write it again. A type fails when the
+   * guard is not mounted or cannot check the text. Off, text is typed as given.
+   * @default false
+   */
+  screenWrites: boolean
   /** Page viewport width in CSS pixels; live-view frames are scaled to it. @default 1280 */
   viewportWidth: number
   /** Page viewport height in CSS pixels. @default 800 */
@@ -130,6 +137,7 @@ export const Config: z<Config> = z.object({
   stealth: z.boolean().default(true),
   sensitiveActions: z.boolean().default(true),
   screenReads: z.boolean().default(false),
+  screenWrites: z.boolean().default(false),
   viewportWidth: z.natural().min(320).default(1280),
   viewportHeight: z.natural().min(240).default(800),
   jpegQuality: z.natural().min(1).max(100).default(60),

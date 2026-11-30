@@ -12,7 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
 import { applyWebSearchTool, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, WEB_SEARCH_SUMMARY_MAX_CHARS } from './search.ts'
-import { applyWebFetchTool, type FetchScreen } from './fetch.ts'
+import { applyWebFetchTool, guardScreen } from './fetch.ts'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { DIGEST_DEFAULTS, PageDigest, type FetchDigestConfig } from './digest.ts'
 
@@ -156,26 +156,4 @@ export function apply(ctx: Context, config: Config): void {
   }
   const screen = resolved.screen ? guardScreen(ctx) : undefined
   if (resolved.fetch) applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly, digest, screen)
-}
-
-/** The slice of `ctx.contentGuard` a screened fetch uses; the guard is a fork service this package does not import. */
-interface ScreenGuard {
-  screen(text: string, options: { readonly origin: string }): Promise<
-    { readonly ok: true; readonly text: string } | { readonly ok: false; readonly publicReason: string }
-  >
-}
-
-/**
- * The fetch screen over `ctx.contentGuard`, looked up per call so a guard that reloads is picked up.
- * @param ctx - the plugin's context.
- * @returns a screen that rejects with a reason the model may read when the guard is missing or refuses the text.
- */
-function guardScreen(ctx: Context): FetchScreen {
-  return async (text, url) => {
-    const guard = ctx.get('contentGuard') as ScreenGuard | undefined
-    if (guard === undefined) throw new Error('The page text could not be screened, so it is held back: the content guard is not running.')
-    const verdict = await guard.screen(text, { origin: url })
-    if (!verdict.ok) throw new Error(verdict.publicReason)
-    return verdict.text
-  }
 }

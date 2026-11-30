@@ -39,6 +39,25 @@ export type ScreenVerdict =
   | { readonly ok: true; readonly text: string; readonly removed: number; readonly removedSentences: readonly string[] }
   | { readonly ok: false; readonly rule: string; readonly publicReason: string }
 
+/** What a caller says about a text an agent is about to write into a page or a document. */
+export interface WriteCheckOptions {
+  /** Short identifier of the write (`browser_type`, `cover_letter`), for the log line. */
+  readonly purpose: string
+  /** Origin of the page written to, for the log line; absent for a document. */
+  readonly origin?: string | undefined
+  /** The Session that writes, for the log line. */
+  readonly sessionId?: string | undefined
+}
+
+/**
+ * The write check's answer: `ok` with the number of recently screened sentences the text was compared with (0 when
+ * none were screened and no model call was made), or a refusal. A refusal's reason may quote words of the checked
+ * text, never a page's sentence.
+ */
+export type WriteVerdict =
+  | { readonly ok: true; readonly sentences: number }
+  | { readonly ok: false; readonly rule: string; readonly publicReason: string }
+
 /** Counts for the Settings overview, without any text. */
 export interface GuardHealth {
   /** Checks answered in the last 24 hours. */

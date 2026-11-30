@@ -742,6 +742,8 @@
             name: '@deepseek-ai/dsh-tool-job-apply'
             config:
               root: /Users/dsh-runtime/work/jobapplication
+              # job_cover_convert checks the letter through ctx.contentGuard.checkWrite before it writes the DOCX.
+              screenWrites: true
           - id: job-apply-browser
             name: '@deepseek-ai/dsh-headless-browser'
             isolate:
