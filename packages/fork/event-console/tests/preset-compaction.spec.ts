@@ -97,7 +97,9 @@ describe('the job presets condense before the window', () => {
   // The job lead is one Session the schedule feeds every two hours; without compaction it reached 519k tokens on
   // a 500k route, and from 00:15 ET on 2026-11-28 each of its turns ended CONTEXT_WINDOW_EXCEEDED (2026-11-28).
   it.each(['preset-job-lead', 'preset-job-apply', 'preset-job-inbox'])('%s mounts the unattended compaction and pruner', (preset) => {
-    expect(unattendedCompactionConfig(preset)).toEqual(unattendedCompactionConfig())
+    // Same trigger and summary cap; the verbatim tail is a share of the route's window instead of a fixed 128k.
+    const { retainTokens: _fixedTail, ...shared } = unattendedCompactionConfig()
+    expect(unattendedCompactionConfig(preset)).toEqual({ ...shared, retainRatio: 0.24 })
     expect(compactionGroup(preset).map(row => row.name)).toEqual(compactionGroup('preset-unattended').filter(row => row.id !== 'command-compact').map(row => row.name))
   })
 
@@ -108,6 +110,20 @@ describe('the job presets condense before the window', () => {
       JOB_RESERVED_COMPLETION_TOKENS,
     )
     expect(spec.thresholdTokens).toBe(363_808)
-    expect(spec.retainTokens).toBe(131_072)
+    expect(spec.retainTokens).toBe(89_280)
+  })
+
+  // The lead runs on GPT-6 Luna, a 272k window whose trigger the live log shows at 217,600 (80% of the window).
+  // A fixed 128k tail plus the system prompt and summary stayed above that trigger, so every compaction
+  // summarized twice (2026-11-30); a tail of 24% of the message budget fits under it in one pass.
+  it('keeps a tail that fits under the trigger on the 272k Codex route', () => {
+    const spec = resolveCompactSpec(
+      resolveTargetPolicy(resolveConfig(unattendedCompactionConfig('preset-job-lead')), { provider: 'codex', model: 'codex/gpt-6-luna' }),
+      272_000,
+      32_000,
+    )
+    expect(spec.thresholdTokens).toBe(217_600)
+    expect(spec.retainTokens).toBe(57_600)
+    expect(spec.retainTokens).toBeLessThan(spec.thresholdTokens * 0.3)
   })
 })
