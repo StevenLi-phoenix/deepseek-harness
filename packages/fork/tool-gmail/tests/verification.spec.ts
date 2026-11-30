@@ -63,6 +63,17 @@ describe('inbox-only mode', () => {
   })
 })
 
+describe('inbox-draft mode', () => {
+  it('adds an unsent reply draft without attachments to the triage reads', async () => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-draft')
+    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_read', 'gmail_search'])
+    const draft = ctx.tools.schemas().find(schema => schema.name === 'gmail_draft')!
+    expect(Object.keys((draft as { parameters: { properties: object } }).parameters.properties)).not.toContain('attachments')
+    expect(ctx.tools.get('gmail_send')).toBeUndefined()
+    expect(gmail.accounts).not.toHaveBeenCalled()
+  })
+})
+
 describe('verification-only mode', () => {
   it('registers only account ids and verification; account output drops policy, health, name, and holds', async () => {
     const { ctx, gmail } = await mount()

@@ -32,6 +32,9 @@ const supported = new Map([
   ['headless_browser_upload', 'Attach the résumé/transcript PDF by basename or a PDF/DOCX in cover_letters/, in an owned tab.'],
 ])
 const removed = new Set(['allowOrigin', 'newTab', 'urlSubstring'])
+/** The tools a read-only job browser keeps: none of them writes into a page, attaches a file, or fills a password. */
+const READ_ONLY_TOOLS = new Set(['headless_browser_open', 'headless_browser_tabs', 'headless_browser_resume', 'headless_browser_snapshot',
+  'headless_browser_read', 'headless_browser_click', 'headless_browser_scroll', 'headless_browser_close'])
 const barePdf = /^[a-zA-Z0-9_-]+\.pdf$/u
 const coverLetter = /^cover_letters\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\.(?:pdf|docx))$/u
 const docxType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -75,7 +78,7 @@ export class JobApplyUploads {
   constructor(config: JobApplyConfig, maxMB: number, log: Context['logger']) {
     const { uploadFiles, coverLetterRoot } = config
     const entries = Object.entries(uploadFiles)
-    if (entries.length === 0 || entries.some(([name, path]) => !barePdf.test(name)
+    if (entries.length === 0 && config.readOnly !== true || entries.some(([name, path]) => !barePdf.test(name)
       || dirname(path) !== 'private' || !barePdf.test(basename(path)) || path !== `private/${basename(path)}`)
       || !isAbsolute(coverLetterRoot) || normalize(coverLetterRoot) !== coverLetterRoot) {
       throw new Error('jobApply requires exact PDF names mapped under private/ in its canonical root')
@@ -159,10 +162,11 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
   })
   let disposed = false
   ctx.effect(() => () => { disposed = true }, 'headless-browser: retire scoped browser calls')
+  if (restriction.readOnly === true) ctx.logger.info('headless-browser: job browser mounted read-only (%d tools)', READ_ONLY_TOOLS.size)
 
   const register = (scope: Context, definition: ToolDefinition): void => {
     const description = supported.get(definition.name)
-    if (description === undefined) return
+    if (description === undefined || restriction.readOnly === true && !READ_ONLY_TOOLS.has(definition.name)) return
     const isOpen = definition.name === 'headless_browser_open'
     const needsTab = !isOpen && definition.name !== 'headless_browser_tabs'
     const blocked = (key: string): boolean => removed.has(key)

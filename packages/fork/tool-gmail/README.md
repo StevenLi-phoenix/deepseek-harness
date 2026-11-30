@@ -35,9 +35,9 @@ Add the row to the plugin list of the agent preset that faces the owner, in a pr
 | Field | Default | Meaning |
 |---|---|---|
 | `timeZone` | `America/New_York` | IANA zone dates are shown in; an unknown zone fails the load |
-| `mode` | `full` | `full` registers the owner tool set; `verification-only` registers `gmail_accounts` and `gmail_verification_code`; `inbox-only` registers only `gmail_search` and `gmail_read` |
+| `mode` | `full` | `full` registers the owner tool set; `verification-only` registers `gmail_accounts` and `gmail_verification_code`; `inbox-only` registers only `gmail_search` and `gmail_read`; `inbox-draft` adds `gmail_draft` without attachments, and nothing is sent |
 
-Use `verification-only` in a preset with a Session-scoped `jobApplyBrowser`. `gmail_accounts` returns only account IDs and email addresses. `gmail_verification_code` takes `account`, `sender_domain`, optional `lookback_minutes` (30 minutes by default, clamped to 1–1,440), and optional `employer`, the employer's name as the application page shows it. Use `inbox-only` for triage with a known account ID, without downloads or mail changes.
+Use `verification-only` in a preset with a Session-scoped `jobApplyBrowser`. `gmail_accounts` returns only account IDs and email addresses. `gmail_verification_code` takes `account`, `sender_domain`, optional `lookback_minutes` (30 minutes by default, clamped to 1–1,440), and optional `employer`, the employer's name as the application page shows it. Use `inbox-only` for triage with a known account ID, without downloads or mail changes; `inbox-draft` also saves reply drafts the owner sends.
 
 -----
 

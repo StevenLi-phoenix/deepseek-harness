@@ -478,7 +478,11 @@ function execFor(session?: string): ToolRunContext {
 }
 
 describe('the job-apply browser scope', () => {
-  async function mount(options: { readonly attachments?: boolean; readonly inspect?: (guard: ActionGuard) => void } = {}) {
+  async function mount(options: {
+    readonly attachments?: boolean
+    readonly inspect?: (guard: ActionGuard) => void
+    readonly readOnly?: boolean
+  } = {}) {
     const ctx = new Context()
     const definitions = new Map<string, ToolDefinition>()
     const restrict = vi.fn(() => () => {})
@@ -524,7 +528,8 @@ describe('the job-apply browser scope', () => {
       inject: ['tools'],
       apply: (scope: Context) => {
         Object.defineProperty(scope, 'logger', { value: logger })
-        mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' } }, {
+        mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' },
+          ...options.readOnly === true ? { readOnly: true } : {} }, {
           browser: browser as never, takeover: new TakeoverState(), credentials: {} as CredentialVault,
         })
       },
@@ -552,6 +557,15 @@ describe('the job-apply browser scope', () => {
     expect(tool('headless_browser_tabs').parameters['required']).toEqual([])
     expect(tool('headless_browser_click').parameters['required']).toEqual(['tab'])
     expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({ files: { description: 'Only Resume.pdf or a cover_letters/<name>.pdf/.docx path.' } })
+  })
+
+  it('mounts only the tools that look and navigate when read-only, for an inbox triage worker', async () => {
+    const { definitions, infos } = await mount({ readOnly: true })
+    expect([...definitions.keys()].sort()).toEqual([
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_open', 'headless_browser_read',
+      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'read_image',
+    ])
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 8')
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {

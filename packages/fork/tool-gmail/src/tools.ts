@@ -24,6 +24,8 @@ export interface ToolDeps {
   readonly timeZone: string
   /** Restrict registrations to the two mail triage reads. */
   readonly inboxOnly?: boolean
+  /** With {@link inboxOnly}, also save reply drafts (no attachments) for the owner to send; nothing is sent. */
+  readonly inboxDrafts?: boolean
 }
 
 /** Human-readable error text. */
@@ -107,7 +109,7 @@ interface ToolSpec {
  * @returns the owner tool set, or only search and read in inbox mode.
  */
 export function gmailTools(deps: ToolDeps): ToolSpec[] {
-  const { ctx, gmail, timeZone, inboxOnly } = deps
+  const { ctx, gmail, timeZone, inboxOnly, inboxDrafts } = deps
   const accountParameter = { account: { type: 'string', required: true, description: inboxOnly === true ? 'The Gmail account id named in the inbox triage runbook.' : 'Account id from gmail_accounts, e.g. "personal" or "work".' } } as const satisfies ParameterSchemaSpec
   const specs: ToolSpec[] = [
     {
@@ -268,7 +270,15 @@ export function gmailTools(deps: ToolDeps): ToolSpec[] {
       },
     },
   ]
-  return inboxOnly === true ? specs.filter(({ name }) => name === 'gmail_search' || name === 'gmail_read') : specs
+  if (inboxOnly !== true) return specs
+  const kept = specs.filter(({ name }) => name === 'gmail_search' || name === 'gmail_read' || inboxDrafts === true && name === 'gmail_draft')
+  // A triage draft carries no attachment: the worker reads strangers' mail, so it never picks files to send out.
+  return kept.map(spec => spec.name !== 'gmail_draft' ? spec : {
+    ...spec,
+    description: 'Save a reply draft for the owner to review and send; nothing is sent. A reply: give reply_to_message_id; without to/cc/bcc it goes to the sender, with the thread and the Re: subject filled in. No attachments.',
+    parameters: Object.fromEntries(Object.entries(spec.parameters).filter(([key]) => key !== 'attachments')),
+    run: async (args, session, cwd) => await spec.run(Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'attachments')), session, cwd),
+  })
 }
 
 /**

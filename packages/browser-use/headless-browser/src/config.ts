@@ -16,11 +16,18 @@ export interface JobApplyConfig {
   uploadFiles: Record<string, string>
   /** Canonical job clone containing private PDFs and cover_letters/. */
   coverLetterRoot: string
+  /**
+   * Mount only the tools that look and navigate (open, tabs, resume, snapshot,
+   * read, click, scroll, close): an inbox triage worker reads Handshake messages
+   * but cannot type, upload, or fill a password. @default false
+   */
+  readOnly?: boolean
 }
 
 const jobApplyConfig = z.object({
   uploadFiles: z.dict(z.string()).required(),
   coverLetterRoot: z.string().required(),
+  readOnly: z.boolean().default(false),
 })
 
 /** Persistent profile, viewport, live-view, and screenshot settings. */

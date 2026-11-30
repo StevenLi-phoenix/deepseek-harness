@@ -23,14 +23,15 @@ export const inject = ['tools']
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, or mail triage reads only. */
-  mode?: 'full' | 'verification-only' | 'inbox-only'
+  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
 }
 
 /** Configuration schema. */
 export const Config: z<Config> = z.object({
   timeZone: z.string().default('America/New_York').description('IANA zone dates are shown in.'),
-  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only')]).default('full').description('Expose owner tools, live-tab verification, or inbox triage reads.'),
+  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft')]).default('full')
+    .description('Expose owner tools, live-tab verification, inbox triage reads, or triage reads plus unsent reply drafts.'),
 })
 
 /**
@@ -51,6 +52,8 @@ export function apply(ctx: Context, config: Config): void {
       registerVerificationTools(scoped, gmail)
       return
     }
-    for (const spec of gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: config.mode === 'inbox-only' })) registerTool(scoped, spec)
+    const inbox = config.mode === 'inbox-only' || config.mode === 'inbox-draft'
+    const specs = gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: inbox, inboxDrafts: config.mode === 'inbox-draft' })
+    for (const spec of specs) registerTool(scoped, spec)
   })
 }
