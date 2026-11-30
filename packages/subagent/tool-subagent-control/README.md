@@ -61,6 +61,8 @@ Returns `{ running, limit, agents }`. Capacity comes from the shared slot pool, 
 
 Lists the root and all reachable continuable descendants, including the caller, in stable pre-order. Each row carries a `name`, a `status`, and, for the root and continuable descendants, a `description`. The root is `lead` with the description `root agent`; a descendant's name is its full path from the root and its description is its creation label. A child whose catalog entry has no name, and every descendant below it, is listed by Session id. Live status is `running` or `inactive`. External entries are omitted without reading child Sessions; readable one-shot children remain traversal nodes. Unknown modes and unreadable catalogs produce rows whose status is `unsupported`, `corrupt`, or `unavailable`; the status reports that the row's own descendants could not be read, while the row itself stays an addressable member. Ordinary Session forks lead separate subagent trees.
 
+By default only the 10 most recent inactive descendants are listed; running rows, diagnostic rows, and the caller always are. The result then carries `omittedInactive`, and the text ends with a line saying how many older inactive descendants were left out. Pass `all: true` to list every one. A long-lived lead accumulates hundreds of finished workers, and listing all of them on every check made this tool the largest share of its context.
+
 -----
 
 <a id="understand-the-implementation"></a>

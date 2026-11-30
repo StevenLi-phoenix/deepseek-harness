@@ -17,6 +17,7 @@ import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as tool from '../src/index.ts'
+import { keepRecent, RECENT_INACTIVE_LIMIT } from '../src/list-agents.ts'
 import { parkParent } from './park-parent.ts'
 import { TestSessionQuery } from './test-session-query.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -110,6 +111,53 @@ async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void>
 }
 
 describe('list_agents', () => {
+  it('lists only the most recent inactive children unless all=true, and says how many it left out', async () => {
+    const count = RECENT_INACTIVE_LIMIT + 2
+    const { ctx, parent } = await setup(Array.from({ length: count }, (_, index) => textResponse(`done ${index}`)))
+    for (let index = 1; index <= count; index += 1) {
+      const started = await ctx.subagents.startActivation({
+        delivery: 'caller', provider: 'spawn', label: `worker ${index}`,
+        prompt: [{ type: 'text', text: 'child task' }], parent,
+        signal: testToolSignal,
+      })
+      await started.result
+      await started.dispose()
+    }
+    const debug = vi.spyOn(ctx.logger, 'debug')
+
+    const recent = await callTool(ctx, 'list_agents', {}, parent)
+    expect(recent.isError).toBe(false)
+    const value = recent.isError ? undefined : recent.value as { omittedInactive?: number; agents: { description?: string }[] }
+    expect(value?.omittedInactive).toBe(2)
+    expect(value?.agents.map(agent => agent.description)).toEqual([
+      'root agent', ...Array.from({ length: RECENT_INACTIVE_LIMIT }, (_, index) => `worker ${index + 3}`),
+    ])
+    expect(text(recent)).toContain('(2 older inactive descendant(s) not listed; pass all=true to list them)')
+    expect(debug).toHaveBeenCalledWith(`list_agents: 2 of ${count} descendant(s) left out as older inactive`)
+
+    const all = await callTool(ctx, 'list_agents', { all: true }, parent)
+    const every = all.isError ? undefined : all.value as { omittedInactive?: number; agents: unknown[] }
+    expect(every?.omittedInactive).toBeUndefined()
+    expect(every?.agents).toHaveLength(count + 1)
+    expect(text(all)).not.toContain('not listed')
+  })
+
+  it('keeps running rows and the caller however old they are', () => {
+    const id = (value: string) => brandString<SessionId>(value)
+    const rows = [
+      { id: id('caller'), entry: { name: 'caller', status: 'inactive' as const } },
+      { id: id('busy'), entry: { name: 'busy', status: 'running' as const } },
+      { id: id('broken'), entry: { name: 'broken', status: 'corrupt' as const } },
+      ...Array.from({ length: RECENT_INACTIVE_LIMIT + 1 }, (_, index) => ({
+        id: id(`done-${index}`), entry: { name: `done-${index}`, status: 'inactive' as const },
+      })),
+    ]
+    const { kept, omitted } = keepRecent(rows, id('caller'))
+    expect(omitted).toBe(1)
+    expect(kept.map(entry => entry.name).slice(0, 4)).toEqual(['caller', 'busy', 'broken', 'done-1'])
+    expect(kept).toHaveLength(rows.length - 1)
+  })
+
   it('lists a settled caller-delivery local child by name', async () => {
     const { ctx, parent } = await setup([textResponse('private result')])
     const started = await ctx.subagents.startActivation({
@@ -169,7 +217,7 @@ describe('list_agents', () => {
     expect(settled.isError ? undefined : settled.value).toMatchObject({ running: 0, limit: 8 })
   })
 
-  it('registers list_agents once, globally, without parameters', async () => {
+  it('registers list_agents once, globally, with one optional all flag', async () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.schemas().filter(schema => schema.name === 'list_agents')
     expect(schemas).toHaveLength(1)
@@ -177,7 +225,7 @@ describe('list_agents', () => {
       properties?: Record<string, { enum?: string[]; description?: string }>
       required?: string[]
     }
-    expect(Object.keys(parameters.properties ?? {})).toEqual([])
+    expect(Object.keys(parameters.properties ?? {})).toEqual(['all'])
     expect(parameters.required ?? []).toEqual([])
     expect(schemas[0]?.description).toContain('You can message any other agent in the subagent tree')
     expect(ctx.tools.get('list_agents')?.isConcurrencySafe?.({})).toBe(true)
