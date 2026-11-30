@@ -669,13 +669,13 @@
               # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
               # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
               # VLLM_DIGEST_URL in the host's .env names that service on loopback.
-              fetchTimeoutMs: 150000
+              fetchTimeoutMs: 240000
               fetchDigest:
                 baseURLEnv: VLLM_DIGEST_URL
                 model: gemma-digest
                 apiKeyEnv: VLLM_DIGEST_KEY
                 maxInputChars: 96000
-                timeoutMs: 90000
+                timeoutMs: 200000
                 healthURL: /health
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
@@ -762,13 +762,13 @@
               # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
               # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
               # VLLM_DIGEST_URL in the host's .env names that service on loopback.
-              fetchTimeoutMs: 150000
+              fetchTimeoutMs: 240000
               fetchDigest:
                 baseURLEnv: VLLM_DIGEST_URL
                 model: gemma-digest
                 apiKeyEnv: VLLM_DIGEST_KEY
                 maxInputChars: 96000
-                timeoutMs: 90000
+                timeoutMs: 200000
                 healthURL: /health
           - id: defer-delivery
             name: '@deepseek-ai/dsh-tool-wechat'
