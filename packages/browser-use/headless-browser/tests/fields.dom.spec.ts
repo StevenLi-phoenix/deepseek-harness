@@ -208,3 +208,23 @@ describe('registering the engine', () => {
     expect(engine.query(document, 'city')?.id).toBe('city')
   })
 })
+
+describe('the field= engine and Workday choice buttons', () => {
+  it('names the drawn choice button by its label and question, and a hidden value input does not end the question', () => {
+    document.body.innerHTML = '<div><div><label for="phoneType">Phone Device Type</label></div>'
+      + '<div><button id="phoneType" aria-haspopup="listbox" type="button">Select One</button><input id="phoneValue" type="text" class="css-77hcv"></div></div>'
+      + '<div><p>How Did You Hear About Us?</p><div><button id="source" aria-haspopup="listbox" type="button">Select One</button>'
+      + '<input id="sourceValue" type="text"></div></div>'
+      + '<div><p>Country</p><div><button id="country" aria-haspopup="listbox" type="button">Select One</button><input id="countryText"></div></div>'
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element): DOMRect {
+      return this.id.endsWith('Value') ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, 200, 30)
+    })
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'Phone Device Type').map(element => element.id)).toContain('phoneType')
+    expect(engine.queryAll(document, 'How Did You Hear About Us').map(element => element.id)).toContain('source')
+    expect(read('#phoneType')).toMatchObject({ kind: 'combobox', visible: true })
+    expect(read('#source').words).toEqual(['How Did You Hear About Us?'])
+    // A drawn input beside the button is a field of its own, so the question above both names neither.
+    expect(read('#country').words).toEqual([])
+  })
+})

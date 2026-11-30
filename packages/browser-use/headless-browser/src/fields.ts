@@ -20,6 +20,8 @@ export const FIELD_SELECTOR = [
   'textarea', 'select', '[contenteditable=""]', '[contenteditable="true"]',
   '[role="textbox"]', '[role="combobox"]', '[role="searchbox"]', '[role="spinbutton"]',
   '[role="checkbox"]', '[role="radio"]', '[role="switch"]', '[role="listbox"]',
+  // Workday draws a choice as <button aria-haspopup="listbox">Select One</button> beside a hidden text input that holds it.
+  '[aria-haspopup="listbox"]',
 ].join(', ')
 
 /** What kind of control a field is, which decides the fields a refusal offers in its place. */
@@ -70,7 +72,7 @@ export function readField(element: Element, fields: string): FieldFacts {
     ? 'checkbox'
     : type === 'radio' || role === 'radio'
       ? 'radio'
-      : tag === 'select' || role === 'combobox' || role === 'listbox'
+      : tag === 'select' || role === 'combobox' || role === 'listbox' || element.getAttribute('aria-haspopup') === 'listbox'
         || ['list', 'both'].includes(element.getAttribute('aria-autocomplete') ?? '')
         ? 'combobox'
         : tag === 'textarea' || tag === 'input'
@@ -87,6 +89,7 @@ export function readField(element: Element, fields: string): FieldFacts {
   if (labelledBy !== null) push(labelledBy.split(/\s+/u).map(id => doc.getElementById(id)?.textContent ?? '').join(' '))
   push(element.getAttribute('aria-label'))
   const labels = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement
+    || element instanceof HTMLButtonElement
     ? Array.from(element.labels ?? [])
     : []
   for (const label of labels) push(textOutside(label, element))
@@ -94,9 +97,13 @@ export function readField(element: Element, fields: string): FieldFacts {
     let question: Element | undefined
     let node = element.parentElement
     const top = (candidate: Element): boolean => candidate === doc.body || candidate === doc.documentElement
+    // A choice button's value input with no box (Workday keeps the choice in one beside the button) asks no other question.
+    const chooser = element.getAttribute('aria-haspopup') === 'listbox'
+    const boxed = (rect: DOMRect): boolean => rect.width > 0 && rect.height > 0
+    const drawn = (other: Element): boolean => !chooser || other.tagName !== 'INPUT' || boxed(other.getBoundingClientRect())
     for (let depth = 0; node !== null && depth < 6 && !top(node); depth += 1, node = node.parentElement) {
       const others = Array.from(node.querySelectorAll(fields))
-        .filter(other => other !== element && !element.contains(other) && !other.contains(element))
+        .filter(other => other !== element && !element.contains(other) && !other.contains(element) && drawn(other))
       if (others.length > 0) break
       question = node
     }

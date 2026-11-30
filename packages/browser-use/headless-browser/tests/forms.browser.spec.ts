@@ -102,6 +102,8 @@ const WORKDAY = `<!doctype html><title>My Experience</title><body>
 <label for="school">School or University</label><input id="school" role="combobox" aria-controls="school-list" aria-expanded="false" placeholder="Search" style="width:240px;height:28px"><div id="school-list" role="listbox"></div><input id="school-value" type="hidden">
 <label for="field">Field of Study</label><input id="field" placeholder="Search" style="width:240px;height:28px"><div id="field-list" role="listbox"></div><p id="field-value"></p>
 <div style="position:relative;width:376px;height:40px"><button id="signin" type="submit" aria-hidden="true" tabindex="-2" style="width:376px;height:40px">Sign In</button><div id="filter" role="button" tabindex="0" aria-label="Submit" data-automation-id="click_filter" style="position:absolute;inset:0" onclick="document.getElementById('signed').textContent = 'signed in'"></div></div><p id="signed"></p>
+<div><label for="phoneType">Phone Device Type</label><div><button id="phoneType" type="button" aria-haspopup="listbox" style="width:240px;height:28px" onclick="document.getElementById('device-menu').hidden = false">Select One</button><input id="phoneValue" type="text" class="css-77hcv" style="display:none"></div>
+<ul id="device-menu" role="listbox" hidden><li role="option" style="width:240px;height:24px" onclick="document.getElementById('phoneValue').value = 'Mobile'; document.getElementById('phoneType').textContent = 'Mobile'">Mobile</li></ul></div>
 <script>
   for (const [id, names] of [['school', ['New York University', 'New York Institute of Technology']], ['field', ['Computer Science', 'Computer Engineering']]]) {
     const input = document.getElementById(id); const list = document.getElementById(id + '-list')
@@ -324,6 +326,16 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await page.locator('#field-list [role=option]').count()).toBe(1)
     await app.browser.click({ selector: '#field-option-0' })
     expect(await page.locator('#field-value').textContent()).toBe('Computer Science')
+  }, 120_000)
+
+  it('opens a Workday choice button by its label, not the hidden input that holds the choice', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/workday`)
+    const page = await app.browser.page()
+    const opened = await app.browser.click({ selector: 'field=Phone Device Type' })
+    expect(opened.target?.score).toBeGreaterThan(0.2)
+    await app.browser.click({ selector: "#device-menu [role=option]:has-text('Mobile')" })
+    expect(await page.locator('#phoneValue').inputValue()).toBe('Mobile')
   }, 120_000)
 
   it('waits for a fading-in option list before choosing, and still refuses an option that never shows', async () => {
