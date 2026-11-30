@@ -68,7 +68,7 @@ describe('inbox-draft mode', () => {
     const { ctx, gmail } = await mount(null, false, 'inbox-draft')
     expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_read', 'gmail_search'])
     const draft = ctx.tools.schemas().find(schema => schema.name === 'gmail_draft')!
-    expect(Object.keys((draft as { parameters: { properties: object } }).parameters.properties)).not.toContain('attachments')
+    expect(JSON.stringify(draft)).not.toContain('"attachments"')
     expect(ctx.tools.get('gmail_send')).toBeUndefined()
     expect(gmail.accounts).not.toHaveBeenCalled()
     const draftOf = vi.fn(async () => ({ draftId: 'd1', threadId: 'th1', recipients: ['recruiter@example.org'] }))
