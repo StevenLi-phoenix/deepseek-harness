@@ -20,6 +20,7 @@ import { MAX_DOWNLOAD_WAIT_MS, type DownloadRecord } from './downloads.ts'
 import { firstLine } from './error.ts'
 import { ActionRefusedError, pageOrigin, type BlockedAction } from './guard.ts'
 import { DEFAULT_READ_LIMIT, MAX_READ_LIMIT, SelectorMissError, type ReadRequest, type ReadResult } from './read.ts'
+import { stripInvisible } from './visible-text.ts'
 import type { KeepaliveExpectation } from './keepalive-expect.ts'
 import { KeepaliveError, MAX_EVERY_MINUTES, MIN_EVERY_MINUTES, type KeepaliveTools } from './keepalive.ts'
 import { MAX_SCROLL_DELTA, type ScrollRequest, type ScrollResult } from './scroll.ts'
@@ -528,7 +529,7 @@ export function describeTarget(request: TargetRequest): string {
  * @returns the wrapper the model reads as data.
  */
 export function pageText(url: string, content: string): PageText {
-  return { untrusted: pageOrigin(url), content }
+  return { untrusted: pageOrigin(url), content: stripInvisible(content) }
 }
 
 /**

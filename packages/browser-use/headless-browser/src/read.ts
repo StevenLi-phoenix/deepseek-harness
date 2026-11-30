@@ -12,6 +12,7 @@
  */
 
 import { DEFAULT_MISS_ADVICE } from './near-miss.ts'
+import { stripInvisible } from './visible-text.ts'
 
 /** Characters one read returns when the call names no limit. */
 export const DEFAULT_READ_LIMIT = 8_000
@@ -77,6 +78,8 @@ export interface ReadResult {
   readonly total: number
   /** Offset of the next window; absent when this window reaches the end of the text. */
   readonly nextOffset?: number
+  /** Characters left out of the whole text because a person cannot see them; absent when none were. */
+  readonly withheld?: number
   /** URL of the page the text came from, so a tool result can name its origin. */
   readonly url: string
   /** Embedded pages large enough to hold a form, for a read of the whole page; absent when there is none. */
@@ -93,6 +96,11 @@ export interface ReadPage {
    * @returns the text, or nothing when the target matches no element.
    */
   innerText(selector?: string): Promise<string | undefined>
+  /**
+   * Non-blank characters the last {@link ReadPage.innerText} left out because a person cannot see them.
+   * @returns that count.
+   */
+  withheld?(): number
   /**
    * The http(s) pages embedded in this one, with their size on screen.
    * @returns every child frame that has an address and a box.
@@ -127,7 +135,9 @@ export async function readText(page: ReadPage, tab: string, request: ReadRequest
   if (found === undefined && request.selector !== undefined) {
     throw new SelectorMissError(request.selector, await page.missAdvice?.(request.selector))
   }
-  const text = found ?? ''
+  const raw = found ?? ''
+  const text = stripInvisible(raw)
+  const withheld = (page.withheld?.() ?? 0) + countCharacters(raw) - countCharacters(text)
   const total = countCharacters(text)
   const limit = windowLimit(request.limit)
   const start = Math.min(Math.max(request.offset ?? 0, 0), total)
@@ -137,10 +147,12 @@ export async function readText(page: ReadPage, tab: string, request: ReadRequest
     ? (await page.frames()).filter(frame => frame.width * frame.height >= MIN_FRAME_AREA).slice(0, MAX_READ_FRAMES)
     : []
   return {
-    header: headerOf(page.url(), tab, total, limit, window),
+    header: headerOf(page.url(), tab, total, limit, window)
+      + (withheld === 0 ? '' : `; ${withheld} characters a person cannot see were left out (scroll and read again if content is still fading in)`),
     text: text.slice(characterBoundary(text, window.start), characterBoundary(text, window.end)),
     total,
     url: page.url(),
+    ...withheld === 0 ? {} : { withheld },
     ...window.end < total ? { nextOffset: window.end } : {},
     ...frames.length === 0 ? {} : { frames },
   }

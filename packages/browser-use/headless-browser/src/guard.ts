@@ -28,6 +28,7 @@ import {
   type VisibilityFactor,
   type VisibilityScore,
 } from './visibility.ts'
+import { stripInvisible } from './visible-text.ts'
 
 /** The rule that refused an action. */
 export type GuardRule = 'visibility' | 'sensitive' | 'origin' | 'ax-id'
@@ -209,7 +210,7 @@ export interface Untrusted<T> {
  * @returns the value with its origin attached.
  */
 export function untrusted<T>(url: string, content: T): Untrusted<T> {
-  return { untrusted: pageOrigin(url), content }
+  return { untrusted: pageOrigin(url), content: typeof content === 'string' ? stripInvisible(content) as T : content }
 }
 
 /**

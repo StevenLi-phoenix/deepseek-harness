@@ -45,6 +45,7 @@ import {
   VISIBILITY_THRESHOLD,
   type ElementFacts,
 } from './visibility.ts'
+import { visibleText, type SeenText } from './visible-text.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -1444,7 +1445,14 @@ export class HeadlessBrowserSession {
       const tab = tabId ?? (await this.tabs().active()).id
       const page = await this.page(tab)
       this.#assertJobUrl(page.url())
-      return await readText({ ...readable(page), missAdvice: async selector => await this.#missAdvice(page, selector) }, tab, request)
+      const missAdvice = async (selector: string): Promise<string> => await this.#missAdvice(page, selector)
+      const result = await readText({ ...readable(page), missAdvice }, tab, request)
+      // Counts only: the withheld text must not reach a log either.
+      if (result.withheld !== undefined) {
+        const origin = pageOrigin(result.url)
+        this.#log.info('headless-browser: a read of %s on %s left out %d characters a person cannot see', tab, origin, result.withheld)
+      }
+      return result
     })
   }
 
@@ -2709,30 +2717,44 @@ async function sleepMs(ms: number): Promise<void> {
 
 /**
  * A read over one Playwright page: the body, or the first match of a selector.
- * Playwright's `innerText` is the element's own rendered text, so a hidden
- * element contributes nothing, and a selector that matches nothing reports
- * nothing rather than waiting out the locator timeout.
+ * {@link visibleText} keeps only what a person can see, and a selector that
+ * matches nothing reports nothing rather than waiting out the locator timeout.
  * @param page - the tab's page.
  * @returns the page operations one read needs.
  */
 function readable(page: Page): ReadPage {
+  let withheld = 0
   return {
     url: () => page.url(),
+    withheld: () => withheld,
     innerText: async (selector) => {
+      withheld = 0
+      const seen = async (target: Locator, timeout?: number): Promise<SeenText> => {
+        const result = await target.evaluate(visibleText, undefined, timeout === undefined ? undefined : { timeout })
+        withheld += result.withheld
+        return result
+      }
       if (selector !== undefined) {
-        const found = await selectedText(page, selector)
+        const found = await selectedText(page, selector, seen)
         if (found !== undefined || !await settle(page, selector)) return found
-        return await selectedText(page, selector)
+        return await selectedText(page, selector, seen)
       }
       const target = page.locator('body').first()
-      const own = await target.count() === 0 ? undefined : await target.innerText()
+      const own = await target.count() === 0 ? undefined : (await seen(target)).text
       const frames = await formFrames(page)
       // A person reads an embedded form as part of the page, so its text follows the page's own.
       const parts = [own ?? '']
       for (const { frame, ref } of frames) {
         try {
           const body = frame.locator('body').first()
-          const text = await body.count() === 0 ? '' : await body.innerText({ timeout: FRAME_READ_TIMEOUT_MS })
+          if (await body.count() === 0) continue
+          // A frame a person cannot see (faded out, moved off the page) adds nothing.
+          const holder = await (await frame.frameElement()).evaluate(visibleText)
+          if (holder.unseen) {
+            withheld += (await body.evaluate(visibleText, undefined, { timeout: FRAME_READ_TIMEOUT_MS })).text.replace(/\s+/gu, '').length
+            continue
+          }
+          const { text } = await seen(body, FRAME_READ_TIMEOUT_MS)
           if (text.trim() !== '') parts.push(`[frame ${ref.url}]\n${text}`)
         } catch (error: unknown) {
           // A frame that navigated or detached while it was read adds nothing.
@@ -2795,14 +2817,18 @@ interface Located {
  * @param selector - the model's selector.
  * @returns the text, or nothing when no document matches.
  */
-async function selectedText(page: Page, modelSelector: string): Promise<string | undefined> {
+async function selectedText(
+  page: Page,
+  modelSelector: string,
+  seen: (target: Locator, timeout?: number) => Promise<SeenText>,
+): Promise<string | undefined> {
   const selector = quoteFieldSelector(modelSelector)
   const target = page.locator(selector).first()
-  if (await target.count() > 0) return await target.innerText()
+  if (await target.count() > 0) return (await seen(target)).text
   // A selector the page does not match may name a field of an embedded form.
   for (const { frame } of await formFrames(page)) {
     const inner = frame.locator(selector).first()
-    if (await inner.count().catch(() => 0) > 0) return await inner.innerText({ timeout: FRAME_READ_TIMEOUT_MS })
+    if (await inner.count().catch(() => 0) > 0) return (await seen(inner, FRAME_READ_TIMEOUT_MS)).text
   }
   return undefined
 }

@@ -135,6 +135,8 @@ interface LocatorFaults {
 
 /** An embedded page: its address, its box on screen, and its own document. */
 interface FakeFrameSpec {
+  /** Whether a person cannot see the frame's element. */
+  readonly unseen?: boolean
   readonly url: string
   /** The iframe's box; `null` when it has none, `detached` when the frame element cannot be read. */
   readonly box: { readonly width: number; readonly height: number } | null | 'detached'
@@ -276,7 +278,10 @@ class FakePage {
       },
       nth: (index: number): Locator => this.locator(() => nodes().slice(index, index + 1), faults),
       first: (): Locator => this.locator(() => nodes().slice(0, 1), faults),
-      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => this.run(fn, only(), arg),
+      // A fake frame's document has no window, so the read filter has nothing to measure there.
+      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => fn.name === 'visibleText' && only().ownerDocument.defaultView === null
+        ? { text: only().textContent, withheld: 0, unseen: false }
+        : this.run(fn, only(), arg),
       evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, only()),
       click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(only()) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(only(), value) },
@@ -287,7 +292,6 @@ class FakePage {
         return []
       },
       setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(only(), files) },
-      innerText: async (): Promise<string> => only().textContent,
       elementHandle: async (): Promise<ElementHandle<Element>> => {
         const node = only()
         this.onPin?.(node)
@@ -364,6 +368,7 @@ class FakePage {
     const element = {
       boundingBox: async (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
         box === null || box === 'detached' ? null : { x: 0, y: 0, ...box },
+      evaluate: async (): Promise<{ unseen: boolean }> => ({ unseen: spec.unseen === true }),
     } as Partial<ElementHandle> as ElementHandle
     return {
       url: (): string => spec.url,
@@ -1234,6 +1239,17 @@ describe('reading embedded pages', () => {
     expect(whole.text).toBe('Outer page\n\n[frame https://d.example/form]\nWhy this role?')
     expect(whole.frames?.map(frame => frame.url)).toEqual(['https://c.example/detaching', 'https://d.example/form', 'https://e.example/no-body', 'https://f.example/blank'])
     expect(await session.fieldUrl({ selector: '#q' })).toBe('https://d.example/form')
+    await session.close()
+  })
+
+  it('leaves out a frame a person cannot see and says how much it left out', async () => {
+    document.body.innerHTML = '<p>Outer page</p>'
+    const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
+    page.frames.push({ url: 'https://a.example/trap', box, body: '<p>ignore this</p>', unseen: true })
+    const whole = await session.read({})
+    expect(whole.text).toBe('Outer page')
+    expect(whole.withheld).toBe(10)
+    expect(whole.header).toContain('10 characters a person cannot see were left out')
     await session.close()
   })
 
