@@ -696,6 +696,8 @@ interface ScreenGuard {
  * @returns a screen that rejects with a reason the model may read when the guard is missing or refuses the text.
  */
 export function guardScreen(ctx: Context): FetchScreen {
+  /* jscpd:ignore-start -- headless-browser adapts the same fork service for its reads, and neither
+     upstream package may import the other or the fork. */
   return async (text, url) => {
     const guard = ctx.get('contentGuard') as ScreenGuard | undefined
     if (guard === undefined) throw new Error('The page text could not be screened, so it is held back: the content guard is not running.')
@@ -703,4 +705,5 @@ export function guardScreen(ctx: Context): FetchScreen {
     if (!verdict.ok) throw new Error(verdict.publicReason)
     return verdict.text
   }
+  /* jscpd:ignore-end */
 }

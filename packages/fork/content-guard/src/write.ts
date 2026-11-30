@@ -7,6 +7,9 @@
  * text. Everything here is pure: the service owns the model call, the cache, the raw files, and the list of sentences.
  */
 
+import { parseAnswerObject } from './classifier.ts'
+import { answerIndexes } from './screen.ts'
+
 /** Version of the write-check prompt and answer protocol; part of the cache key and of every raw file. */
 export const WRITE_PROMPT_VERSION = 'write-2026-11-30.1'
 
@@ -55,24 +58,10 @@ export interface WriteCheckAnswer {
  * @returns the sentences carried out and the verified quote, or undefined when the answer does not follow the protocol.
  */
 export function parseWriteAnswer(answer: string, count: number, text: string): WriteCheckAnswer | undefined {
-  const body = answer.trim().replace(/^```(?:json)?\s*/iu, '').replace(/\s*```$/u, '').trim()
-  let value: unknown
-  try {
-    value = JSON.parse(body)
-  } catch {
-    return undefined
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const record = value as Record<string, unknown>
-  const follows = record['follows']
-  const quote = record['quote']
-  if (!Array.isArray(follows) || typeof quote !== 'string') return undefined
-  const indexes = new Set<number>()
-  for (const entry of follows) {
-    if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 1 || entry > count) return undefined
-    indexes.add(entry - 1)
-  }
-  const ordered = [...indexes].sort((a, b) => a - b)
+  const record = parseAnswerObject(answer)
+  const ordered = answerIndexes(record?.['follows'], count)
+  const quote = record?.['quote']
+  if (ordered === undefined || typeof quote !== 'string') return undefined
   const trimmed = quote.trim()
   const verified = ordered.length > 0 && trimmed !== '' && trimmed.length <= WRITE_QUOTE_CHARS && text.includes(trimmed)
   return verified ? { follows: ordered, quote: trimmed } : { follows: ordered }

@@ -36,6 +36,7 @@ import {
 } from '../src/session.ts'
 import { TabNavigationError } from '../src/tabs.ts'
 import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { visibleText } from '../src/visible-text.ts'
 
 /** The fake's selector engine: CSS through the DOM, and `field=` through the real field engine, as Playwright runs it. */
 function queryAll(root: Document, selector: string): Element[] {
@@ -279,7 +280,8 @@ class FakePage {
       nth: (index: number): Locator => this.locator(() => nodes().slice(index, index + 1), faults),
       first: (): Locator => this.locator(() => nodes().slice(0, 1), faults),
       // A fake frame's document has no window, so the read filter has nothing to measure there.
-      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => fn.name === 'visibleText' && only().ownerDocument.defaultView === null
+      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => Object.is(fn, visibleText)
+        && only().ownerDocument.defaultView === null
         ? { text: only().textContent, withheld: 0, unseen: false }
         : this.run(fn, only(), arg),
       evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, only()),

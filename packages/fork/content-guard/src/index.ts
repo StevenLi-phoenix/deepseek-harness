@@ -181,7 +181,7 @@ export function apply(ctx: Context, config: Config): void {
   )
   ctx.logger.info(
     'content-guard: page screening on %s at effort %s, %d characters at most; written text checked against removed sentences for %d hours',
-    config.screen.provider === undefined ? 'the review route' : `${config.screen.provider}/${config.screen.model ?? ''}`,
+    config.screen.provider !== undefined && config.screen.model !== undefined ? `${config.screen.provider}/${config.screen.model}` : 'the review route',
     config.screen.reasoningEffort, config.screen.maxChars, config.screen.writeWindowHours,
   )
   /* v8 ignore next -- prune rejects only with fs errors, which are Error instances. */

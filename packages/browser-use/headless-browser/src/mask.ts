@@ -34,11 +34,13 @@ export function coverSentences(sentences: readonly string[]): number[] {
   let flat = ''
   const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode() as Text | null; node !== null; node = walker.nextNode() as Text | null) {
-    const parent = node.parentElement
-    if (parent !== null && (parent.closest('script, style, noscript, template') !== null || parent.closest(`[${attribute}]`) !== null)) continue
+    // A text node under the body always has a parent element.
+    const parent = node.parentElement as Element
+    if (parent.closest('script, style, noscript, template') !== null || parent.closest(`[${attribute}]`) !== null) continue
     const data = node.data
     for (let index = 0; index < data.length;) {
-      const character = String.fromCodePoint(data.codePointAt(index) ?? 0)
+      // An index below the length always has a code point.
+      const character = String.fromCodePoint(data.codePointAt(index) as number)
       const next = index + character.length
       const white = /\s/u.test(character)
       if (!invisible.test(character) && !(white && (flat.length === 0 || flat.endsWith(' ')))) {
@@ -70,15 +72,12 @@ export function coverSentences(sentences: readonly string[]): number[] {
     if (wanted === '') continue
     let matched = false
     for (let at = flat.indexOf(wanted); at !== -1; at = flat.indexOf(wanted, at + wanted.length)) {
-      const startNode = nodes[at]
-      const endNode = nodes[at + wanted.length - 1]
-      const startOffset = starts[at]
-      const endOffset = ends[at + wanted.length - 1]
-      if (startNode === undefined || endNode === undefined || startOffset === undefined || endOffset === undefined) continue
+      // The three lists hold one entry per unit of `flat`, and a match lies inside it.
+      const last = at + wanted.length - 1
       const range = doc.createRange()
-      range.setStart(startNode, startOffset)
-      range.setEnd(endNode, endOffset)
-      const colour = backgroundOf(startNode.parentElement)
+      range.setStart(nodes[at] as Text, starts[at] as number)
+      range.setEnd(nodes[last] as Text, ends[last] as number)
+      const colour = backgroundOf((nodes[at] as Text).parentElement)
       for (const rect of Array.from(range.getClientRects())) {
         if (rect.width === 0 || rect.height === 0) continue
         const box = doc.createElement('div')

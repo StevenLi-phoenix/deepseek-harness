@@ -65,6 +65,7 @@ async function harness(options: {
     canaries: new CanarySet(join(dir, 'canaries.txt'), [HONEYPOT]),
     memory,
     model,
+    screenModel: model,
     raw: options.raw?.(dir, () => new Date(clock.now)) ?? new RawStore(dir, 14, () => new Date(clock.now)),
     logger: { info: (...args) => { logs.push(format(...args as [string])) }, warn: (...args) => { logs.push(`WARN ${format(...args as [string])}`) } },
     now: () => clock.now,
@@ -351,6 +352,7 @@ function throwText(): never {
 function brokenSettings(field: 'maxChars' | 'blockLinks', fail: () => never): GuardSettings {
   const base: GuardSettings = {
     layers: { patterns: true, canary: true, memory: true, llm: true }, blockLinks: true, timeoutMs: 5000, maxChars: 20_000, cacheMs: 1000,
+    screen: { timeoutMs: 5000, maxChars: 400_000, writeWindowMs: 3_600_000, writeMaxSentences: 100 },
   }
   return Object.defineProperty({ ...base }, field, { get: fail, enumerable: true })
 }

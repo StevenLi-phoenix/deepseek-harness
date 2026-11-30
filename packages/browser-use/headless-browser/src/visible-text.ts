@@ -54,11 +54,14 @@ export function visibleText(element: Element): SeenText {
     const root = node.getRootNode()
     return root instanceof ShadowRoot ? root.host : null
   }
-  const rgba = (value: string): readonly number[] | undefined => {
+  // Red, green, blue and alpha.
+  type Rgba = readonly [number, number, number, number]
+  const rgba = (value: string): Rgba | undefined => {
     if (value === 'transparent') return [0, 0, 0, 0]
     const match = /^rgba?\(([^)]*)\)$/u.exec(value)
     if (match === null) return undefined
-    const parts = (match[1] ?? '').split(/[\s,/]+/u).filter(part => part !== '').map(Number)
+    // The group always takes part in a match, so it is a string.
+    const parts = (match[1] as string).split(/[\s,/]+/u).filter(part => part !== '').map(Number)
     return [parts[0] ?? 0, parts[1] ?? 0, parts[2] ?? 0, parts[3] ?? 1]
   }
   // Opacity, clipping, and scroll position come from the whole ancestor chain.
@@ -93,20 +96,20 @@ export function visibleText(element: Element): SeenText {
   }
   // Same colour as the background. Anything that makes the background uncertain (an image, a translucent
   // layer, a positioned box that may sit over something else, a dark default canvas) leaves the text in.
-  const blendsIn = (start: Element, ink: readonly number[]): boolean => {
-    let paper: readonly number[] | undefined
+  const blendsIn = (start: Element, ink: Rgba): boolean => {
+    let paper: Rgba | undefined
     for (let node: Element | null = start; node !== null && paper === undefined; node = parentOf(node)) {
       const style = view.getComputedStyle(node)
       if (style.backgroundImage !== 'none') return false
       const colour = rgba(style.backgroundColor)
       if (colour === undefined) return false
-      const alpha = colour[3] ?? 1
+      const alpha = colour[3]
       if (alpha >= 0.95) paper = colour
       else if (alpha > 0.05 || style.position === 'absolute' || style.position === 'fixed') return false
     }
     if (paper === undefined && view.getComputedStyle(doc.documentElement).colorScheme.includes('dark')) return false
-    const against = paper ?? [255, 255, 255]
-    return [0, 1, 2].every(index => Math.abs((ink[index] ?? 0) - (against[index] ?? 0)) <= 8)
+    const against: Rgba = paper ?? [255, 255, 255, 1]
+    return ([0, 1, 2] as const).every(index => Math.abs(ink[index] - against[index]) <= 8)
   }
   const hiddenElement = (target: Element): boolean => {
     const chain = chainOf(target)
@@ -134,7 +137,7 @@ export function visibleText(element: Element): SeenText {
     if (ink === undefined) return false
     const stroked = Number.parseFloat(style.getPropertyValue('-webkit-text-stroke-width')) > 0
     if (stroked || style.textShadow !== 'none' && style.textShadow !== '') return false
-    return (ink[3] ?? 1) <= 0.05 || blendsIn(holder, ink)
+    return ink[3] <= 0.05 || blendsIn(holder, ink)
   }
   const found: Text[] = []
   const walker = doc.createTreeWalker(element, 4)
@@ -154,7 +157,8 @@ export function visibleText(element: Element): SeenText {
     const own = (element as HTMLElement).innerText as string | undefined
     text = typeof own === 'string' ? own : element.textContent
   } finally {
-    found.forEach((node, index) => { node.data = kept[index] ?? '' })
+    // `kept` is `found` mapped, so every index has its entry.
+    found.forEach((node, index) => { node.data = kept[index] as string })
   }
   return { text, withheld, unseen: hiddenElement(element) }
 }

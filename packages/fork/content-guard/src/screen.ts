@@ -5,6 +5,8 @@
  * text the agent receives. Everything here is pure: the service owns the model call, the cache, and the raw files.
  */
 
+import { parseAnswerObject } from './classifier.ts'
+
 /** Version of the screening prompt and answer protocol; part of the cache key and of every raw file. */
 export const SCREEN_PROMPT_VERSION = 'screen-2026-11-30.1'
 
@@ -96,18 +98,19 @@ export function screenUserMessage(text: string, segments: readonly Segment[]): s
  * @returns the zero-based indexes to remove, or undefined when the answer does not follow the protocol.
  */
 export function parseScreenAnswer(answer: string, count: number): number[] | undefined {
-  const body = answer.trim().replace(/^```(?:json)?\s*/iu, '').replace(/\s*```$/u, '').trim()
-  let value: unknown
-  try {
-    value = JSON.parse(body)
-  } catch {
-    return undefined
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const remove = (value as Record<string, unknown>)['remove']
-  if (!Array.isArray(remove)) return undefined
+  return answerIndexes(parseAnswerObject(answer)?.['remove'], count)
+}
+
+/**
+ * Read a list of 1-based numbers of a call's items strictly.
+ * @param value - the list from the answer.
+ * @param count - items in the call.
+ * @returns the zero-based indexes, each once and in order, or undefined when the value is not such a list.
+ */
+export function answerIndexes(value: unknown, count: number): number[] | undefined {
+  if (!Array.isArray(value)) return undefined
   const indexes = new Set<number>()
-  for (const entry of remove) {
+  for (const entry of value) {
     if (typeof entry !== 'number' || !Number.isInteger(entry) || entry < 1 || entry > count) return undefined
     indexes.add(entry - 1)
   }
@@ -145,9 +148,7 @@ export function removeSegments(text: string, removed: readonly Segment[]): strin
     }
     touched.add(line)
   }
-  // Drop only the lines a removal emptied; a page's own blank lines stay.
-  const before = text.split('\n')
-  const after = out.split('\n')
-  if (before.length !== after.length) return out
-  return after.filter((value, number) => !(touched.has(number) && value.trim() === '')).join('\n')
+  // Drop only the lines a removal emptied; a page's own blank lines stay. A removal never takes a line break, so line
+  // numbers in the result are the text's.
+  return out.split('\n').filter((value, number) => !(touched.has(number) && value.trim() === '')).join('\n')
 }

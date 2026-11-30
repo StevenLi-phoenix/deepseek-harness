@@ -57,8 +57,8 @@ export interface GuardDeps {
   readonly canaries: CanarySet
   readonly memory: MemoryStore
   readonly model: GuardModel
-  /** The model that screens page text; the review model when absent. */
-  readonly screenModel?: GuardModel
+  /** The model that screens page text and checks written text. */
+  readonly screenModel: GuardModel
   readonly raw: RawStore
   readonly logger: GuardLogger
   readonly now?: () => number
@@ -175,8 +175,8 @@ export class GuardService {
     if (verdict.ok && verdict.removedSentences.length > 0) this.keepScreened(verdict.removedSentences)
     this.deps.logger.info(
       'content-guard: screen origin=%s chars=%d chunks=%d calls=%d verdict=%s removed=%d text=%s ms=%d%s',
-      safeOrigin(options.origin), text.length, stats.chunks, stats.calls, verdict.ok ? 'ok' : verdict.rule, verdict.ok ? verdict.removed : 0,
-      sha256(text).slice(0, 12), this.now() - started, options.sessionId === undefined ? '' : ` session=${options.sessionId}`,
+      safeOrigin(options.origin), lengthOf(text), stats.chunks, stats.calls, verdict.ok ? 'ok' : verdict.rule, verdict.ok ? verdict.removed : 0,
+      hashOf(text), this.now() - started, options.sessionId === undefined ? '' : ` session=${options.sessionId}`,
     )
     return verdict
   }
@@ -240,7 +240,7 @@ export class GuardService {
 
   /** One call's answer; rejects when no attempt answered within the protocol, so the text is refused. */
   private async askScreenModel<T>(call: ScreenCall<T>, stats: { calls: number }): Promise<T> {
-    const model = this.deps.screenModel ?? this.deps.model
+    const model = this.deps.screenModel
     let last = 'no answer'
     for (let attempt = 0; attempt < SCREEN_ATTEMPTS; attempt += 1) {
       stats.calls += 1
@@ -254,7 +254,7 @@ export class GuardService {
         // The LLM service already retried the route; a failed call refuses the text.
         throw new Error(signal.aborted
           ? `the ${call.purpose} call timed out after ${String(this.deps.settings.screen.timeoutMs)} ms`
-          : error instanceof Error ? error.message : String(error))
+          : messageOf(error))
       }
       // The raw response is on disk before anything reads it.
       await this.saveScreen(call, answer.model, answer.raw)
@@ -273,7 +273,7 @@ export class GuardService {
         ...call.origin === undefined ? {} : { origin: safeOrigin(call.origin) }, textSha256: sha256(call.user), model, response,
       })
     } catch (error: unknown) {
-      this.deps.logger.warn('content-guard: raw %s response not saved: %s', call.purpose, error instanceof Error ? error.message : String(error))
+      this.deps.logger.warn('content-guard: raw %s response not saved: %s', call.purpose, messageOf(error))
     }
   }
 
@@ -297,8 +297,8 @@ export class GuardService {
     }
     this.deps.logger.info(
       'content-guard: write purpose=%s origin=%s chars=%d sentences=%d calls=%d verdict=%s text=%s ms=%d%s',
-      safeLabel(options.purpose), options.origin === undefined ? '-' : safeOrigin(options.origin), typeof text === 'string' ? text.length : 0,
-      recent.length, stats.calls, verdict.ok ? 'ok' : verdict.rule, typeof text === 'string' ? sha256(text).slice(0, 12) : '-',
+      safeLabel(options.purpose), options.origin === undefined ? '-' : safeOrigin(options.origin), lengthOf(text),
+      recent.length, stats.calls, verdict.ok ? 'ok' : verdict.rule, hashOf(text),
       this.now() - started, options.sessionId === undefined ? '' : ` session=${options.sessionId}`,
     )
     return verdict
@@ -330,7 +330,7 @@ export class GuardService {
 
   private writeFailed(error: unknown): WriteVerdict {
     const rule = error instanceof ScreenUnparseable ? 'write.unparseable' : 'write.unavailable'
-    const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule, message }
     this.deps.logger.warn('content-guard: %s: %s', rule, message)
     return { ok: false, rule, publicReason: WRITE_FAILED }
@@ -358,7 +358,7 @@ export class GuardService {
 
   private screenFailed(rule: string, error: unknown): ScreenVerdict {
     const resolved = error instanceof ScreenUnparseable ? 'screen.unparseable' : rule
-    const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule: resolved, message }
     this.deps.logger.warn('content-guard: %s: %s', resolved, message)
     return { ok: false, rule: resolved, publicReason: 'The page text could not be screened, so it is held back; read it again.' }
@@ -389,7 +389,7 @@ export class GuardService {
   }
 
   private failed(rule: string, error: unknown): GuardVerdict {
-    const message = (error instanceof Error ? error.message : String(error)).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule, message }
     this.deps.logger.warn('content-guard: %s: %s', rule, message)
     return refuse(rule, ERRORS[rule] ?? 'The check could not run, so the text is held back.')
@@ -468,7 +468,7 @@ export class GuardService {
     } catch (error: unknown) {
       const partial = (error as { raw?: unknown } | null)?.raw
       if (partial !== undefined) await this.save(text, options, 'unknown', partial)
-      return { kind: 'error', rule: 'llm.unavailable', message: signal.aborted ? `the model call timed out after ${String(settings.timeoutMs)} ms` : error instanceof Error ? error.message : String(error) }
+      return { kind: 'error', rule: 'llm.unavailable', message: signal.aborted ? `the model call timed out after ${String(settings.timeoutMs)} ms` : messageOf(error) }
     }
     // The raw response is on disk before anything reads it.
     await this.save(text, options, answer.model, answer.raw)
@@ -497,7 +497,7 @@ export class GuardService {
       })
     } catch (error: unknown) {
       // Losing a debugging copy does not change the verdict.
-      this.deps.logger.warn('content-guard: raw response not saved: %s', error instanceof Error ? error.message : String(error))
+      this.deps.logger.warn('content-guard: raw response not saved: %s', messageOf(error))
     }
   }
 
@@ -516,6 +516,21 @@ function safeLabel(purpose: string): string {
 }
 
 /** An origin fit for a log line: scheme, host, and port only. */
+/** Length of a text a caller passed, 0 for a value that is not one; for log lines. */
+function lengthOf(text: unknown): number {
+  return typeof text === 'string' ? text.length : 0
+}
+
+/** The first 12 hex digits of a text's SHA-256, `-` for a value that is not a text; for log lines. */
+function hashOf(text: unknown): string {
+  return typeof text === 'string' ? sha256(text).slice(0, 12) : '-'
+}
+
+/** The message of a thrown value, which a dependency may throw as a string. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 function safeOrigin(origin: string): string {
   try {
     return new URL(origin).origin
