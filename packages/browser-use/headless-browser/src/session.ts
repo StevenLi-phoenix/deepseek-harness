@@ -14,7 +14,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
@@ -287,6 +287,85 @@ function shortText(text: string, max = 60): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line
 }
 
+/** A file as a file input's `accept` judges it: its name and media type. */
+interface AcceptedFile {
+  readonly name: string
+  readonly type: string
+}
+
+/** Media types of the extensions an application form is sent, for an `accept` that lists types instead of extensions. */
+const UPLOAD_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  txt: 'text/plain',
+  rtf: 'application/rtf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+}
+
+/**
+ * The files an attach sends, as `accept` judges them.
+ * @param paths - absolute paths, or payloads with their own name and type.
+ */
+function acceptedFiles(paths: readonly string[] | readonly UploadPayload[]): AcceptedFile[] {
+  return paths.map((file) => {
+    if (typeof file !== 'string') return { name: file.name, type: file.mimeType }
+    const name = basename(file)
+    const extension = /\.([^.]+)$/u.exec(name)?.[1]?.toLowerCase() ?? ''
+    return { name, type: UPLOAD_MEDIA_TYPES[extension] ?? '' }
+  })
+}
+
+/**
+ * Whether a file input's `accept` admits every file. No `accept` admits all; a
+ * file of unknown type passes a type-only token, since the page has the last say.
+ * Playwright serialises this function.
+ * @param node - the file input.
+ * @param files - the files' names and media types.
+ */
+function acceptsFiles(node: Element, files: readonly AcceptedFile[]): boolean {
+  const tokens = ((node as HTMLInputElement).accept || '').split(',').map(token => token.trim().toLowerCase()).filter(token => token !== '')
+  if (tokens.length === 0) return true
+  return files.every((file) => {
+    const name = file.name.toLowerCase()
+    const type = file.type.toLowerCase()
+    return tokens.some(token => token.startsWith('.')
+      ? name.endsWith(token)
+      : type === '' || (token.endsWith('/*') ? type.startsWith(token.slice(0, -1)) : type === token))
+  })
+}
+
+/**
+ * Choose the file input that takes the files: the one an index names, or else
+ * the first whose `accept` admits them. SAP's SmartRecruiters form puts an
+ * image-only avatar input before its résumé drop zones, so page order alone
+ * sent a PDF where only pictures go.
+ * @param ref - the selector or trigger, for errors.
+ * @param inputs - candidate indices of the file inputs.
+ * @param index - the index the call gave.
+ * @param element - the candidate at an index.
+ * @param files - the files.
+ * @returns the candidate index and its position among the file inputs.
+ * @throws Error - when the index is out of range, or no named input admits the files.
+ */
+async function pickFileInput(ref: string, inputs: readonly number[], index: number | undefined,
+  element: (index: number) => Actionable, files: readonly AcceptedFile[]): Promise<{ readonly pick: number; readonly position: number }> {
+  if (index !== undefined && inputs[index] === undefined) throw new Error(await indexOutOfRange(ref, inputs, index, element))
+  const admits: boolean[] = []
+  for (const candidate of inputs) admits.push(await element(candidate).evaluate(acceptsFiles, files))
+  const position = index ?? admits.indexOf(true)
+  const pick = inputs[position]
+  if (pick !== undefined && admits[position] === true) return { pick, position }
+  const names = files.map(file => file.name).join(', ')
+  const listing = await indexOutOfRange(ref, inputs, undefined, element)
+  const which = /\(([^)]*)\);/u.exec(listing)?.[1] ?? ''
+  throw new Error(index === undefined
+    ? `${ref}: none of its ${String(inputs.length)} file input(s) accepts ${names} (${which}); nothing was attached. Name the upload field the form asks for this file in.`
+    : `${ref} index ${String(index)} does not accept ${names} (${which}); nothing was attached. Choose the index whose accept lists this file type.`)
+}
+
 /**
  * The error for an upload index past the file inputs a target found: the valid range, what each input is, and why one
  * may be missing (workers passed index 1 for a cover-letter field 44 times in one round, and most forms show that
@@ -498,7 +577,7 @@ export type SecretField = 'password' | 'username'
 export interface AttachTarget {
   /** CSS selector of an `input[type=file]`; hidden inputs are expected and allowed. */
   readonly selector?: string
-  /** Which matching file input, in document order; 0 when omitted. */
+  /** Which matching file input, in document order; when omitted, the first whose accept admits the files. */
   readonly index?: number
   /**
    * A visible control whose click opens the file chooser, guarded like a click;
@@ -517,6 +596,8 @@ export interface AttachOutcome {
   readonly inputs?: number
   /** The trigger the guard cleared, when one was used. */
   readonly target?: TargetChoice
+  /** Which of the matched file inputs took the files, counted from 0, when a selector named several. */
+  readonly index?: number
 }
 
 /** A secret fill that the page refused before any character was written. */
@@ -1872,18 +1953,17 @@ export class HeadlessBrowserSession {
         if (inputs.length > 0 && inputs.length === resolution.facts.length) {
           // The trigger named the hidden file input itself, as SAP SuccessFactors labels its own with "Upload from Device";
           // it takes the files the way a selector-named input does.
-          const pick = inputs[target.index ?? 0]
-          if (pick === undefined) {
-            throw new Error(await indexOutOfRange(resolution.ref, inputs, target.index, index => resolution.element(index)))
-          }
+          const files = acceptedFiles(paths)
+          const { pick, position } = await pickFileInput(resolution.ref, inputs, target.index, index => resolution.element(index), files)
           const input = resolution.element(pick)
           if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
             throw new Error(`${resolution.ref} takes one file; attach the files one call each`)
           }
           if (this.#job.getStore() !== undefined) this.#authorizeTarget(resolution.url, resolution.facts[pick])
           await input.setInputFiles(paths)
-          this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to it on %s', resolution.ref, paths.length, pageOrigin(page.url()))
-          return { url: page.url(), ref: resolution.ref, inputs: inputs.length }
+          this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to input %d of %d on %s',
+            resolution.ref, paths.length, position, inputs.length, pageOrigin(page.url()))
+          return { url: page.url(), ref: resolution.ref, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
@@ -1913,8 +1993,7 @@ export class HeadlessBrowserSession {
       if (inputs.length === 0) {
         throw new Error(`${selector} matches no input[type=file] (${String(count)} element(s) matched); name the file input, or pass trigger for the button that opens the chooser`)
       }
-      const pick = inputs[target.index ?? 0]
-      if (pick === undefined) throw new Error(await indexOutOfRange(selector, inputs, target.index, index => locator.nth(index)))
+      const { pick, position } = await pickFileInput(selector, inputs, target.index, index => locator.nth(index), acceptedFiles(paths))
       const input = locator.nth(pick)
       if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
         throw new Error(`${selector} takes one file; attach the files one call each`)
@@ -1923,8 +2002,8 @@ export class HeadlessBrowserSession {
         this.#authorizeTarget(located?.frame?.url() ?? page.url(), readElementFacts(await input.evaluate(probeElement)))
       }
       await input.setInputFiles(paths)
-      this.#log.info('headless-browser: attached %d file(s) to %s on %s', paths.length, selector, pageOrigin(page.url()))
-      return { url: page.url(), ref: selector, inputs: inputs.length }
+      this.#log.info('headless-browser: attached %d file(s) to %s input %d of %d on %s', paths.length, selector, position, inputs.length, pageOrigin(page.url()))
+      return { url: page.url(), ref: selector, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
     })
   }
 

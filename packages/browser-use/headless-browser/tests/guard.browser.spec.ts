@@ -7,7 +7,7 @@
  * rest of the package tests.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -442,6 +442,25 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     const page = await app.browser.page()
     expect(await page.evaluate(() => document.querySelector('#first-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('Ada')
     expect(await page.evaluate(() => document.querySelector('#last-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('')
+  }, 120_000)
+
+  it('passes over a file input whose accept refuses the file, as SmartRecruiters\' image-only avatar ahead of its résumé field', async () => {
+    const app = await boot()
+    const dir = mkdtempSync(join(tmpdir(), 'hb-accept-'))
+    try {
+      const resume = join(dir, 'resume.pdf')
+      writeFileSync(resume, '%PDF-1.4 test')
+      await load(app, [
+        '<div><input id="avatar" type="file" accept=".jpg,.png,.webp" style="display:none">',
+        '<input id="resume" type="file" accept=".doc, .pdf, .docx" style="display:none"></div>',
+      ].join(''))
+      expect(await app.browser.attachFiles({ selector: 'input[type=file]' }, [resume])).toMatchObject({ inputs: 2, index: 1 })
+      const page = await app.browser.page()
+      expect(await page.evaluate(() => (document.getElementById('resume') as HTMLInputElement).files?.[0]?.name)).toBe('resume.pdf')
+      expect(await page.evaluate(() => (document.getElementById('avatar') as HTMLInputElement).files?.length)).toBe(0)
+      await expect(app.browser.attachFiles({ selector: 'input[type=file]', index: 0 }, [resume])).rejects.toThrow(/index 0 does not accept resume\.pdf/u)
+      await expect(app.browser.attachFiles({ selector: '#avatar' }, [resume])).rejects.toThrow(/none of its 1 file input\(s\) accepts resume\.pdf/u)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   }, 120_000)
 
   it('types a month into a Workday-style segment whose display pads the number', async () => {

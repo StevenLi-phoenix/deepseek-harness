@@ -1247,7 +1247,7 @@ describe('a trigger that names the file input itself', () => {
     const trigger = { selector: 'input[type=file]' }
     await expect(session.attachFiles({ trigger, index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s), so index runs from 0 to 1 (0: id=one; 1: id=many); index 5 is out of range.')
     await expect(session.attachFiles({ trigger }, files)).rejects.toThrow('input[type=file] takes one file; attach the files one call each')
-    expect(await session.attachFiles({ trigger, index: 1 }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 2 })
+    expect(await session.attachFiles({ trigger, index: 1 }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 2, index: 1 })
     expect(page.attached.get(element('#many'))).toEqual(files)
     await session.close()
   })
