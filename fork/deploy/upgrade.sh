@@ -28,8 +28,14 @@ pnpm exec vitest run packages/fork
 if [ -n "$BUILD_ONLY" ]; then
   "$ROOT/fork/deploy/pack-hot-plugins.sh" "$DIST/hot"
 elif [ ! -d "$DIST/dsh" ]; then
-  pnpm run release:pack --family vendor --out "$DIST/vendor"
-  pnpm run release:pack --family dsh --out "$DIST/dsh"
+  # Pack beside the final directories and rename only after both packs succeed: a pack killed halfway must not leave a
+  # directory that the next build of this commit takes as finished (2026-11-30: a stopped deploy left dist/<sha>/dsh
+  # without the dsh tarball, and the retry installed a build with no lib/bin.js).
+  rm -rf "$DIST/vendor.partial" "$DIST/dsh.partial" "$DIST/vendor"
+  pnpm run release:pack --family vendor --out "$DIST/vendor.partial"
+  pnpm run release:pack --family dsh --out "$DIST/dsh.partial"
+  mv "$DIST/vendor.partial" "$DIST/vendor"
+  mv "$DIST/dsh.partial" "$DIST/dsh"
 fi
 "$ROOT/fork/deploy/check-prune-builds.sh"
 # Only this commit's tarballs stay: every deploy adds a directory, and any commit rebuilds from git.
