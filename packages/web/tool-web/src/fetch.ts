@@ -510,16 +510,19 @@ export function presentFetchResult(args: { url: string }, result: ToolResult): W
  * @param digest - the helper that answers the prompt.
  * @param maxOutputChars - cap on the output, and the floor of the source characters converted.
  * @param signal - the tool call's signal; its abort ends the helper request.
+ * @param screen - screens the helper's input and the fallback page text; without it both are used as fetched.
  * @returns the output value: the answer as a text body, or the page window when there is no answer.
  */
 export async function digestFetchResult(result: WebFetchResult, input: { start?: number; prompt: string }, digest: PageDigest,
-  maxOutputChars: number, signal: AbortSignal): Promise<WebFetchValue> {
+  maxOutputChars: number, signal: AbortSignal, screen?: FetchScreen): Promise<WebFetchValue> {
   // The helper reads more than the calling model would be shown, so convert more source; the bound keeps the
   // synchronous turndown walk to about a second on a large page.
   const rendered = renderBody(result.body, Math.max(maxOutputChars, digest.maxInputChars * DIGEST_SOURCE_FACTOR))
   const text = compactPage(rendered.text)
   const from = Math.min(input.start ?? 0, text.length)
-  const page = text.slice(from, from + digest.maxInputChars)
+  const window = text.slice(from, from + digest.maxInputChars)
+  // The helper is a model too: it reads the screened text, so a sentence written to it cannot steer the answer.
+  const page = screen === undefined ? window : await screen(window, result.url)
   const outcome = page.trim() === ''
     ? { ok: false as const, reason: 'the page has no text', ms: 0 }
     : await digest.digest({ url: result.url, prompt: input.prompt, page, from, total: text.length }, signal)
@@ -535,10 +538,34 @@ export async function digestFetchResult(result: WebFetchResult, input: { start?:
       + '\n\n(Written by a helper model from the page; it can miss items. Call web_fetch without prompt to read the page itself.)'
     return { url: result.url, statusCode: result.statusCode, truncated: false, body: { kind: 'text', content } }
   }
-  const value = pageFetchResult(result, input.start ?? 0, maxOutputChars)
+  const value = await screenFetchValue(pageFetchResult(result, input.start ?? 0, maxOutputChars), maxOutputChars, screen)
   const note = `No digest (${outcome.reason}); the page text follows.`
   const content = value.body.kind === 'html' ? `<p>${escapeHtml(note)}</p>\n${value.body.content}` : `${note}\n\n${value.body.content}`
   return { ...value, body: { ...value.body, content } }
+}
+
+/**
+ * Screens fetched page text before the model or the helper reads it.
+ * @param text - the rendered page text.
+ * @param url - the page it came from.
+ * @returns the text without the sentences written to an automated reader.
+ * @throws when the text cannot be screened; the message may go to the model.
+ */
+export type FetchScreen = (text: string, url: string) => Promise<string>
+
+/**
+ * The window of a fetch as screened text: an HTML window is rendered to the markdown the model would see, then screened,
+ * so the result carries text and the output renders it verbatim.
+ * @param value - the window about to be returned.
+ * @param maxOutputChars - cap on the source characters rendered.
+ * @param screen - the screen; the value is returned as it is without one.
+ * @returns the window with its body screened.
+ */
+export async function screenFetchValue(value: WebFetchValue, maxOutputChars: number, screen?: FetchScreen): Promise<WebFetchValue> {
+  if (screen === undefined) return value
+  const rendered = renderBody(value.body, maxOutputChars)
+  const content = await screen(rendered.text, value.url)
+  return { ...value, truncated: value.truncated || rendered.sourceTruncated, body: { kind: 'text', content } }
 }
 
 /** Escape text for an HTML text node, so a note prepended to markup renders as text. */
@@ -559,8 +586,11 @@ function escapeHtml(text: string): string {
  *   {@link formatFetchOutput}) and on source characters converted synchronously.
  * @param publicOnly - whether the provider must enforce public-only connections on every hop.
  * @param digest - the helper model that answers a call's `prompt` over the page; without it the tool offers no `prompt`.
+ * @param screen - screens page text before the model or the helper reads it; the text is returned as fetched without it.
  */
-export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChars: number, publicOnly = false, digest?: PageDigest): void {
+export function applyWebFetchTool(
+  ctx: Context, timeoutMs: number, maxOutputChars: number, publicOnly = false, digest?: PageDigest, screen?: FetchScreen,
+): void {
   ctx.systemPrompt.section({
     name: 'tool:web_fetch',
     order: ctx.systemPrompt.getSectionOrder('TOOL_WEB_FETCH'),
@@ -639,9 +669,9 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         exec.signal,
       )
       if (input.prompt !== undefined && digest !== undefined) {
-        return await digestFetchResult(result, { ...input, prompt: input.prompt }, digest, maxOutputChars, exec.signal)
+        return await digestFetchResult(result, { ...input, prompt: input.prompt }, digest, maxOutputChars, exec.signal, screen)
       }
-      const value = pageFetchResult(result, input.start ?? 0, maxOutputChars)
+      const value = await screenFetchValue(pageFetchResult(result, input.start ?? 0, maxOutputChars), maxOutputChars, screen)
       if (value.start !== undefined) {
         ctx.logger.info('tool-web: web_fetch window %d-%d of %d characters%s', value.start, value.start + value.body.content.length,
           value.totalChars, value.next === undefined ? '' : ', more follows')

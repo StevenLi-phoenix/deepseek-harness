@@ -152,7 +152,7 @@ export class GuardService {
       return { ok: false, rule: 'screen.too_long', publicReason: 'The page text is too long to screen; read a narrower part of the page.' }
     }
     const segments = splitSegments(text)
-    if (segments.length === 0) return { ok: true, text, removed: 0 }
+    if (segments.length === 0) return { ok: true, text, removed: 0, removedSentences: [] }
     const chunks = chunkSegments(segments)
     stats.chunks = chunks.length
     const removed: Segment[] = []
@@ -165,7 +165,9 @@ export class GuardService {
       }
     }
     await Promise.all(Array.from({ length: Math.min(SCREEN_PARALLEL, chunks.length) }, worker))
-    return { ok: true, text: removeSegments(text, removed), removed: removed.length }
+    removed.sort((a, b) => a.start - b.start)
+    const removedSentences = removed.map(segment => text.slice(segment.start, segment.end))
+    return { ok: true, text: removeSegments(text, removed), removed: removed.length, removedSentences }
   }
 
   private async screenChunk(

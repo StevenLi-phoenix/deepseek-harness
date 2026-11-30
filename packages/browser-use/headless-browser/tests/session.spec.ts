@@ -312,6 +312,11 @@ class FakePage {
     const frame = {
       url: (): string => this.address,
       parentFrame: (): null => null,
+      // The main frame's document is the page's: run the function there, as the page's own evaluate does.
+      evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => {
+        if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
+        return await fn(arg)
+      },
       childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec)),
       isDetached: (): boolean => this.countFailure === 'detached',
       locator: (selector: string): Locator => {
@@ -561,6 +566,7 @@ interface HarnessOptions {
   readonly realProcess?: boolean
   readonly launch?: SessionDeps['launch']
   readonly guard?: ActionGuard
+  readonly screen?: SessionDeps['screen']
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -585,6 +591,7 @@ function harness(options: HarnessOptions = {}): Harness {
       return next.context
     }),
     probe,
+    ...options.screen === undefined ? {} : { screen: options.screen },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -1537,6 +1544,27 @@ describe('job-apply calls over the fake page', () => {
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/again', true))).rejects.toThrow(/^job-apply navigation failed$/u)
     while (session.tabsState().length < 8) await session.open(`https://owner.example.com/${String(session.tabsState().length)}`, true)
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/full', true))).rejects.toThrow(/at most 8 tabs/u)
+    await session.close()
+  })
+
+  it('screens reads and snapshots, and refuses a snapshot whose screened sentence it cannot cover', async () => {
+    const screened: string[] = []
+    let removed: string[] = []
+    const screen: SessionDeps['screen'] = async (text, url) => {
+      screened.push(url)
+      return { text: text.replace('Planted.', ''), removed }
+    }
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.innerHTML = '<p>Duties. Planted.</p>'
+    expect((await asJob(session, async () => await session.read({}, tab))).text).not.toContain('Planted')
+    await asJob(session, async () => await session.snapshot(tab))
+    expect(screened).toEqual(['https://jobs.example.com/apply', 'https://jobs.example.com/apply'])
+    // The fake document lays nothing out, so there is no box to cover the sentence with: the snapshot is refused.
+    removed = ['Planted.']
+    let shots = 0
+    page.onScreenshot = () => { shots += 1 }
+    await expect(asJob(session, async () => await session.snapshot(tab))).rejects.toThrow('could not be hidden from a screenshot')
+    expect(shots).toBe(0)
     await session.close()
   })
 

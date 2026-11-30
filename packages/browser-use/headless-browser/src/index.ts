@@ -20,6 +20,7 @@ import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
 import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
 import { LiveView } from './live-view.ts'
+import type { PageScreen } from './read.ts'
 import { PAGE_PATH, mountTakeoverRoutes } from './routes.ts'
 import { HeadlessBrowserSession } from './session.ts'
 import { TabStore } from './tab-store.ts'
@@ -65,6 +66,29 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** The slice of `ctx.contentGuard` a screened read uses; the guard is a fork service this package does not import. */
+interface ScreenGuard {
+  screen(text: string, options: { readonly origin: string }): Promise<
+    | { readonly ok: true; readonly text: string; readonly removedSentences: readonly string[] }
+    | { readonly ok: false; readonly publicReason: string }
+  >
+}
+
+/**
+ * The read screen over `ctx.contentGuard`, looked up per read so a guard that reloads is picked up.
+ * @param ctx - the plugin's context.
+ * @returns a screen that rejects with a reason the model may read when the guard is missing or refuses the text.
+ */
+function guardScreen(ctx: Context): PageScreen {
+  return async (text, url) => {
+    const guard = ctx.get('contentGuard') as ScreenGuard | undefined
+    if (guard === undefined) throw new Error('The page text could not be screened, so it is held back: the content guard is not running.')
+    const verdict = await guard.screen(text, { origin: url })
+    if (!verdict.ok) throw new Error(verdict.publicReason)
+    return { text: verdict.text, removed: verdict.removedSentences }
+  }
+}
+
 /** Plugin name registered with the Loader. */
 export const name = 'headless-browser'
 
@@ -92,6 +116,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
+    ...config.screenReads ? { screen: guardScreen(ctx) } : {},
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))

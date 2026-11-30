@@ -32,10 +32,11 @@ export interface ScreenOptions {
 
 /**
  * The screen's answer: the text without the sentences written to an automated reader, or a refusal when the text could
- * not be screened. A refusal's reason never contains any of the text.
+ * not be screened. A refusal's reason never contains any of the text. `removedSentences` lets the caller hide the same
+ * sentences elsewhere, such as in a screenshot; it must not reach a model or a log.
  */
 export type ScreenVerdict =
-  | { readonly ok: true; readonly text: string; readonly removed: number }
+  | { readonly ok: true; readonly text: string; readonly removed: number; readonly removedSentences: readonly string[] }
   | { readonly ok: false; readonly rule: string; readonly publicReason: string }
 
 /** Counts for the Settings overview, without any text. */

@@ -30,7 +30,11 @@ import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
 import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
 import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
-import { MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError, type FrameRef, type ReadPage, type ReadRequest, type ReadResult } from './read.ts'
+import { coverSentences, uncover } from './mask.ts'
+import {
+  MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError,
+  type FrameRef, type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
+} from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
@@ -45,7 +49,7 @@ import {
   VISIBILITY_THRESHOLD,
   type ElementFacts,
 } from './visibility.ts'
-import { visibleText, type SeenText } from './visible-text.ts'
+import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -136,6 +140,8 @@ export interface SessionDeps {
   readonly jobTabIdleMs?: number
   /** Clock for the job-apply tab leases; tests pass a fake one. */
   readonly now?: () => number
+  /** Screens page text before a read returns it or a screenshot shows it; reads are not screened without it. */
+  readonly screen?: PageScreen
 }
 
 const JOB_OWNER_PREFIX = 'job-apply:'
@@ -1407,19 +1413,49 @@ export class HeadlessBrowserSession {
     return await this.#guarded('taking a snapshot', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const scoped = this.#job.getStore()
-      if (scoped !== undefined) {
-        const url = page.url()
-        const data = await page.screenshot({ fullPage, type: 'png' })
-        this.#assertJobUrl(page.url())
-        if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-        return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+      const covered = await this.#coverScreened(page)
+      try {
+        const scoped = this.#job.getStore()
+        if (scoped !== undefined) {
+          const url = page.url()
+          const data = await page.screenshot({ fullPage, type: 'png' })
+          this.#assertJobUrl(page.url())
+          if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+        }
+        await mkdir(this.#config.snapshotDir, { recursive: true })
+        const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
+        await page.screenshot({ path, fullPage })
+        return { path, url: page.url() }
+      } finally {
+        if (covered) await uncoverFrames(page)
       }
-      await mkdir(this.#config.snapshotDir, { recursive: true })
-      const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
-      await page.screenshot({ path, fullPage })
-      return { path, url: page.url() }
     })
+  }
+
+  /**
+   * Cover, for one capture, the sentences a read of this page leaves out as written to an automated reader.
+   * @param page - the page about to be captured.
+   * @returns whether boxes were added and must be removed after the capture.
+   * @throws when the text cannot be screened, or a screened sentence cannot be found to cover.
+   */
+  async #coverScreened(page: Page): Promise<boolean> {
+    const screen = this.#deps.screen
+    if (screen === undefined) return false
+    const { removed } = await screen(stripInvisible((await readable(page).innerText()) ?? ''), page.url())
+    if (removed.length === 0) return false
+    const found = new Set<number>()
+    for (const frame of page.frames()) {
+      // A frame that went away has nothing left to show.
+      const indexes = await frame.evaluate(coverSentences, removed).catch(() => [] as number[])
+      for (const index of indexes) found.add(index)
+    }
+    if (found.size < removed.length) {
+      await uncoverFrames(page)
+      throw new Error('This page holds text that could not be hidden from a screenshot; read the page as text instead.')
+    }
+    this.#log.info('headless-browser: covered %d screened sentences on %s for a screenshot', removed.length, pageOrigin(page.url()))
+    return true
   }
 
   /**
@@ -1446,7 +1482,7 @@ export class HeadlessBrowserSession {
       const page = await this.page(tab)
       this.#assertJobUrl(page.url())
       const missAdvice = async (selector: string): Promise<string> => await this.#missAdvice(page, selector)
-      const result = await readText({ ...readable(page), missAdvice }, tab, request)
+      const result = await readText({ ...readable(page), missAdvice }, tab, request, this.#deps.screen)
       // Counts only: the withheld text must not reach a log either.
       if (result.withheld !== undefined) {
         const origin = pageOrigin(result.url)
@@ -2722,6 +2758,15 @@ async function sleepMs(ms: number): Promise<void> {
  * @param page - the tab's page.
  * @returns the page operations one read needs.
  */
+/**
+ * Remove the boxes {@link coverSentences} added, from every frame of a page.
+ * @param page - the captured page.
+ */
+async function uncoverFrames(page: Page): Promise<void> {
+  // A frame that went away took its boxes with it.
+  await Promise.all(page.frames().map(async frame => await frame.evaluate(uncover).catch(() => 0)))
+}
+
 function readable(page: Page): ReadPage {
   let withheld = 0
   return {

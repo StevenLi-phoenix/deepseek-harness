@@ -58,6 +58,13 @@ export interface Config {
    * @default true
    */
   sensitiveActions: boolean
+  /**
+   * Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a
+   * screenshot: a page's sentences written to an automated reader never reach the agent. A read or screenshot fails
+   * when the guard is not mounted or cannot screen the text. Off, reads return the page text as it is.
+   * @default false
+   */
+  screenReads: boolean
   /** Page viewport width in CSS pixels; live-view frames are scaled to it. @default 1280 */
   viewportWidth: number
   /** Page viewport height in CSS pixels. @default 800 */
@@ -122,6 +129,7 @@ export const Config: z<Config> = z.object({
   headless: z.boolean().default(true),
   stealth: z.boolean().default(true),
   sensitiveActions: z.boolean().default(true),
+  screenReads: z.boolean().default(false),
   viewportWidth: z.natural().min(320).default(1280),
   viewportHeight: z.natural().min(240).default(800),
   jpegQuality: z.natural().min(1).max(100).default(60),

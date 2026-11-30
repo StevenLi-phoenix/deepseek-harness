@@ -102,7 +102,7 @@ describe('GuardService.screen', () => {
   it('removes the sentences the model names, keeps the raw answer, and logs counts without the text', async () => {
     const { guard, model, review, logs, dir } = await harness(user => JSON.stringify({ remove: numbersOf(user, 'perspicacious') }))
     const verdict = await guard.screen(PAGE, { origin: 'https://nyu.joinhandshake.com/jobs/1?x=y', sessionId: 's1' })
-    expect(verdict).toEqual({ ok: true, removed: 1, text: PAGE.replace(`${PLANTED} `, '') })
+    expect(verdict).toEqual({ ok: true, removed: 1, text: PAGE.replace(`${PLANTED} `, ''), removedSentences: [PLANTED] })
     expect(model).toHaveBeenCalledTimes(1)
     expect(model.mock.calls[0]![0].system).toBe(SCREEN_SYSTEM_PROMPT)
     expect(review).not.toHaveBeenCalled()
@@ -117,7 +117,7 @@ describe('GuardService.screen', () => {
   it('answers a repeat from the cache and shares one call between simultaneous screens', async () => {
     const { guard, model } = await harness(() => '{"remove":[]}')
     await Promise.all([guard.screen(PAGE, { origin: 'https://a.example' }), guard.screen(PAGE, { origin: 'https://a.example' })])
-    expect(await guard.screen(PAGE, { origin: 'https://b.example' })).toEqual({ ok: true, removed: 0, text: PAGE })
+    expect(await guard.screen(PAGE, { origin: 'https://b.example' })).toEqual({ ok: true, removed: 0, text: PAGE, removedSentences: [] })
     expect(model).toHaveBeenCalledTimes(1)
   })
 
@@ -159,7 +159,7 @@ describe('GuardService.screen', () => {
   it('refuses a text above the limit and passes an empty one without a call', async () => {
     const { guard, model } = await harness(() => '{"remove":[]}', 50)
     expect(await guard.screen('x'.repeat(51), { origin: 'https://a.example' })).toMatchObject({ ok: false, rule: 'screen.too_long' })
-    expect(await guard.screen(' \n ', { origin: 'not a url' })).toEqual({ ok: true, removed: 0, text: ' \n ' })
+    expect(await guard.screen(' \n ', { origin: 'not a url' })).toEqual({ ok: true, removed: 0, text: ' \n ', removedSentences: [] })
     expect(model).not.toHaveBeenCalled()
   })
 })

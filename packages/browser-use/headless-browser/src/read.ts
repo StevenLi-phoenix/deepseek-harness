@@ -114,6 +114,15 @@ export interface ReadPage {
   missAdvice?(selector: string): Promise<string>
 }
 
+/**
+ * Screens a page's text before the agent sees it.
+ * @param text - the whole text, free of characters a person cannot see.
+ * @param url - the page it came from.
+ * @returns the text without the sentences written to an automated reader, and those sentences.
+ * @throws when the text cannot be screened; the message may go to the model.
+ */
+export type PageScreen = (text: string, url: string) => Promise<{ readonly text: string; readonly removed: readonly string[] }>
+
 /** One character window of a text. */
 interface TextWindow {
   /** Characters skipped from the start. */
@@ -127,17 +136,20 @@ interface TextWindow {
  * @param page - the tab's page.
  * @param tab - the tab id the header names.
  * @param request - the selector and the character window.
+ * @param screen - screens the whole text before the window is cut; the text is used as read without it.
  * @returns the window, the whole text's length, and the header line.
  * @throws SelectorMissError - when the selector matches no element.
  */
-export async function readText(page: ReadPage, tab: string, request: ReadRequest): Promise<ReadResult> {
+export async function readText(page: ReadPage, tab: string, request: ReadRequest, screen?: PageScreen): Promise<ReadResult> {
   const found = await page.innerText(request.selector)
   if (found === undefined && request.selector !== undefined) {
     throw new SelectorMissError(request.selector, await page.missAdvice?.(request.selector))
   }
   const raw = found ?? ''
-  const text = stripInvisible(raw)
-  const withheld = (page.withheld?.() ?? 0) + countCharacters(raw) - countCharacters(text)
+  const visible = stripInvisible(raw)
+  const withheld = (page.withheld?.() ?? 0) + countCharacters(raw) - countCharacters(visible)
+  // Screened as a whole, so a sentence is judged in its context and every window of the text agrees.
+  const text = screen === undefined ? visible : (await screen(visible, page.url())).text
   const total = countCharacters(text)
   const limit = windowLimit(request.limit)
   const start = Math.min(Math.max(request.offset ?? 0, 0), total)

@@ -12,5 +12,10 @@
     # Web UI (/headless-browser) for a sign-in or a CAPTCHA; the profile directory keeps the sign-in
     # across restarts. Rows added here, not in the owner's profile patch, because that layer only
     # overrides a row that already exists.
+    # screenReads: page text goes through ctx.contentGuard.screen (the guard bundle) before a read returns it, and the
+    # same sentences are covered in a screenshot, so a page's sentences written to an AI reader never reach an agent.
+    # The owner's profile patch replaces this config when it sets one, so it restates screenReads there.
     - id: headless-browser
       name: '@deepseek-ai/dsh-headless-browser'
+      config:
+        screenReads: true
