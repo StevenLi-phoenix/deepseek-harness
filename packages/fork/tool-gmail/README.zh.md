@@ -35,9 +35,9 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `timeZone` | `America/New_York` | 显示日期用的 IANA 时区；未知时区会让加载失败 |
-| `mode` | `full` | `full` 注册主人使用的完整工具集；`verification-only` 注册 `gmail_accounts` 和 `gmail_verification_code`；`inbox-only` 只注册 `gmail_search` 和 `gmail_read` |
+| `mode` | `full` | `full` 注册主人使用的完整工具集；`verification-only` 注册 `gmail_accounts` 和 `gmail_verification_code`；`inbox-only` 只注册 `gmail_search` 和 `gmail_read`；`inbox-draft` 再加上不带附件的 `gmail_draft`，不发送任何邮件 |
 
-`verification-only` 用于有 `jobApplyBrowser` 提供 Session 浏览器隔离的 preset。`gmail_accounts` 只返回账号 ID 和邮箱地址。`gmail_verification_code` 接受 `account`、`sender_domain`、可选的 `lookback_minutes`（默认 30 分钟，限制在 1 至 1,440 分钟）和可选的 `employer`（申请页上显示的雇主名）。只用已知的账号 ID 分类邮件、不下载附件也不修改邮件时，用 `inbox-only`。
+`verification-only` 用于有 `jobApplyBrowser` 提供 Session 浏览器隔离的 preset。`gmail_accounts` 只返回账号 ID 和邮箱地址。`gmail_verification_code` 接受 `account`、`sender_domain`、可选的 `lookback_minutes`（默认 30 分钟，限制在 1 至 1,440 分钟）和可选的 `employer`（申请页上显示的雇主名）。只用已知的账号 ID 分类邮件、不下载附件也不修改邮件时，用 `inbox-only`；`inbox-draft` 还能存回复草稿，由主人发送。
 
 -----
 

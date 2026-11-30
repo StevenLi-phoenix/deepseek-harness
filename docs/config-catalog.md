@@ -2506,7 +2506,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:27`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:34`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2619,6 +2619,12 @@ export interface JobApplyConfig {
   uploadFiles: Record<string, string>
   /** Canonical job clone containing private PDFs and cover_letters/. */
   coverLetterRoot: string
+  /**
+   * Mount only the tools that look and navigate (open, tabs, resume, snapshot,
+   * read, click, scroll, close): an inbox triage worker reads Handshake messages
+   * but cannot type, upload, or fill a password. @default false
+   */
+  readOnly?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-headless-browser -->
@@ -6194,8 +6200,8 @@ export interface Config {
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, or mail triage reads only. */
-  mode?: 'full' | 'verification-only' | 'inbox-only'
+  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-gmail -->
