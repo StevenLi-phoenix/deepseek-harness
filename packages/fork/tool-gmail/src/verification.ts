@@ -276,6 +276,8 @@ function pinHint(browser: JobApplyBrowser, live: string): { hint: string } | Rec
 }
 
 /** What a worker does when the application step of an Oracle, Taleo or Eightfold site links nowhere. */
+const NO_TAB_HINT = 'This Session has no job application tab open on a public site, so no sender can be checked. Open the application page '
+  + '(the sign-in or activation step) with headless_browser_open in this Session, then ask again with the same sender_domain.'
 const VOUCH_HINT = 'No page of this site open in your tabs links to that sender domain. Open the job\'s posting page on '
   + 'this same site in a second tab with headless_browser_open (it links to the employer\'s own website and its ATS vendor), keep the '
   + 'application tab open, then call gmail_verification_code again without requesting another code.'
@@ -345,7 +347,11 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
         return { ...NO_CODE, error: 'domain_mismatch' }
       }
       const before = await liveHost(browser, sessionId, exec.signal)
-      if (browser === undefined || sessionId === undefined || before === null) return mismatch()
+      if (browser === undefined || sessionId === undefined || before === null) {
+        // TransUnion's retries failed here with no open application tab and read it as a sender problem.
+        ctx.logger.warn('tool-gmail: gmail_verification_code domain_mismatch: no live job application tab in this Session')
+        return { ...NO_CODE, error: 'domain_mismatch', hint: NO_TAB_HINT }
+      }
       const site = registrable(browser, before)
       const sender = registrable(browser, input.sender_domain)
       if (site === null || sender === null) return mismatch()

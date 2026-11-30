@@ -10,6 +10,8 @@ const contexts: Context[] = []
 const RESULT: VerificationProof = { code: '004321', link: null, domain: 'example.co.uk', receivedAt: 1_700_000_000_000, ambiguous: false }
 const NO_CODE = { found: false, code: null, link: null, from_domain: null, received_at: null, ambiguous: false }
 const MISMATCH = { ...NO_CODE, error: 'domain_mismatch' }
+const NO_TAB = { ...MISMATCH, hint: expect.stringContaining('no job application tab open on a public site') as string }
+const NO_TAB_LOG = 'tool-gmail: gmail_verification_code domain_mismatch: no live job application tab in this Session'
 const ARGS = { account: 'work', sender_domain: 'Mail.Example.CO.UK.' }
 const SESSION = openTurn([], [], 'job-session')
 
@@ -148,8 +150,6 @@ describe('verification-only mode', () => {
     ['careers.example.co.uk', 'owner@example.co.uk'],
     ['careers.example.co.uk', 'co.uk'],
     ['careers.example.co.uk', 'mail-.example.co.uk'],
-    ['127.0.0.1', '127.0.0.1'],
-    [null, 'example.co.uk'],
   ])('refuses host %s with sender %s without touching mail', async (host, sender_domain) => {
     const h = await mount(host)
     const { value, content } = await h.invoke({ ...ARGS, sender_domain })
@@ -157,6 +157,16 @@ describe('verification-only mode', () => {
     expect(content).toEqual([{ type: 'text', text: JSON.stringify(MISMATCH) }])
     expect(h.gmail.verificationCode).not.toHaveBeenCalled()
     expect(h.logs).toEqual(['tool-gmail: gmail_verification_code domain_mismatch'])
+  })
+
+  it.each([
+    ['127.0.0.1', '127.0.0.1'],
+    [null, 'example.co.uk'],
+  ])('tells a caller on host %s with sender %s to open the application page first', async (host, sender_domain) => {
+    const h = await mount(host)
+    expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual(NO_TAB)
+    expect(h.gmail.verificationCode).not.toHaveBeenCalled()
+    expect(h.logs).toEqual([NO_TAB_LOG])
   })
 
   it.each(['accounts.google.com', 'mail.gmail.com', 'github.com', 'appleid.apple.com', 'icloud.com', 'account.microsoft.com', 'outlook.live.com', 'sso.nyu.edu', 'paypal.com', 'secure.chase.com', 'api.lishuyu.app'])('refuses sensitive sender %s even when the active site matches', async (domain) => {
@@ -448,10 +458,10 @@ describe('verification-only mode', () => {
 
   it('fails closed without the scoped browser or a trusted calling Session', async () => {
     const withoutBrowser = await mount('careers.example.co.uk', false)
-    expect((await withoutBrowser.invoke(ARGS)).value).toEqual(MISMATCH)
+    expect((await withoutBrowser.invoke(ARGS)).value).toEqual(NO_TAB)
     expect(withoutBrowser.gmail.verificationCode).not.toHaveBeenCalled()
     const withoutAgent = await mount()
-    expect((await withoutAgent.invoke({ ...ARGS, session_id: 'job-session' }, false)).value).toEqual(MISMATCH)
+    expect((await withoutAgent.invoke({ ...ARGS, session_id: 'job-session' }, false)).value).toEqual(NO_TAB)
     expect(withoutAgent.currentHost).not.toHaveBeenCalled()
     expect(withoutAgent.gmail.verificationCode).not.toHaveBeenCalled()
   })
@@ -469,8 +479,8 @@ describe('verification-only mode', () => {
     expect((await h.invoke(ARGS)).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
     expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
     h.currentHost.mockRejectedValue(new Error('private browser URL'))
-    expect((await h.invoke(ARGS)).value).toEqual(MISMATCH)
-    expect(h.logs.at(-1)).toBe('tool-gmail: gmail_verification_code domain_mismatch')
+    expect((await h.invoke(ARGS)).value).toEqual(NO_TAB)
+    expect(h.logs.at(-1)).toBe(NO_TAB_LOG)
   })
 
   it('reports a mismatch instead of a lookup failure when the active host changed during the lookup', async () => {
