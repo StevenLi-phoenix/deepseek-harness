@@ -249,6 +249,23 @@ describe('verification-only mode', () => {
     }
   })
 
+  it('takes a Workday tenant\'s mail from its name plus a recruiting suffix, as TransUnion mails from transunionapps.com', async () => {
+    // 2026-11-29 18:09 ET: TransUnion's account activation came from workday@transunionapps.com.
+    const h = await mount('transunion.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.domain).toBe('transunionapps.com')
+      expect(lookup.allowsLinkHost('transunion.wd5.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('www.transunionapps.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://transunion.wd5.myworkdayjobs.com/activate?t=1', domain: 'transunionapps.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'transunionapps.com' })).value).toMatchObject({ found: true, from_domain: 'transunionapps.com' })
+    for (const sender_domain of ['transunionmail.com', 'appstransunion.com']) {
+      const other = await mount('transunion.wd5.myworkdayjobs.com')
+      expect((await other.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+      expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+    }
+  })
+
   it('logs each spam-filed message the reader weighs, as Draper\'s Workday account email went to spam', async () => {
     const h = await mount('draper.wd5.myworkdayjobs.com')
     h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {

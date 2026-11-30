@@ -21,6 +21,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - job-inbox reads the Handshake inbox and saves reply drafts (2026-11-29): its preset mounts the shared job browser read-only (new `jobApply.readOnly`: open, tabs, resume, snapshot, read, click, scroll, close; no typing, uploads or passwords) and `tool-gmail` in the new `inbox-draft` mode (search, read, and `gmail_draft` without attachments; nothing is sent), so recruiter replies no longer wait for a job-apply worker's browser or for the owner to write them.
 
 ### Fixed
+- `tool-gmail` `gmail_verification_code` takes a Workday tenant's mail from its name plus a recruiting suffix (2026-11-30): TransUnion's activation came from workday@transunionapps.com, so the transunion.com lookup found nothing.
 - `tool-gmail` `gmail_verification_code` says when the Session has no open application tab (2026-11-30): TransUnion's retries with `sender_domain=transunion.com` got a bare `domain_mismatch` and were recorded as a sender problem.
 - `tool-job-apply` `job_repo` `pull` names the files a rebase conflicted in (2026-11-30): a TODO.md conflict with the desktop run's push surfaced only as "did not succeed (1)", so the job lead stopped syncing with 11 commits unpushed.
 - `tool-gmail` `gmail_verification_code` takes a Workday tenant's mail from the employer domain it is named for (2026-11-30): Colliers' account email for colliers.wd3.myworkdayjobs.com came from myworkday@colliers.com and was refused as `domain_mismatch`; such mail may link only to the tenant host.
