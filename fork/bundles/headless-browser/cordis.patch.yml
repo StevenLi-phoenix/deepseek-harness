@@ -17,9 +17,12 @@
     # screenWrites: text is checked through ctx.contentGuard.checkWrite before it is typed, and not typed when it
     # carries out one of those sentences that reached the agent some other way.
     # Both are off until the token cost is decided: .agents/notes/proposed/feature/2026-11-30-web-page-screening-cost.md.
-    # The owner's profile patch replaces this config when it sets one, so it restates both there.
+    # The owner's profile patch replaces this config when it sets one, so it restates these there.
     - id: headless-browser
       name: '@deepseek-ai/dsh-headless-browser'
+      # Apply and search workers share this browser through their scoped mounts; at 8 tabs they were refused a tab
+      # seven times on 2026-11-30 while the mini had about 85% of its 16 GB free and Chromium used about 4 GB.
       config:
         screenReads: false
         screenWrites: false
+        maxTabs: 12

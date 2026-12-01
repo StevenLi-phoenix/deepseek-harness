@@ -748,10 +748,8 @@
             name: '@deepseek-ai/dsh-headless-browser'
             isolate:
               jobApplyBrowser: job-apply-verification
-            # Every apply and search worker shares this browser; at 8 tabs workers were refused a tab seven times on
-            # 2026-11-30 while the mini had about 85% of its 16 GB free and Chromium used about 4 GB.
+            # The tab cap is the shared browser's (fork/bundles/headless-browser): this scoped mount drives that one.
             config:
-              maxTabs: 12
               jobApply:
                 uploadFiles:
                   Shuyu_Li_Resume.pdf: private/resume-small.pdf
