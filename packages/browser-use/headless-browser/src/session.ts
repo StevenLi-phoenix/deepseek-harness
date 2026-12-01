@@ -1893,12 +1893,15 @@ export class HeadlessBrowserSession {
       if (facts !== undefined && scoreVisibility(facts).score >= VISIBILITY_THRESHOLD) seen.push(index)
     }
     if (seen.length < 2) return
-    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) cannot.
+    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) with
+    // ` >> nth=k`. Without the second, SmartRecruiters' repeated Title/Company/City rows listed only `field="Title"`, the
+    // very selector that was refused, and the worker could not reach the second row (SF DT 1041).
     const css = !/^[a-z][\w-]*=/iu.test(resolution.ref.trim())
     const lines: string[] = []
     for (const index of seen.slice(0, MAX_LISTED_FIELDS)) {
       const field = readFieldFacts(await resolution.element(index).evaluate(readField, FIELD_SELECTOR))
-      const line = fieldLine(field, css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : undefined)
+      const positional = css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : `${quoteFieldSelector(resolution.ref)} >> nth=${String(index)}`
+      const line = fieldLine(field, positional)
       if (line !== undefined) lines.push(line)
     }
     this.#log.info('headless-browser: %s matches %d visible fields; refusing to type into one by page order', resolution.ref, seen.length)

@@ -306,9 +306,15 @@ describe.skipIf(!AVAILABLE)('application controls job-apply workers could not op
     await expect(alike).rejects.toThrow(AmbiguousTargetError)
     await expect(alike).rejects.toThrow(/matches 3 fields.*"Name" → #_systemfield_name.*"How did you hear about this role\?" → #hear/u)
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
-    // An engine selector has no :nth-match form, so a field without an id, a name or words is left out of the list.
-    await expect(job(async () => await browser.fill({ selector: 'role=textbox' }, 'LinkedIn', tab)))
-      .rejects.toThrow(/^role=textbox matches 4 fields .*"Linkedin URL" → #linkedin\. Type again/u)
+    // An engine selector names a field without an id or a name by ` >> nth=k`, so every alike field is listed and reachable.
+    const engine = job(async () => await browser.fill({ selector: 'role=textbox' }, 'LinkedIn', tab))
+    await expect(engine).rejects.toThrow(/^role=textbox matches 4 fields .*"Linkedin URL" → #linkedin; .*Type again/u)
+    await expect(engine).rejects.toThrow(/\(no label\) → role=textbox >> nth=3\./u)
+    const positional = /→ (role=textbox >> nth=\d)/u.exec(String(await engine.catch((error: unknown) => error)))?.[1]
+    expect(positional).toBeDefined()
+    await job(async () => await browser.fill({ selector: positional ?? '' }, 'Positional', tab))
+    expect(await page.locator('input').evaluateAll(inputs => inputs.some(input => (input as HTMLInputElement).value === 'Positional'))).toBe(true)
+    expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
     await job(async () => await browser.fill({ selector: 'field=How did you hear' }, 'LinkedIn', tab))
     expect(await page.locator('#hear').inputValue()).toBe('LinkedIn')
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
