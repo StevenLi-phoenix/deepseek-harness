@@ -45,10 +45,11 @@ describe('choosing the main content element', () => {
   it('takes the longest rendered match of the first selector that matches, passing over hidden ones', () => {
     document.body.innerHTML = [
       '<nav>Menu</nav><main id="main"><article id="short">Brief</article><article id="long">The whole story, at length</article>',
+      '<article id="later">A shorter one</article>',
       '<article id="hidden" style="display: none">A much longer copy nobody can see on the page</article></main>',
     ].join('')
     expect(mainContent(MAIN_CONTENT_SELECTORS)).toBe(byId('long'))
-    expect(mainPlace(byId('long'), MAIN_CONTENT_SELECTORS)).toEqual({ index: 0, matches: 2 })
+    expect(mainPlace(byId('long'), MAIN_CONTENT_SELECTORS)).toEqual({ index: 0, matches: 3 })
   })
 
   it('moves to a later selector when every match of an earlier one is hidden, and finds nothing on a plain page', () => {
