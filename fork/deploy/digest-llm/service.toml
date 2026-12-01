@@ -16,6 +16,14 @@ workdir = "/Users/Shared/ams-apps/digest-llm"
 DIGEST_PORT = "${PORT_main}"
 DIGEST_MODEL_PATH = "/Users/Shared/ams-apps/digest-llm/model"
 DIGEST_IDLE_S = "120"
+# Memory guard (serve.py): loads need normal kernel memory pressure and this much free+inactive+purgeable memory;
+# critical pressure stops the model at once, warn pressure for DIGEST_WARN_UNLOAD_S stops it when idle, and either
+# pauses loads for DIGEST_COOLDOWN_S. Two pages decode at once (each long page adds about 1.4 GB).
+DIGEST_MIN_AVAILABLE_MB = "2500"
+DIGEST_WARN_UNLOAD_S = "20"
+DIGEST_COOLDOWN_S = "300"
+DIGEST_DECODE_CONCURRENCY = "2"
+DIGEST_CACHE_LIMIT_MB = "512"
 HF_HUB_OFFLINE = "1"
 PYTHONDONTWRITEBYTECODE = "1"
 TMPDIR = "/tmp"
