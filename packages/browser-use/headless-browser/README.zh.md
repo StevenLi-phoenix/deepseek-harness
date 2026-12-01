@@ -70,6 +70,12 @@ kind: "package-reference"
 
 需要画面本身时截图仍然有用：`fullPage: true` 拍整个可滚动页面，而不是视口。
 
+### 读取页面元素
+
+`headless_browser_read_page` 把页面列成无障碍树，每行一个元素：角色、带引号的名称、`[ref_12]` 这样的 ref、它的 `href`、`type`、`placeholder` 和 `value`，以及状态（`checked`、`selected`、`expanded` 或 `collapsed`、`required`、`disabled`）。下拉框在下面列出选项，最多 40 个。默认过滤 `all` 列出整个页面上人能看见、有角色或名称的元素；`interactive` 只留视口内的控件；`ref` 只列一个元素和它包含的内容。`depth`（默认 15，最多 50）和 `maxChars`（默认 20000，范围 1000 到 50000）限制树的大小，截掉了什么会有一条说明。每个嵌入的申请页面跟在一行 `[frame <url>]` 后面，页面藏在样式按钮后面的文件输入框列在树的末尾。`headless_browser_find` 接受人会用的说法（“Apply button”“email field”），最多回答 20 行，最匹配的在前：每行有 ref、角色和名称，几个控件同名时还有它所在的那条记录，以及它是否隐藏、在屏幕外或被禁用。find 也搜索嵌入页面，并且会列出隐藏元素。`headless_browser_click`、`_type`、`_upload` 和 `_credential` 把 ref 作为 `axId` 接收。
+
+同一个 ref 在之后每次读取这个页面时都指向同一个元素，一个标签页的计数器从不重用编号：导航之后旧 ref 不再指向任何元素，操作会被拒绝，而不会落到占了那个编号的新元素上。ref 表放在页面里，但只有 host 持有它的句柄，所以页面脚本既读不到这张表，也没法让 ref 指向别的元素。页面文字里写成 ref 的字样（`ref_3`、`ʀеf_3`）到模型那里变成 `ref no 3`，密码框只显示 `(filled)`。
+
 ### 浏览器二进制
 
 `playwright-core` 不下载浏览器，所以由部署为运行 Host 的账号准备一个 Chromium。装一次到该账号的 Playwright 缓存，或把 `PLAYWRIGHT_BROWSERS_PATH` 指向共享缓存：
@@ -203,7 +209,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 **坐标。** 在视口坐标上点击或输入没有元素可以评分，所以守卫对那个点做命中测试，只对命中的元素跑敏感名称和站点规则，并记录标签、坐标、命中元素的无障碍名称和它的分数。这里的分数是审计信息而不是门槛：模型点的是它在截图里看到的东西。落在嵌入页面上的点（招聘站点里的 Greenhouse 申请表）会跟进去，最多三层，所以规则看到的是那里的元素，输入检查的也是里面获得焦点的字段。探测会把它测量的元素滚进视口，所以每个文档的滚动位置都会在点击落到模型指定的点之前复原。
 
-**无障碍 id。** `axId` 通过页面读取用 `HeadlessBrowserSession.setAxResolver` 注册的 id 表解析；会话不保留第二份表，所以一个 id 不会指向两个元素。表里没有的 id（读取之后页面导航过）会按 id 名拒绝，agent 要重新读页面，而不是退回选择器或坐标。读取没有注册 id 表的构建会带着这个理由拒绝该 id，而不是猜一个元素。
+**ref。** `axId` 是 `headless_browser_read_page` 或 `headless_browser_find` 给出的 ref，通过 [`src/ax-refs.ts`](src/ax-refs.ts) 按标签页保存的 ref 表解析；`HeadlessBrowserSession.setAxResolver` 可以替换这个解析器，会话不保留第二份表，所以一个 ref 不会指向两个元素。页面的任何文档都不再认识的 ref（读取之后页面导航过）会按 ref 名拒绝，agent 要重新读页面，而不是退回选择器或坐标。
 
 **读取返回什么。** [`src/visible-text.ts`](src/visible-text.ts) 只保留人能看见的文字。除了 `display:none` 和隐藏的 visibility，它还剔除淡到看不见、小于 2px、定位到页面之外、裁剪到没有、透明或与纯色背景同色的文字，人看不见的内嵌 frame 里的文字，以及不可见字符（零宽字符、双向控制符、Unicode tag 字符）；所有包装字段也会去掉这些字符。文本节点在同一个同步任务里清空并还原。读取结果的 header 和日志只写剔除了多少字符，从不包含这些文字。
 
@@ -233,6 +239,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/index.ts`](src/index.ts) | 插件入口：会话、控制状态、实时画面、工具、路由 |
 | [`src/session.ts`](src/session.ts) | 持久上下文、按标签页的 CDP 会话、导航、截图、读取、点击、填值、滚动、关闭标签 |
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
+| [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
+| [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
+| [`src/ax-refs.ts`](src/ax-refs.ts) | 每个标签页的 ref 表和计数器、对页面及其嵌入页面的遍历，以及操作解析 ref 用的查找 |
+| [`src/find.ts`](src/find.ts) | find 的排序和回答的每一行 |
+| [`src/frames.ts`](src/frames.ts) | 读取、选择器和元素树能伸进去的嵌入页面 |
 | [`src/tabs.ts`](src/tabs.ts) | 已打开标签页的 id、活动标签页、加载和导航状态，以及标签页上限 |
 | [`src/tab-store.ts`](src/tab-store.ts) | 私有标签页元数据、保留规则与启动时的核对 |
 | [`src/stealth.ts`](src/stealth.ts) | 身份：启动设置、文档起始脚本，以及每页的 client hints 覆盖 |
@@ -269,7 +280,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-挂载作用域有工具注册表时，有七个页面工具：`headless_browser_open`（`url`、`newTab`、`tab`、`allowOrigin`）、`headless_browser_snapshot`（`tab`、`fullPage`）、`headless_browser_downloads`（`limit`、`waitMs`）、`headless_browser_read`（`tab`、`selector`、`offset`、`limit`）、`headless_browser_click`（`selector`、`axId`、`x`、`y`、`allowOrigin`、`tab`）、`headless_browser_type`（`selector`、`axId`、`x`、`y`、`text`、`enter`、`allowOrigin`、`tab`）、`headless_browser_scroll`（`tab`、`x`、`y`、`deltaY`、`to`）。点击或输入只指定一个目标：CSS 选择器、页面读取给出的无障碍 id，或视口坐标。每个描述只有一句话，说明操作、结果回答什么，以及来自页面的字段以 `{ "untrusted": "<origin>", "content": "..." }` 的形式到达。打开返回落定后的 URL、作为不可信数据的文档标题，以及页面所在标签页的 id；传 `tab` 会在那个标签页里加载 URL，但不把它切成活动标签页。多个 agent 可以共用一个浏览器（DSH 给每个岗位开一个子 agent），每个 agent 每次调用都带上自己的标签页 id，因为活动标签页是别的 agent 最后碰过的那个；截图返回 PNG 路径和被捕获的页面；读取返回一段作为不可信数据的文本窗口，`header` 写明它的页面和区间；点击或输入返回目标或坐标点、无障碍名称、它胜出的分数以及次高分；滚动返回 `x`、`y`、`scrollX`、`scrollY`、`pageHeight`、`viewportHeight`、`atTop`、`atBottom`，模型据此知道是否到达了尽头。`deltaY` 不为 0 时按 `deltaY` 滚动，同时传来的 `to` 不起作用；`deltaY` 为 0 时滚到 `to` 指的那一端。这是因为会填满每个参数的模型没法让 `to` 这个枚举留空。拒绝返回一个 `blocked` 对象，包含规则、页面、引用、名称、理由、提示、分数、阈值、未通过的项和每一项的值；目标被盖住时另带 `coveredBy`：在它中心点击实际会碰到的元素（标签、id、两个 class、role、label 开头），作为页面数据给出。因可见性被拒时还带 `markup`：目标及其父元素、遮挡层及其父元素的开标签（不含 `value` 属性），作为页面数据给出，只凭这次拒绝就能写出守卫的修复。提示说明不要用别的办法够到这个元素；目标被盖住时，提示改为先用上层 cookie 横幅或对话框自己的可见按钮把它关掉，再重试，因为 OneTrust 这类同意遮罩在回答之前会盖住整个招聘页面；如果盖住它的正是页面为同一个控件画出的方框，那就点这个方框。按选择器因可见性被拒时还带 `visible`：同一文档里同类可见字段，每行一个，带它的文字和各自的选择器，作为页面数据给出，因为没选中目标的选择器（Nuro 筛选问题旁 intl-tel-input 隐藏的国家搜索框、Ashby 隐藏的 reCAPTCHA `<textarea>`）要找的字段通常就在旁边。选择器可以按人读到的文字指定表单字段：`field=<文字>` 匹配 label 包含这些文字的字段，页面没给字段绑 label 时（Lever 的自定义问题）看它所在问题的文字，忽略大小写和空白差异；复选框和单选框只按自己的 label 匹配。页面自身不匹配的选择器会到嵌入的表单页面里找，未命中时的提示也是；猜出来的 id（`input#legal_name`）按它拼出的词来找。普通文本输入框的最后一个字符作为按键输入，所以按 keydown 搜索的字段（Lever 的 Current location）会列出建议，供下一次点击。结果是一个 JSON 文本块。输入的结果不回显文本，所以模型敲进表单的密码不会进入会话日志。开启 `screenReads` 时，读取不含网页写给 AI 读者的句子，删掉的地方没有标记；开启 `screenWrites` 时，被拒绝的输入以守卫给的理由失败。
+挂载作用域有工具注册表时，有七个页面工具：`headless_browser_open`（`url`、`newTab`、`tab`、`allowOrigin`）、`headless_browser_snapshot`（`tab`、`fullPage`）、`headless_browser_downloads`（`limit`、`waitMs`）、`headless_browser_read`（`tab`、`selector`、`offset`、`limit`）、`headless_browser_click`（`selector`、`axId`、`x`、`y`、`allowOrigin`、`tab`）、`headless_browser_type`（`selector`、`axId`、`x`、`y`、`text`、`enter`、`allowOrigin`、`tab`）、`headless_browser_scroll`（`tab`、`x`、`y`、`deltaY`、`to`）。点击或输入只指定一个目标：CSS 选择器、`headless_browser_read_page` 或 `headless_browser_find` 给出的 ref（作为 `axId`），或视口坐标。每个描述只有一句话，说明操作、结果回答什么，以及来自页面的字段以 `{ "untrusted": "<origin>", "content": "..." }` 的形式到达。打开返回落定后的 URL、作为不可信数据的文档标题，以及页面所在标签页的 id；传 `tab` 会在那个标签页里加载 URL，但不把它切成活动标签页。多个 agent 可以共用一个浏览器（DSH 给每个岗位开一个子 agent），每个 agent 每次调用都带上自己的标签页 id，因为活动标签页是别的 agent 最后碰过的那个；截图返回 PNG 路径和被捕获的页面；读取返回一段作为不可信数据的文本窗口，`header` 写明它的页面和区间；点击或输入返回目标或坐标点、无障碍名称、它胜出的分数以及次高分；滚动返回 `x`、`y`、`scrollX`、`scrollY`、`pageHeight`、`viewportHeight`、`atTop`、`atBottom`，模型据此知道是否到达了尽头。`deltaY` 不为 0 时按 `deltaY` 滚动，同时传来的 `to` 不起作用；`deltaY` 为 0 时滚到 `to` 指的那一端。这是因为会填满每个参数的模型没法让 `to` 这个枚举留空。拒绝返回一个 `blocked` 对象，包含规则、页面、引用、名称、理由、提示、分数、阈值、未通过的项和每一项的值；目标被盖住时另带 `coveredBy`：在它中心点击实际会碰到的元素（标签、id、两个 class、role、label 开头），作为页面数据给出。因可见性被拒时还带 `markup`：目标及其父元素、遮挡层及其父元素的开标签（不含 `value` 属性），作为页面数据给出，只凭这次拒绝就能写出守卫的修复。提示说明不要用别的办法够到这个元素；目标被盖住时，提示改为先用上层 cookie 横幅或对话框自己的可见按钮把它关掉，再重试，因为 OneTrust 这类同意遮罩在回答之前会盖住整个招聘页面；如果盖住它的正是页面为同一个控件画出的方框，那就点这个方框。按选择器因可见性被拒时还带 `visible`：同一文档里同类可见字段，每行一个，带它的文字和各自的选择器，作为页面数据给出，因为没选中目标的选择器（Nuro 筛选问题旁 intl-tel-input 隐藏的国家搜索框、Ashby 隐藏的 reCAPTCHA `<textarea>`）要找的字段通常就在旁边。选择器可以按人读到的文字指定表单字段：`field=<文字>` 匹配 label 包含这些文字的字段，页面没给字段绑 label 时（Lever 的自定义问题）看它所在问题的文字，忽略大小写和空白差异；复选框和单选框只按自己的 label 匹配。页面自身不匹配的选择器会到嵌入的表单页面里找，未命中时的提示也是；猜出来的 id（`input#legal_name`）按它拼出的词来找。普通文本输入框的最后一个字符作为按键输入，所以按 keydown 搜索的字段（Lever 的 Current location）会列出建议，供下一次点击。结果是一个 JSON 文本块。输入的结果不回显文本，所以模型敲进表单的密码不会进入会话日志。开启 `screenReads` 时，读取不含网页写给 AI 读者的句子，删掉的地方没有标记；开启 `screenWrites` 时，被拒绝的输入以守卫给的理由失败。
 
 #### Token 影响
 
@@ -335,6 +346,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 定义不变时前缀稳定；结果追加在可复用的前缀之后。
 
+### 元素工具
+
+#### 模型看到什么
+
+`headless_browser_read_page`（`tab`、`filter`、`depth`、`ref`、`maxChars`）回答 `{ "url": "…", "tree": { "untrusted": "<origin>", "content": "heading \"Apply\" [ref_1]\n textbox \"Email\" [ref_2] type=\"email\" (required)" }, "viewport": { "width": 1280, "height": 800 }, "elements": 2 }`；伸进了嵌入页面时带 `frames`，有内容被截掉时带 `notes`。`headless_browser_find`（`query`、`tab`）回答 `{ "url": "…", "matches": { "untrusted": "<origin>", "content": "2 elements share words with the query, then other controls of the kind asked for or on screen:\nref_17 button \"Apply\" in \"Backend role in Berlin\"\n…" }, "refs": ["ref_17", "…"], "total": 2 }`，或者 `{ "error": "no element matches \"payment\"; try words the page shows, or call headless_browser_read_page to list its elements" }`。导航之前拿到的 ref 回答 `{ "error": "ref_6 names no element on this page now; call headless_browser_read_page without ref for the current elements" }`。用户持有控制权时，两者都和读取一样回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义。树的大小受 `maxChars` 限制：默认 20000 个字符，约 5000 token；`filter: "interactive"` 或 `ref` 通常能压到 1000 以内。find 的回答最多 20 行短文本。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -352,6 +377,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并提示先读取这个 select 的选项。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
 - **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。读取整个页面时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
 - **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。启用上限检查时，下次打开新标签页仍需在 `maxTabs` 上限内腾出位置。每次导航都有 20 秒期限。
+- **ref 跟着文档走** —— 导航或刷新会开一张新的 ref 表，所以之前的 ref 在下一次 `headless_browser_read_page` 或 `headless_browser_find` 之前都不指向任何元素。树只列人能看见的元素；find 也会列出隐藏元素，并标明。每个文档的遍历最多 10000 个元素、400 层嵌套，封闭 shadow root 里的元素不会列出。find 按词排序而不是按含义：除了它认识的控件类别词，没有同义词；它花在细节上的时间到 1.5 秒后，后面的元素只按名称搜索。
 - **画面只实时** —— 只有接管页连着时才有帧，不录制，Chrome 繁忙时会掉帧。静止页面不会产生新帧，后连上来的页面看到的是最后画出的那一帧。渲染进程崩溃会结束推流，重新加载页面并连接之后画面才会回来。
 - **接管地址需要 Web 服务器** —— 在没有 Web 服务器的组合里，`headless_browser_hand_over` 只返回 `/headless-browser`，用户打不开。
 - **生成的目录跟着挂载走** —— `docs/tool-catalog.md` 和 `docs/config-catalog.md` 只有在某个组合挂载本包并运行生成器之后，才会列出本包的工具和字段。
