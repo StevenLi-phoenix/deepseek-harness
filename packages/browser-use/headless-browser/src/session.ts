@@ -234,6 +234,22 @@ export interface TargetRequest extends ActionTarget {
   readonly allowOrigin?: boolean
 }
 
+/** A key held down through a click. */
+export type ClickModifier = 'Alt' | 'Control' | 'Meta' | 'Shift'
+
+/** How one click presses: the button, the presses in a row, and the keys held through them. */
+export interface ClickPress {
+  /** The mouse button; right fires the page's context menu handler. */
+  readonly button: 'left' | 'right'
+  /** Presses in a row: 2 is a double click, 3 a triple click. */
+  readonly clickCount: 1 | 2 | 3
+  /** Keys held down through every press, in the order they go down. */
+  readonly modifiers: readonly ClickModifier[]
+}
+
+/** One left press with no key held, the click a person makes most. */
+export const LEFT_CLICK: ClickPress = { button: 'left', clickCount: 1, modifiers: [] }
+
 /** How a type finishes once the text is in. */
 export interface FillOptions {
   /** Press Enter in the field after typing, for a search box that lists its matches only on Enter. */
@@ -429,6 +445,23 @@ async function focusedDescription(page: Page | Frame): Promise<string> {
     return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
   }).catch(() => '')
   return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+}
+
+/**
+ * Press at a viewport point with the keys of a click held down. The page mouse
+ * takes no modifiers, so the keys go down before the presses and come up after
+ * them, even when a press throws.
+ * @param page - the page the point is on.
+ * @param at - the viewport point in CSS pixels.
+ * @param press - the button, the presses in a row, and the keys held.
+ */
+async function clickAtPoint(page: Page, at: { readonly x: number; readonly y: number }, press: ClickPress): Promise<void> {
+  for (const key of press.modifiers) await page.keyboard.down(key)
+  try {
+    await page.mouse.click(at.x, at.y, { button: press.button, clickCount: press.clickCount })
+  } finally {
+    for (const key of [...press.modifiers].reverse()) await page.keyboard.up(key)
+  }
 }
 
 /** How many embedded pages deep a point is followed, as the mouse event that lands there is. */
@@ -1555,10 +1588,11 @@ export class HeadlessBrowserSession {
    * guard clears it.
    * @param request - the selector, accessibility id, or point, and whether the agent allowed a site change.
    * @param tabId - tab id, or nothing for the active tab.
+   * @param press - the button, the presses in a row, and the keys held; the guard judges every variant alike.
    * @returns the page URL after the click and the element or point it acted on.
    * @throws ActionRefusedError - when visibility, a sensitive name, or origin refuses the click.
    */
-  async click(request: TargetRequest, tabId?: string): Promise<ActionOutcome> {
+  async click(request: TargetRequest, tabId?: string, press: ClickPress = LEFT_CLICK): Promise<ActionOutcome> {
     return await this.#guarded('clicking', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
@@ -1567,7 +1601,7 @@ export class HeadlessBrowserSession {
         const mark = this.#downloads.mark()
         const popupMark = this.tabs().popupMark()
         const at = request.point
-        await this.#clickOn(page, async () => { await page.mouse.click(at.x, at.y) })
+        await this.#clickOn(page, async () => { await clickAtPoint(page, at, press) })
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
         return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
@@ -1578,7 +1612,12 @@ export class HeadlessBrowserSession {
       const mark = this.#downloads.mark()
       const popupMark = this.tabs().popupMark()
       const position = resolution.aim?.(target.index)
-      const options = position === undefined ? undefined : { position }
+      const options = {
+        ...position === undefined ? {} : { position },
+        button: press.button,
+        clickCount: press.clickCount,
+        modifiers: [...press.modifiers],
+      }
       await this.#clickOn(page, async () => { await resolution.element(target.index).click(options) })
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())

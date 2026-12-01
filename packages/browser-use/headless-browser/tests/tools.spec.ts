@@ -14,7 +14,7 @@ import type { DownloadRecord } from '../src/downloads.ts'
 import type { ActionOutcome } from '../src/session.ts'
 import { SelectorMissError, type ReadRequest, type ReadResult } from '../src/read.ts'
 import type { ScrollRequest, ScrollResult } from '../src/scroll.ts'
-import { NoOpenTabError } from '../src/session.ts'
+import { LEFT_CLICK, NoOpenTabError } from '../src/session.ts'
 import { TabNotFoundError, type ClosedTab } from '../src/tabs.ts'
 import { TakeoverState } from '../src/takeover.ts'
 import {
@@ -508,9 +508,9 @@ describe('calls that fill every optional argument', () => {
     expect(await tools.call('headless_browser_click', { selector: 'a.next', axId: '', x: -1, y: -1, tab: 't3', allowOrigin: false })).toMatchObject({ clicked: 'a.next' })
     expect(await tools.call('headless_browser_click', { selector: '', axId: '', x: 378, y: 390, tab: 't4', allowOrigin: false })).toMatchObject({ clicked: 'a.next' })
     expect(click.mock.calls).toEqual([
-      [{ selector: 'a.next', allowOrigin: false }, undefined],
-      [{ selector: 'a.next', allowOrigin: false }, 't3'],
-      [{ point: { x: 378, y: 390 }, allowOrigin: false }, 't4'],
+      [{ selector: 'a.next', allowOrigin: false }, undefined, LEFT_CLICK],
+      [{ selector: 'a.next', allowOrigin: false }, 't3', LEFT_CLICK],
+      [{ point: { x: 378, y: 390 }, allowOrigin: false }, 't4', LEFT_CLICK],
     ])
   })
 
@@ -553,7 +553,7 @@ describe('page actions and control', () => {
     expect(open).toHaveBeenLastCalledWith('https://example.com/', false, false, 't3')
     expect(await tools.call('headless_browser_click', { selector: 'a.next', tab: 't2', allowOrigin: true }))
       .toEqual({ clicked: 'a.next', url: 'https://example.com/next' })
-    expect(click).toHaveBeenCalledWith({ selector: 'a.next', allowOrigin: true }, 't2')
+    expect(click).toHaveBeenCalledWith({ selector: 'a.next', allowOrigin: true }, 't2', LEFT_CLICK)
     expect(await tools.call('headless_browser_type', { selector: '#q', text: '作业' })).toEqual({ typed: 'a.next', url: 'https://example.com/next' })
     expect(fill).toHaveBeenCalledWith({ selector: '#q' }, '作业', undefined)
   })
@@ -752,7 +752,47 @@ describe('failures and targets', () => {
     const click = vi.fn(async (_request: unknown, _tab?: string): Promise<ActionOutcome> => { throw new Error('the page went away') })
     const tools = bench(fakeBrowser({ click }))
     expect(await tools.call('headless_browser_click', { axId: 'e12' })).toEqual({ error: 'clicking e12 failed: the page went away' })
-    expect(click).toHaveBeenCalledWith({ axId: 'e12' }, undefined)
+    expect(click).toHaveBeenCalledWith({ axId: 'e12' }, undefined, LEFT_CLICK)
+  })
+})
+
+describe('click presses', () => {
+  it('forwards a right, double, or triple click and the keys held, in any spelling Claude in Chrome takes', async () => {
+    const click = vi.fn(async (_request: unknown, _tab?: string, _press?: unknown) => HIT)
+    const tools = bench(fakeBrowser({ click }))
+    await tools.call('headless_browser_click', { selector: 'a.next', button: 'right' })
+    await tools.call('headless_browser_click', { selector: 'a.next', clickCount: 2 })
+    await tools.call('headless_browser_click', { x: 10, y: 20, clickCount: 3, modifiers: ' Ctrl + shift+CMD+control ' })
+    await tools.call('headless_browser_click', { selector: 'a.next', modifiers: 'alt+option+win+windows+meta+command' })
+    await tools.call('headless_browser_click', { selector: 'a.next', button: 'left', clickCount: 0, modifiers: '' })
+    expect(click.mock.calls.map(call => call[2])).toEqual([
+      { button: 'right', clickCount: 1, modifiers: [] },
+      { button: 'left', clickCount: 2, modifiers: [] },
+      { button: 'left', clickCount: 3, modifiers: ['Control', 'Shift', 'Meta'] },
+      { button: 'left', clickCount: 1, modifiers: ['Alt', 'Meta'] },
+      LEFT_CLICK,
+    ])
+  })
+
+  it('refuses a key it does not know and a count past three before anything is clicked', async () => {
+    const click = vi.fn(async () => HIT)
+    const tools = bench(fakeBrowser({ click }))
+    expect(await tools.call('headless_browser_click', { selector: 'a.next', modifiers: 'ctrl+hyper' })).toEqual({
+      error: 'unknown modifier "hyper": join ctrl, shift, alt, or cmd with +, as in ctrl+shift',
+    })
+    expect(await tools.call('headless_browser_click', { selector: 'a.next', clickCount: 4 })).toEqual({
+      error: 'clickCount must be 1, 2 (a double click), or 3 (a triple click)',
+    })
+    expect(await tools.call('headless_browser_click', { selector: 'a.next', modifiers: 'constructor' })).toMatchObject({ error: expect.stringContaining('"constructor"') as string })
+    expect(click).not.toHaveBeenCalled()
+  })
+
+  it('names the press on the card', () => {
+    const definition = definitionOf(bench(fakeBrowser({})), 'headless_browser_click')
+    expect(definition.presentCall?.({ selector: 'a.next', button: 'right' })).toMatchObject({ title: 'Right-click a.next' })
+    expect(definition.presentCall?.({ axId: 'ref_2', clickCount: 2 })).toMatchObject({ title: 'Double-click ref_2' })
+    expect(definition.presentCall?.({ x: 1, y: 2, clickCount: 3, modifiers: ' shift ' })).toMatchObject({ title: 'Triple-click with shift (1, 2)' })
+    expect(definition.presentCall?.({ selector: 'a.next', modifiers: ' ' })).toMatchObject({ title: 'Click a.next' })
   })
 })
 
@@ -776,7 +816,7 @@ describe('results that carry every optional field', () => {
       note: 'the point hit a button',
       popups: [{ tab: 't3', opener: 't1', url: 'https://accounts.example.com/' }],
     })
-    expect(click).toHaveBeenCalledWith({ point: { x: 10, y: 20 } }, undefined)
+    expect(click).toHaveBeenCalledWith({ point: { x: 10, y: 20 } }, undefined, LEFT_CLICK)
   })
 
   it('reports a typed point with nothing notable about it, and the option a select chose', async () => {
