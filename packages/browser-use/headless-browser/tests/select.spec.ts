@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { matchOption, readSelectOptions, type SelectOption } from '../src/select.ts'
+import { MAX_LISTED_OPTIONS, matchOption, optionMiss, readSelectOptions, type SelectOption } from '../src/select.ts'
 
 const COUNTRIES: readonly SelectOption[] = [
   { label: 'Select…', value: '', disabled: true },
@@ -40,5 +40,33 @@ describe('choosing a select option', () => {
     expect(() => readSelectOptions([{ label: 1, value: 'a', disabled: false }])).toThrow(/not an option/u)
     expect(() => readSelectOptions(['United States'])).toThrow(/not an option/u)
     expect(() => readSelectOptions([null])).toThrow(/not an option/u)
+  })
+})
+
+describe('an option the text does not name', () => {
+  it('lists the options in Claude in Chrome\'s words, with a value only where it differs from the label', () => {
+    expect(optionMiss('#country', COUNTRIES, 'Brazil')).toBe('Option "Brazil" not found in #country. Available options: '
+      + '"United States" (value: "US"), "United Kingdom" (value: "GB"), "Canada" (value: "CA"). Type one of them.')
+    const plain = [{ label: 'Select…', value: '', disabled: false }, { label: 'Yes', value: 'yes', disabled: false }, { label: 'No', value: ' NO ', disabled: false }]
+    expect(optionMiss('ref_4', plain, 'Maybe')).toBe('Option "Maybe" not found in ref_4. Available options: "Yes", "No". Type one of them.')
+  })
+
+  it('lists only the options an ambiguous text appears in', () => {
+    expect(optionMiss('#country', COUNTRIES, 'united')).toBe('Option "united" not found in #country. Options it appears in: '
+      + '"United States" (value: "US"), "United Kingdom" (value: "GB"). Type one of them.')
+    expect(optionMiss('#country', COUNTRIES, '  ')).toContain('Available options: "United States"')
+  })
+
+  it('bounds the list and each entry, and strips what a person cannot see', () => {
+    const many = Array.from({ length: MAX_LISTED_OPTIONS + 5 }, (_, index) => ({ label: `Option ${String(index)}`, value: `option ${String(index)}`, disabled: false }))
+    const message = optionMiss('#many', many, 'Nothing')
+    expect(message).toContain('"Option 19", and 5 more. Type one of them.')
+    expect(message).not.toContain('Option 20"')
+    const long = [{ label: `${'Very long label '.repeat(8)}\u200bend`, value: 'x\u200b', disabled: false }]
+    expect(optionMiss('#long', long, 'short')).toBe(`Option "short" not found in #long. Available options: "${'Very long label '.repeat(4).slice(0, 59)}…" (value: "x"). Type one of them.`)
+  })
+
+  it('says when no option can be chosen', () => {
+    expect(optionMiss('#closed', [{ label: 'Closed', value: '', disabled: true }], 'Open')).toBe('Option "Open" not found in #closed: it has no option that can be chosen.')
   })
 })

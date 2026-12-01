@@ -833,6 +833,17 @@ describe('results that carry every optional field', () => {
     })
   })
 
+  it('reports the state a checkbox was left in and the state it showed before', async () => {
+    const fill = async (): Promise<ActionOutcome> => ({ url: 'https://example.com/form', checked: true, previous: 'mixed' })
+    const tools = bench(fakeBrowser({ fill }))
+    expect(await tools.call('headless_browser_type', { selector: '#terms', text: 'true' })).toEqual({
+      typed: '#terms',
+      url: 'https://example.com/form',
+      checked: true,
+      previous: 'mixed',
+    })
+  })
+
   it('reports the chosen element only when the guard picked it over another match', async () => {
     const click = async (): Promise<ActionOutcome> => ({
       url: HIT.url,

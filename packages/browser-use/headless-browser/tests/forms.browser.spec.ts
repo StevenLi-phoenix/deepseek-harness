@@ -277,7 +277,8 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await value(app, '#auth')).toBe('yes')
     await app.browser.fill({ selector: '#auth' }, 'no')
     expect(await value(app, '#auth')).toBe('no')
-    await expect(app.browser.fill({ selector: '#auth' }, 'Maybe')).rejects.toThrow(/no single option of #auth/u)
+    await expect(app.browser.fill({ selector: '#auth' }, 'Maybe')).rejects
+      .toThrow('Option "Maybe" not found in #auth. Available options: "Yes, I am authorized" (value: "yes"), "No". Type one of them.')
     const typed = await app.browser.fill({ selector: '#country' }, 'United States')
     expect(typed.target?.score).toBeGreaterThan(0.2)
     expect(await value(app, '#country')).toBe('United States')
@@ -376,6 +377,59 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await page.locator('#terms').isChecked()).toBe(true)
     await expect(app.browser.click({ selector: '#optin' })).rejects.toThrow(/opacity/u)
     expect(await page.locator('#optin').isChecked()).toBe(false)
+  }, 120_000)
+
+  it('sets checkboxes and radios by "true" and "false", through a label, an ARIA switch, and a ref, as Claude in Chrome\'s form_input', async () => {
+    const app = await boot()
+    await app.browser.open(`data:text/html,${encodeURIComponent([
+      '<!doctype html><body>',
+      '<label><input id="news" type="checkbox"> Newsletter</label>',
+      '<label id="sms-label" for="sms">Text me</label><input id="sms" type="checkbox">',
+      '<input id="locked" type="checkbox" disabled aria-label="Locked"><input id="closed" type="radio" name="plan" disabled aria-label="Closed plan">',
+      '<input id="mixed" type="checkbox" aria-label="Some of them">',
+      '<input id="stuck" type="checkbox" aria-label="Stuck" onclick="event.preventDefault()">',
+      '<label><input type="radio" name="size" id="small"> Small</label><label><input type="radio" name="size" id="large"> Large</label>',
+      '<div id="dark" role="switch" aria-checked="false" tabindex="0" style="width:120px;height:24px"',
+      ' onclick="this.setAttribute(\'aria-checked\', String(this.getAttribute(\'aria-checked\') !== \'true\'))">Dark mode</div>',
+      '<input id="name" aria-label="Name">',
+      '<input class="pair" type="checkbox" aria-label="First"><input class="pair" type="checkbox" aria-label="Second">',
+      '<script>document.getElementById("mixed").indeterminate = true</script>',
+    ].join(''))}`)
+    const page = await app.browser.page()
+    expect(await app.browser.fill({ selector: '#news' }, 'true')).toMatchObject({ checked: true, previous: 'unchecked' })
+    expect(await app.browser.fill({ selector: '#news' }, ' TRUE ')).toEqual({ url: page.url(), checked: true, previous: 'checked' })
+    expect(await app.browser.fill({ selector: '#news' }, 'false')).toMatchObject({ checked: false, previous: 'checked' })
+    expect(await page.locator('#news').isChecked()).toBe(false)
+    expect(await app.browser.fill({ selector: '#sms-label' }, 'true')).toMatchObject({ checked: true })
+    expect(await page.locator('#sms').isChecked()).toBe(true)
+    const tree = await app.browser.elementTree({ filter: 'interactive' })
+    const ref = /checkbox "Text me" \[(ref_\d+)\]/u.exec(tree.text)?.[1] ?? 'missing'
+    expect(await app.browser.fill({ axId: ref }, 'false')).toMatchObject({ checked: false, previous: 'checked' })
+    expect(await page.locator('#sms').isChecked()).toBe(false)
+    await expect(app.browser.fill({ selector: '#locked' }, 'true')).rejects.toThrow('the checkbox #locked is disabled, so it can\'t be changed')
+    await expect(app.browser.fill({ selector: '#closed' }, 'true')).rejects.toThrow('the radio button #closed is disabled, so it can\'t be changed')
+    await expect(app.browser.fill({ selector: '#mixed' }, 'false')).rejects
+      .toThrow('the checkbox #mixed is shown as mixed, and a click would make it checked; to make it unchecked, type true first, then false')
+    expect(await app.browser.fill({ selector: '#mixed' }, 'true')).toMatchObject({ checked: true, previous: 'mixed' })
+    await expect(app.browser.fill({ selector: '#stuck' }, 'true')).rejects.toThrow(/^after the click, #stuck is unchecked, not checked;/u)
+    expect(await app.browser.fill({ selector: '#small' }, 'true')).toMatchObject({ checked: true, previous: 'not selected' })
+    await expect(app.browser.fill({ selector: '#small' }, 'false')).rejects.toThrow(/#small is a selected radio button; clear it by typing true/u)
+    expect(await app.browser.fill({ selector: '#large' }, 'false')).toEqual({ url: page.url(), checked: false, previous: 'not selected' })
+    expect(await app.browser.fill({ selector: '#dark' }, 'true')).toMatchObject({ checked: true, previous: 'unchecked' })
+    expect(await page.locator('#dark').getAttribute('aria-checked')).toBe('true')
+    expect(await app.browser.fill({ selector: '#name' }, 'true')).not.toHaveProperty('checked')
+    expect(await value(app, '#name')).toBe('true')
+    await expect(app.browser.fill({ selector: '.pair' }, 'true')).rejects.toThrow()
+    await expect(app.browser.fill({ axId: 'ref_999' }, 'true')).rejects.toThrow(/ref_999/u)
+    expect(await page.locator('.pair').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).checked))).toEqual([false, false])
+  }, 120_000)
+
+  it('reports a checkbox that stops being one after the click', async () => {
+    const app = await boot()
+    await app.browser.open(`data:text/html,${encodeURIComponent(
+      '<!doctype html><body><input id="flip" type="checkbox" aria-label="Flip" onclick="event.preventDefault(); this.type = \'text\'">',
+    )}`)
+    await expect(app.browser.fill({ selector: '#flip' }, 'true')).rejects.toThrow('the checkbox stopped being a checkbox after the click; read the page before trying again')
   }, 120_000)
 
   it('measures a field below the fold where it scrolls to, under smooth scrolling', async () => {

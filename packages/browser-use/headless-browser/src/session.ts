@@ -14,6 +14,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
@@ -38,12 +39,13 @@ import {
   type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
+import { isComboboxInput, matchOption, optionMiss, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots } from './job-snapshots.ts'
 import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
+import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
 import {
   findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn,
@@ -250,6 +252,9 @@ export interface ClickPress {
 /** One left press with no key held, the click a person makes most. */
 export const LEFT_CLICK: ClickPress = { button: 'left', clickCount: 1, modifiers: [] }
 
+/** The element a type of "true" or "false" names: a checkbox or radio by its accessibility id or a selector. */
+type ToggleTarget = { readonly axId: string } | { readonly selector: string }
+
 /** How a type finishes once the text is in. */
 export interface FillOptions {
   /** Press Enter in the field after typing, for a search box that lists its matches only on Enter. */
@@ -270,6 +275,10 @@ export interface ActionOutcome {
   readonly popups?: readonly PopupTab[]
   /** The option a type chose, when the field was a native `<select>`. */
   readonly selected?: string
+  /** The state a type of "true" or "false" left a checkbox or radio in. */
+  readonly checked?: boolean
+  /** The state that checkbox or radio showed before: checked, unchecked, mixed, selected, or not selected. */
+  readonly previous?: string
 }
 
 /** What opening a URL settled on. */
@@ -1687,6 +1696,13 @@ export class HeadlessBrowserSession {
    */
   async fill(request: TargetRequest, text: string, tabId?: string, options: FillOptions = {}): Promise<ActionOutcome> {
     const enter = options.enter === true
+    const wanted = toggleWanted(text)
+    const named = request.axId !== undefined ? { axId: request.axId }
+      : request.selector !== undefined ? { selector: request.selector } : undefined
+    if (wanted !== undefined && named !== undefined) {
+      const set = await this.#setToggle(request, named, wanted, tabId)
+      if (set !== undefined) return set
+    }
     if (request.selector !== undefined) {
       // Ashby's yes/no question is a hidden checkbox between two aria-pressed buttons: answer it with the button a
       // person would press, through the click guard (OpenAI RSI, Clay and Handshake ML stalled on it, 2026-12-01).
@@ -1880,14 +1896,81 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * Choose the option of a native `<select>` that a typed text names, since a
-   * select has no editable value to replace.
-   * @param element - the select.
-   * @param ref - the selector or id, for the error.
-   * @param text - the option's label or value.
-   * @returns the chosen option's label.
-   * @throws Error - when no option, or more than one, matches.
+   * Set the checkbox or radio a type names to the state "true" or "false" asks for, as Claude in Chrome's form_input
+   * does: click it through the guard when its state differs (its label or the box the page draws, when the native input
+   * is hidden), then read it again for up to {@link TOGGLE_SETTLE_MS} until the page shows that state.
+   * @param request - the target as the model named it, for the click.
+   * @param named - the selector or accessibility id.
+   * @param wanted - true to check or select, false to clear.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the click's outcome with `checked` and `previous`; nothing when the target is no single checkbox or radio,
+   *   so the type goes on as text.
+   * @throws Error - when the control is disabled, a radio is to be cleared, a mixed box would turn the other way, or the
+   *   state does not follow the click.
    */
+  async #setToggle(request: TargetRequest, named: ToggleTarget, wanted: boolean, tabId?: string): Promise<ActionOutcome | undefined> {
+    const ref = 'axId' in named ? named.axId : named.selector
+    const found = await this.#guarded('reading a checkbox', async () => {
+      const page = await this.page(tabId)
+      const element = await this.#toggleElement(page, named)
+      return element === undefined ? undefined : { url: page.url(), element }
+    })
+    if (found === undefined) return undefined
+    // The element is held, as a person's eye stays on the box they clicked, so a box the page removes is still read.
+    const { element } = found
+    try {
+      const before = parseToggle(await element.evaluate(readToggle))
+      if (before === undefined) return undefined
+      const { kind } = before
+      const previous = shownState(before)
+      if (before.disabled) throw new Error(`the ${kind === 'radio' ? 'radio button' : 'checkbox'} ${ref} is disabled, so it can't be changed`)
+      if (before.checked === wanted && !before.mixed) return { url: found.url, checked: wanted, previous }
+      if (kind === 'radio' && !wanted) throw new Error(`${ref} is a selected radio button; clear it by typing true into another radio button of its group`)
+      if (before.checked === wanted) {
+        throw new Error(`the checkbox ${ref} is shown as mixed, and a click would make it ${stateWord(kind, !wanted)};`
+          + ` to make it ${stateWord(kind, wanted)}, type ${String(!wanted)} first, then ${String(wanted)}`)
+      }
+      const outcome = await this.click(request, tabId)
+      let after = await this.#readToggle(element)
+      for (let waited = 0; waited < TOGGLE_SETTLE_MS && (after.checked !== wanted || after.mixed); waited += TOGGLE_POLL_MS) {
+        await delay(TOGGLE_POLL_MS)
+        after = await this.#readToggle(element)
+      }
+      if (after.checked !== wanted || after.mixed) {
+        throw new Error(`after the click, ${ref} is ${shownState(after)}, not ${stateWord(kind, wanted)};`
+          + ' the page may have refused the change or may still be updating, so read the page before trying again')
+      }
+      this.#log.info('headless-browser: set %s %s to %s (was %s)', kind, ref, stateWord(kind, wanted), previous)
+      return { ...outcome, checked: wanted, previous }
+    } finally {
+      await element.dispose()
+    }
+  }
+
+  /**
+   * Read a checkbox or radio again after a click.
+   * @param element - the control read before the click.
+   * @returns its state.
+   * @throws Error - when the element is no longer a checkbox or radio.
+   */
+  async #readToggle(element: ElementHandle<Element>): Promise<ToggleState> {
+    const state = parseToggle(await element.evaluate(readToggle))
+    if (state === undefined) throw new Error('the checkbox stopped being a checkbox after the click; read the page before trying again')
+    return state
+  }
+
+  /**
+   * The one element a type of "true" or "false" names, for reading its checkbox state.
+   * @param page - the tab's page.
+   * @param named - the selector or accessibility id.
+   * @returns a handle the caller disposes; nothing when the id names nothing or the selector does not match exactly one element.
+   */
+  async #toggleElement(page: Page, named: ToggleTarget): Promise<ElementHandle<Element> | undefined> {
+    if ('axId' in named) return await this.#axResolver.resolve(page, named.axId)
+    const located = await locate(page, named.selector)
+    return located?.count === 1 ? await located.locator.elementHandle() : undefined
+  }
+
   /**
    * The button that answers a yes/no question a selector names, when it names exactly one such question.
    * @param selector - the agent's selector.
@@ -1903,12 +1986,21 @@ export class HeadlessBrowserSession {
     })
   }
 
+  /**
+   * Choose the option of a native `<select>` that a typed text names, since a
+   * select has no editable value to replace.
+   * @param element - the select.
+   * @param ref - the selector or id, for the error.
+   * @param text - the option's label or value.
+   * @returns the chosen option's label.
+   * @throws Error - when no option, or more than one, matches; the message lists the options the text could mean.
+   */
   async #choose(element: Actionable, ref: string, text: string): Promise<string> {
     const options = readSelectOptions(await element.evaluate(readOptions))
     const index = matchOption(options, text)
     const option = index === undefined ? undefined : options[index]
     if (index === undefined || option === undefined) {
-      throw new Error(`no single option of ${ref} matches ${JSON.stringify(text)}; read the select with headless_browser_read and its selector to see the options, then type one of them`)
+      throw new Error(optionMiss(ref, options, text))
     }
     await element.selectOption({ index }, { timeout: SELECT_TIMEOUT_MS })
     this.#log.info('headless-browser: %s chose option %d of %d', ref, index + 1, options.length)

@@ -8,6 +8,8 @@
  * @module @deepseek-ai/dsh-headless-browser/select
  */
 
+import { stripInvisible } from './visible-text.ts'
+
 /** One option as the page lists it. */
 export interface SelectOption {
   /** The text a person reads. */
@@ -100,6 +102,48 @@ export function matchOption(options: readonly SelectOption[], text: string): num
   if (value !== undefined) return value.index
   return unique(enabled.filter(entry => normalise(entry.option.label).startsWith(wanted)))
     ?? unique(enabled.filter(entry => normalise(entry.option.label).includes(wanted)))
+}
+
+/** Most options a miss lists; a longer list ends with how many more there are. */
+export const MAX_LISTED_OPTIONS = 20
+
+/** Most characters of one listed option's label or value. */
+const MAX_OPTION_TEXT = 60
+
+/**
+ * Say that no single option matches, and list the options in Claude in Chrome's words, so the next type can name one
+ * without reading the select: the enabled options the text appears in when it named several, else every enabled
+ * option, {@link MAX_LISTED_OPTIONS} at most, leaving out a placeholder with a blank value. A value follows its label
+ * only when the two differ.
+ * @param ref - the selector or accessibility id the type named.
+ * @param options - the select's options, in order.
+ * @param text - what the model typed.
+ * @returns the error message.
+ */
+export function optionMiss(ref: string, options: readonly SelectOption[], text: string): string {
+  const wanted = normalise(text)
+  // A blank value is the placeholder ("Select…") a person reads as no answer.
+  const enabled = options.filter(option => !option.disabled && option.value !== '')
+  const missed = `Option ${JSON.stringify(text)} not found in ${ref}`
+  if (enabled.length === 0) return `${missed}: it has no option that can be chosen.`
+  const near = wanted === '' ? [] : enabled.filter(option => normalise(option.label).includes(wanted))
+  const listed = near.length > 1 ? near : enabled
+  const quoted = (words: string): string => JSON.stringify(clip(fold(words)))
+  const shown = listed.slice(0, MAX_LISTED_OPTIONS).map(option => normalise(option.value) === normalise(option.label)
+    ? quoted(option.label)
+    : `${quoted(option.label)} (value: ${quoted(option.value)})`)
+  const more = listed.length > MAX_LISTED_OPTIONS ? `, and ${String(listed.length - MAX_LISTED_OPTIONS)} more` : ''
+  return `${missed}. ${near.length > 1 ? 'Options it appears in' : 'Available options'}: ${shown.join(', ')}${more}. Type one of them.`
+}
+
+/** Page text with what a person cannot see removed and runs of whitespace folded to one space. */
+function fold(text: string): string {
+  return stripInvisible(text).replace(/\s+/gu, ' ').trim()
+}
+
+/** Text cut to {@link MAX_OPTION_TEXT} characters. */
+function clip(text: string): string {
+  return text.length > MAX_OPTION_TEXT ? `${text.slice(0, MAX_OPTION_TEXT - 1)}…` : text
 }
 
 /** Lowercase text with runs of whitespace folded to one space. */
