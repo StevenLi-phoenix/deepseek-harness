@@ -18,7 +18,7 @@ import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
-import type { Config } from './config.ts'
+import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { firstLine } from './error.ts'
@@ -136,9 +136,11 @@ export interface SessionDeps {
   readonly kill?: (pid: number) => boolean
   /** Plugin-owned metadata journal; direct callers can construct an ephemeral browser. */
   readonly tabStore?: TabStore
-  /** How long a job-apply Session must make no browser call before another may close or take over its tabs. */
+  /** How long a job-apply Session must make no browser call before another may take over its tabs. */
   readonly jobTabIdleMs?: number
-  /** Clock for the job-apply tab leases; tests pass a fake one. */
+  /** Whether the live agent registry reports a turn in progress for this Session. */
+  readonly isSessionRunning?: (id: string) => boolean
+  /** Clock for tab activity and scoped leases; tests pass a fake one. */
   readonly now?: () => number
   /** Screens page text before a read returns it or a screenshot shows it; reads are not screened without it. */
   readonly screen?: PageScreen
@@ -155,24 +157,13 @@ export interface SessionDeps {
 export type PageWriteCheck = (text: string, url: string) => Promise<void>
 
 const JOB_OWNER_PREFIX = 'job-apply:'
-/**
- * A job-apply Session that has made no browser call this long has finished or stopped: at the tab cap another
- * Session's open may close its tabs, and another job-apply Session may take one over, as a worker the lead sends to
- * continue a form does. Workers act every few seconds; waiting for an emailed code is the longest pause, about two
- * minutes. On 2026-11-27 finished workers' tabs filled the eight shared slots, and a lease measured per tab instead of
- * per Session closed a worker's Apply popup one second after it opened. A Session still working may also lose a side
- * tab it has not used this long, but never its current tab or a tab that opened another still open.
- */
+
+function ownerSessionId(owner: string): string {
+  return owner.startsWith(JOB_OWNER_PREFIX) ? owner.slice(JOB_OWNER_PREFIX.length) : owner
+}
+/** How long a job-apply tab must stay in an idle Session before another may take it over. */
 export const JOB_TAB_IDLE_MS = 5 * 60_000
 
-/** One open tab as the tab-cap check weighs it. */
-interface SlotRow {
-  readonly id: string
-  readonly url: string
-  readonly owner: string | null | undefined
-  /** When a job-apply call last used the tab; 0 when none has. */
-  readonly used: number
-}
 /** How long reading a job page's links may take before it counts as none. */
 const JOB_LINK_READ_MS = 2_000
 
@@ -214,6 +205,8 @@ export interface BrowserStatus {
   readonly url?: string
   /** Number of open tabs. */
   readonly tabs?: number
+  /** Tabs automatically closed since the plugin mounted. */
+  readonly evictedTabs: number
 }
 
 /** A screencast target: the active tab and the CDP session that carries its frames and input. */
@@ -734,6 +727,7 @@ export class HeadlessBrowserSession {
   #launching: Promise<BrowserContext> | undefined
   #recovering: Promise<void> | undefined
   #closed = false
+  #evictedTabs = 0
   #sessionId: string | undefined
   #browserPid: number | undefined
   #detachExit: (() => void) | undefined
@@ -848,13 +842,27 @@ export class HeadlessBrowserSession {
       context: async () => await this.ensure(),
       log: this.#log,
       maxTabs: this.#maxTabs(),
+      now: () => this.#now(),
+      ...(this.#config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES) === 0 ? {} : {
+        eviction: {
+          isOwnerRunning: owner => this.#isOwnerRunning(owner),
+          onEvict: (id, age, owner, reason) => {
+            this.#evictedTabs++
+            this.#log.info('headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', id, age, owner === null ? '(none)' : ownerSessionId(owner), reason)
+          },
+        },
+      },
       // A keepalive's offscreen page is nobody's tab: adopting it would spend
       // one of the slots a person's tabs share.
       reserved: page => this.#background.has(page),
       onAdopt: (page, owner, id) => {
         // A popup the site opened for a job Session is that Session's newest tab, so a code typed next goes to it.
         if (owner?.startsWith(JOB_OWNER_PREFIX) === true) this.#jobTabUse.set(id, this.#now())
-        return this.#observePage(page, owner?.startsWith(JOB_OWNER_PREFIX) !== true)
+        const stop = this.#observePage(page, owner?.startsWith(JOB_OWNER_PREFIX) !== true)
+        return () => {
+          this.#jobTabUse.delete(id)
+          stop()
+        }
       },
       preparePopup: async (page, owner) => {
         if (owner?.startsWith(JOB_OWNER_PREFIX) !== true) return undefined
@@ -888,6 +896,10 @@ export class HeadlessBrowserSession {
     }
   }
 
+  #isOwnerRunning(owner: string): boolean {
+    return this.#jobInFlight.includes(owner) || this.#deps.isSessionRunning?.(ownerSessionId(owner)) === true
+  }
+
   #now(): number {
     return this.#deps.now?.() ?? Date.now()
   }
@@ -898,7 +910,7 @@ export class HeadlessBrowserSession {
    * unseen since this process started (a restart ends every turn) counts as idle.
    */
   #jobOwnerIdle(owner: string | null | undefined): boolean {
-    if (owner?.startsWith(JOB_OWNER_PREFIX) !== true || this.#jobInFlight.includes(owner)) return false
+    if (owner?.startsWith(JOB_OWNER_PREFIX) !== true || this.#isOwnerRunning(owner)) return false
     const used = this.#jobOwnerUse.get(owner)
     return used === undefined || this.#now() - used >= (this.#deps.jobTabIdleMs ?? JOB_TAB_IDLE_MS)
   }
@@ -1067,74 +1079,14 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * At the tab cap, close tabs for a job-apply Session until one slot is free, first match first: an unclaimed blank page, which holds
-   * nothing; the least recently used tab of another job-apply Session that has gone idle; then the least recently
-   * used side tab of a job-apply Session still working, the caller's own included. One LinkedIn search worker kept
-   * seven employer pages open while it worked, and every apply worker was told the strip was full (2026-11-27).
-   * A working Session keeps its current tab, every tab it used in the last {@link JOB_TAB_IDLE_MS}, and the opener of
-   * any tab it still has; tabs outside job-apply are never closed.
-   * Popups a page opens past the cap can leave the strip several tabs over it, so this closes until one slot is
-   * free, not just one tab: closing one of 20 left 19 open and every apply worker refused (2026-12-01 04:53–05:03).
-   * @param caller - the scoped owner asking for a slot.
-   * @returns whether a slot was freed.
+   * Close expired tabs without launching a browser.
+   * @param keepActive - whether someone is using the take-over view.
    */
-  async #freeJobSlot(caller: string): Promise<boolean> {
-    const over = this.tabs().state().length - this.#maxTabs() + 1
-    let freed = 0
-    while (freed < over && await this.#freeOneJobSlot(caller)) freed++
-    this.#log.debug('headless-browser: closed %d tab(s) toward the %d-tab cap for %s', freed, this.#maxTabs(), caller)
-    return freed > 0 && this.tabs().state().length < this.#maxTabs()
-  }
-
-  /**
-   * Close the first tab {@link #freeJobSlot} may close; it calls this only while the strip is at or over the cap.
-   * @param caller - the scoped owner asking for a slot.
-   * @returns whether a tab was closed.
-   */
-  async #freeOneJobSlot(caller: string): Promise<boolean> {
-    const tabs = this.tabs()
-    const open = tabs.state()
-    const live = new Set(open.map(tab => tab.id))
-    for (const id of this.#jobTabUse.keys()) if (!live.has(id)) this.#jobTabUse.delete(id)
-    const rows: SlotRow[] = open
-      .map(tab => ({ id: tab.id, url: tab.url, owner: tabs.owner(tab.id), used: this.#jobTabUsedAt(tab.id) }))
-      .sort((a, b) => a.used - b.used)
-    const blank = rows.find(tab => tab.owner === null && tab.url === 'about:blank')
-    const idle = rows.find(tab => tab.owner !== caller && this.#jobOwnerIdle(tab.owner))
-    const victim = blank ?? idle ?? await this.#staleJobTab(rows)
-    if (victim === undefined) {
-      this.#log.info('headless-browser: %d tabs open and none is blank, idle or a stale job-apply side tab; %s gets no slot', open.length, caller)
-      return false
-    }
-    await tabs.close(victim.id)
-    this.#jobTabUse.delete(victim.id)
-    if (victim === blank) this.#log.info('headless-browser: closed unclaimed blank tab %s to free a slot', victim.id)
-    else if (victim === idle) this.#log.info('headless-browser: closed idle job-apply tab %s to free a slot', victim.id)
-    else this.#log.info('headless-browser: closed stale side tab %s of working %s to free a slot', victim.id, String(victim.owner))
-    return true
-  }
-
-  /**
-   * @param rows - the open tabs with their owners, least recently used first.
-   * @returns the first tab a working job-apply Session has left behind: unused for {@link JOB_TAB_IDLE_MS}, not that
-   *   Session's most recently used tab, and not the opener of a tab still open; nothing when no tab qualifies.
-   */
-  async #staleJobTab(rows: readonly SlotRow[]): Promise<SlotRow | undefined> {
-    const tabs = this.tabs()
-    const jobRows = rows.filter((row): row is SlotRow & { readonly owner: string } => row.owner?.startsWith(JOB_OWNER_PREFIX) === true)
-    const current = new Map<string, SlotRow>()
-    for (const row of jobRows) current.set(row.owner, row)
-    const openers = new Set<Page>()
-    for (const row of rows) {
-      const opener = await (await tabs.page(row.id)).opener()
-      if (opener !== null) openers.add(opener)
-    }
-    const before = this.#now() - (this.#deps.jobTabIdleMs ?? JOB_TAB_IDLE_MS)
-    for (const row of jobRows) {
-      if (row.used > before || current.get(row.owner) === row) continue
-      if (!openers.has(await tabs.page(row.id))) return row
-    }
-    return undefined
+  async sweepIdleTabs(keepActive: () => boolean = () => false): Promise<void> {
+    const minutes = this.#config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES
+    if (minutes === 0 || this.#closed || this.#context === undefined) return
+    await this.#tabs?.sweepIdle(minutes * 60_000, keepActive)
+    await this.#deps.tabStore?.flush()
   }
 
   /** At plugin boot, reconcile a previous run's open tabs immediately; otherwise launch on demand. */
@@ -1248,7 +1200,7 @@ export class HeadlessBrowserSession {
    */
   async page(id?: string): Promise<Page> {
     this.#assertJobOwner(id)
-    const page = await this.tabs().page(id)
+    const page = await this.tabs().page(id, true)
     if (this.#job.getStore() !== undefined) {
       if (!this.#jobPages.has(page)) throw new Error('no protected job-apply tab is open')
       this.#assertJobUrl(page.url())
@@ -1262,7 +1214,10 @@ export class HeadlessBrowserSession {
    * @returns the session that carries both live-view frames and forwarded input.
    */
   async cdp(id?: string): Promise<CDPSession> {
-    const page = await this.page(id)
+    return await this.#cdpFor(await this.page(id))
+  }
+
+  async #cdpFor(page: Page): Promise<CDPSession> {
     const cached = this.#cdps.get(page)
     if (cached !== undefined) return cached
     const cdp = await page.context().newCDPSession(page)
@@ -1276,7 +1231,7 @@ export class HeadlessBrowserSession {
    */
   async castTarget(): Promise<CastTarget> {
     const tab: ActiveTab<Page> = await this.tabs().active()
-    return { tabId: tab.id, cdp: await this.cdp(tab.id) }
+    return { tabId: tab.id, cdp: await this.#cdpFor(tab.page) }
   }
 
   /**
@@ -1327,7 +1282,9 @@ export class HeadlessBrowserSession {
     const named = newTab ? undefined : tabId
     return await this.#guarded('opening the page', async () => {
       this.#assertJobUrl(url)
-      const current = newTab && this.#job.getStore() !== undefined ? undefined : await this.page(named)
+      const current = newTab
+        ? this.#job.getStore() === undefined ? await this.tabs().page() : undefined
+        : await this.page(named)
       const decision = this.#activeGuard().decideNavigation({ action: 'open', url: current?.url() ?? 'about:blank', target: url, allowOrigin })
       if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
       const mark = this.#downloads.mark()
@@ -1382,7 +1339,6 @@ export class HeadlessBrowserSession {
     const prepare = scoped === undefined ? undefined : async (page: Page) => {
       await this.#protectJobPage(page, (url) => { refused = new JobNavigationRefused(url) })
     }
-    if (scoped !== undefined) await this.#freeJobSlot(scoped.owner)
     let tab: TabInfo
     try {
       tab = await this.tabs().create(url, scoped?.owner ?? openedBySessionId, prepare)
@@ -2509,7 +2465,7 @@ export class HeadlessBrowserSession {
    */
   status(): BrowserStatus {
     // A launch sets the context and its session id together.
-    if (this.#context === undefined || this.#sessionId === undefined) return { launched: false }
+    if (this.#context === undefined || this.#sessionId === undefined) return { launched: false, evictedTabs: this.#evictedTabs }
     const tabs = this.#tabs?.state() ?? []
     const active = tabs.find(tab => tab.active)
     return {
@@ -2517,6 +2473,7 @@ export class HeadlessBrowserSession {
       sessionId: this.#sessionId,
       ...active === undefined || active.url === '' ? {} : { url: active.url },
       tabs: tabs.length,
+      evictedTabs: this.#evictedTabs,
     }
   }
 

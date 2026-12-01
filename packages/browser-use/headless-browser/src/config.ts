@@ -10,6 +10,9 @@ import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
 
+/** Minutes a tab can go untouched before an idle sweep may close it. */
+export const DEFAULT_TAB_IDLE_MINUTES = 30
+
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
   /** Exact employer-facing PDF names mapped to trusted paths relative to the job clone. */
@@ -131,6 +134,8 @@ export interface Config {
    * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
    */
   maxTabs?: number
+  /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
+  tabIdleMinutes?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -158,5 +163,6 @@ export const Config: z<Config> = z.object({
   uploadDirs: z.array(z.string()).default([dshPath('data', 'headless-browser', 'uploads')]),
   maxUploadMB: z.natural().min(1).default(25),
   maxTabs: z.natural().min(1).max(32).default(8),
+  tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
   jobApply: z.union([jobApplyConfig]),
 })

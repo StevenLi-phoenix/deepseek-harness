@@ -53,13 +53,16 @@ kind: "package-reference"
 | `credentialsPath` | `$DSH_HOME/data/headless-browser/credentials.json` | `headless_browser_credential` 建的站点账号文件，含密码，仅所有者可读写 |
 | `uploadDirs` | `[$DSH_HOME/data/headless-browser/uploads]` | `headless_browser_upload` 能附加的文件所在目录；裸文件名在第一个目录里找 |
 | `maxUploadMB` | `25` | `headless_browser_upload` 附加的最大文件 |
-| `maxTabs` | `8` | 浏览器同时保留的最多标签页数，由驱动它的所有 Session 共用（1 到 32） |
+| `maxTabs` | `8` | 所有 Session 共用的交互标签页上限（1 到 32） |
+| `tabIdleMinutes` | `30` | 标签页空闲多久后可由定时清理关闭，单位为整数分钟；`0` 同时关闭空闲淘汰和达到 `maxTabs` 时的淘汰，不改变上限 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-headless-browser)列出了全部可用字段。
 
 ### 继续使用已打开的标签页
 
-如果填表时轮次中断，让下一位 agent 先列出已打开的标签页，再回到原标签页继续，不要重新打开它的 URL。取消轮次、轮次失败、subagent 退出，以及接管或交还浏览器控制权，都不会关闭标签页。选择目标的方法见「标签工具」一节。
+如果填表时轮次中断，先列出已打开的标签页。原标签页还在就继续用它，不要重新打开它的 URL。轮次结束或浏览器控制权变更本身不会关闭标签页，但自动清理可能关闭闲置的标签页，丢失未保存的表单内容。
+
+达到 `maxTabs` 时，浏览器按最近使用时间从早到晚关闭不属于运行中 Session 的标签页，直到能打开新标签。如果没有可关闭的标签页来腾出位置，打开操作会返回上限错误。定时清理会关闭空闲超过 `tabIdleMinutes` 的标签页，但会跳过运行中的 Session 所拥有的标签页、最近一次调用方的活动标签页，以及用户接管时正在使用的活动标签页。
 
 ### 读取页面文本
 
@@ -93,7 +96,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 | 路由 | 用途 |
 |---|---|
 | `GET /headless-browser` | 页面：实时画面、持有者、取得控制与交还按钮，以及一个逐键输入不了的文本输入框 |
-| `GET /headless-browser/status` | JSON：`holder`、用户填写的 `reason`、`launched`、`sessionId`、`url`、已连接的页面数、`security`（最新的守卫事件），以及 `keepalive`（每一个已注册的保活项） |
+| `GET /headless-browser/status` | JSON：`holder`、用户填写的 `reason`、`launched`、`sessionId`、`url`、已连接的页面数、`evictedTabs`（自动清理关闭的标签页总数）、`security`（最新的守卫事件），以及 `keepalive`（每一个已注册的保活项） |
 | `WS /headless-browser/live` | 画面帧、控制权变化，以及转发进去的输入 |
 
 准入交给部署自己：页面和状态路由用 Web 服务器默认的必须认证策略，所以能打开 Web UI 的同一个 Cookie 或启动令牌也能打开它们。实时 socket 另外要求 owner 身份，因为持有它的人可以在一个已登录的 profile 里操作。
@@ -171,7 +174,7 @@ curl -s -H "Cookie: session=…; theme=dark" https://example.com/inbox
 
 **每次状态变化一条事件。** 每次状态变化都通过插件的事件总线 `headless-browser/keepalive` 恰好发出一条事件，而停在 `needs-human` 的条目最多每小时发一条 `reminder`。想让主人知道的宿主订阅这里；本包自己不发送任何消息。
 
-**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项永远不占用八个标签的上限。
+**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
 
 ```text
 headless_browser_keepalive {"action":"add","url":"https://example.com/inbox","everyMinutes":30,"label":"inbox"}
@@ -280,7 +283,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_tabs` 返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。八个标签的上限保留；开第九个时回答 `{ "error": "opening <url> failed: the browser allows at most 8 tabs; close one with headless_browser_close before opening another" }`。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
+`headless_browser_tabs` 返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。达到上限且自动清理无法腾出位置时，打开新标签页会返回上限错误和处理建议。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
 
 #### Token 影响
 
@@ -348,7 +351,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **读取过滤看呈现方式，筛查看内容** —— 不开 `screenReads` 时，人能看见的文字无论写了什么都会返回，并作为不可信数据包装。筛查覆盖读取的文字和截图；网页标题、无障碍名称、`<option>` 标签，以及点击或输入结果里的名称不筛查。呈现过滤漏掉无障碍名称里的 `aria-label` 等属性文字、被其他元素盖住的文字、对比度很低但不为零的文字，以及定位元素或背景图片上的白底白字。还在淡入的内容要等下一次读取。
 - **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并提示先读取这个 select 的选项。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
 - **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。读取整个页面时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
-- **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。除此之外最多同时保留八个标签；`headless_browser_close` 释放一个，上限错误的文案会点名这个工具。job-apply Session 在上限时打开页面，会先关掉一个空着或被 worker 丢下的标签：浏览器重启后留下、没人认领的空白页；然后是 5 分钟没有浏览器调用的 job-apply Session 最久没用的标签；再然后是仍在工作的 job-apply Session 5 分钟没用的旁支标签，但绝不关它的当前标签，也不关还开着的标签的打开者。每次导航都有 20 秒期限。
+- **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。启用上限检查时，下次打开新标签页仍需在 `maxTabs` 上限内腾出位置。每次导航都有 20 秒期限。
 - **画面只实时** —— 只有接管页连着时才有帧，不录制，Chrome 繁忙时会掉帧。静止页面不会产生新帧，后连上来的页面看到的是最后画出的那一帧。渲染进程崩溃会结束推流，重新加载页面并连接之后画面才会回来。
 - **接管地址需要 Web 服务器** —— 在没有 Web 服务器的组合里，`headless_browser_hand_over` 只返回 `/headless-browser`，用户打不开。
 - **生成的目录跟着挂载走** —— `docs/tool-catalog.md` 和 `docs/config-catalog.md` 只有在某个组合挂载本包并运行生成器之后，才会列出本包的工具和字段。

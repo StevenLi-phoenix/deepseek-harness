@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BrowserContext, CDPSession, ElementHandle, FileChooser, Frame, JSHandle, Keyboard, Locator, Mouse, Page } from 'playwright-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Config } from '../src/config.ts'
+import { Config } from '../src/config.ts'
 import { DOWNLOAD_START_WAIT_MS } from '../src/downloads.ts'
 import { createFieldEngine, FIELD_SELECTOR, readField } from '../src/fields.ts'
 import { ActionGuard, ActionRefusedError, type Decision, type TargetDecisionInput } from '../src/guard.ts'
@@ -34,7 +34,7 @@ import {
   isLostContextError,
   type SessionDeps,
 } from '../src/session.ts'
-import { TabNavigationError } from '../src/tabs.ts'
+import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
 import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 import { visibleText } from '../src/visible-text.ts'
 
@@ -574,6 +574,9 @@ interface HarnessOptions {
   readonly guard?: ActionGuard
   readonly screen?: SessionDeps['screen']
   readonly checkWrite?: SessionDeps['checkWrite']
+  readonly config?: Partial<Config>
+  readonly now?: () => number
+  readonly isSessionRunning?: (id: string) => boolean
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -600,6 +603,8 @@ function harness(options: HarnessOptions = {}): Harness {
     probe,
     ...options.screen === undefined ? {} : { screen: options.screen },
     ...options.checkWrite === undefined ? {} : { checkWrite: options.checkWrite },
+    ...options.now === undefined ? {} : { now: options.now },
+    ...options.isSessionRunning === undefined ? {} : { isSessionRunning: options.isSessionRunning },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -607,7 +612,7 @@ function harness(options: HarnessOptions = {}): Harness {
       onExit: () => () => {},
     },
   }
-  return { dir, session: new HeadlessBrowserSession(configFor(dir), LOG, options.guard, deps), contexts, kills }
+  return { dir, session: new HeadlessBrowserSession({ ...configFor(dir), ...options.config }, LOG, options.guard, deps), contexts, kills }
 }
 
 /** Replace one member of an object for the rest of the test. */
@@ -677,10 +682,98 @@ describe('lost-context errors', () => {
   })
 })
 
+describe('tab eviction', () => {
+  const url = 'https://example.test/form'
+
+  it('defaults to thirty minutes and rejects a negative idle threshold', () => {
+    const config = configFor('relative-test-profile')
+    expect(Config(config).tabIdleMinutes).toBe(30)
+    expect(() => Config({ ...config, tabIdleMinutes: -1 })).toThrow()
+  })
+
+  it('reuses the replacement after evicting the last tab at a cap of one', async () => {
+    const { session } = harness({ config: { maxTabs: 1 } })
+    try {
+      const first = await session.open(url, false, false, undefined, 'ended')
+      const next = await session.open(url, true, false, undefined, 'next')
+      expect(next.tab).not.toBe(first.tab)
+      expect(session.tabsState().map(tab => tab.id)).toEqual([next.tab])
+      expect(session.tabs().owner(next.tab)).toBe('next')
+      expect(session.status().evictedTabs).toBe(1)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('at capacity closes the least recently touched ended Session tab, even with an older running one', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { maxTabs: 3 }, isSessionRunning: id => id === 'running' })
+    try {
+      const running = await session.open(url, false, false, undefined, 'running')
+      now = 10
+      const touched = await session.open(url, true, false, undefined, 'ended-one')
+      now = 20
+      const victim = await session.open(url, true, false, undefined, 'ended-two')
+      now = 30
+      await session.read({}, touched.tab)
+      now = 40
+      const next = await session.open(url, true, false, undefined, 'next')
+      expect(session.tabsState().map(tab => tab.id)).toEqual([running.tab, touched.tab, next.tab])
+      expect(session.status().evictedTabs).toBe(1)
+      expect(LOG.info.mock.calls.filter(([message]) => typeof message === 'string' && message.includes('evicted tab'))).toEqual([
+        ['headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', victim.tab, 20, 'ended-two', 'cap'],
+      ])
+    } finally {
+      await session.close()
+    }
+  })
+
+  it.each([30, 0])('refuses when owners run or eviction is off (tabIdleMinutes=%d)', async (tabIdleMinutes) => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { maxTabs: 2, tabIdleMinutes }, isSessionRunning: () => tabIdleMinutes > 0 })
+    try {
+      const a = await session.open(url, false, false, undefined, 'a')
+      const b = await session.open(url, true, false, undefined, 'b')
+      now = 31 * 60_000
+      await expect(session.open(url, true, false, undefined, 'c')).rejects.toBeInstanceOf(TabLimitError)
+      await session.sweepIdleTabs()
+      expect(session.tabsState().map(tab => tab.id)).toEqual([a.tab, b.tab])
+      expect(session.status().evictedTabs).toBe(0)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('sweeps only beyond the threshold, preserving running, navigated and active caller tabs', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { tabIdleMinutes: 1 }, isSessionRunning: id => id === 'running' })
+    try {
+      const idle = await session.open(url, false, false, undefined, 'ended')
+      const running = await session.open(url, true, false, undefined, 'running')
+      const recent = await session.open(url, true, false, undefined, 'other')
+      const current = await session.open(url, true, false, undefined, 'caller')
+      now = 60_000
+      await session.sweepIdleTabs()
+      expect(session.tabsState()).toHaveLength(4)
+      await session.tabs().navigate('https://example.test/moved', recent.tab)
+      now++
+      await session.sweepIdleTabs()
+      await session.sweepIdleTabs()
+      expect(session.tabsState().map(tab => tab.id)).toEqual([running.tab, recent.tab, current.tab])
+      expect(session.status().evictedTabs).toBe(1)
+      expect(LOG.info.mock.calls.filter(([message]) => typeof message === 'string' && message.includes('evicted tab'))).toEqual([
+        ['headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', idle.tab, now, 'ended', 'idle'],
+      ])
+    } finally {
+      await session.close()
+    }
+  })
+})
+
 describe('launch and shutdown', () => {
   it('reports no browser before the first launch, then the session, the pid, and the owner marker it recorded', async () => {
     const { session, dir } = harness()
-    expect(session.status()).toEqual({ launched: false })
+    expect(session.status()).toEqual({ launched: false, evictedTabs: 0 })
     expect(session.tabsState()).toEqual([])
     await session.ensure()
     const status = session.status()
@@ -1545,7 +1638,7 @@ describe('job-apply calls over the fake page', () => {
   })
 
   it('reports a full strip, a failed first load, and any other failure to open without naming the page', async () => {
-    const { session, context } = await withJobTab()
+    const { session, context } = await withJobTab(undefined, { config: { tabIdleMinutes: 0 } })
     context.nextGotoFailure = 'net::ERR_CONNECTION_REFUSED at https://jobs.example.com/down'
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/down', true))).rejects.toBeInstanceOf(TabNavigationError)
     context.newPageFailures.push('newPage: renderer out of memory')
