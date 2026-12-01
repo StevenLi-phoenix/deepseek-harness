@@ -562,14 +562,27 @@ export class AmbiguousTargetError extends Error {
 /**
  * One listed field: its words and a selector that names only it.
  * @param field - what the page reported.
- * @param fallback - a selector for it when it has no unique id or name, such as `:nth-match(textarea, 2)`.
  * @returns e.g. `"How did you hear about us?" → #q1`, or nothing when the field has neither words nor a selector.
  */
-function fieldLine(field: FieldFacts, fallback?: string): string | undefined {
+function fieldLine(field: FieldFacts): string | undefined {
   const words = field.words[0]
-  const selector = field.selector ?? fallback ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
+  const selector = field.selector ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
   if (selector === undefined) return undefined
-  return `${words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))} → ${selector}`
+  return `${labelOf(words)} → ${selector}`
+}
+
+/**
+ * One of several alike fields a refused target matched: its words and its own selector, or its position in the match.
+ * @param field - what the page reported.
+ * @param positional - the match's position, such as `:nth-match(textarea, 2)` or `field="Title" >> nth=1`.
+ * @returns e.g. `"Title" → field="Title" >> nth=1`.
+ */
+function alikeFieldLine(field: FieldFacts, positional: string): string {
+  return `${labelOf(field.words[0])} → ${field.selector ?? positional}`
+}
+
+function labelOf(words: string | undefined): string {
+  return words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))
 }
 
 /**
@@ -1901,8 +1914,7 @@ export class HeadlessBrowserSession {
     for (const index of seen.slice(0, MAX_LISTED_FIELDS)) {
       const field = readFieldFacts(await resolution.element(index).evaluate(readField, FIELD_SELECTOR))
       const positional = css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : `${quoteFieldSelector(resolution.ref)} >> nth=${String(index)}`
-      const line = fieldLine(field, positional)
-      if (line !== undefined) lines.push(line)
+      lines.push(alikeFieldLine(field, positional))
     }
     this.#log.info('headless-browser: %s matches %d visible fields; refusing to type into one by page order', resolution.ref, seen.length)
     throw new AmbiguousTargetError(resolution.ref, seen.length, lines)
