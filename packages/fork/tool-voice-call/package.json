@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-voice-call",
   "description": "call_owner: the agent rings the owner's phone through the DSH Call app and gets back how the call went and what was said",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
   },
