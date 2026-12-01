@@ -521,15 +521,19 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
   it('presses the button, the count, and the keys a click names, at a selector and at a point, and lets the keys up after', async () => {
     const app = await boot()
     await load(app, [
-      '<button id="go" style="position:fixed;left:20px;top:20px;width:120px;height:40px">Continue</button>',
-      '<script>window.seen = []; const go = document.getElementById("go");',
+      '<button id="go" style="position:fixed;left:20px;top:20px;width:120px;height:40px">Continue</button><pre id="log"></pre>',
+      '<script>const go = document.getElementById("go"); const log = document.getElementById("log");',
       'for (const type of ["click", "dblclick", "contextmenu"]) go.addEventListener(type, function (event) {',
       '  if (type === "contextmenu") event.preventDefault();',
-      '  seen.push(type + ":" + String(event.detail) + ":" + (event.shiftKey ? "s" : "") + (event.altKey ? "a" : "") + (event.metaKey ? "m" : ""))',
+      '  log.textContent += type + ":" + String(event.detail) + ":" + (event.shiftKey ? "s" : "") + (event.altKey ? "a" : "") + (event.metaKey ? "m" : "") + " "',
       '})</script>',
     ].join(''))
     const page = await app.browser.page()
-    const seen = async (): Promise<string[]> => await page.evaluate(() => (window as Window & { seen: string[] }).seen.splice(0))
+    const seen = async (): Promise<string[]> => await page.locator('#log').evaluate((log) => {
+      const lines = (log.textContent ?? '').split(' ').filter(line => line !== '')
+      log.textContent = ''
+      return lines
+    })
     await app.browser.click({ selector: '#go' }, undefined, { button: 'right', clickCount: 1, modifiers: [] })
     expect(await seen()).toEqual(['contextmenu:0:'])
     await app.browser.click({ selector: '#go' }, undefined, { button: 'left', clickCount: 2, modifiers: ['Shift', 'Alt'] })
