@@ -151,7 +151,7 @@ export class JobApplyUploads {
 export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: JobApplyConfig,
   bridge: { readonly browser: HeadlessBrowserSession; readonly takeover: TakeoverState; readonly credentials: CredentialVault }): void {
   const uploads = new JobApplyUploads(restriction, config.maxUploadMB, ctx.logger)
-  const inherited = ctx.tools.definitions().map(tool => tool.name).filter(name => name.startsWith('headless_browser_'))
+  const inherited = ctx.tools.registeredNames().filter(name => name.startsWith('headless_browser_'))
   // This also refuses to mount at the application root. The preset’s own global-tool allowlist must omit inherited browser tools.
   ctx.tools.restrict({ deny: inherited, preserveLocal: true })
   ctx.provide('jobApplyBrowser', {

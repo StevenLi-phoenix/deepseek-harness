@@ -7,7 +7,7 @@ import GithubSensor, { type Config as SensorConfig } from '@deepseek-ai/dsh-gith
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import ToolRuntime, { type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { vi } from 'vitest'
 import { FakeGitHub } from '../../github-sensor/tests/fake-github.ts'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
@@ -107,7 +107,7 @@ export async function harness(options: HarnessOptions = {}) {
   // Native tool presentation only reads the prompt's tool-provider seam.
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(EventBus, Object.assign({}, busConfig, options.bus))
   await ctx.plugin(GithubSensor, Object.assign({}, sensorConfig, options.sensor))
   // The plugin's Config schema fills the omitted defaults.

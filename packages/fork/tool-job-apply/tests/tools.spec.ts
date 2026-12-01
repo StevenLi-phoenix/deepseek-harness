@@ -115,7 +115,7 @@ async function fakeClone(): Promise<void> {
 describe('job tool roster', () => {
   it('mounts the apply roster when the mode is omitted', async () => {
     const { ctx, agent } = await mount((scope) => { JobTools.apply(scope, { root }) })
-    const schemas = ctx.tools.schemas(agent)
+    const schemas = ctx.tools.getAll(agent)
     expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill'])
     expect(schemas.find(schema => schema.name === 'job_repo')?.parameters?.['properties']).toMatchObject({
       operation: { enum: ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] },

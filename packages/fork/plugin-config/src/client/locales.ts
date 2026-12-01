@@ -56,7 +56,7 @@ export const zh = {
 /** The configuration card's namespace key union. */
 export type ConfigKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The configuration card's copy. */
     'plugin-config': ConfigKey

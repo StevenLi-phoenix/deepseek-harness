@@ -16,6 +16,7 @@ import { WebSocket, type RawData } from 'ws'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import HttpServer from '@deepseek-ai/dsh-host-webserver'
 import Tools from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { Config } from '../src/config.ts'
 import type { SecurityEvent } from '../src/guard.ts'
@@ -165,6 +166,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
   // The registry describes its tools to the system prompt; no prompt is built here.
   ctx.provide('systemPrompt', { tools: () => () => {} })
   await ctx.plugin(Tools)
+  ctx.tools.setRoot(new NativeToolRegistry())
   const config = configAt(root, options.config?.(root) ?? {})
   const priorHome = process.env['DSH_HOME']
   process.env['DSH_HOME'] = root
@@ -186,7 +188,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
     security,
     keepalive,
     ...origin === undefined ? {} : { origin },
-    toolNames: () => ctx.tools.definitions().map(definition => definition.name),
+    toolNames: () => ctx.tools.getAll().map(definition => definition.name),
     async call(name, args) {
       const definition = ctx.tools.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)

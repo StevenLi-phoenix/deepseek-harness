@@ -9,7 +9,7 @@
 import { Card, startPolling } from '@deepseek-ai/dsh-settings-kit/client'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import { VERIFY_CODE_PATTERN, type ChannelLink, type LoginSnapshot, type WechatView } from '../../wechat-view.ts'

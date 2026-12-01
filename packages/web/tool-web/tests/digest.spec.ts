@@ -4,7 +4,9 @@
  */
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { AgentRegistry, agentEvents } from '@deepseek-ai/dsh-agent'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -69,22 +71,26 @@ async function mount(config: ToolWeb.Config, provider = pageProvider()) {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(AgentRegistry)
   ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DIGEST_KEY: 'digest-key', DIGEST_URL: helperURL } }]))
   await ctx.plugin(WebRuntime, { fetchProvider: 'stub-fetch' })
   ctx.web.registerFetchProvider(provider)
   const fiber = await ctx.plugin(ToolWeb, config)
-  const agent = { id: brandString<SessionId>('digest'), session: { requestContext: () => undefined } } as Agent
+  const agent = {
+    id: brandString<SessionId>('digest'),
+    session: { requestContext: () => undefined },
+    model: { current: () => SELECTION },
+  } as Agent
   await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['tools'] }))
+  await agentEvents(ctx, agent).serial('agent/created', { source: 'startup' })
   let counter = 0
   const call = async (args: unknown): Promise<ToolExecutionResult & { text: string }> => {
-    const toolSet = await ctx.tools.resolve({ agent, modelSelection: SELECTION, signal: new AbortController().signal })
-    try {
-      const out = await executeToolFixture(ctx, { signal: new AbortController().signal, callId: brandString<ToolCallId>(`call-${String(++counter)}`), name: 'web_fetch', arguments: args, agent, toolSet })
-      return { ...out, text: out.content.map(block => block.type === 'text' ? block.text : '').join('') }
-    } finally { toolSet.dispose() }
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    const out = await executeToolFixture(ctx, { signal: new AbortController().signal, callId: brandString<ToolCallId>(`call-${String(++counter)}`), name: 'web_fetch', arguments: args, agent, toolStep })
+    return { ...out, text: out.content.map(block => block.type === 'text' ? block.text : '').join('') }
   }
-  const schema = () => JSON.stringify(ctx.tools.definitions().find(tool => tool.name === 'web_fetch')?.parameters)
+  const schema = () => JSON.stringify(ctx.tools.get('web_fetch', agent)?.parameters)
   return { fiber, call, schema }
 }
 
@@ -244,7 +250,8 @@ describe('web_fetch page digest', () => {
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
+    await ctx.plugin(AgentRegistry)
     await ctx.plugin(WebRuntime, {})
     await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: 'ftp://x', model: 'm' } })).rejects.toThrow(/fetchDigest.baseURL/)
     await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', timeoutMs: 0 } })).rejects.toThrow(/fetchDigest.timeoutMs must be a positive integer/)

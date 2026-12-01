@@ -127,6 +127,7 @@ function standard(source: PanelSources, child = false): StandardProps {
     useSession: ((selector: (value: { subagent: unknown }) => unknown) => selector({ subagent: child ? {} : null })) as never,
     useProjection: unused, useConversation: unused, useInput: unused, useChat: unused, useTrajectory: unused, usePanelInfo: unused,
     useSessionRetainInfo: unused, useWorkspaces: unused, useContextMenu: unused, useResource: unused,
+    useDocumentPortal: unused, useDocumentViewport: unused, useTheme: unused, useMediaQuery: unused, useMobile: unused,
     inputActions: {
       insertQuote: unused, captureInsertion: unused, insertText: unused, setDraft: unused, persistDraft: unused,
       addAttachments: unused, removeAttachment: unused, pruneAttachments: unused, submit: unused,

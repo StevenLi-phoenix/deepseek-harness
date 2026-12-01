@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolUp from '../src/index.ts'
 import { BiliEvidenceRefusedError } from '../src/index.ts'
@@ -57,7 +57,7 @@ async function mount(options: { persistent?: string; callsPerTurn?: number } = {
   ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
   ctx.provide('eventBus', { persistentSubscriptionOf: (id: string) => (id === (options.persistent ?? 'up-1') ? 'bili-digest' : undefined) } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file: join(dir, 'notes.json') }, evidence: { saltFile: join(dir, 'salt') }, ...options.callsPerTurn === undefined ? {} : { callsPerTurn: options.callsPerTurn } } as never))
   const read = async (name: string, args: unknown) => ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-x`), name, arguments: JSON.stringify(args) }] })
   return { ctx, dir, read, evidence: ctx.biliEvidence }
@@ -170,7 +170,7 @@ describe('bili evidence verifier', () => {
     ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
     ctx.provide('eventBus', { persistentSubscriptionOf: () => 'bili-digest' } as never)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file: join(dir, 'notes.json') } } as never))
     await ctx.biliEvidence.evidenceOf(['1'], { sessionId: 'up-1' })
     expect(defaultSaltFile()).toBe(join(home, 'tool-up', 'evidence-salt'))

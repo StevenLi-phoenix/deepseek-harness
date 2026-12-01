@@ -151,7 +151,7 @@ export const zh = {
 /** The Bilibili account namespace key union. */
 export type BiliKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The Bilibili account section's copy. */
     'bili': BiliKey

@@ -152,7 +152,7 @@ export const zh = {
 /** The Memory namespace key union. */
 export type MemoryKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The Memory section's copy. */
     'owner-memory': MemoryKey

@@ -106,7 +106,7 @@ export const zh = {
 /** The WeChat namespace key union. */
 export type WechatKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The WeChat section's copy. */
     'wechat': WechatKey

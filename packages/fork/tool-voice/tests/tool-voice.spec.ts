@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolVoice from '../src/index.ts'
 
@@ -19,7 +19,7 @@ async function mount({ voice, notifier }: Options) {
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   if (voice !== undefined) ctx.provide('voice', voice as never)
   if (notifier !== undefined) ctx.provide('ownerNotifier', notifier as never)
   await ctx.plugin(ToolVoice)
@@ -38,7 +38,7 @@ describe('speak', () => {
     const speak = vi.fn(async (_text: string, _options?: unknown) => spoken)
     const sendFile = vi.fn(async () => ({ sent: 'file', name: 'a.mp3', bytes: 1234 }))
     const { ctx, call, logs } = await mount({ voice: { ttsEnabled: true, speak }, notifier: { send: vi.fn(), sendFile } })
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('speak')
+    expect(ctx.tools.getAll().map(schema => schema.name)).toContain('speak')
     expect(await call({ text: '魔女大人，巡逻完毕。' })).toMatchObject({ value: { path: spoken.path, format: 'mp3', bytes: 1234, provider: 'feiyu', sent: 'file' } })
     expect(speak.mock.calls[0]![0]).toBe('魔女大人，巡逻完毕。')
     expect(sendFile.mock.calls).toEqual([[spoken.path]])
@@ -100,7 +100,7 @@ describe('speak', () => {
 
   it('registers nothing until the voice service is mounted', async () => {
     const { ctx } = await mount({})
-    expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('speak')
+    expect(ctx.tools.getAll().map(schema => schema.name)).not.toContain('speak')
   })
 
   it('lets the registry refuse a call without text', async () => {

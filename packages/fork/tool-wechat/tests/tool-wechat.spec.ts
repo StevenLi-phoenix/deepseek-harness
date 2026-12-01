@@ -1,18 +1,24 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolWechat from '../src/index.ts'
 
 const contexts: Context[] = []
 
-async function mount(notifier: unknown, config: Parameters<typeof ToolWechat.apply>[1] = {}) {
+async function mount(
+  notifier: unknown,
+  config: Parameters<typeof ToolWechat.apply>[1] = {},
+  agents: readonly { session: { id: string } }[] = [],
+) {
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
+  ctx.provide('agents', { list: () => agents } as never)
   ctx.provide('ownerNotifier', notifier as never)
   await ctx.plugin(ToolWechat, config)
   const run = async (name: string, args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('send-call'), name, arguments: JSON.stringify(args) }] })).results[0]!.result
@@ -31,11 +37,11 @@ describe('wechat_send', () => {
 
   it('is registered only while the channel delivers in hybrid mode', async () => {
     const text = await mount({ send: vi.fn(), ownsSession: () => false, delivery: () => 'text' })
-    expect(text.ctx.tools.schemas().map(schema => schema.name)).not.toContain('wechat_send')
+    expect(text.ctx.tools.getAll().map(schema => schema.name)).not.toContain('wechat_send')
     const legacy = await mount({ send: vi.fn(), ownsSession: () => false })
-    expect(legacy.ctx.tools.schemas().map(schema => schema.name)).not.toContain('wechat_send')
+    expect(legacy.ctx.tools.getAll().map(schema => schema.name)).not.toContain('wechat_send')
     const on = await mount(tool())
-    expect(on.ctx.tools.schemas().map(schema => schema.name)).toContain('wechat_send')
+    expect(on.ctx.tools.getAll().map(schema => schema.name)).toContain('wechat_send')
   })
 
   it('passes the text, urgency and the calling Session to the channel and returns what became of it', async () => {
@@ -74,7 +80,7 @@ describe('wechat_send', () => {
     const text = await mount({ send: vi.fn(), ownsSession: () => false, delivery: () => 'text' })
     const on = await mount(tool())
     const description = (h: Awaited<ReturnType<typeof mount>>, name: string) => (
-      h.ctx.tools.schemas().find(schema => schema.name === name)!.description
+      h.ctx.tools.getAll().find(schema => schema.name === name)!.description
     )
     expect(description(on, 'wechat_send')).toContain('final answer is still sent')
     expect(description(on, 'wechat_send_file')).toBe(description(text, 'wechat_send_file'))
@@ -86,7 +92,7 @@ describe('wechat_send_file', () => {
   it('passes the path to the channel and returns its outcome', async () => {
     const sendFile = vi.fn((path: string) => Promise.resolve(path.endsWith('.png') ? { sent: 'image', name: 'a.png', bytes: 3 } : { notSent: 'the owner has not written yet' }))
     const { ctx, call } = await mount({ send: vi.fn(), ownsSession: () => false, sendFile })
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('wechat_send_file')
+    expect(ctx.tools.getAll().map(schema => schema.name)).toContain('wechat_send_file')
     expect(await call({ path: '/Users/dsh-runtime/me/a.png' })).toMatchObject({ value: { sent: 'image', name: 'a.png', bytes: 3 } })
     expect(await call({ path: '/tmp/b.pdf' })).toMatchObject({ value: { notSent: 'the owner has not written yet' } })
     expect(sendFile.mock.calls.map(([path]) => path)).toEqual(['/Users/dsh-runtime/me/a.png', '/tmp/b.pdf'])
@@ -121,29 +127,24 @@ describe('wechat_send_file', () => {
 describe('tell_job_lead', () => {
   it('admits the tool only for the current main chat when configured and never in defer-only presets', async () => {
     const tellJobLead = vi.fn(async () => ({ queued: true }))
-    let configured = false
+    const configured = true
     const notifier = { canTellJobLead: (id: string) => configured && id === 'chat', tellJobLead }
-    const { ctx } = await mount(notifier)
-    const deferOnly = await mount(notifier, { deferOnly: true })
-    expect(deferOnly.ctx.tools.schemas().map(schema => schema.name)).toEqual(['defer_deliver'])
-    const signal = AbortSignal.timeout(1000)
-    const modelSelection = { provider: 'mock', model: 'mock' }
     const chat = { session: { id: 'chat' } } as never
     const other = { session: { id: 'other' } } as never
-    const admitted = (agent: typeof chat) => ctx.tools.resolve({ agent, modelSelection, signal })
-    expect((await admitted(chat)).view(chat).has('tell_job_lead')).toBe(false)
-    configured = true
-    expect((await admitted(other)).view(other).has('tell_job_lead')).toBe(false)
-    const toolSet = await admitted(chat)
-    expect(toolSet.view(chat).has('tell_job_lead')).toBe(true)
+    const { ctx } = await mount(notifier, {}, [chat, other])
+    const deferOnly = await mount(notifier, { deferOnly: true })
+    expect(deferOnly.ctx.tools.getAll().map(tool => tool.name)).toEqual(['defer_deliver'])
+    const signal = AbortSignal.timeout(1000)
+    expect(ctx.tools.getAll(chat).map(tool => tool.name)).toContain('tell_job_lead')
+    expect(ctx.tools.getAll(other).map(tool => tool.name)).not.toContain('tell_job_lead')
+    const toolStep = ToolStep.capture(ctx.tools, chat)
     const { results } = await ctx.tools.execute({
-      agent: chat, toolSet, signal,
+      agent: chat, toolStep, signal,
       calls: [{ type: 'tool-call', id: ToolCallId('relay-call'), name: 'tell_job_lead', arguments: '{"text":"check the queue"}' }],
     })
     expect(results[0]?.result).toMatchObject({ value: { queued: true } })
     expect(tellJobLead).toHaveBeenCalledWith({ id: 'chat' }, 'check the queue', expect.any(AbortSignal))
     expect(ctx.tools.get('tell_job_lead')!.presentCall?.({ text: 'check the queue' })).toEqual({ card: 'generic', title: 'Message the job lead', kind: 'other' })
-    toolSet.dispose()
   })
 
   it('prevents dispatch of other main-agent tools during an untrusted job report', async () => {
@@ -179,7 +180,7 @@ describe('defer_deliver', () => {
       Promise.resolve({ held: 1, ...until === undefined ? {} : { until }, wakes: false })
     ))
     const { ctx, defer } = await mount({ send: vi.fn(), ownsSession: () => false, holdDelivery })
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('defer_deliver')
+    expect(ctx.tools.getAll().map(schema => schema.name)).toContain('defer_deliver')
     expect(await defer({ text: 'good morning', until: UNTIL })).toMatchObject({ value: { held: 1, until: '2026-11-03T14:00:00.000Z', wakes: false } })
     expect(holdDelivery).toHaveBeenCalledWith('good morning', Date.parse(UNTIL))
     expect(ctx.tools.get('defer_deliver')!.presentCall!({ text: 'good morning' })).toEqual({

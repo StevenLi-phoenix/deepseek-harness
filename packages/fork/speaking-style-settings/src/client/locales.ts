@@ -135,7 +135,7 @@ export const zh = {
 /** The style section's key union. */
 export type StyleKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The style section's copy. */
     'speaking-style': StyleKey

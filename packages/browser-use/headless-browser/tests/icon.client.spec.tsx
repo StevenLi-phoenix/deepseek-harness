@@ -8,7 +8,7 @@
 
 import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { BrowserTakeoverIcon } from '../src/client/BrowserTakeoverIcon.tsx'
 
 afterEach(() => {

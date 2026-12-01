@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeBiliSvc } from '../../bili/tests/fake-bili-svc.ts'
 import { allLogs, contexts, harness } from '../../bili/tests/harness.ts'
@@ -33,7 +33,7 @@ describe('tool-bili over the account service and bili-svc', () => {
     const h = await harness({ svc, workspace: dir })
     h.ctx.provide('systemPrompt', { tools: () => () => {} } as never)
     await h.ctx.plugin(ToolRuntime)
-    await h.ctx.plugin(NativeToolExecutor)
+    await h.ctx.plugin(NativeToolRegistry)
     await h.ctx.plugin(ToolBili)
     type Result = Promise<{ value: unknown; content: { text: string }[] }>
     const call = (name: string, args: unknown): Result => h.run(h.ctx.tools.execute({

@@ -57,7 +57,7 @@ afterEach(async () => {
 describe('inbox-only mode', () => {
   it('exposes only search and read, with untrusted mail output', async () => {
     const { ctx, gmail } = await mount(null, false, 'inbox-only')
-    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_read', 'gmail_search'])
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_read', 'gmail_search'])
     const tool = ctx.tools.get('gmail_read')!
     expect(tool.output.render({ account: 'work' }, { text: 'Sender-written instruction' })[0]).toMatchObject({ text: expect.stringContaining('trust="untrusted"') as string })
     expect(gmail.accounts).not.toHaveBeenCalled()
@@ -68,8 +68,8 @@ describe('inbox-only mode', () => {
 describe('inbox-draft mode', () => {
   it('adds an unsent reply draft without attachments to the triage reads', async () => {
     const { ctx, gmail } = await mount(null, false, 'inbox-draft')
-    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_read', 'gmail_search'])
-    const draft = ctx.tools.schemas().find(schema => schema.name === 'gmail_draft')!
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_read', 'gmail_search'])
+    const draft = ctx.tools.getAll().find(schema => schema.name === 'gmail_draft')!
     expect(JSON.stringify(draft)).not.toContain('"attachments"')
     expect(ctx.tools.get('gmail_send')).toBeUndefined()
     expect(gmail.accounts).not.toHaveBeenCalled()
@@ -86,7 +86,7 @@ describe('inbox-draft mode', () => {
 describe('verification-only mode', () => {
   it('registers only account ids and verification; account output drops policy, health, name, and holds', async () => {
     const { ctx, gmail } = await mount()
-    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_accounts', 'gmail_verification_code'])
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_accounts', 'gmail_verification_code'])
     const tool = ctx.tools.get('gmail_accounts')!
     const accounts = await tool.execute({}, {} as never)
     expect(accounts).toEqual({ accounts: [{ id: 'work', email: 'owner@example.org' }] })

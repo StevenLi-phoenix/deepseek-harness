@@ -355,7 +355,7 @@ export const zh = {
 /** The console namespace key union. */
 export type ConsoleKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The settings console sections' copy. */
     'event-console': ConsoleKey

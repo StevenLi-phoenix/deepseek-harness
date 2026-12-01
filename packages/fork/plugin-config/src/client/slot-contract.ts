@@ -10,7 +10,7 @@
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { ConfigOp } from '../view.ts'
 import type { ConfigState } from './store.ts'
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** What a section passes when it renders the card. */
 export interface PluginConfigInput {
@@ -43,7 +43,7 @@ export interface PluginConfigInjected {
   save: (id: string, exclude: readonly string[], revision: string, ops: readonly ConfigOp[]) => Promise<boolean>
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotFactoryMap {
     /** The "All settings" card: every Config field of the named plugin entries, with one explicit save. */
     'settings.plugin-config': {

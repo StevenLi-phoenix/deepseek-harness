@@ -10,7 +10,7 @@ This fork keeps upstream `packages/` untouched. Fork-local code lives in `packag
 | Base tag | `dsh-v0.2.2-rc.1` |
 | Base commit | The commit of tag `dsh-v0.2.2-rc.1` (`git rev-list -n 1 dsh-v0.2.2-rc.1`) |
 | Fork branch | `main` (the only branch; upstream tags merge into it) |
-| Last sync | upstream master, synced 2026-11-22 into `main` (upstream release 0.2.3-alpha.2) |
+| Last sync | upstream `dsh-v0.2.3-alpha.3`, 2026-12-01 |
 
 ## Copied packages
 
@@ -137,6 +137,8 @@ Every edit outside `packages/fork/` and `/fork` is listed here so an upgrade can
 | `snapshots/session/flow-edit/` (new: `snapshot.yml`, `runtime.cordis.yml`, `session.v4.jsonl`, `system-prompt.expected.md`, `tool-schemas.expected.json`) | Authored keyless snapshot `flow-edit` on the headless profile: the notification flow as the model reads and changes it through the event bus and `tool-watch` |
 | `scripts/fork-bundle-layers.ts` (new) | Reads the `event` profile's fork bundle layers in mount order for the fork bundle specs |
 | `packages/experimental/forge-session/tests/loader-composition.spec.ts` | Waits on bindings and update snapshots that fake `gh`/`glab` runs produce take `CLI_WAIT` (twice the 20 s `CLI_DEADLINE_MS` the composition grants bash and the lookups) instead of `vi.waitFor`'s 1 s default: under Fork CI coverage, the PTC turn's two queued lookups did not finish within 1 s. Upstream-PR candidate |
+| `packages/core/tools/src/index.ts`, `packages/core/tools/tests/scoped.spec.ts`, `packages/browser-use/headless-browser/` (`src/job-apply.ts`, `src/client/`, `tests/{job-apply,plugin,icon.client}.spec.*`, `package.json`) | The root tool registry selects model entries independently of global registrations. A job browser enumerates registered global names without selecting or querying a root, denies inherited browser tools, and retains preset-local replacements via `preserveLocal`. The Client imports and locale augmentations use the shared `/client` entry. |
+| `docs/persistence-changes/2026-11-12-fork-message-sources.{md,zh.md}`, `docs/persistence-changes/2026-12-01-merge-message-sources.*`, persistence catalogs and schema | Preserve both histories' snapshots, join the fork source record to the upstream per-root predecessor, and acknowledge their combined source declarations. |
 
 ## Upgrade procedure
 

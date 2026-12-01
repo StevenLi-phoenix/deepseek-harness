@@ -598,7 +598,7 @@ describe('the job-apply browser scope', () => {
     const definitions = new Map<string, ToolDefinition>()
     const restrict = vi.fn(() => () => {})
     ctx.provide('tools', {
-      definitions: () => [{ name: 'headless_browser_cookies' }, { name: 'headless_browser_open' }, { name: 'bash' }],
+      registeredNames: () => ['headless_browser_cookies', 'headless_browser_open', 'bash'],
       restrict,
       register(definition: ToolDefinition) {
         definitions.set(definition.name, definition)

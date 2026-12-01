@@ -32,7 +32,7 @@ export const zh = {
 /** The balance namespace key union. */
 export type BalanceKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The provider balance card's copy. */
     'provider-balance': BalanceKey

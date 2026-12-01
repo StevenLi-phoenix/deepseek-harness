@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-gmail-settings",
   "description": "Settings section for the owner's Gmail accounts: the Google OAuth client, connecting and removing accounts with their send policy, the messages held for confirmation with confirm and discard, the recent activity, and the OAuth redirect page",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
   },
@@ -70,11 +70,11 @@
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-storage": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
-    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@testing-library/react": "^16.3.3",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "yaml": "^2.9.0",
     "@deepseek-ai/dsh-settings-kit": "workspace:*"
   },

@@ -104,7 +104,7 @@ it('scopes exactly the shipped tool rosters, even when powerful tools are mounte
     expect(entry).toBeDefined()
     expect(entry).not.toHaveProperty('broken')
     const agent = await agentOf(preset)
-    const schemas = ctx.tools.schemas(agent)
+    const schemas = ctx.tools.getAll(agent)
     const names = schemas.map(tool => tool.name).sort()
     expect(names).toEqual(namesByPreset[preset])
     if (preset === 'job-apply') {

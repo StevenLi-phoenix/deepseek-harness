@@ -6,7 +6,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolPush from '../src/index.ts'
 import { MessageBus } from '../src/bus.ts'
@@ -39,7 +39,7 @@ async function mount(answer: Answer | (() => never), token: string | null | Erro
     return new Response(body === undefined ? 'not json' : JSON.stringify(body), { status })
   }))
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(ToolPush, { apiBase: 'https://api.example.test', tokenEnv: 'MESSAGE_PAT', source: 'dsh', channel: 'dsh', pushPriority: 6, requestTimeoutMs: 5000 })
   const call = async (args: unknown) => (await ctx.tools.execute({
     signal: new AbortController().signal,
@@ -56,7 +56,7 @@ afterEach(async () => {
 describe('owner_push', () => {
   it('posts a push above the notify threshold under a caller-scoped key, and says the bus took it', async () => {
     const { ctx, call, logs, posted } = await mount({ status: 200, body: { id: 42 } })
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('owner_push')
+    expect(ctx.tools.getAll().map(schema => schema.name)).toContain('owner_push')
     expect(await call({ text: '  魔女大人，今天 17:00 前要确认 Acme 的面试时间。 ', key: 'acme-interview-confirm', digest: false }))
       .toMatchObject({ value: { posted: true, id: 42, as: 'push' } })
     expect(posted).toHaveLength(1)

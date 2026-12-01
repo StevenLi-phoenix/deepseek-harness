@@ -7,7 +7,7 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as Monitor from '../src/index.ts'
@@ -158,7 +158,7 @@ async function mount(
   if (options.storageDomain === undefined) await mountStorage(ctx, world.pool)
   else ctx.provide('storageDomain', options.storageDomain as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(Monitor)
   const call = async (session: FakeSession | undefined, name: string, args: unknown): Promise<Record<string, unknown>> => {
     const batch = await ctx.tools.execute({

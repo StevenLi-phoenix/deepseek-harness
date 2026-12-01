@@ -11,7 +11,7 @@
 
 import { useEffect, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { BalanceState } from './balance.ts'
 // Type-only: registers the provider-balance locale namespace this component's `t` reads.
 import type {} from './locales.ts'

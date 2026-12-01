@@ -9,7 +9,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { UNTRUSTED_REQUEST_PREFIX } from '@deepseek-ai/dsh-turn-taint/src/origin.ts'
 import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Memory from '../src/index.ts'
 import { MemoryStore } from '../src/store.ts'
@@ -77,7 +77,7 @@ async function mount(config: Partial<Memory.Config> = {}, withNotifier = true) {
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   if (withNotifier) ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { sent.push(note); return Promise.resolve() } } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(Memory, { file, ...config })
   const call = async (name: string, args: unknown, agent: Agent): Promise<Answer> => {

@@ -1,6 +1,6 @@
 /** Callback paste for sign-in from a page the browser callback cannot reach, such as a tailnet or proxy domain. */
 import { useState } from 'react'
-import { Button, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconLoadingOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { AccountKey } from './locales.ts'
 import css from './CallbackPaste.module.css'
 
