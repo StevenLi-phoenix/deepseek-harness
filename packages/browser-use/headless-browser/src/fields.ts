@@ -93,6 +93,12 @@ export function readField(element: Element, fields: string): FieldFacts {
     ? Array.from(element.labels ?? [])
     : []
   for (const label of labels) push(textOutside(label, element))
+  // Ashby's yes/no question points its label at the hidden checkbox's name, not at an id that exists.
+  if (labels.length === 0 && element instanceof HTMLInputElement && element.name !== '' && doc.getElementById(element.name) === null) {
+    for (const label of Array.from(doc.querySelectorAll('label[for]'))) {
+      if (label.getAttribute('for') === element.name) push(label.textContent)
+    }
+  }
   if (kind !== 'checkbox' && kind !== 'radio') {
     let question: Element | undefined
     let node = element.parentElement
@@ -207,6 +213,29 @@ export function createFieldEngine(read: typeof readField, fields: string): Selec
     return (exact.length > 0 ? exact : matched).map(entry => entry.element)
   }
   return { queryAll, query: (root, body) => queryAll(root, body)[0] ?? null }
+}
+
+/** The button that answers a yes/no question, and its words. */
+export interface YesNoOption {
+  readonly selector: string
+  readonly label: string
+}
+
+/**
+ * Runs in the page: the aria-pressed button beside a named hidden checkbox whose words are the answer.
+ * @param node - the element a selector resolved to.
+ * @param text - the answer.
+ * @returns a selector for that button and its words, or null.
+ */
+export function yesNoOption(node: Element, text: string): YesNoOption | null {
+  if (!node.matches('input[type=checkbox][name]:not([name=""])')) return null
+  const name = node.getAttribute('name') as string
+  const want = text.trim().toLowerCase()
+  const button = Array.from((node.parentElement as HTMLElement).querySelectorAll<HTMLElement>(':scope > button[aria-pressed]'))
+    .find(candidate => candidate.textContent.trim().toLowerCase() === want)
+  if (button === undefined) return null
+  const label = button.textContent.trim()
+  return { selector: `*:has(> input[type=checkbox][name=${JSON.stringify(name)}]) > button:text-is(${JSON.stringify(label)})`, label }
 }
 
 /**

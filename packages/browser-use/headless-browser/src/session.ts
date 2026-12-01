@@ -28,7 +28,7 @@ import {
 } from './guard.ts'
 import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
-import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
+import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, yesNoOption, type FieldFacts, type YesNoOption } from './fields.ts'
 import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
 import { coverSentences, uncover } from './mask.ts'
 import {
@@ -1599,6 +1599,16 @@ export class HeadlessBrowserSession {
    */
   async fill(request: TargetRequest, text: string, tabId?: string, options: FillOptions = {}): Promise<ActionOutcome> {
     const enter = options.enter === true
+    if (request.selector !== undefined) {
+      // Ashby's yes/no question is a hidden checkbox between two aria-pressed buttons: answer it with the button a
+      // person would press, through the click guard (OpenAI RSI, Clay and Handshake ML stalled on it, 2026-12-01).
+      const option = await this.#yesNoOption(request.selector, text, tabId)
+      if (option !== undefined) {
+        const outcome = await this.click({ ...request, selector: option.selector }, tabId)
+        this.#log.info('headless-browser: answered yes/no question %s with %s', request.selector, option.label)
+        return { ...outcome, selected: option.label }
+      }
+    }
     return await this.#guarded('typing', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
@@ -1790,6 +1800,21 @@ export class HeadlessBrowserSession {
    * @returns the chosen option's label.
    * @throws Error - when no option, or more than one, matches.
    */
+  /**
+   * The button that answers a yes/no question a selector names, when it names exactly one such question.
+   * @param selector - the agent's selector.
+   * @param text - the answer, matched to a button's words without regard to case.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns a selector for that button and its words; nothing for any other field or an answer no button offers.
+   */
+  async #yesNoOption(selector: string, text: string, tabId?: string): Promise<YesNoOption | undefined> {
+    return await this.#guarded('reading a yes/no question', async () => {
+      const matches = (await this.page(tabId)).locator(quoteFieldSelector(selector))
+      if (await matches.count() !== 1) return undefined
+      return await matches.evaluate(yesNoOption, text) ?? undefined
+    })
+  }
+
   async #choose(element: Actionable, ref: string, text: string): Promise<string> {
     const options = readSelectOptions(await element.evaluate(readOptions))
     const index = matchOption(options, text)

@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createFieldEngine, FIELD_ENGINE, FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine } from '../src/fields.ts'
+import { createFieldEngine, FIELD_ENGINE, FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, yesNoOption } from '../src/fields.ts'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -250,5 +250,38 @@ describe('the field= engine and exact words', () => {
     expect(engine.queryAll(document, 'Email').map(element => element.id)).toEqual(['email'])
     expect(engine.queryAll(document, 'email address').map(element => element.id)).toEqual(['alt'])
     expect(engine.queryAll(document, 'WhatsApp').map(element => element.id)).toEqual(['sms'])
+  })
+})
+
+describe('Ashby yes/no questions', () => {
+  const GROUP = `<label for="q-auth">Are you authorized to work?</label><label for="elsewhere">Other question</label>
+    <div><button aria-pressed="false">Yes</button><button aria-pressed="false">No</button><span>Yes</span>
+    <input type="checkbox" name="q-auth"></div>`
+
+  it('names a hidden checkbox by the label that points at its name when no element has that id', () => {
+    document.body.innerHTML = GROUP
+    expect(read('input[name="q-auth"]').words).toContain('Are you authorized to work?')
+  })
+
+  it('keeps that label off a field whose name is an id, a nameless field, a labelled field and a non-input', () => {
+    document.body.innerHTML = `<label for="taken">Taken</label><p id="taken"></p><input type="checkbox" name="taken">
+      <label for="">Blank</label><input type="checkbox" id="nameless">
+      <label for="own">Own label</label><input type="checkbox" id="own" name="other">
+      <label for="area">Area</label><div><textarea name="area" id="t"></textarea></div>`
+    expect(read('input[name="taken"]').words).not.toContain('Taken')
+    expect(read('#nameless').words).not.toContain('Blank')
+    expect(read('#own').words).toEqual(['Own label'])
+    expect(read('#t').words).not.toContain('Area')
+  })
+
+  it('picks the pressed-button answer beside the checkbox, matched without case, and nothing else', () => {
+    document.body.innerHTML = GROUP
+    const box = find('input[name="q-auth"]')
+    expect(yesNoOption(box, ' yes ')).toEqual({
+      selector: '*:has(> input[type=checkbox][name="q-auth"]) > button:text-is("Yes")', label: 'Yes',
+    })
+    expect(yesNoOption(box, 'No')?.label).toBe('No')
+    expect(yesNoOption(box, 'Maybe')).toBeNull()
+    expect(yesNoOption(find('label'), 'Yes')).toBeNull()
   })
 })
