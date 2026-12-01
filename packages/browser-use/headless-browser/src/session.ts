@@ -55,6 +55,7 @@ import {
   type ElementFacts,
 } from './visibility.ts'
 import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
+import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -1532,7 +1533,7 @@ export class HeadlessBrowserSession {
     const screen = this.#deps.screen
     if (screen === undefined) return false
     // Without a selector the read always answers text, the empty string for a page with none.
-    const { removed } = await screen(stripInvisible((await readable(page).innerText()) as string), page.url())
+    const { removed } = await screen(stripInvisible((await readable(page, 'body').innerText()) as string), page.url())
     if (removed.length === 0) return false
     const found = new Set<number>()
     for (const frame of page.frames()) {
@@ -1572,7 +1573,7 @@ export class HeadlessBrowserSession {
       const page = await this.page(tab)
       this.#assertJobUrl(page.url())
       const missAdvice = async (selector: string): Promise<string> => await this.#missAdvice(page, selector)
-      const result = await readText({ ...readable(page), missAdvice }, tab, request, this.#deps.screen)
+      const result = await readText({ ...readable(page, 'main'), missAdvice }, tab, request, this.#deps.screen)
       // Counts only: the withheld text must not reach a log either.
       if (result.withheld !== undefined) {
         const origin = pageOrigin(result.url)
@@ -3010,13 +3011,6 @@ async function sleepMs(ms: number): Promise<void> {
 
 
 /**
- * A read over one Playwright page: the body, or the first match of a selector.
- * {@link visibleText} keeps only what a person can see, and a selector that
- * matches nothing reports nothing rather than waiting out the locator timeout.
- * @param page - the tab's page.
- * @returns the page operations one read needs.
- */
-/**
  * Remove the boxes {@link coverSentences} added, from every frame of a page.
  * @param page - the captured page.
  */
@@ -3025,13 +3019,26 @@ async function uncoverFrames(page: Page): Promise<void> {
   await Promise.all(page.frames().map(async frame => await frame.evaluate(uncover).catch(() => 0)))
 }
 
-function readable(page: Page): ReadPage {
+/**
+ * A read over one Playwright page: the whole page, or the first match of a selector.
+ * {@link visibleText} keeps only what a person can see, and a selector that
+ * matches nothing reports nothing rather than waiting out the locator timeout.
+ * @param page - the tab's page.
+ * @param whole - what a read without a selector takes: the page's main content
+ * element when a person can read one, as the read tool answers, or the body,
+ * which a screenshot's cover needs because it shows the whole page.
+ * @returns the page operations one read needs.
+ */
+function readable(page: Page, whole: 'main' | 'body'): ReadPage {
   let withheld = 0
+  let source: MainFacts | undefined
   return {
     url: () => page.url(),
     withheld: () => withheld,
+    source: () => source,
     innerText: async (selector) => {
       withheld = 0
+      source = undefined
       const seen = async (target: Locator, timeout?: number): Promise<SeenText> => {
         const result = await target.evaluate(visibleText, undefined, timeout === undefined ? undefined : { timeout })
         withheld += result.withheld
@@ -3042,8 +3049,16 @@ function readable(page: Page): ReadPage {
         if (found !== undefined || !await settle(page, selector)) return found
         return await selectedText(page, selector, seen)
       }
-      const target = page.locator('body').first()
-      const own = await target.count() === 0 ? undefined : (await seen(target)).text
+      const main = whole === 'main' ? await mainText(page) : undefined
+      let own: string | undefined
+      if (main === undefined) {
+        const target = page.locator('body').first()
+        own = await target.count() === 0 ? undefined : (await seen(target)).text
+      } else {
+        withheld += main.withheld
+        source = main.facts
+        own = main.text
+      }
       const frames = await formFrames(page)
       // A person reads an embedded form as part of the page, so its text follows the page's own.
       const parts = [own ?? '']
@@ -3072,6 +3087,30 @@ function readable(page: Page): ReadPage {
 
 /** How long reading one embedded page's text may take before the read goes on without it. */
 const FRAME_READ_TIMEOUT_MS = 5000
+
+/** The visible text of a page's main content element, and what names it. */
+interface MainText extends SeenText {
+  readonly facts: MainFacts
+}
+
+/**
+ * Read the page's main content element, as {@link mainContent} picks it.
+ * @param page - the tab's page.
+ * @returns its visible text and facts; nothing when the page has none, or when a
+ * person sees fewer than {@link MIN_MAIN_TEXT} non-blank characters in it.
+ */
+async function mainText(page: Page): Promise<MainText | undefined> {
+  const handle = await page.evaluateHandle(mainContent, MAIN_CONTENT_SELECTORS)
+  try {
+    const element = handle.asElement()
+    if (element === null) return undefined
+    const seen = await element.evaluate(visibleText)
+    if (seen.text.replace(/\s+/gu, '').length < MIN_MAIN_TEXT) return undefined
+    return { ...seen, facts: parseMainFacts(await element.evaluate(mainPlace, MAIN_CONTENT_SELECTORS)) }
+  } finally {
+    await handle.dispose()
+  }
+}
 
 /** A selector's matches, and the embedded page they are in when the page itself had none. */
 interface Located {

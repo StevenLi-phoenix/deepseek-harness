@@ -66,7 +66,7 @@ kind: "package-reference"
 
 ### 读取页面文本
 
-截图只拍视口，比视口长的列表到了模型手上就少了下面几行，而且没有把画面滚动下去再拍一次的办法。`headless_browser_read` 交回页面渲染出来的文本而不是像素：整个文档 body，或者 CSS `selector` 命中的第一个元素，按字符切成窗口。`offset` 与 `limit` 逐页翻——默认 8000 个字符，最多 20000——结果里的 `header` 写明标签页、页面 URL、第几页和字符区间，另有 `total`，以及剩余文本的起始偏移 `nextOffset`。过长的一行 URL 在 `header` 里会截断，窗口按字符计数，不会切在代理对（例如 emoji）中间：每个窗口本身就是模型能独立读的文本。
+截图只拍视口，比视口长的列表到了模型手上就少了下面几行，而且没有把画面滚动下去再拍一次的办法。`headless_browser_read` 交回页面渲染出来的文本而不是像素：页面的正文区域，或者 CSS `selector` 命中的第一个元素，按字符切成窗口。和 Claude in Chrome 的 get_page_text 一样，正文区域取 `article`、`main`、`[class*=articleBody]`、`[class*=article-body]`、`[class*=post-content]`、`[class*=entry-content]`、`[class*=content-body]`、`[role=main]`、`.content`、`#content` 中第一个能命中页面渲染出来的元素的选择器，再取它渲染出来的命中里文字最长的那个，所以导航和页脚不在其中；一个都没命中，或者其中人能看见的非空白字符少于 10 个时，读取整个 body，`selector: "body"` 也总是读整个 body。`header` 写明找到它的选择器和它是从几个里挑出的（`text of article (the longest of 12) in t1 (…)`），从不写元素的标签名，因为自定义元素的名字是页面自己写的文字。不带 selector 的读取会像 get_page_text 那样合并成串的空格和空行；带 selector 的读取保留原有排版，所以按选择器读 `<pre>` 时缩进还在。`offset` 与 `limit` 逐页翻——默认 8000 个字符，最多 20000——结果里的 `header` 写明标签页、页面 URL、第几页和字符区间，另有 `total`，以及剩余文本的起始偏移 `nextOffset`。过长的一行 URL 在 `header` 里会截断，窗口按字符计数，不会切在代理对（例如 emoji）中间：每个窗口本身就是模型能独立读的文本。
 
 需要画面本身时截图仍然有用：`fullPage: true` 拍整个可滚动页面，而不是视口。
 
@@ -240,6 +240,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/session.ts`](src/session.ts) | 持久上下文、按标签页的 CDP 会话、导航、截图、读取、点击、填值、滚动、关闭标签 |
 | [`src/toggle.ts`](src/toggle.ts) | 用 "true" 或 "false" 输入时要设置的复选框和单选框状态 |
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
+| [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | 每个标签页的 ref 表和计数器、对页面及其嵌入页面的遍历，以及操作解析 ref 用的查找 |
@@ -285,7 +286,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### Token 影响
 
-作用域挂载本包的 agent 每次请求都有固定的 schema 开销，每个工具定义几十个 token。结果是一个很短的 JSON 对象：照常完成的点击或输入约 15 个 token；截图只增加路径，不增加图片，读取受 `limit` 限制，文本最多 20000 个字符。
+作用域挂载本包的 agent 每次请求都有固定的 schema 开销，每个工具定义几十个 token。结果是一个很短的 JSON 对象：照常完成的点击或输入约 15 个 token；截图只增加路径，不增加图片，读取受 `limit` 限制，文本最多 20000 个字符；不带 selector 时只带正文区域，并合并了成串的空白，页面的菜单和页脚不占 token。
 
 #### KV Cache 影响
 
@@ -377,7 +378,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **读取过滤看呈现方式，筛查看内容** —— 不开 `screenReads` 时，人能看见的文字无论写了什么都会返回，并作为不可信数据包装。筛查覆盖读取的文字和截图；网页标题、无障碍名称、`<option>` 标签，以及点击或输入结果里的名称不筛查。呈现过滤漏掉无障碍名称里的 `aria-label` 等属性文字、被其他元素盖住的文字、对比度很低但不为零的文字，以及定位元素或背景图片上的白底白字。还在淡入的内容要等下一次读取。
 - **复选框和单选框接受 "true" 或 "false"** —— 对原生复选框或单选框、它们的 label，或 ARIA role 为 `checkbox`、`switch`、`radio` 的元素调 `headless_browser_type` 并传 `true` 或 `false`，会先读出它的状态，只在状态不同时经守卫点击它（原生输入框被隐藏时，点人能点到的 label 或页面画出的框），再在最多 750 ms 内重读状态，和 Claude in Chrome 的 `form_input` 一样；结果多出 `checked` 和 `previous`（`checked`、`unchecked`、`mixed`、`selected`、`not selected`）。被禁用的控件、对已选中的单选框传 `false`（应改选同组的另一个）、点击会翻到另一侧的半选框，以及点击后状态没有跟上，都会被拒绝。匹配到多个元素的选择器或其他元素，按原样输入这段文本。
 - **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并按 Claude in Chrome 的写法列出它可能指的选项（`Option "Maybe" not found in #auth. Available options: "Yes, I am authorized" (value: "yes"), "No". Type one of them.`）：文本命中多个时只列包含它的选项，否则列出除空 value 占位项以外的全部可用选项，最多 20 个，下一次输入不必先读取。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
-- **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。读取整个页面时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
+- **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。不带 selector 读取时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
 - **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。启用上限检查时，下次打开新标签页仍需在 `maxTabs` 上限内腾出位置。每次导航都有 20 秒期限。
 - **ref 跟着文档走** —— 导航或刷新会开一张新的 ref 表，所以之前的 ref 在下一次 `headless_browser_read_page` 或 `headless_browser_find` 之前都不指向任何元素。树只列人能看见的元素；find 也会列出隐藏元素，并标明。每个文档的遍历最多 10000 个元素、400 层嵌套，封闭 shadow root 里的元素不会列出。find 按词排序而不是按含义：除了它认识的控件类别词，没有同义词；它花在细节上的时间到 1.5 秒后，后面的元素只按名称搜索。
 - **画面只实时** —— 只有接管页连着时才有帧，不录制，Chrome 繁忙时会掉帧。静止页面不会产生新帧，后连上来的页面看到的是最后画出的那一帧。渲染进程崩溃会结束推流，重新加载页面并连接之后画面才会回来。

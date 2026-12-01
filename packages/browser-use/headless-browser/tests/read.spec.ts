@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import type { MainFacts } from '../src/main-content.ts'
 import { DEFAULT_READ_LIMIT, MAX_READ_FRAMES, MAX_READ_LIMIT, readText, SelectorMissError, type FrameRef, type ReadPage } from '../src/read.ts'
 
 interface FakePage extends ReadPage {
@@ -12,12 +13,16 @@ interface FakePage extends ReadPage {
   readonly asked: (string | undefined)[]
 }
 
-/** A page reporting one text; `missing` makes every read report nothing, as a body-less document does. */
-function pageWith(text: string, options: { missing?: boolean; url?: string } = {}): FakePage {
+/**
+ * A page reporting one text; `missing` makes every read report nothing, as a
+ * body-less document does, and `source` names the main content element a read took.
+ */
+function pageWith(text: string, options: { missing?: boolean; url?: string; source?: MainFacts } = {}): FakePage {
   const asked: (string | undefined)[] = []
   return {
     asked,
     url: () => options.url ?? 'https://example.com/assignments',
+    source: () => options.source,
     async innerText(selector) {
       asked.push(selector)
       return options.missing === true ? undefined : text
@@ -54,6 +59,19 @@ describe('reading page text', () => {
     expect(result).toMatchObject({ text: '第一行 作业\n第二行 作业', total: 13 })
     expect(result.header).toBe('text of t1 (https://example.com/assignments): page 1 of 1, characters 1-13 of 13')
     expect(result.nextOffset).toBeUndefined()
+  })
+
+  it('names the main content a whole-page read took, folds its blank runs, and keeps a selector\'s text as laid out', async () => {
+    const laidOut = '  Title\t\tLine \n\n\n\n  Next   line  \n'
+    const main = pageWith(laidOut, { source: { selector: 'article', matches: 3 } })
+    const result = await readText(main, 't1', {})
+    expect(result.text).toBe('Title Line\n\nNext line')
+    expect(result.header).toBe('text of article (the longest of 3) in t1 (https://example.com/assignments): page 1 of 1, characters 1-21 of 21')
+    const single = await readText(pageWith('Body text', { source: { selector: '[role="main"]', matches: 1 } }), 't1', {})
+    expect(single.header).toBe('text of [role="main"] in t1 (https://example.com/assignments): page 1 of 1, characters 1-9 of 9')
+    const selected = await readText(main, 't1', { selector: 'pre' })
+    expect(selected.text).toBe(laidOut)
+    expect(selected.header).toMatch(/^text of t1 \(/u)
   })
 
   it('cuts a long text into the default page and carries the next offset', async () => {

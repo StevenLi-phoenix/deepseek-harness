@@ -99,6 +99,14 @@ const SPL = `<!doctype html><title>Location</title><body>
 const INNER = '<!doctype html><title>Enter your information</title><body><label>Email <input id="inner-email" type="email"></label><label>Password <input id="inner-password" type="password"></label>'
 
 // A Workday prompt: the search box lists matches only after Enter, never on keystrokes.
+const STORY = `<!doctype html><title>Story</title><body><nav>Site menu</nav><main>
+<article><h1>Brief</h1></article>
+<article><h1>Long story</h1><pre>a   b</pre><p>The whole story, told at length.</p></article>
+<article style="display: none">A far longer copy of the story that nobody can see on this page</article>
+</main><footer>Footer links</footer></body>`
+
+const HOLLOW = '<!doctype html><title>Hollow</title><body><nav>Site menu</nav><main> ok </main><p>The text lives outside main.</p></body>'
+
 const WORKDAY = `<!doctype html><title>My Experience</title><body>
 <label for="school">School or University</label><input id="school" role="combobox" aria-controls="school-list" aria-expanded="false" placeholder="Search" style="width:240px;height:28px"><div id="school-list" role="listbox"></div><input id="school-value" type="hidden">
 <label for="field">Field of Study</label><input id="field" placeholder="Search" style="width:240px;height:28px"><div id="field-list" role="listbox"></div><p id="field-value"></p>
@@ -159,7 +167,8 @@ async function boot(options: { readonly sensitiveActions?: boolean } = {}): Prom
   const files = join(root, 'uploads')
   const server: Server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL : FORM)
+    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL
+      : request.url === '/story' ? STORY : request.url === '/hollow' ? HOLLOW : FORM)
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const port = (server.address() as { port: number }).port
@@ -497,6 +506,21 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     // A CSS selector still names the page's own field first.
     await app.browser.fill({ selector: 'input[type=email]' }, 'page@example.com')
     expect(await page.locator('#email').inputValue()).toBe('page@example.com')
+  }, 120_000)
+
+  it('reads the longest article a person sees as the main content, the whole body by selector, and the body when the main content is nearly empty', async () => {
+    const app = await boot()
+    const { tab } = await app.browser.open(`${app.base}/story`)
+    const main = await app.browser.read({})
+    expect(main.text).toBe('Long story\na b\n\nThe whole story, told at length.')
+    expect(main.header).toBe(`text of article (the longest of 2) in ${tab} (${app.base}/story): page 1 of 1, characters 1-48 of 48`)
+    const body = await app.browser.read({ selector: 'body' })
+    expect(body.text).toContain('Site menu')
+    expect(body.text).toContain('a   b')
+    await app.browser.open(`${app.base}/hollow`)
+    const hollow = await app.browser.read({})
+    expect(hollow.header.startsWith(`text of ${tab} (`)).toBe(true)
+    expect(hollow.text).toBe('Site menu\nok\n\nThe text lives outside main.')
   }, 120_000)
 
   it('lists an embedded form page in a whole-page read', async () => {

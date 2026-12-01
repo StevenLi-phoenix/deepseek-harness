@@ -11,6 +11,7 @@
  * @module @deepseek-ai/dsh-headless-browser/read
  */
 
+import type { MainFacts } from './main-content.ts'
 import { DEFAULT_MISS_ADVICE } from './near-miss.ts'
 import { stripInvisible } from './visible-text.ts'
 
@@ -60,7 +61,7 @@ export class SelectorMissError extends Error {
 
 /** One read: which text, and which character window of it. */
 export interface ReadRequest {
-  /** CSS selector whose first match is read; the document body when omitted. */
+  /** CSS selector whose first match is read; the page's main content when omitted, as {@link ReadPage.innerText} picks it. */
   readonly selector?: string
   /** Characters skipped from the start of the text; clamped into the text, 0 when omitted. */
   readonly offset?: number
@@ -91,11 +92,16 @@ export interface ReadPage {
   /** URL of the page, named in the header. */
   url(): string
   /**
-   * The rendered text of one element, or of the document body.
-   * @param selector - CSS selector; omitted reads the whole document body.
+   * The rendered text of one element, or of the whole page.
+   * @param selector - CSS selector; omitted reads the page's main content element when a person can read one, else the body.
    * @returns the text, or nothing when the target matches no element.
    */
   innerText(selector?: string): Promise<string | undefined>
+  /**
+   * The main content element the last whole-page {@link ReadPage.innerText} read instead of the document body.
+   * @returns the selector that found it and how many elements that selector matches; nothing when that read took the body.
+   */
+  source?(): MainFacts | undefined
   /**
    * Non-blank characters the last {@link ReadPage.innerText} left out because a person cannot see them.
    * @returns that count.
@@ -148,8 +154,10 @@ export async function readText(page: ReadPage, tab: string, request: ReadRequest
   const raw = found ?? ''
   const visible = stripInvisible(raw)
   const withheld = (page.withheld?.() ?? 0) + countCharacters(raw) - countCharacters(visible)
+  // A whole-page read folds blank runs as Claude in Chrome's get_page_text does; a selector's text keeps its layout.
+  const folded = request.selector === undefined ? foldSpace(visible) : visible
   // Screened as a whole, so a sentence is judged in its context and every window of the text agrees.
-  const text = screen === undefined ? visible : (await screen(visible, page.url())).text
+  const text = screen === undefined ? folded : (await screen(folded, page.url())).text
   const total = countCharacters(text)
   const limit = windowLimit(request.limit)
   const start = Math.min(Math.max(request.offset ?? 0, 0), total)
@@ -159,7 +167,7 @@ export async function readText(page: ReadPage, tab: string, request: ReadRequest
     ? (await page.frames()).filter(frame => frame.width * frame.height >= MIN_FRAME_AREA).slice(0, MAX_READ_FRAMES)
     : []
   return {
-    header: headerOf(page.url(), tab, total, limit, window)
+    header: headerOf(page.url(), sourceOf(tab, request.selector === undefined ? page.source?.() : undefined), total, limit, window)
       + (withheld === 0 ? '' : `; ${withheld} characters a person cannot see were left out (scroll and read again if content is still fading in)`),
     text: text.slice(characterBoundary(text, window.start), characterBoundary(text, window.end)),
     total,
@@ -177,9 +185,30 @@ function windowLimit(limit: number | undefined): number {
 }
 
 /**
+ * Fold the blank runs of a page's text: spaces and tabs to one space, none at
+ * either end of a line, at most one empty line in a row, and none at either end.
+ * @param text - the page's visible text.
+ * @returns the folded text.
+ */
+export function foldSpace(text: string): string {
+  return text.replace(/[^\S\n]+/gu, ' ').replace(/ ?\n ?/gu, '\n').replace(/\n{3,}/gu, '\n\n').trim()
+}
+
+/**
+ * Name what a read took its text from.
+ * @param tab - the tab id.
+ * @param source - the main content element a whole-page read took, if any.
+ * @returns the tab alone for its body, else the selector that found the element, how many it matches, and the tab.
+ */
+function sourceOf(tab: string, source: MainFacts | undefined): string {
+  if (source === undefined) return tab
+  return `${source.selector}${source.matches > 1 ? ` (the longest of ${source.matches})` : ''} in ${tab}`
+}
+
+/**
  * The header line: what was read, which page of how many characters, and which range.
  * @param url - the page's URL.
- * @param tab - the tab id.
+ * @param tab - the tab id, after the element read when it was the page's main content.
  * @param total - characters in the whole text.
  * @param limit - characters per page.
  * @param window - the returned window.
