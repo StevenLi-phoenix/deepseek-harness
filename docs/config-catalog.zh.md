@@ -2626,6 +2626,11 @@ export interface Config {
   uploadDirs: string[]
   /** Largest file `headless_browser_upload` attaches, in megabytes. @default 25 */
   maxUploadMB: number
+  /**
+   * Most tabs the browser keeps open, shared by every Session that drives it; opening one more is refused once
+   * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
+   */
+  maxTabs?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }

@@ -53,6 +53,7 @@ kind: "package-reference"
 | `credentialsPath` | `$DSH_HOME/data/headless-browser/credentials.json` | `headless_browser_credential` 建的站点账号文件，含密码，仅所有者可读写 |
 | `uploadDirs` | `[$DSH_HOME/data/headless-browser/uploads]` | `headless_browser_upload` 能附加的文件所在目录；裸文件名在第一个目录里找 |
 | `maxUploadMB` | `25` | `headless_browser_upload` 附加的最大文件 |
+| `maxTabs` | `8` | 浏览器同时保留的最多标签页数，由驱动它的所有 Session 共用（1 到 32） |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-headless-browser)列出了全部可用字段。
 

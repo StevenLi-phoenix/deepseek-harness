@@ -1550,6 +1550,7 @@ describe('job-apply calls over the fake page', () => {
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/down', true))).rejects.toBeInstanceOf(TabNavigationError)
     context.newPageFailures.push('newPage: renderer out of memory')
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/again', true))).rejects.toThrow(/^job-apply navigation failed$/u)
+    expect(LOG.warn).toHaveBeenCalledWith('headless-browser: job-apply open for %s failed: %s', expect.any(String), 'newPage: renderer out of memory')
     while (session.tabsState().length < 8) await session.open(`https://owner.example.com/${String(session.tabsState().length)}`, true)
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/full', true))).rejects.toThrow(/at most 8 tabs/u)
     await session.close()

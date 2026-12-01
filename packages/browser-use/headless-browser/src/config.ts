@@ -126,6 +126,11 @@ export interface Config {
   uploadDirs: string[]
   /** Largest file `headless_browser_upload` attaches, in megabytes. @default 25 */
   maxUploadMB: number
+  /**
+   * Most tabs the browser keeps open, shared by every Session that drives it; opening one more is refused once
+   * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
+   */
+  maxTabs?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -152,5 +157,6 @@ export const Config: z<Config> = z.object({
   credentialsPath: z.string().default(dshPath('data', 'headless-browser', 'credentials.json')),
   uploadDirs: z.array(z.string()).default([dshPath('data', 'headless-browser', 'uploads')]),
   maxUploadMB: z.natural().min(1).default(25),
+  maxTabs: z.natural().min(1).max(32).default(8),
   jobApply: z.union([jobApplyConfig]),
 })

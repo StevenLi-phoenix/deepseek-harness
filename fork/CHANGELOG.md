@@ -18,6 +18,8 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
   from what a turn sends, not from forgetting.
 
 ### Added
+- `headless-browser` gains `maxTabs` (default 8, at most 32) and the shared job-application browser uses 12 (2026-11-30): apply and search workers were refused a tab seven times today at the fixed cap of 8 while the mini had about 85% of its memory free.
+- A job-apply open that fails for a reason other than the tab cap or a load error logs its cause as a warning (2026-11-30); the agent still gets the bare `job-apply navigation failed`, which hid why company boards such as Salesforce, Amazon and Uber did not open today.
 - `jobtracker` `list` `offset` (2026-11-30): the queue held 109 rows but a list showed only the newest 40 with no way past them, so the job lead could not audit or dispatch the other 69; the hint now names the next offset.
 - `job_repo` `search` (2026-11-30): returns the lines of one allowlisted file that contain a query, with line numbers; the job lead re-read answers.md (22k characters, 10 times) and the skill (26k, 12 times) whole after compactions to look up single entries.
 - `web_fetch` `prompt` (2026-11-28): a job-apply worker can ask for what it needs from a page ("every posting whose location includes NYC: company, role, location, application URL, age") and get only the answer of Qwen3.5-9B on n8's vLLM, so the page no longer stays in its context for every later request (a round's workers fetched about 17M characters that each later request re-read). The page is compacted first (a raw README's HTML table becomes one line per row: 100k characters to 33k on SimplifyJobs), a sleeping n8 costs a 2.5 s check and gets a wake packet, and any failure returns the page text as before.

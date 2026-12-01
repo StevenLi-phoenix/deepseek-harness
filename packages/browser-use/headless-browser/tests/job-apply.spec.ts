@@ -219,6 +219,45 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an idle job
   }
 }, 120_000)
 
+it('reads the tab cap from maxTabs, eight by default and at most 32', () => {
+  expect(Config({} as Config).maxTabs).toBe(MAX_TABS)
+  expect(Config({ maxTabs: 12 } as Config).maxTabs).toBe(12)
+  expect(() => Config({ maxTabs: 33 } as Config)).toThrow()
+})
+
+it.skipIf(!existsSync(chromium.executablePath()))('holds the configured tab cap instead of eight', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-cap-'))
+  const infos: string[] = []
+  const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Posting ${req.url}</title>`) })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false, maxTabs: 3 } as Config), {
+      debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+      jobTabIdleMs: 0,
+    })
+    const active = browser
+    await active.open(`${base}/owner-boot`)
+    for (let n = 0; active.tabs().state().length < 3; n++) await active.open(`${base}/owner-${n}`, true)
+    expect(active.tabs().state()).toHaveLength(3)
+    await expect(active.runJob('busy', new ActionGuard({ sensitivePolicy: 'job-apply' }), async () => await active.open(`${base}/busy`, true))).rejects.toThrow(/at most 3 tabs/u)
+    expect(infos).toContain('headless-browser: tab cap %d 3')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)
+
 it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s popup at the cap and hands an idle Session’s tabs to the next worker', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-job-lease-'))
   const infos: string[] = []

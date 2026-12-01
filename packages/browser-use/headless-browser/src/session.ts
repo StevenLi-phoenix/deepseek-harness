@@ -831,15 +831,25 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * The tab cap: the configured `maxTabs`, or {@link MAX_TABS}.
+   * @returns the most tabs this browser keeps open.
+   */
+  #maxTabs(): number {
+    return this.#config.maxTabs ?? MAX_TABS
+  }
+
+  /**
    * The tab model over the persistent context, created on first use.
    * @returns the tab manager; its pages are the context's Playwright pages.
    */
   tabs(): BrowserTabs<Page> {
+    if (this.#tabs === undefined) this.#log.info('headless-browser: tab cap %d', this.#maxTabs())
     this.#tabs ??= new BrowserTabs<Page>({
       context: async () => await this.ensure(),
       log: this.#log,
+      maxTabs: this.#maxTabs(),
       // A keepalive's offscreen page is nobody's tab: adopting it would spend
-      // one of the eight slots a person's tabs share.
+      // one of the slots a person's tabs share.
       reserved: page => this.#background.has(page),
       onAdopt: (page, owner, id) => {
         // A popup the site opened for a job Session is that Session's newest tab, so a code typed next goes to it.
@@ -1071,7 +1081,7 @@ export class HeadlessBrowserSession {
     const open = tabs.state()
     const live = new Set(open.map(tab => tab.id))
     for (const id of this.#jobTabUse.keys()) if (!live.has(id)) this.#jobTabUse.delete(id)
-    if (open.length < MAX_TABS) return false
+    if (open.length < this.#maxTabs()) return false
     const rows: SlotRow[] = open
       .map(tab => ({ id: tab.id, url: tab.url, owner: tabs.owner(tab.id), used: this.#jobTabUsedAt(tab.id) }))
       .sort((a, b) => a.used - b.used)
@@ -1367,7 +1377,11 @@ export class HeadlessBrowserSession {
       if (scoped !== undefined) {
         const ownsNone = !this.tabsState().some(open => this.tabs().owner(open.id) === scoped.owner)
         if (refused === undefined && error instanceof TabLimitError && ownsNone) {
-          throw new TabLimitError(MAX_TABS, 'every tab belongs to a Session still working; retry in a few minutes. This is browser capacity, not the employer')
+          throw new TabLimitError(this.#maxTabs(), 'every tab belongs to a Session still working; retry in a few minutes. This is browser capacity, not the employer')
+        }
+        if (refused === undefined && !(error instanceof TabLimitError) && !(error instanceof TabNavigationError)) {
+          // The agent gets the bare message; the log keeps the cause so a repeated failure can be diagnosed.
+          this.#log.warn('headless-browser: job-apply open for %s failed: %s', scoped.owner, firstLine(error))
         }
         throw refused ?? (error instanceof TabLimitError || error instanceof TabNavigationError ? error : new Error('job-apply navigation failed'))
       }

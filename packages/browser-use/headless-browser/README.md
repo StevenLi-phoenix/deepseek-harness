@@ -53,6 +53,7 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `credentialsPath` | `$DSH_HOME/data/headless-browser/credentials.json` | Owner-only file of the site accounts `headless_browser_credential` created, passwords included |
 | `uploadDirs` | `[$DSH_HOME/data/headless-browser/uploads]` | Directories whose files `headless_browser_upload` may attach; the first one also resolves bare names |
 | `maxUploadMB` | `25` | Largest file `headless_browser_upload` attaches |
+| `maxTabs` | `8` | Most tabs the browser keeps open, shared by every Session that drives it (1 to 32) |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-headless-browser) lists every accepted field.
 
