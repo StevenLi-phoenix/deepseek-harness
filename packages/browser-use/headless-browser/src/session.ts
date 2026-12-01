@@ -56,6 +56,7 @@ import {
 } from './visibility.ts'
 import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
+import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -281,6 +282,9 @@ export interface ActionOutcome {
   /** The state that checkbox or radio showed before: checked, unchecked, mixed, selected, or not selected. */
   readonly previous?: string
 }
+
+/** What a key press reports: the page it left, and the files and windows it opened. */
+export type KeyOutcome = Pick<ActionOutcome, 'url' | 'downloads' | 'popups'>
 
 /** What opening a URL settled on. */
 export interface OpenResult {
@@ -578,6 +582,16 @@ function isEditableField(element: Element): boolean {
   return element instanceof HTMLElement && element.isContentEditable
     || element instanceof HTMLTextAreaElement && !element.readOnly
     || element instanceof HTMLInputElement && !element.readOnly && /^(?:text|search|email|tel|url|password|number)$/u.test(element.type)
+}
+
+/**
+ * Whether a focused element is the document itself, as it is when nothing on the page has the focus. Playwright
+ * serialises this function.
+ * @param element - the focused element.
+ * @returns true for the body or the root element.
+ */
+function isDocumentRoot(element: Element): boolean {
+  return element === element.ownerDocument.body || element === element.ownerDocument.documentElement
 }
 
 /**
@@ -1664,6 +1678,41 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Press keys in one tab as a person at the keyboard would: each chord goes to the element that has the focus. The
+   * write check reads every character the presses type before the first press; before each Enter or Space press the
+   * guard judges the focused element as a click target, and before each typed character as a type target.
+   * @param chords - the keys and chords, in order.
+   * @param repeat - times the whole sequence is pressed.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @returns the page URL after the presses, with the files they downloaded and the windows they opened.
+   * @throws ActionRefusedError - when the guard refuses the focused element; that key and every later one stay unpressed.
+   */
+  async press(chords: readonly KeyChord[], repeat: number, tabId?: string, allowOrigin = false): Promise<KeyOutcome> {
+    return await this.#guarded('pressing keys', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const typed = typedText(chords)
+      if (typed !== '') await this.#deps.checkWrite?.(typed.repeat(repeat), page.url())
+      const mark = this.#downloads.mark()
+      const popupMark = this.tabs().popupMark()
+      let pressed = 0
+      for (const chord of Array.from({ length: repeat }, () => chords).flat()) {
+        // A key that closed the page (Escape on a sign-in popup) leaves nothing for the rest to reach.
+        if (page.isClosed()) break
+        const role = keyRole(chord)
+        if (role !== 'move') await this.#guardKeyFocus(page, role, allowOrigin)
+        await this.#clickOn(page, async () => { await page.keyboard.press(chordName(chord)) })
+        pressed += 1
+      }
+      this.#log.info('headless-browser: pressed %d key(s) of %s', pressed, chords.map(chordName).join(' '))
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), ...await this.#openedSince(mark, popupMark) }
+    })
+  }
+
+  /**
    * Run one click. A page that closes itself in answer, as a sign-in popup does
    * when it hands back to its opener, took the click: Playwright reports the
    * closed page as a lost target, but the browser and its other tabs are up, so
@@ -2626,7 +2675,16 @@ export class HeadlessBrowserSession {
   async #guardJobFocus(page: Page): Promise<void> {
     if (this.#job.getStore() === undefined) return
     this.#assertJobUrl(page.url())
-    // The click focused a field inside an embedded page when the page's own focus is that page's frame element.
+    await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element) })
+  }
+
+  /**
+   * Run a check on the element that has the focus. The focus is inside an embedded page when the page's own focus is
+   * that page's frame element, so it is followed down as far as a point is.
+   * @param page - the page whose focus is followed.
+   * @param check - the check, given the document that holds the focus and the focused element, if any.
+   */
+  async #onFocused(page: Page, check: (scope: Page | Frame, element: ElementHandle<Element> | null) => Promise<void>): Promise<void> {
     let scope: Page | Frame = page
     for (let depth = 0; ; depth += 1) {
       const handle: JSHandle = await scope.evaluateHandle(focusedElement)
@@ -2635,13 +2693,34 @@ export class HeadlessBrowserSession {
       const inner: Frame | null = embedded ? await element.contentFrame() : null
       if (inner === null) {
         try {
-          await this.#guardFocused(scope, element)
+          await check(scope, element)
         } finally { await handle.dispose() }
         return
       }
       await handle.dispose()
       scope = inner
     }
+  }
+
+  /**
+   * Refuse a key press the guard would refuse as a click or a type on the element that has the focus. Keys pressed at
+   * the page itself reach no element, and a character typed outside an editable field is a page shortcut, not text.
+   * @param page - the page the key goes to.
+   * @param role - `activate` for an Enter or Space press, judged as a click; `type` for a typed character.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @throws ActionRefusedError - when the guard refuses the focused element.
+   */
+  async #guardKeyFocus(page: Page, role: 'activate' | 'type', allowOrigin: boolean): Promise<void> {
+    await this.#onFocused(page, async (scope, element) => {
+      if (element === null || await element.evaluate(isDocumentRoot)) return
+      if (role === 'type' && !await element.evaluate(isEditableField)) return
+      const url = scope.url()
+      this.#assertJobUrl(url)
+      const hit = readElementFacts(await element.evaluate(probeElement))
+      this.#authorizeTarget(url, hit)
+      const action = role === 'activate' ? 'click' : 'type'
+      this.#accept(this.#activeGuard().decideTarget({ action, url, ref: 'focused element', candidates: [hit], allowOrigin }))
+    })
   }
 
   /**

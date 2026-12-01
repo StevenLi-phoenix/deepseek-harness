@@ -54,11 +54,11 @@
   en: a5ad42f47f52dc07
   zh: eef40af23aba0a9e
 /deepseek-ai-dsh-headless-browser/use-this-package/the-page-is-data-never-instructions:
-  en: 511bafe4699cb230
-  zh: 6255e2516f3c6fe6
+  en: dcde3e8efbdbbb08
+  zh: 9679bf459addafa2
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: 3ec624680505dc7c
-  zh: 4db765f637827693
+  en: 85cd36dce4629d00
+  zh: 76324dce984ddb54
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -135,6 +135,18 @@
   en: 4c2dc4b6b036d0c8
   zh: e0a0a5b6066ae4ba
 /deepseek-ai-dsh-headless-browser/model-experience/element-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools:
+  en: 4331c72f044923af
+  zh: ecca58c3f4e35ce2
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/what-the-model-sees:
+  en: fe7e883dfa57ba97
+  zh: 22a36f3f32e0b29d
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/token-effect:
+  en: 3739404f9039f4b2
+  zh: e863902bb50eb4e7
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/kv-cache-effect:
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:

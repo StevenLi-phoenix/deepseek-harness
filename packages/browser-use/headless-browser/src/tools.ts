@@ -23,6 +23,7 @@ import { ActionRefusedError, pageOrigin, type BlockedAction } from './guard.ts'
 import { DEFAULT_READ_LIMIT, MAX_READ_LIMIT, SelectorMissError, type ReadRequest, type ReadResult } from './read.ts'
 import { stripInvisible } from './visible-text.ts'
 import type { KeepaliveExpectation } from './keepalive-expect.ts'
+import { MODIFIER_NAMES } from './keys.ts'
 import { KeepaliveError, MAX_EVERY_MINUTES, MIN_EVERY_MINUTES, type KeepaliveTools } from './keepalive.ts'
 import { MAX_SCROLL_DELTA, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { BrowserUnavailableError, NoOpenTabError, SecretFieldError, type ActionOutcome, type ClickModifier, type ClickPress, type FillOptions, type OpenResult, type TargetRequest } from './session.ts'
@@ -186,7 +187,6 @@ export const TARGET_SCHEMA = {
   },
 } as const
 
-/** Windows a click opened, each adopted as a tab. */
 /** Embedded pages a read of the whole page found, each with its own address. */
 export const FRAMES_SCHEMA = {
   type: 'array',
@@ -201,7 +201,8 @@ export const FRAMES_SCHEMA = {
   },
 } as const
 
-const POPUPS_SCHEMA = {
+/** Windows an action opened, each adopted as a tab. */
+export const POPUPS_SCHEMA = {
   type: 'array',
   items: {
     type: 'object',
@@ -215,7 +216,7 @@ const POPUPS_SCHEMA = {
 } as const
 
 /** One downloaded file: where it is, how big, and where it came from. */
-const DOWNLOADS_SCHEMA = {
+export const DOWNLOADS_SCHEMA = {
   type: 'array',
   items: {
     type: 'object',
@@ -280,7 +281,7 @@ export const BLOCKED_SCHEMA = {
 const MAX_DOWNLOAD_LIST = 20
 
 /** One downloaded file as a tool result carries it. */
-interface DownloadView {
+export interface DownloadView {
   readonly path?: string
   readonly bytes?: number
   readonly filename: PageText
@@ -296,7 +297,7 @@ interface DownloadView {
  * @param records - the files the store kept.
  * @returns the result's `downloads` field.
  */
-function downloadFields(records: readonly DownloadRecord[]): { downloads: DownloadView[] } {
+export function downloadFields(records: readonly DownloadRecord[]): { downloads: DownloadView[] } {
   return {
     downloads: records.map(record => ({
       ...record.path === undefined ? {} : { path: record.path },
@@ -528,12 +529,6 @@ function historyStep(url: string): 'back' | 'forward' | undefined {
   return word === 'forward' ? 'forward' : undefined
 }
 
-/** The modifier names a click takes, Claude in Chrome's spellings among them, and the key each holds. */
-const MODIFIER_KEYS = new Map<string, ClickModifier>([
-  ['ctrl', 'Control'], ['control', 'Control'], ['alt', 'Alt'], ['option', 'Alt'], ['shift', 'Shift'],
-  ['cmd', 'Meta'], ['command', 'Meta'], ['meta', 'Meta'], ['win', 'Meta'], ['windows', 'Meta'],
-])
-
 /** The arguments that say how a click presses. */
 export interface PressArgs {
   readonly button?: 'left' | 'right'
@@ -555,7 +550,7 @@ export function pressOf(args: PressArgs): PressParse {
   for (const part of (args.modifiers ?? '').split('+')) {
     const name = part.trim().toLowerCase()
     if (name === '') continue
-    const key = MODIFIER_KEYS.get(name)
+    const key = MODIFIER_NAMES.get(name)
     if (key === undefined) return { ok: false, error: `unknown modifier "${name}": join ctrl, shift, alt, or cmd with +, as in ctrl+shift` }
     if (!modifiers.includes(key)) modifiers.push(key)
   }

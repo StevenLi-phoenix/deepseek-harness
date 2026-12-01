@@ -18,6 +18,7 @@ import { CredentialVault } from './credentials.ts'
 import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
+import { registerInputTools } from './input-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
 import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
@@ -168,6 +169,8 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   registerElementTools(ctx, { browser, takeover })
+
+  registerInputTools(ctx, { browser, takeover })
 
   registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger })
 
