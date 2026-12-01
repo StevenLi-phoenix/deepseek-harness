@@ -1067,16 +1067,31 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * At the tab cap, close one tab for a job-apply Session, first match wins: an unclaimed blank page, which holds
+   * At the tab cap, close tabs for a job-apply Session until one slot is free, first match first: an unclaimed blank page, which holds
    * nothing; the least recently used tab of another job-apply Session that has gone idle; then the least recently
    * used side tab of a job-apply Session still working, the caller's own included. One LinkedIn search worker kept
    * seven employer pages open while it worked, and every apply worker was told the strip was full (2026-11-27).
    * A working Session keeps its current tab, every tab it used in the last {@link JOB_TAB_IDLE_MS}, and the opener of
    * any tab it still has; tabs outside job-apply are never closed.
+   * Popups a page opens past the cap can leave the strip several tabs over it, so this closes until one slot is
+   * free, not just one tab: closing one of 20 left 19 open and every apply worker refused (2026-12-01 04:53–05:03).
    * @param caller - the scoped owner asking for a slot.
    * @returns whether a slot was freed.
    */
   async #freeJobSlot(caller: string): Promise<boolean> {
+    const over = this.tabs().state().length - this.#maxTabs() + 1
+    let freed = 0
+    while (freed < over && await this.#freeOneJobSlot(caller)) freed++
+    if (freed > 1) this.#log.info('headless-browser: closed %d tabs to bring the strip under the %d-tab cap for %s', freed, this.#maxTabs(), caller)
+    return freed > 0 && this.tabs().state().length < this.#maxTabs()
+  }
+
+  /**
+   * Close the first tab {@link #freeJobSlot} may close, when the strip is at the cap.
+   * @param caller - the scoped owner asking for a slot.
+   * @returns whether a tab was closed.
+   */
+  async #freeOneJobSlot(caller: string): Promise<boolean> {
     const tabs = this.tabs()
     const open = tabs.state()
     const live = new Set(open.map(tab => tab.id))

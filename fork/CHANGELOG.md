@@ -19,6 +19,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 
 ### Added
 - `headless-browser` gains `maxTabs` (default 8, at most 32) and the shared browser uses 12, set on the root `headless-browser` row because the job-apply mounts drive that one browser (2026-11-30): apply and search workers were refused a tab seven times today at the fixed cap of 8 while the mini had about 85% of its memory free.
+- A job-apply open at the tab cap closes idle and stale job tabs until a slot is free, not one tab (2026-12-01): popups had left 20 tabs open under the 12-tab cap, so each open closed one, still found 19, and every apply worker of the 04:53 dispatch was refused.
 - A job-apply open that fails for a reason other than the tab cap or a load error logs its cause as a warning (2026-11-30); the agent still gets the bare `job-apply navigation failed`, which hid why company boards such as Salesforce, Amazon and Uber did not open today.
 - `jobtracker` `list` `offset` (2026-11-30): the queue held 109 rows but a list showed only the newest 40 with no way past them, so the job lead could not audit or dispatch the other 69; the hint now names the next offset.
 - `job_repo` `search` (2026-11-30): returns the lines of one allowlisted file that contain a query, with line numbers; the job lead re-read answers.md (22k characters, 10 times) and the skill (26k, 12 times) whole after compactions to look up single entries.

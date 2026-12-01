@@ -219,6 +219,47 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an idle job
   }
 }, 120_000)
 
+it.skipIf(!existsSync(chromium.executablePath()))('closes idle tabs until a slot is free when popups left the strip over the cap', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-tabs-'))
+  const infos: string[] = []
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    // The search page opens three employer pages at once, as LinkedIn's "Apply on company website" does one at a time.
+    res.end(req.url === '/search'
+      ? '<title>Search</title><script>for (const n of [1, 2, 3]) window.open("/employer-" + n)</script>'
+      : `<title>Posting ${req.url}</title>`)
+  })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false, maxTabs: 2 } as Config), {
+      debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+      jobTabIdleMs: 0,
+    })
+    const active = browser
+    const as = <T>(session: string, operation: () => Promise<T>) => active.runJob(session, new ActionGuard({ sensitivePolicy: 'job-apply' }), operation)
+    await as('finder', async () => await active.open(`${base}/search`, true))
+    await expect.poll(() => active.tabs().state().length, { timeout: 10_000 }).toBeGreaterThan(3)
+    const busy = await as('apply', async () => await active.open(`${base}/apply`, true))
+    expect(busy.title).toBe('Posting /apply')
+    expect(active.tabs().state().length).toBeLessThanOrEqual(2)
+    expect(infos).toContain('headless-browser: closed %d tabs to bring the strip under the %d-tab cap for %s 3 2 job-apply:apply')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)
+
 it('reads the tab cap from maxTabs, eight by default and at most 32', () => {
   expect(Config({} as Config).maxTabs).toBe(MAX_TABS)
   expect(Config({ maxTabs: 12 } as Config).maxTabs).toBe(12)
