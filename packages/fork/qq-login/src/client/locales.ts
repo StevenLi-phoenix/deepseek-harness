@@ -101,7 +101,7 @@ export const zh = {
 /** The QQ section's key union. */
 export type QqKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The QQ section's copy. */
     'qq': QqKey

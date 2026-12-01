@@ -94,7 +94,7 @@ async function boot(options: BootOptions = {}): Promise<App> {
       tabListeners.add(listener)
       return () => { tabListeners.delete(listener) }
     },
-    status: () => ({ launched: true, url: 'https://example.com/signin', tabs: 0 }),
+    status: () => ({ launched: true, url: 'https://example.com/signin', tabs: 0, evictedTabs: 0 }),
   } satisfies TakeoverRoutesDeps['browser']
   const viewers = new Set<Viewer>()
   const attached: Viewer[] = []

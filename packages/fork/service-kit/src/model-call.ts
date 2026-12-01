@@ -18,6 +18,11 @@ export interface OneShotSettings {
   readonly provider?: string | undefined
   readonly model?: string | undefined
   readonly maxOutputTokens: number
+  /**
+   * Reasoning effort to ask for when the route's model offers it; otherwise an explicit route runs at its lightest
+   * effort and the default route keeps its own.
+   */
+  readonly reasoningEffort?: string | undefined
   /** The error text when there is no route: neither both of provider and model nor `agentDefaultModel`. */
   readonly noRoute: string
 }
@@ -41,8 +46,8 @@ export interface OneShotAnswer {
 }
 
 /**
- * Call the model once at temperature 0. An explicit route runs at the lightest reasoning effort the model offers; the
- * default route keeps its own effort.
+ * Call the model once at temperature 0. A requested reasoning effort the model offers wins; otherwise an explicit route
+ * runs at the lightest effort the model offers and the default route keeps its own.
  * @param ctx - the context holding `llm` and, for the default route, `agentDefaultModel`; both are read per call.
  * @param settings - route override, output cap, and the error text without a route.
  * @param request - the prompt, the data, and what it is for.
@@ -58,12 +63,20 @@ export async function callModelOnce(ctx: Context, settings: OneShotSettings, req
   if (settings.provider !== undefined && settings.model !== undefined) {
     const info = await llm.resolveModelInfo(settings.provider, settings.model, signal)
     const offered = info.reasoning?.efforts ?? []
+    const requested = offered.find(effort => effort.id === settings.reasoningEffort)
     const lightest = LIGHT_EFFORTS.map(wanted => offered.find(effort => effort.id === wanted)).find(effort => effort !== undefined)
-    route = { provider: settings.provider, model: settings.model, ...lightest === undefined ? {} : { reasoningEffort: lightest.id } }
+    const effort = requested ?? lightest
+    route = { provider: settings.provider, model: settings.model, ...effort === undefined ? {} : { reasoningEffort: effort.id } }
   } else {
     const selection = ctx.get('agentDefaultModel')?.currentSelection()
     if (selection === undefined) throw new Error(settings.noRoute)
-    const { provider, model, reasoningEffort } = selection
+    const { provider, model } = selection
+    let { reasoningEffort } = selection
+    if (settings.reasoningEffort !== undefined) {
+      const info = await llm.resolveModelInfo(provider, model, signal)
+      const requested = (info.reasoning?.efforts ?? []).find(effort => effort.id === settings.reasoningEffort)
+      if (requested !== undefined) reasoningEffort = requested.id
+    }
     route = { provider, model, ...reasoningEffort === undefined ? {} : { reasoningEffort } }
   }
   const options: GenerateOptions = {

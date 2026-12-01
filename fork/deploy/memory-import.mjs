@@ -4,6 +4,6 @@
 // service user from an installed build, so the file belongs to that user:
 //   sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node /Users/Shared/dsh/current/fork/deploy/memory-import.mjs < export.md
 // --dry-run only counts. New Sessions see the entries at once; no restart is needed.
-import { runImportCli } from '@deepseek-ai/dsh-owner-memory'
+import { runImportCli } from '@deepseek-ai/dsh-owner-memory/cli'
 
 process.exitCode = await runImportCli()

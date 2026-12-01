@@ -48,7 +48,7 @@ function composedRoot(): Map<string, { name?: string; enabled: boolean }> {
 const ROOT_TOOL_ROWS_WITHOUT_TOOLS = new Set([
   '@deepseek-ai/dsh-tool-call-timeout-policy',
   '@deepseek-ai/dsh-tool-cordis/host',
-  '@deepseek-ai/dsh-tool-executor-native',
+  '@deepseek-ai/dsh-tool-registry-native',
   '@deepseek-ai/dsh-tool-subagent/model-selection-settings',
   // Upstream's row is disabled by its own `!!js` condition outside the Desktop profile, which mounts it
   // with DSH_PRIMARY_RUNTIME; composedRoot counts a conditional row as enabled because it cannot read it.

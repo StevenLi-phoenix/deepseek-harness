@@ -14,22 +14,27 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { chromium, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type Locator, type Page, type Request, type Response } from 'playwright-core'
+import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
-import type { Config } from './config.ts'
+import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { firstLine } from './error.ts'
 import {
-  ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf,
+  ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf, untrusted,
   type Decision, type PointChoice, type PointDecisionInput, type TargetChoice, type TargetDecisionInput,
 } from './guard.ts'
 import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
-import { findNearMisses, missAdvice, selectorKey } from './near-miss.ts'
-import { MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError, type FrameRef, type ReadPage, type ReadRequest, type ReadResult } from './read.ts'
+import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
+import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
+import { coverSentences, uncover } from './mask.ts'
+import {
+  MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError,
+  type FrameRef, type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
+} from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
@@ -39,10 +44,12 @@ import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
 import {
-  findHiddenTextHolder, findSameNameCover, findToggleAim, findToggleStandIn, probeElement, readElementFacts, scoreVisibility, undrawn,
+  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  scoreVisibility, undrawn,
   VISIBILITY_THRESHOLD,
   type ElementFacts,
 } from './visibility.ts'
+import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -129,31 +136,34 @@ export interface SessionDeps {
   readonly kill?: (pid: number) => boolean
   /** Plugin-owned metadata journal; direct callers can construct an ephemeral browser. */
   readonly tabStore?: TabStore
-  /** How long a job-apply Session must make no browser call before another may close or take over its tabs. */
+  /** How long a job-apply Session must make no browser call before another may take over its tabs. */
   readonly jobTabIdleMs?: number
-  /** Clock for the job-apply tab leases; tests pass a fake one. */
+  /** Whether the live agent registry reports a turn in progress for this Session. */
+  readonly isSessionRunning?: (id: string) => boolean
+  /** Clock for tab activity and scoped leases; tests pass a fake one. */
   readonly now?: () => number
+  /** Screens page text before a read returns it or a screenshot shows it; reads are not screened without it. */
+  readonly screen?: PageScreen
+  /** Checks text before it is typed into a page; text is typed unchecked without it. */
+  readonly checkWrite?: PageWriteCheck
 }
+
+/**
+ * Checks text an agent is about to type into a page.
+ * @param text - the text as it would be typed.
+ * @param url - the page typed into.
+ * @throws with a reason the model may read when the text must not be typed or could not be checked.
+ */
+export type PageWriteCheck = (text: string, url: string) => Promise<void>
 
 const JOB_OWNER_PREFIX = 'job-apply:'
-/**
- * A job-apply Session that has made no browser call this long has finished or stopped: at the tab cap another
- * Session's open may close its tabs, and another job-apply Session may take one over, as a worker the lead sends to
- * continue a form does. Workers act every few seconds; waiting for an emailed code is the longest pause, about two
- * minutes. On 2026-11-27 finished workers' tabs filled the eight shared slots, and a lease measured per tab instead of
- * per Session closed a worker's Apply popup one second after it opened. A Session still working may also lose a side
- * tab it has not used this long, but never its current tab or a tab that opened another still open.
- */
+
+function ownerSessionId(owner: string): string {
+  return owner.startsWith(JOB_OWNER_PREFIX) ? owner.slice(JOB_OWNER_PREFIX.length) : owner
+}
+/** How long a job-apply tab must stay in an idle Session before another may take it over. */
 export const JOB_TAB_IDLE_MS = 5 * 60_000
 
-/** One open tab as the tab-cap check weighs it. */
-interface SlotRow {
-  readonly id: string
-  readonly url: string
-  readonly owner: string | null | undefined
-  /** When a job-apply call last used the tab; 0 when none has. */
-  readonly used: number
-}
 /** How long reading a job page's links may take before it counts as none. */
 const JOB_LINK_READ_MS = 2_000
 
@@ -195,6 +205,8 @@ export interface BrowserStatus {
   readonly url?: string
   /** Number of open tabs. */
   readonly tabs?: number
+  /** Tabs automatically closed since the plugin mounted. */
+  readonly evictedTabs: number
 }
 
 /** A screencast target: the active tab and the CDP session that carries its frames and input. */
@@ -276,6 +288,288 @@ export interface AxTargetResolver {
 /** What a locator or an element handle both offer a guarded action. */
 type Actionable = (Locator | ElementHandle<Element>) & {
   evaluate<R>(probe: (node: Element) => R): Promise<R>
+  evaluate<R, A>(probe: (node: Element, arg: A) => R, arg: A): Promise<R>
+}
+
+/** Untrusted page text cut to one short line for an error. */
+function shortText(text: string, max = 60): string {
+  const line = text.replace(/\s+/gu, ' ').trim()
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/** A file as a file input's `accept` judges it: its name and media type. */
+interface AcceptedFile {
+  readonly name: string
+  readonly type: string
+}
+
+/** Media types of the extensions an application form is sent, for an `accept` that lists types instead of extensions. */
+const UPLOAD_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  txt: 'text/plain',
+  rtf: 'application/rtf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+}
+
+/**
+ * The files an attach sends, as `accept` judges them.
+ * @param paths - absolute paths, or payloads with their own name and type.
+ */
+function acceptedFiles(paths: readonly string[] | readonly UploadPayload[]): AcceptedFile[] {
+  return paths.map((file) => {
+    if (typeof file !== 'string') return { name: file.name, type: file.mimeType }
+    const name = basename(file)
+    const extension = /\.([^.]+)$/u.exec(name)?.[1]?.toLowerCase() ?? ''
+    return { name, type: UPLOAD_MEDIA_TYPES[extension] ?? '' }
+  })
+}
+
+/**
+ * Whether a file input's `accept` admits every file. No `accept` admits all; a
+ * file of unknown type passes a type-only token, since the page has the last say.
+ * Playwright serialises this function.
+ * @param node - the file input.
+ * @param files - the files' names and media types.
+ */
+function acceptsFiles(node: Element, files: readonly AcceptedFile[]): boolean {
+  const tokens = ((node as HTMLInputElement).accept || '').split(',').map(token => token.trim().toLowerCase()).filter(token => token !== '')
+  if (tokens.length === 0) return true
+  return files.every((file) => {
+    const name = file.name.toLowerCase()
+    const type = file.type.toLowerCase()
+    return tokens.some(token => token.startsWith('.')
+      ? name.endsWith(token)
+      : type === '' || (token.endsWith('/*') ? type.startsWith(token.slice(0, -1)) : type === token))
+  })
+}
+
+/**
+ * Choose the file input that takes the files: the one an index names, or else
+ * the first whose `accept` admits them. SAP's SmartRecruiters form puts an
+ * image-only avatar input before its résumé drop zones, so page order alone
+ * sent a PDF where only pictures go.
+ * @param ref - the selector or trigger, for errors.
+ * @param inputs - candidate indices of the file inputs.
+ * @param index - the index the call gave.
+ * @param element - the candidate at an index.
+ * @param files - the files.
+ * @returns the candidate index and its position among the file inputs.
+ * @throws Error - when the index is out of range, or no named input admits the files.
+ */
+async function pickFileInput(ref: string, inputs: readonly number[], index: number | undefined,
+  element: (index: number) => Actionable, files: readonly AcceptedFile[]): Promise<{ readonly pick: number; readonly position: number }> {
+  if (index !== undefined && inputs[index] === undefined) throw new Error(await indexOutOfRange(ref, inputs, index, element))
+  const admits: boolean[] = []
+  for (const candidate of inputs) admits.push(await element(candidate).evaluate(acceptsFiles, files))
+  const position = index ?? admits.indexOf(true)
+  const pick = inputs[position]
+  if (pick !== undefined && admits[position] === true) return { pick, position }
+  const names = files.map(file => file.name).join(', ')
+  const which = await describeFileInputs(inputs, element)
+  throw new Error(index === undefined
+    ? `${ref}: none of its ${String(inputs.length)} file input(s) accepts ${names} (${which}); nothing was attached. Name the upload field the form asks for this file in.`
+    : `${ref} index ${String(index)} does not accept ${names} (${which}); nothing was attached. Choose the index whose accept lists this file type.`)
+}
+
+/**
+ * The error for an upload index past the file inputs a target found: the valid range, what each input is, and why one
+ * may be missing (workers passed index 1 for a cover-letter field 44 times in one round, and most forms show that
+ * field only after the résumé is attached).
+ * @param ref - the selector or reference the inputs came from.
+ * @param inputs - candidate indices of the file inputs.
+ * @param index - the index the call gave.
+ * @param element - the candidate at an index.
+ */
+async function indexOutOfRange(ref: string, inputs: readonly number[], index: number | undefined,
+  element: (index: number) => Actionable): Promise<string> {
+  return `${ref} matches ${String(inputs.length)} file input(s), so index runs from 0 to ${String(inputs.length - 1)} (${await describeFileInputs(inputs, element)});`
+    + ` index ${String(index)} is out of range. A second upload field often appears only after the first takes a file:`
+    + ' attach to index 0, read the form again, then upload to the field that appeared.'
+}
+
+/**
+ * The first few file inputs, one entry each: position, name, id, accept and label.
+ * @param inputs - candidate indices of the file inputs.
+ * @param element - the candidate at an index.
+ */
+async function describeFileInputs(inputs: readonly number[], element: (index: number) => Actionable): Promise<string> {
+  const described: string[] = []
+  for (const [position, candidate] of inputs.slice(0, 6).entries()) {
+    const facts = await element(candidate).evaluate((node) => {
+      const input = node as HTMLInputElement
+      const forLabel = input.id === '' ? undefined : [...document.querySelectorAll('label')].find(label => label.htmlFor === input.id)
+      const label = forLabel?.textContent ?? input.closest('label')?.textContent ?? input.getAttribute('aria-label') ?? ''
+      return [input.name && `name=${input.name}`, input.id && `id=${input.id}`, input.accept && `accept=${input.accept}`, label]
+        .filter(Boolean).join(' ')
+    }).catch(() => '')
+    described.push(`${String(position)}: ${shortText(facts) || 'unnamed'}`)
+  }
+  return described.join('; ')
+}
+
+/**
+ * What holds focus after a point click that reached no editable field, as a short tag, type, role and name.
+ * @param page - the tab's page.
+ */
+async function focusedDescription(page: Page | Frame): Promise<string> {
+  const described = await page.evaluate(() => {
+    let element = document.activeElement
+    while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+    if (element === null || element === document.body || element === document.documentElement) return ''
+    const type = element instanceof HTMLInputElement ? ` type=${element.type}` : ''
+    const role = element.getAttribute('role')
+    const name = element.getAttribute('aria-label') ?? element.getAttribute('name') ?? element.textContent
+    return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
+  }).catch(() => '')
+  return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+}
+
+/** How many embedded pages deep a point is followed, as the mouse event that lands there is. */
+const MAX_POINT_FRAMES = 3
+
+/** Most fields one error or refusal lists. */
+const MAX_LISTED_FIELDS = 6
+
+/** Most fields a refusal reads to find the visible ones of the refused kind. */
+const MAX_SCANNED_FIELDS = 80
+
+/** What a viewport point reaches. */
+interface PointHit {
+  /** The element there, measured; nothing for a blank point. */
+  readonly facts?: ElementFacts
+  /** The embedded page the element is in, when the point was over one. */
+  readonly frame?: Frame
+}
+
+/**
+ * The element a click at a point reaches. Playwright serialises this function.
+ * @param at - the point in this document's viewport, and whether job-apply runs it.
+ * @returns the element, following open shadow roots down; in job-apply, the control or the labelled field it belongs to.
+ */
+function hitElement(at: { x: number; y: number; job: boolean }): Element | null {
+  // Follow open shadow roots down, as the probe does, to the element a click there reaches.
+  let hit = document.elementFromPoint(at.x, at.y)
+  while (hit?.shadowRoot) {
+    const inner = hit.shadowRoot.elementFromPoint(at.x, at.y)
+    if (inner === null || inner === hit) break
+    hit = inner
+  }
+  if (at.job && hit !== null && hit.tagName !== 'IFRAME' && hit.tagName !== 'FRAME') {
+    const control = 'a,button,input,textarea,select,label,[role=button],[role=link],[role=checkbox],[contenteditable=true]'
+    let from: Element | null = hit
+    while (from !== null) {
+      const action: Element | null = from.closest(control)
+      if (action instanceof HTMLLabelElement && action.control !== null) return action.control
+      if (action !== null) return action
+      const root = from.getRootNode()
+      from = root instanceof ShadowRoot ? root.host : null
+    }
+  }
+  return hit
+}
+
+/**
+ * A document's window scroll. Playwright serialises this function.
+ * @returns the scroll offsets in CSS pixels.
+ */
+function windowScroll(): { x: number; y: number } {
+  return { x: window.scrollX, y: window.scrollY }
+}
+
+/**
+ * Put a document's window scroll back. Playwright serialises this function.
+ * @param to - the offsets {@link windowScroll} read.
+ */
+function scrollWindowTo(to: { x: number; y: number }): void {
+  if (window.scrollX !== to.x || window.scrollY !== to.y) window.scrollTo({ left: to.x, top: to.y, behavior: 'instant' })
+}
+
+/**
+ * Whether an element holds an embedded page. Playwright serialises this function.
+ * @param element - the element a hit test or the focus reached.
+ * @returns true for an iframe or frame.
+ */
+function isFrameElement(element: Element): boolean {
+  return element.tagName === 'IFRAME' || element.tagName === 'FRAME'
+}
+
+/**
+ * Where an embedded page's viewport starts, in its frame element's document: inside the frame's border and padding.
+ * Playwright serialises this function.
+ * @param frame - the iframe.
+ * @returns the offset in CSS pixels.
+ */
+function frameContentOffset(frame: Element): { x: number; y: number } {
+  const box = frame.getBoundingClientRect()
+  // A computed padding is always a length in pixels.
+  const style = window.getComputedStyle(frame)
+  return {
+    x: box.left + frame.clientLeft + Number.parseFloat(style.paddingLeft),
+    y: box.top + frame.clientTop + Number.parseFloat(style.paddingTop),
+  }
+}
+
+/**
+ * The element that has the focus in a document, followed down open shadow roots. Playwright serialises this function.
+ * @returns the focused element, or nothing.
+ */
+function focusedElement(): Element | null {
+  let element = document.activeElement
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
+  return element
+}
+
+/**
+ * Whether a focused element takes typed text. Playwright serialises this function.
+ * @param element - the focused element.
+ * @returns true for a writable text input, textarea, or contenteditable element.
+ */
+function isEditableField(element: Element): boolean {
+  return element instanceof HTMLElement && element.isContentEditable
+    || element instanceof HTMLTextAreaElement && !element.readOnly
+    || element instanceof HTMLInputElement && !element.readOnly && /^(?:text|search|email|tel|url|password|number)$/u.test(element.type)
+}
+
+/**
+ * Whether a field is a plain one-line text input, the kind a typeahead without ARIA roles is built on (Lever's Current
+ * location searches on keydown). Playwright serialises this function.
+ * @param element - the field a type wrote.
+ * @returns true for a writable text or search input.
+ */
+function isPlainTextInput(element: Element): boolean {
+  return element instanceof HTMLInputElement && !element.readOnly && (element.type === 'text' || element.type === 'search')
+}
+
+/** A selector matched several fields a person can see, so typing would choose one of them by page order. */
+export class AmbiguousTargetError extends Error {
+  /**
+   * @param ref - the selector.
+   * @param count - how many visible fields it matched.
+   * @param fields - one line per listed field: its words and a selector for it alone.
+   */
+  constructor(ref: string, count: number, fields: readonly string[]) {
+    super(`${ref} matches ${String(count)} fields a person can see, so nothing was typed: page order would pick one of them,`
+      + ` and an answer can land in the wrong field. The fields, as the page names them: ${fields.join('; ')}.`
+      + ' Type again with the selector of the field you mean, or name it with field=<words of its label or question>.')
+    this.name = 'AmbiguousTargetError'
+  }
+}
+
+/**
+ * One listed field: its words and a selector that names only it.
+ * @param field - what the page reported.
+ * @param fallback - a selector for it when it has no unique id or name, such as `:nth-match(textarea, 2)`.
+ * @returns e.g. `"How did you hear about us?" → #q1`, or nothing when the field has neither words nor a selector.
+ */
+function fieldLine(field: FieldFacts, fallback?: string): string | undefined {
+  const words = field.words[0]
+  const selector = field.selector ?? fallback ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
+  if (selector === undefined) return undefined
+  return `${words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))} → ${selector}`
 }
 
 /**
@@ -301,7 +595,7 @@ export type SecretField = 'password' | 'username'
 export interface AttachTarget {
   /** CSS selector of an `input[type=file]`; hidden inputs are expected and allowed. */
   readonly selector?: string
-  /** Which matching file input, in document order; 0 when omitted. */
+  /** Which matching file input, in document order; when omitted, the first whose accept admits the files. */
   readonly index?: number
   /**
    * A visible control whose click opens the file chooser, guarded like a click;
@@ -320,6 +614,8 @@ export interface AttachOutcome {
   readonly inputs?: number
   /** The trigger the guard cleared, when one was used. */
   readonly target?: TargetChoice
+  /** Which of the matched file inputs took the files, counted from 0, when a selector named several. */
+  readonly index?: number
 }
 
 /** A secret fill that the page refused before any character was written. */
@@ -359,6 +655,10 @@ interface Resolution {
   readonly url: string
   /** Where follow-up lookups for the same element run, such as a dropdown's options: the page or that embedded page. */
   readonly scope: Page | Frame
+  /** How many elements a selector itself matched, 0 for an accessibility id; the candidates after them stand in for those. */
+  readonly matches: number
+  /** The hidden native select a candidate is the drawn dropdown of (select2), which a type chooses its option in. */
+  readonly select?: (index: number) => Actionable | undefined
 }
 
 /**
@@ -427,6 +727,7 @@ export class HeadlessBrowserSession {
   #launching: Promise<BrowserContext> | undefined
   #recovering: Promise<void> | undefined
   #closed = false
+  #evictedTabs = 0
   #sessionId: string | undefined
   #browserPid: number | undefined
   #detachExit: (() => void) | undefined
@@ -524,20 +825,44 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * The tab cap: the configured `maxTabs`, or {@link MAX_TABS}.
+   * @returns the most tabs this browser keeps open.
+   */
+  #maxTabs(): number {
+    return this.#config.maxTabs ?? MAX_TABS
+  }
+
+  /**
    * The tab model over the persistent context, created on first use.
    * @returns the tab manager; its pages are the context's Playwright pages.
    */
   tabs(): BrowserTabs<Page> {
+    if (this.#tabs === undefined) this.#log.info('headless-browser: tab cap %d', this.#maxTabs())
     this.#tabs ??= new BrowserTabs<Page>({
       context: async () => await this.ensure(),
       log: this.#log,
+      maxTabs: this.#maxTabs(),
+      now: () => this.#now(),
+      ...(this.#config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES) === 0 ? {} : {
+        eviction: {
+          isOwnerRunning: owner => this.#isOwnerRunning(owner),
+          onEvict: (id, age, owner, reason) => {
+            this.#evictedTabs++
+            this.#log.info('headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', id, age, owner === null ? '(none)' : ownerSessionId(owner), reason)
+          },
+        },
+      },
       // A keepalive's offscreen page is nobody's tab: adopting it would spend
-      // one of the eight slots a person's tabs share.
+      // one of the slots a person's tabs share.
       reserved: page => this.#background.has(page),
       onAdopt: (page, owner, id) => {
         // A popup the site opened for a job Session is that Session's newest tab, so a code typed next goes to it.
         if (owner?.startsWith(JOB_OWNER_PREFIX) === true) this.#jobTabUse.set(id, this.#now())
-        return this.#observePage(page, owner?.startsWith(JOB_OWNER_PREFIX) !== true)
+        const stop = this.#observePage(page, owner?.startsWith(JOB_OWNER_PREFIX) !== true)
+        return () => {
+          this.#jobTabUse.delete(id)
+          stop()
+        }
       },
       preparePopup: async (page, owner) => {
         if (owner?.startsWith(JOB_OWNER_PREFIX) !== true) return undefined
@@ -571,6 +896,10 @@ export class HeadlessBrowserSession {
     }
   }
 
+  #isOwnerRunning(owner: string): boolean {
+    return this.#jobInFlight.includes(owner) || this.#deps.isSessionRunning?.(ownerSessionId(owner)) === true
+  }
+
   #now(): number {
     return this.#deps.now?.() ?? Date.now()
   }
@@ -581,7 +910,7 @@ export class HeadlessBrowserSession {
    * unseen since this process started (a restart ends every turn) counts as idle.
    */
   #jobOwnerIdle(owner: string | null | undefined): boolean {
-    if (owner?.startsWith(JOB_OWNER_PREFIX) !== true || this.#jobInFlight.includes(owner)) return false
+    if (owner?.startsWith(JOB_OWNER_PREFIX) !== true || this.#isOwnerRunning(owner)) return false
     const used = this.#jobOwnerUse.get(owner)
     return used === undefined || this.#now() - used >= (this.#deps.jobTabIdleMs ?? JOB_TAB_IDLE_MS)
   }
@@ -750,60 +1079,14 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * At the tab cap, close one tab for a job-apply Session, first match wins: an unclaimed blank page, which holds
-   * nothing; the least recently used tab of another job-apply Session that has gone idle; then the least recently
-   * used side tab of a job-apply Session still working, the caller's own included. One LinkedIn search worker kept
-   * seven employer pages open while it worked, and every apply worker was told the strip was full (2026-11-27).
-   * A working Session keeps its current tab, every tab it used in the last {@link JOB_TAB_IDLE_MS}, and the opener of
-   * any tab it still has; tabs outside job-apply are never closed.
-   * @param caller - the scoped owner asking for a slot.
-   * @returns whether a slot was freed.
+   * Close expired tabs without launching a browser.
+   * @param keepActive - whether someone is using the take-over view.
    */
-  async #freeJobSlot(caller: string): Promise<boolean> {
-    const tabs = this.tabs()
-    const open = tabs.state()
-    const live = new Set(open.map(tab => tab.id))
-    for (const id of this.#jobTabUse.keys()) if (!live.has(id)) this.#jobTabUse.delete(id)
-    if (open.length < MAX_TABS) return false
-    const rows: SlotRow[] = open
-      .map(tab => ({ id: tab.id, url: tab.url, owner: tabs.owner(tab.id), used: this.#jobTabUsedAt(tab.id) }))
-      .sort((a, b) => a.used - b.used)
-    const blank = rows.find(tab => tab.owner === null && tab.url === 'about:blank')
-    const idle = rows.find(tab => tab.owner !== caller && this.#jobOwnerIdle(tab.owner))
-    const victim = blank ?? idle ?? await this.#staleJobTab(rows)
-    if (victim === undefined) {
-      this.#log.info('headless-browser: %d tabs open and none is blank, idle or a stale job-apply side tab; %s gets no slot', open.length, caller)
-      return false
-    }
-    await tabs.close(victim.id)
-    this.#jobTabUse.delete(victim.id)
-    if (victim === blank) this.#log.info('headless-browser: closed unclaimed blank tab %s to free a slot', victim.id)
-    else if (victim === idle) this.#log.info('headless-browser: closed idle job-apply tab %s to free a slot', victim.id)
-    else this.#log.info('headless-browser: closed stale side tab %s of working %s to free a slot', victim.id, String(victim.owner))
-    return true
-  }
-
-  /**
-   * @param rows - the open tabs with their owners, least recently used first.
-   * @returns the first tab a working job-apply Session has left behind: unused for {@link JOB_TAB_IDLE_MS}, not that
-   *   Session's most recently used tab, and not the opener of a tab still open; nothing when no tab qualifies.
-   */
-  async #staleJobTab(rows: readonly SlotRow[]): Promise<SlotRow | undefined> {
-    const tabs = this.tabs()
-    const jobRows = rows.filter((row): row is SlotRow & { readonly owner: string } => row.owner?.startsWith(JOB_OWNER_PREFIX) === true)
-    const current = new Map<string, SlotRow>()
-    for (const row of jobRows) current.set(row.owner, row)
-    const openers = new Set<Page>()
-    for (const row of rows) {
-      const opener = await (await tabs.page(row.id)).opener()
-      if (opener !== null) openers.add(opener)
-    }
-    const before = this.#now() - (this.#deps.jobTabIdleMs ?? JOB_TAB_IDLE_MS)
-    for (const row of jobRows) {
-      if (row.used > before || current.get(row.owner) === row) continue
-      if (!openers.has(await tabs.page(row.id))) return row
-    }
-    return undefined
+  async sweepIdleTabs(keepActive: () => boolean = () => false): Promise<void> {
+    const minutes = this.#config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES
+    if (minutes === 0 || this.#closed || this.#context === undefined) return
+    await this.#tabs?.sweepIdle(minutes * 60_000, keepActive)
+    await this.#deps.tabStore?.flush()
   }
 
   /** At plugin boot, reconcile a previous run's open tabs immediately; otherwise launch on demand. */
@@ -917,7 +1200,7 @@ export class HeadlessBrowserSession {
    */
   async page(id?: string): Promise<Page> {
     this.#assertJobOwner(id)
-    const page = await this.tabs().page(id)
+    const page = await this.tabs().page(id, true)
     if (this.#job.getStore() !== undefined) {
       if (!this.#jobPages.has(page)) throw new Error('no protected job-apply tab is open')
       this.#assertJobUrl(page.url())
@@ -931,7 +1214,10 @@ export class HeadlessBrowserSession {
    * @returns the session that carries both live-view frames and forwarded input.
    */
   async cdp(id?: string): Promise<CDPSession> {
-    const page = await this.page(id)
+    return await this.#cdpFor(await this.page(id))
+  }
+
+  async #cdpFor(page: Page): Promise<CDPSession> {
     const cached = this.#cdps.get(page)
     if (cached !== undefined) return cached
     const cdp = await page.context().newCDPSession(page)
@@ -945,7 +1231,7 @@ export class HeadlessBrowserSession {
    */
   async castTarget(): Promise<CastTarget> {
     const tab: ActiveTab<Page> = await this.tabs().active()
-    return { tabId: tab.id, cdp: await this.cdp(tab.id) }
+    return { tabId: tab.id, cdp: await this.#cdpFor(tab.page) }
   }
 
   /**
@@ -996,7 +1282,9 @@ export class HeadlessBrowserSession {
     const named = newTab ? undefined : tabId
     return await this.#guarded('opening the page', async () => {
       this.#assertJobUrl(url)
-      const current = newTab && this.#job.getStore() !== undefined ? undefined : await this.page(named)
+      const current = newTab
+        ? this.#job.getStore() === undefined ? await this.tabs().page() : undefined
+        : await this.page(named)
       const decision = this.#activeGuard().decideNavigation({ action: 'open', url: current?.url() ?? 'about:blank', target: url, allowOrigin })
       if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
       const mark = this.#downloads.mark()
@@ -1051,7 +1339,6 @@ export class HeadlessBrowserSession {
     const prepare = scoped === undefined ? undefined : async (page: Page) => {
       await this.#protectJobPage(page, (url) => { refused = new JobNavigationRefused(url) })
     }
-    if (scoped !== undefined) await this.#freeJobSlot(scoped.owner)
     let tab: TabInfo
     try {
       tab = await this.tabs().create(url, scoped?.owner ?? openedBySessionId, prepare)
@@ -1060,7 +1347,11 @@ export class HeadlessBrowserSession {
       if (scoped !== undefined) {
         const ownsNone = !this.tabsState().some(open => this.tabs().owner(open.id) === scoped.owner)
         if (refused === undefined && error instanceof TabLimitError && ownsNone) {
-          throw new TabLimitError(MAX_TABS, 'every tab belongs to a Session still working; retry in a few minutes. This is browser capacity, not the employer')
+          throw new TabLimitError(this.#maxTabs(), 'every tab belongs to a Session still working; retry in a few minutes. This is browser capacity, not the employer')
+        }
+        if (refused === undefined && !(error instanceof TabLimitError) && !(error instanceof TabNavigationError)) {
+          // The agent gets the bare message; the log keeps the cause so a repeated failure can be diagnosed.
+          this.#log.warn('headless-browser: job-apply open for %s failed: %s', scoped.owner, firstLine(error))
         }
         throw refused ?? (error instanceof TabLimitError || error instanceof TabNavigationError ? error : new Error('job-apply navigation failed'))
       }
@@ -1116,19 +1407,50 @@ export class HeadlessBrowserSession {
     return await this.#guarded('taking a snapshot', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const scoped = this.#job.getStore()
-      if (scoped !== undefined) {
-        const url = page.url()
-        const data = await page.screenshot({ fullPage, type: 'png' })
-        this.#assertJobUrl(page.url())
-        if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-        return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+      const covered = await this.#coverScreened(page)
+      try {
+        const scoped = this.#job.getStore()
+        if (scoped !== undefined) {
+          const url = page.url()
+          const data = await page.screenshot({ fullPage, type: 'png' })
+          this.#assertJobUrl(page.url())
+          if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+        }
+        await mkdir(this.#config.snapshotDir, { recursive: true })
+        const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
+        await page.screenshot({ path, fullPage })
+        return { path, url: page.url() }
+      } finally {
+        if (covered) await uncoverFrames(page)
       }
-      await mkdir(this.#config.snapshotDir, { recursive: true })
-      const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
-      await page.screenshot({ path, fullPage })
-      return { path, url: page.url() }
     })
+  }
+
+  /**
+   * Cover, for one capture, the sentences a read of this page leaves out as written to an automated reader.
+   * @param page - the page about to be captured.
+   * @returns whether boxes were added and must be removed after the capture.
+   * @throws when the text cannot be screened, or a screened sentence cannot be found to cover.
+   */
+  async #coverScreened(page: Page): Promise<boolean> {
+    const screen = this.#deps.screen
+    if (screen === undefined) return false
+    // Without a selector the read always answers text, the empty string for a page with none.
+    const { removed } = await screen(stripInvisible((await readable(page).innerText()) as string), page.url())
+    if (removed.length === 0) return false
+    const found = new Set<number>()
+    for (const frame of page.frames()) {
+      // A frame that went away has nothing left to show.
+      const indexes = await frame.evaluate(coverSentences, removed).catch(() => [] as number[])
+      for (const index of indexes) found.add(index)
+    }
+    if (found.size < removed.length) {
+      await uncoverFrames(page)
+      throw new Error('This page holds text that could not be hidden from a screenshot; read the page as text instead.')
+    }
+    this.#log.info('headless-browser: covered %d screened sentences on %s for a screenshot', removed.length, pageOrigin(page.url()))
+    return true
   }
 
   /**
@@ -1154,7 +1476,14 @@ export class HeadlessBrowserSession {
       const tab = tabId ?? (await this.tabs().active()).id
       const page = await this.page(tab)
       this.#assertJobUrl(page.url())
-      return await readText({ ...readable(page), missAdvice: async selector => await this.#missAdvice(page, selector) }, tab, request)
+      const missAdvice = async (selector: string): Promise<string> => await this.#missAdvice(page, selector)
+      const result = await readText({ ...readable(page), missAdvice }, tab, request, this.#deps.screen)
+      // Counts only: the withheld text must not reach a log either.
+      if (result.withheld !== undefined) {
+        const origin = pageOrigin(result.url)
+        this.#log.info('headless-browser: a read of %s on %s left out %d characters a person cannot see', tab, origin, result.withheld)
+      }
+      return result
     })
   }
 
@@ -1182,7 +1511,7 @@ export class HeadlessBrowserSession {
         return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
       }
       const resolution = await this.#resolveSettled(page, request)
-      const target = this.#decideOn('click', resolution, request.allowOrigin === true)
+      const target = await this.#decideVisible('click', resolution, request.allowOrigin === true)
       this.#authorizeTarget(resolution.url, resolution.facts[target.index])
       const mark = this.#downloads.mark()
       const popupMark = this.tabs().popupMark()
@@ -1253,12 +1582,14 @@ export class HeadlessBrowserSession {
    * @param options - whether to press Enter in the field once the text is in; a native select ignores it.
    * @returns the page URL after typing and the element or point it acted on.
    * @throws ActionRefusedError - when visibility, a sensitive name, or origin refuses the type.
+   * @throws when the write check refuses the text or cannot run; nothing is typed.
    */
   async fill(request: TargetRequest, text: string, tabId?: string, options: FillOptions = {}): Promise<ActionOutcome> {
     const enter = options.enter === true
     return await this.#guarded('typing', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
+      await this.#deps.checkWrite?.(text, page.url())
       if (request.point !== undefined) {
         const point = await this.#decideAtPoint(page, request.point, 'type', request.allowOrigin === true, tabId)
         await page.mouse.click(request.point.x, request.point.y)
@@ -1274,9 +1605,17 @@ export class HeadlessBrowserSession {
         return { url: page.url(), point }
       }
       const resolution = await this.#resolveSettled(page, request)
-      const target = this.#decideOn('type', resolution, request.allowOrigin === true)
+      const target = await this.#decideVisible('type', resolution, request.allowOrigin === true)
       this.#authorizeTarget(resolution.url, resolution.facts[target.index])
+      await this.#refuseAmbiguous(resolution)
       const element = resolution.element(target.index)
+      const hiddenSelect = resolution.select?.(target.index)
+      if (hiddenSelect !== undefined) {
+        const selected = await this.#chooseThroughDropdown(page, resolution, hiddenSelect, element, text, request.allowOrigin === true)
+        this.#activeGuard().anchor(page.url())
+        this.#assertJobUrl(page.url())
+        return { url: page.url(), target, selected }
+      }
       if (resolution.facts[target.index]?.tag === 'select') {
         const selected = await this.#choose(element, resolution.ref, text)
         this.#activeGuard().anchor(page.url())
@@ -1289,7 +1628,10 @@ export class HeadlessBrowserSession {
         this.#assertJobUrl(page.url())
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
       }
-      if (await element.evaluate(isSpinButton)) {
+      const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
+      if (slots.count > 1) {
+        await this.#typeIntoCodeSlots(page, element, resolution.ref, text, slots.count)
+      } else if (await element.evaluate(isSpinButton)) {
         // A spin-button segment (Workday's date parts) takes digits from keydown and paints
         // them in a display on top: a click lands on the display and a written value leaves
         // it at "YYYY", so focus the field and send keystrokes.
@@ -1299,7 +1641,18 @@ export class HeadlessBrowserSession {
         await page.keyboard.type(text)
         this.#log.info('headless-browser: typed %d keystroke(s) into spin button %s', text.length, resolution.ref)
       } else {
-        await element.fill(text)
+        const characters = Array.from(text)
+        const last = characters.at(-1)
+        if (last !== undefined && await element.evaluate(isPlainTextInput)) {
+          // A written value fires no keydown, and a typeahead that searches on keydown (Lever's Current location) then
+          // lists nothing, so the last character goes in as a keystroke, as a person's typing ends. A key that moves only
+          // the caret is no substitute: End at the end of the text is left to the page, and Chrome scrolls it to the bottom.
+          await element.fill(characters.slice(0, -1).join(''))
+          await page.keyboard.type(last)
+          this.#log.info('headless-browser: typed the last character of %s as a keystroke, for a field that searches on keys', resolution.ref)
+        } else {
+          await element.fill(text)
+        }
       }
       if (enter) {
         await element.press('Enter')
@@ -1309,6 +1662,40 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
       return { url: page.url(), target }
     })
+  }
+
+  /**
+   * Type a code into a row of one-character boxes (Greenhouse's eight-box
+   * security code) one character per box, as a person does. Writing the whole
+   * code into the first box leaves seven characters in a box that holds one, and
+   * the page's own spreading then scrambles them; so each box is focused and
+   * given one keystroke, and the boxes are read back against the code.
+   * @param page - the tab's page, whose keyboard types.
+   * @param element - the first box to fill.
+   * @param ref - the selector, for the log and errors.
+   * @param text - the code.
+   * @param count - how many boxes there are from this one on.
+   * @throws Error - when the code is longer than the boxes, or the boxes read back otherwise.
+   */
+  async #typeIntoCodeSlots(page: Page, element: Actionable, ref: string, text: string, count: number): Promise<void> {
+    const characters = Array.from(text)
+    if (characters.length > count) {
+      throw new Error(`${ref} is the first of ${String(count)} one-character boxes and the text has ${String(characters.length)} characters;`
+        + ' nothing was typed. Type the code into the first box of its row, or check the code.')
+    }
+    for (const [index, character] of characters.entries()) {
+      await element.evaluate(codeSlots, index)
+      await this.#guardJobFocus(page)
+      await page.keyboard.type(character)
+    }
+    const typed = (await element.evaluate(codeSlots, -1)).value.slice(0, characters.length)
+    const matches = typed === text
+    this.#log.info('headless-browser: typed %d character(s) one per box into %d one-character boxes from %s; read back %s',
+      characters.length, count, ref, matches ? 'matches' : 'differs')
+    if (!matches) {
+      throw new Error(`${ref}: typed ${String(characters.length)} characters one per box, but the boxes read back ${JSON.stringify(typed)};`
+        + ' read the page, clear the boxes and type the code again into the first box.')
+    }
   }
 
   /**
@@ -1400,6 +1787,122 @@ export class HeadlessBrowserSession {
     await element.selectOption({ index }, { timeout: SELECT_TIMEOUT_MS })
     this.#log.info('headless-browser: %s chose option %d of %d', ref, index + 1, options.length)
     return option.label
+  }
+
+  /**
+   * Choose an option of a select the page hides behind the dropdown it draws (select2), as that dropdown does: in the
+   * select itself when it lists an option the text names, since the widget redraws from the select's change event;
+   * otherwise, for a list the widget loads while a person searches (Avature's Institution), open it with the trigger
+   * the guard cleared, type into the search box it focuses, and click the one listed option the text names.
+   * @param page - the tab's page, whose keyboard types.
+   * @param resolution - how the select was found.
+   * @param select - the hidden select.
+   * @param trigger - the dropdown's trigger, already cleared by the guard.
+   * @param text - the option's label or value.
+   * @param allowOrigin - whether the agent allowed a site change for this action.
+   * @returns the chosen option's label.
+   * @throws Error - when neither the select nor the dropdown's search lists one option the text names.
+   */
+  async #chooseThroughDropdown(page: Page, resolution: Resolution, select: Actionable, trigger: Actionable, text: string,
+    allowOrigin: boolean): Promise<string> {
+    const ref = resolution.ref
+    const options = readSelectOptions(await select.evaluate(readOptions))
+    const index = matchOption(options, text)
+    const option = index === undefined ? undefined : options[index]
+    if (index !== undefined && option !== undefined) {
+      // The select is hidden on purpose, so Playwright's visibility wait would only time out.
+      await select.selectOption({ index }, { force: true, timeout: SELECT_TIMEOUT_MS })
+      this.#log.info('headless-browser: %s chose option %d of %d in the select behind its drawn dropdown', ref, index + 1, options.length)
+      return option.label
+    }
+    await trigger.click()
+    const handle = await resolution.scope.evaluateHandle(focusedElement)
+    const search = handle.asElement()
+    if (search === null || !await search.evaluate(isComboboxInput)) {
+      await handle.dispose()
+      throw new Error(`no option of ${ref} matches ${JSON.stringify(text)}, and its dropdown opened no search box;`
+        + ' read the page to see the options it lists, then click the one you mean')
+    }
+    const facts = readElementFacts(await search.evaluate(probeElement))
+    this.#accept(this.#activeGuard().decideTarget({ action: 'type', url: resolution.url, ref: `${ref} search`, candidates: [facts], allowOrigin }))
+    this.#authorizeTarget(resolution.url, facts)
+    this.#log.info('headless-browser: %s lists %d option(s) itself; searching its dropdown for the text', ref, options.length)
+    const selected = await this.#typeIntoCombobox(page, resolution, search, text, allowOrigin, false)
+    if (selected === undefined) {
+      throw new Error(`${ref}'s dropdown lists no single option named ${JSON.stringify(text)} after the search; the list is open,`
+        + ' so read the page to see what it lists and click the option you mean')
+    }
+    return selected
+  }
+
+  /**
+   * Let the guard choose a candidate; a visibility refusal of a selector also lists the visible fields of the same kind
+   * in that document, each with a selector for it alone, so the next call can name the field the agent meant (Nuro's
+   * `[role='combobox']:nth-child(2)` matched only intl-tel-input's hidden country search, beside three visible questions).
+   * @param action - click or type.
+   * @param resolution - the candidates.
+   * @param allowOrigin - whether the agent allowed a site change.
+   * @returns the chosen candidate.
+   * @throws ActionRefusedError - when the guard refuses.
+   */
+  async #decideVisible(action: TargetDecisionInput['action'], resolution: Resolution, allowOrigin: boolean): Promise<TargetChoice> {
+    try {
+      return this.#decideOn(action, resolution, allowOrigin)
+    } catch (error: unknown) {
+      if (!(error instanceof ActionRefusedError) || error.blocked.rule !== 'visibility' || resolution.matches === 0) throw error
+      const visible = await this.#visibleFieldsLike(resolution).catch((reason: unknown) => {
+        this.#log.debug('headless-browser: listing the visible fields beside %s failed: %s', resolution.ref, firstLine(reason))
+        return []
+      })
+      if (visible.length === 0) throw error
+      this.#log.info('headless-browser: %s was refused for visibility; the refusal lists %d visible field(s) of its kind',
+        resolution.ref, visible.length)
+      throw new ActionRefusedError({ ...error.blocked, visible: untrusted(resolution.url, visible.join('\n')) })
+    }
+  }
+
+  /**
+   * The visible fields of the same kind as a refused selector's first match, in its document.
+   * @param resolution - the refused candidates.
+   * @returns one line per field, at most {@link MAX_LISTED_FIELDS}; none when the match is no field.
+   */
+  async #visibleFieldsLike(resolution: Resolution): Promise<string[]> {
+    const refused = readFieldFacts(await resolution.element(0).evaluate(readField, FIELD_SELECTOR))
+    if (refused.kind === 'other') return []
+    const fields = resolution.scope.locator(FIELD_SELECTOR)
+    const count = Math.min(await fields.count(), MAX_SCANNED_FIELDS)
+    const lines: string[] = []
+    for (let index = 0; index < count && lines.length < MAX_LISTED_FIELDS; index += 1) {
+      const field = readFieldFacts(await fields.nth(index).evaluate(readField, FIELD_SELECTOR))
+      const line = field.visible && field.kind === refused.kind ? fieldLine(field) : undefined
+      if (line !== undefined) lines.push(line)
+    }
+    return lines
+  }
+
+  /**
+   * Refuse a type whose selector matched several fields a person can see: the guard would choose the first by page
+   * order, and Ashby's three `input[placeholder='Type here...']` put a sponsorship answer into Name (XDOF, Etched).
+   * @param resolution - the candidates the guard chose among.
+   * @throws AmbiguousTargetError - when more than one match clears the visibility threshold.
+   */
+  async #refuseAmbiguous(resolution: Resolution): Promise<void> {
+    const seen: number[] = []
+    for (let index = 0; index < resolution.matches; index += 1) {
+      const facts = resolution.facts[index]
+      if (facts !== undefined && scoreVisibility(facts).score >= VISIBILITY_THRESHOLD) seen.push(index)
+    }
+    if (seen.length < 2) return
+    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) cannot.
+    const css = !/^[a-z][\w-]*=/iu.test(resolution.ref.trim())
+    const lines: string[] = []
+    for (const index of seen.slice(0, MAX_LISTED_FIELDS)) {
+      const field = readFieldFacts(await resolution.element(index).evaluate(readField, FIELD_SELECTOR))
+      const line = fieldLine(field, css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : undefined)
+      if (line !== undefined) lines.push(line)
+    }
+    this.#log.info('headless-browser: %s matches %d visible fields; refusing to type into one by page order', resolution.ref, seen.length)
+    throw new AmbiguousTargetError(resolution.ref, seen.length, lines)
   }
 
   /**
@@ -1499,16 +2002,17 @@ export class HeadlessBrowserSession {
         if (inputs.length > 0 && inputs.length === resolution.facts.length) {
           // The trigger named the hidden file input itself, as SAP SuccessFactors labels its own with "Upload from Device";
           // it takes the files the way a selector-named input does.
-          const pick = inputs[target.index ?? 0]
-          if (pick === undefined) throw new Error(`${resolution.ref} matches ${String(inputs.length)} file input(s); index ${String(target.index)} is out of range`)
+          const files = acceptedFiles(paths)
+          const { pick, position } = await pickFileInput(resolution.ref, inputs, target.index, index => resolution.element(index), files)
           const input = resolution.element(pick)
           if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
             throw new Error(`${resolution.ref} takes one file; attach the files one call each`)
           }
           if (this.#job.getStore() !== undefined) this.#authorizeTarget(resolution.url, resolution.facts[pick])
           await input.setInputFiles(paths)
-          this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to it on %s', resolution.ref, paths.length, pageOrigin(page.url()))
-          return { url: page.url(), ref: resolution.ref, inputs: inputs.length }
+          this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to input %d of %d on %s',
+            resolution.ref, paths.length, position, inputs.length, pageOrigin(page.url()))
+          return { url: page.url(), ref: resolution.ref, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
@@ -1529,7 +2033,7 @@ export class HeadlessBrowserSession {
       const selector = target.selector
       if (selector === undefined) throw new Error('give a file input selector or a trigger')
       const located = await locate(page, selector)
-      const locator = located?.locator ?? page.locator(selector)
+      const locator = located?.locator ?? page.locator(quoteFieldSelector(selector))
       const count = located?.count ?? 0
       const inputs: number[] = []
       for (let index = 0; index < count; index += 1) {
@@ -1538,8 +2042,7 @@ export class HeadlessBrowserSession {
       if (inputs.length === 0) {
         throw new Error(`${selector} matches no input[type=file] (${String(count)} element(s) matched); name the file input, or pass trigger for the button that opens the chooser`)
       }
-      const pick = inputs[target.index ?? 0]
-      if (pick === undefined) throw new Error(`${selector} matches ${String(inputs.length)} file input(s); index ${String(target.index)} is out of range`)
+      const { pick, position } = await pickFileInput(selector, inputs, target.index, index => locator.nth(index), acceptedFiles(paths))
       const input = locator.nth(pick)
       if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
         throw new Error(`${selector} takes one file; attach the files one call each`)
@@ -1548,49 +2051,55 @@ export class HeadlessBrowserSession {
         this.#authorizeTarget(located?.frame?.url() ?? page.url(), readElementFacts(await input.evaluate(probeElement)))
       }
       await input.setInputFiles(paths)
-      this.#log.info('headless-browser: attached %d file(s) to %s on %s', paths.length, selector, pageOrigin(page.url()))
-      return { url: page.url(), ref: selector, inputs: inputs.length }
+      this.#log.info('headless-browser: attached %d file(s) to %s input %d of %d on %s', paths.length, selector, position, inputs.length, pageOrigin(page.url()))
+      return { url: page.url(), ref: selector, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
     })
   }
 
   /**
    * What a viewport point hits, measured with the same probe a selector target
    * gets, so the guard can apply the sensitive-name and origin rules to the
-   * element a person would actually reach there.
+   * element a person would actually reach there. A point over an embedded page
+   * (Greenhouse's application inside careers.roblox.com) is followed into it, as
+   * the mouse event is, down to {@link MAX_POINT_FRAMES} embedded pages deep. The
+   * probe scrolls what it measures into view; the point names where the element
+   * is now, so each document's scroll is put back before the click lands.
+   * @param page - the page the point is on.
    * @param point - viewport coordinates in CSS pixels.
-   * @returns the facts of the element there, or nothing for a blank point.
+   * @returns the facts of the element there (nothing for a blank point), and the embedded page it is in, if any.
    */
-  async #hitFacts(page: Page, point: { readonly x: number; readonly y: number }): Promise<ElementFacts | undefined> {
-    const handle = await page.evaluateHandle(
-      (at: { x: number; y: number; job: boolean }) => {
-        // Follow open shadow roots down, as the probe does, to the element a click there reaches.
-        let hit = document.elementFromPoint(at.x, at.y)
-        while (hit?.shadowRoot) {
-          const inner = hit.shadowRoot.elementFromPoint(at.x, at.y)
-          if (inner === null || inner === hit) break
-          hit = inner
-        }
-        if (at.job && hit !== null) {
-          const control = 'a,button,input,textarea,select,label,[role=button],[role=link],[role=checkbox],[contenteditable=true]'
-          let from: Element | null = hit
-          while (from !== null) {
-            const action: Element | null = from.closest(control)
-            if (action instanceof HTMLLabelElement && action.control !== null) return action.control
-            if (action !== null) return action
-            const root = from.getRootNode()
-            from = root instanceof ShadowRoot ? root.host : null
+  async #hitAt(page: Page, point: { readonly x: number; readonly y: number }): Promise<PointHit> {
+    let scope: Page | Frame = page
+    let frame: Frame | undefined
+    let at = { x: point.x, y: point.y }
+    const job = this.#job.getStore() !== undefined
+    // Every document on the way down, since a scroll into view inside an embedded page scrolls the pages around it too.
+    const chain: (Page | Frame)[] = [page]
+    for (let depth = 0; ; depth += 1) {
+      const handle: JSHandle = await scope.evaluateHandle(hitElement, { x: at.x, y: at.y, job })
+      try {
+        const element: ElementHandle<Element> | null = handle.asElement()
+        if (element === null) return frame === undefined ? {} : { frame }
+        if (await element.evaluate(isFrameElement) && depth < MAX_POINT_FRAMES) {
+          const inner: Frame | null = await element.contentFrame()
+          if (inner !== null) {
+            const offset = await element.evaluate(frameContentOffset)
+            at = { x: at.x - offset.x, y: at.y - offset.y }
+            this.#log.info('headless-browser: point (%d, %d) is over the embedded page %s; hit-testing it at (%d, %d)',
+              point.x, point.y, pageOrigin(inner.url()), Math.round(at.x), Math.round(at.y))
+            scope = inner
+            frame = inner
+            chain.push(inner)
+            continue
           }
         }
-        return hit
-      },
-      { x: point.x, y: point.y, job: this.#job.getStore() !== undefined },
-    )
-    try {
-      const element = handle.asElement()
-      if (element === null) return undefined
-      return readElementFacts(await element.evaluate(probeElement))
-    } finally {
-      await handle.dispose()
+        const scrolled = await Promise.all(chain.map(async document => ({ document, at: await document.evaluate(windowScroll) })))
+        const facts = readElementFacts(await element.evaluate(probeElement))
+        await Promise.all(scrolled.map(async ({ document, at }) => { await document.evaluate(scrollWindowTo, at) }))
+        return { facts, ...frame === undefined ? {} : { frame } }
+      } finally {
+        await handle.dispose()
+      }
     }
   }
 
@@ -1603,13 +2112,26 @@ export class HeadlessBrowserSession {
    * @returns one line for the miss.
    */
   async #missAdvice(page: Page, selector: string): Promise<string> {
-    const key = selectorKey(selector)
+    const named = selectorKey(selector)
+    // A guessed id (Roblox's `input#legal_name`) still says what the field is called.
+    const key = named ?? identifierKey(selector)
     if (key === undefined) return missAdvice(undefined, [])
     try {
-      const misses = await findNearMisses(page, key)
-      this.#log.info('headless-browser: %s matches nothing on %s; the page names %s on %d element(s)%s', selector, pageOrigin(page.url()),
-        JSON.stringify(key.text), misses.length, misses.length === 0 ? '' : `: ${misses.map(miss => miss.selector).join(' | ')}`)
-      return missAdvice(key, misses)
+      let misses = await findNearMisses(page, key)
+      let embedded: string | undefined
+      // A selector the page does not match is looked up in its embedded application pages, so a name found there helps too.
+      for (const { frame } of misses.length === 0 ? await formFrames(page) : []) {
+        misses = await findNearMisses(frame, key)
+        if (misses.length > 0) {
+          embedded = pageOrigin(frame.url())
+          break
+        }
+      }
+      this.#log.info('headless-browser: %s matches nothing on %s; %s names %s on %d element(s)%s', selector, pageOrigin(page.url()),
+        embedded ?? 'the page', JSON.stringify(key.text), misses.length, misses.length === 0 ? '' : `: ${misses.map(miss => miss.selector).join(' | ')}`)
+      // Words read off an id are a guess, so finding nothing by them says nothing about whether the step loaded.
+      if (misses.length === 0 && named === undefined) return missAdvice(undefined, [])
+      return missAdvice(key, misses, embedded)
     } catch (error: unknown) {
       this.#log.debug('headless-browser: looking for what %s meant failed: %s', selector, firstLine(error))
       return missAdvice(undefined, [])
@@ -1640,30 +2162,51 @@ export class HeadlessBrowserSession {
           staleAxId: request.axId,
           url: page.url(),
           scope: page,
+          matches: 0,
         }
       }
       const frame = this.#job.getStore() === undefined ? null : await handle.ownerFrame()
       const url = frame?.url() ?? page.url()
       this.#assertJobUrl(url)
       const facts = readElementFacts(await handle.evaluate(probeElement))
-      return { ref: request.axId, facts: [facts], element: () => handle, url, scope: frame ?? page }
+      // An accessibility id names one element, not a selector's matches.
+      return { ref: request.axId, facts: [facts], element: () => handle, url, scope: frame ?? page, matches: 0 }
     }
     const selector = request.selector
     if (selector === undefined) throw new Error('a guarded action needs a selector, an accessibility id, or a point')
     const located = await locate(page, selector)
+    const quoted = quoteFieldSelector(selector)
+    if (quoted !== selector) this.#log.info('headless-browser: %s reaches Playwright as %s, its words in one quoted string', selector, quoted)
     if (located === undefined) throw new SelectorMissError(selector, await this.#missAdvice(page, selector))
     const { locator, count, frame } = located
     this.#assertJobUrl(frame?.url() ?? page.url())
     if (located.waited) this.#log.info('headless-browser: %s appeared on %s within the settle wait', selector, pageOrigin(page.url()))
     if (frame !== undefined) {
-      this.#log.info('headless-browser: %s matches nothing on %s; acting in its embedded page %s', selector, pageOrigin(page.url()), pageOrigin(frame.url()))
+      this.#log.info('headless-browser: %s acts in the embedded page %s of %s', selector, pageOrigin(frame.url()), pageOrigin(page.url()))
     }
     const facts: ElementFacts[] = []
-    const covers: { readonly facts: ElementFacts; readonly element: Actionable; readonly aim?: ClickPoint }[] = []
+    const covers: {
+      readonly facts: ElementFacts
+      readonly element: Actionable
+      readonly aim?: ClickPoint
+      /** The hidden select this candidate is the drawn dropdown of. */
+      readonly select?: Actionable
+    }[] = []
     const aims = new Map<number, ClickPoint>()
     for (let index = 0; index < count; index += 1) {
       const candidate = readElementFacts(await locator.nth(index).evaluate(probeElement))
       facts.push(candidate)
+      if (candidate.tag === 'select' && scoreVisibility(candidate).score < VISIBILITY_THRESHOLD) {
+        // A select the page hides behind the dropdown it draws (select2) is chosen through that dropdown.
+        const trigger = (await locator.nth(index).evaluateHandle(findSelectStandIn)).asElement()
+        if (trigger !== null) {
+          const triggerFacts = readElementFacts(await trigger.evaluate(probeElement))
+          this.#log.info('headless-browser: %s match %d is a hidden select; scoring the %s named %s the page draws for it',
+            selector, index, triggerFacts.role ?? triggerFacts.tag, JSON.stringify(triggerFacts.name))
+          covers.push({ facts: triggerFacts, element: trigger, select: locator.nth(index) })
+          continue
+        }
+      }
       if (candidate.labelAim !== undefined) {
         // Label text partly under its own transparent input is clicked where the text is on top.
         aims.set(index, candidate.labelAim)
@@ -1707,6 +2250,8 @@ export class HeadlessBrowserSession {
       ref: selector,
       url: frame?.url() ?? page.url(),
       scope: frame ?? page,
+      matches: count,
+      select: index => (index < count ? undefined : covers[index - count]?.select),
       facts: [...facts, ...covers.map(cover => cover.facts)],
       element: (index) => {
         if (index < count) return locator.nth(index)
@@ -1796,14 +2341,19 @@ export class HeadlessBrowserSession {
     allowOrigin: boolean,
     tabId: string | undefined,
   ): Promise<PointChoice> {
-    const hit = await this.#hitFacts(page, at)
+    const { facts: hit, frame } = await this.#hitAt(page, at)
+    const url = frame?.url() ?? page.url()
     if (this.#job.getStore() !== undefined) {
-      if (hit?.tag === 'iframe' || hit?.tag === 'frame') throw new Error('Use a selector for controls inside an embedded frame.')
-      this.#authorizeTarget(page.url(), hit)
+      if (hit?.tag === 'iframe' || hit?.tag === 'frame') {
+        throw new Error('the point is over an embedded page this browser cannot reach into. Act on its fields by selector instead:'
+          + ' a selector the page itself does not match is looked up in its embedded application pages (field=<words of the label>'
+          + ' or the field\'s id); read the whole page to see their text after a [frame <url>] line.')
+      }
+      this.#authorizeTarget(url, hit)
     }
     return this.#acceptPoint(this.#activeGuard().decidePoint({
       action,
-      url: page.url(),
+      url,
       x: at.x,
       y: at.y,
       ...tabId === undefined ? {} : { tabId },
@@ -1814,24 +2364,40 @@ export class HeadlessBrowserSession {
 
   async #guardJobFocus(page: Page): Promise<void> {
     if (this.#job.getStore() === undefined) return
-    const url = page.url()
+    this.#assertJobUrl(page.url())
+    // The click focused a field inside an embedded page when the page's own focus is that page's frame element.
+    let scope: Page | Frame = page
+    for (let depth = 0; ; depth += 1) {
+      const handle: JSHandle = await scope.evaluateHandle(focusedElement)
+      const element: ElementHandle<Element> | null = handle.asElement()
+      const embedded = element !== null && depth < MAX_POINT_FRAMES && await element.evaluate(isFrameElement)
+      const inner: Frame | null = embedded ? await element.contentFrame() : null
+      if (inner === null) {
+        try {
+          await this.#guardFocused(scope, element)
+        } finally { await handle.dispose() }
+        return
+      }
+      await handle.dispose()
+      scope = inner
+    }
+  }
+
+  /**
+   * Refuse to type unless the element a point focused is an editable field the guard clears in its own document.
+   * @param scope - the page or embedded page that holds the focus.
+   * @param element - the focused element, if any.
+   */
+  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null): Promise<void> {
+    const url = scope.url()
     this.#assertJobUrl(url)
-    const handle = await page.evaluateHandle(() => {
-      let element = document.activeElement
-      while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-      const editable = element instanceof HTMLElement && element.isContentEditable
-        || element instanceof HTMLTextAreaElement && !element.readOnly
-        || element instanceof HTMLInputElement && !element.readOnly
-          && /^(?:text|search|email|tel|url|password|number)$/u.test(element.type)
-      return editable ? element : null
-    })
-    try {
-      const field = handle.asElement()
-      if (field === null) throw new Error('The viewport point did not focus an editable field.')
-      const hit = readElementFacts(await field.evaluate(probeElement))
-      this.#authorizeTarget(url, hit)
-      this.#accept(this.#activeGuard().decideTarget({ action: 'type', url, ref: 'focused field', candidates: [hit], allowOrigin: false }))
-    } finally { await handle.dispose() }
+    if (element === null || !await element.evaluate(isEditableField)) {
+      throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(scope)}.`
+        + ' Type by the field\'s selector, or name it with field=<words of its label or question>; a select or combobox takes its option text that way too.')
+    }
+    const hit = readElementFacts(await element.evaluate(probeElement))
+    this.#authorizeTarget(url, hit)
+    this.#accept(this.#activeGuard().decideTarget({ action: 'type', url, ref: 'focused field', candidates: [hit], allowOrigin: false }))
   }
 
   /**
@@ -1899,7 +2465,7 @@ export class HeadlessBrowserSession {
    */
   status(): BrowserStatus {
     // A launch sets the context and its session id together.
-    if (this.#context === undefined || this.#sessionId === undefined) return { launched: false }
+    if (this.#context === undefined || this.#sessionId === undefined) return { launched: false, evictedTabs: this.#evictedTabs }
     const tabs = this.#tabs?.state() ?? []
     const active = tabs.find(tab => tab.active)
     return {
@@ -1907,6 +2473,7 @@ export class HeadlessBrowserSession {
       sessionId: this.#sessionId,
       ...active === undefined || active.url === '' ? {} : { url: active.url },
       tabs: tabs.length,
+      evictedTabs: this.#evictedTabs,
     }
   }
 
@@ -2094,6 +2661,8 @@ export class HeadlessBrowserSession {
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
       ...stealth === undefined ? {} : stealthLaunch(stealth),
     }
+    // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
+    await registerFieldEngine(selectors)
     try {
       return this.#deps.launch === undefined
         ? await chromium.launchPersistentContext(this.#config.profileDir, options)
@@ -2182,30 +2751,53 @@ async function sleepMs(ms: number): Promise<void> {
 
 /**
  * A read over one Playwright page: the body, or the first match of a selector.
- * Playwright's `innerText` is the element's own rendered text, so a hidden
- * element contributes nothing, and a selector that matches nothing reports
- * nothing rather than waiting out the locator timeout.
+ * {@link visibleText} keeps only what a person can see, and a selector that
+ * matches nothing reports nothing rather than waiting out the locator timeout.
  * @param page - the tab's page.
  * @returns the page operations one read needs.
  */
+/**
+ * Remove the boxes {@link coverSentences} added, from every frame of a page.
+ * @param page - the captured page.
+ */
+async function uncoverFrames(page: Page): Promise<void> {
+  // A frame that went away took its boxes with it.
+  await Promise.all(page.frames().map(async frame => await frame.evaluate(uncover).catch(() => 0)))
+}
+
 function readable(page: Page): ReadPage {
+  let withheld = 0
   return {
     url: () => page.url(),
+    withheld: () => withheld,
     innerText: async (selector) => {
+      withheld = 0
+      const seen = async (target: Locator, timeout?: number): Promise<SeenText> => {
+        const result = await target.evaluate(visibleText, undefined, timeout === undefined ? undefined : { timeout })
+        withheld += result.withheld
+        return result
+      }
       if (selector !== undefined) {
-        const found = await selectedText(page, selector)
+        const found = await selectedText(page, selector, seen)
         if (found !== undefined || !await settle(page, selector)) return found
-        return await selectedText(page, selector)
+        return await selectedText(page, selector, seen)
       }
       const target = page.locator('body').first()
-      const own = await target.count() === 0 ? undefined : await target.innerText()
+      const own = await target.count() === 0 ? undefined : (await seen(target)).text
       const frames = await formFrames(page)
       // A person reads an embedded form as part of the page, so its text follows the page's own.
       const parts = [own ?? '']
       for (const { frame, ref } of frames) {
         try {
           const body = frame.locator('body').first()
-          const text = await body.count() === 0 ? '' : await body.innerText({ timeout: FRAME_READ_TIMEOUT_MS })
+          if (await body.count() === 0) continue
+          // A frame a person cannot see (faded out, moved off the page) adds nothing.
+          const holder = await (await frame.frameElement()).evaluate(visibleText)
+          if (holder.unseen) {
+            withheld += (await body.evaluate(visibleText, undefined, { timeout: FRAME_READ_TIMEOUT_MS })).text.replace(/\s+/gu, '').length
+            continue
+          }
+          const { text } = await seen(body, FRAME_READ_TIMEOUT_MS)
           if (text.trim() !== '') parts.push(`[frame ${ref.url}]\n${text}`)
         } catch (error: unknown) {
           // A frame that navigated or detached while it was read adds nothing.
@@ -2268,13 +2860,18 @@ interface Located {
  * @param selector - the model's selector.
  * @returns the text, or nothing when no document matches.
  */
-async function selectedText(page: Page, selector: string): Promise<string | undefined> {
+async function selectedText(
+  page: Page,
+  modelSelector: string,
+  seen: (target: Locator, timeout?: number) => Promise<SeenText>,
+): Promise<string | undefined> {
+  const selector = quoteFieldSelector(modelSelector)
   const target = page.locator(selector).first()
-  if (await target.count() > 0) return await target.innerText()
+  if (await target.count() > 0) return (await seen(target)).text
   // A selector the page does not match may name a field of an embedded form.
   for (const { frame } of await formFrames(page)) {
     const inner = frame.locator(selector).first()
-    if (await inner.count().catch(() => 0) > 0) return await inner.innerText({ timeout: FRAME_READ_TIMEOUT_MS })
+    if (await inner.count().catch(() => 0) > 0) return (await seen(inner, FRAME_READ_TIMEOUT_MS)).text
   }
   return undefined
 }
@@ -2301,12 +2898,13 @@ async function settle(page: Page, selector: string): Promise<boolean> {
  * that has any: iCIMS renders its whole application inside a same-site iframe,
  * and opening that iframe's address on its own redirects back to the outer page.
  * A selector that matches nothing anywhere gets {@link MISS_SETTLE_MS} to appear
- * on the page first.
+ * on the page first. A `field=` selector's words are quoted first ({@link quoteFieldSelector}).
  * @param page - the tab's page.
- * @param selector - the model's selector.
+ * @param modelSelector - the model's selector.
  * @returns the matches and the frame they are in, or nothing when no document matches.
  */
-async function locate(page: Page, selector: string): Promise<Located | undefined> {
+async function locate(page: Page, modelSelector: string): Promise<Located | undefined> {
+  const selector = quoteFieldSelector(modelSelector)
   const found = await locateNow(page, selector)
   if (found !== undefined || !await settle(page, selector)) return found
   const late = await locateNow(page, selector)
@@ -2314,21 +2912,66 @@ async function locate(page: Page, selector: string): Promise<Located | undefined
 }
 
 /**
- * One look for a selector's matches on the page, then in its embedded form pages.
+ * One look for a selector's matches on the page, then in its embedded form pages; a `field=` selector looks in the
+ * embedded form pages first.
  * @param page - the tab's page.
  * @param selector - the model's selector.
  * @returns the matches and the frame they are in, or nothing when no document matches.
  */
 async function locateNow(page: Page, selector: string): Promise<Located | undefined> {
+  // A field named by its words belongs to the application form, so an embedded one is asked first: Lucid's and
+  // Zipline's careers pages embed Greenhouse's form under their own newsletter form, whose Email took field=Email.
+  const fieldFirst = /^\s*field\s*=/u.test(selector)
+  const inFrames = async (): Promise<Located | undefined> => {
+    for (const { frame } of await formFrames(page)) {
+      const inner = frame.locator(selector)
+      const innerCount = await inner.count().catch(() => 0)
+      if (innerCount > 0) return { locator: inner, count: innerCount, frame }
+    }
+    return undefined
+  }
+  const embedded = fieldFirst ? await inFrames() : undefined
+  if (embedded !== undefined) return embedded
   const locator = page.locator(selector)
   const count = await locator.count()
   if (count > 0) return { locator, count }
-  for (const { frame } of await formFrames(page)) {
-    const inner = frame.locator(selector)
-    const innerCount = await inner.count().catch(() => 0)
-    if (innerCount > 0) return { locator: inner, count: innerCount, frame }
+  return fieldFirst ? undefined : await inFrames()
+}
+
+/**
+ * The row of one-character boxes a field starts, as a security-code form draws
+ * one: the inputs that hold one character each under the nearest ancestor (four
+ * levels at most) holding more than one input, when every input there is such a
+ * box. Optionally focuses one box and selects its contents, so the keystroke
+ * sent next replaces it. Playwright serialises this function.
+ * @param element - the field about to be typed into.
+ * @param focus - the box to focus, counted from this one; -1 focuses none.
+ * @returns how many boxes there are from this one on (0 when it starts no row) and their values joined.
+ */
+function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
+  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.maxLength === 1
+    && !node.readOnly && !node.disabled && /^(?:text|tel|number|password|search)$/u.test(node.type)
+  if (!box(element)) return { count: 0, value: '' }
+  let row: HTMLInputElement[] = [element]
+  let node = element.parentElement
+  for (let depth = 0; node !== null && depth < 4; depth += 1, node = node.parentElement) {
+    const inputs = Array.from(node.querySelectorAll('input:not([type=hidden])'))
+    if (inputs.length < 2) continue
+    if (inputs.every(box)) row = inputs
+    break
   }
-  return undefined
+  const from = row.slice(row.indexOf(element))
+  if (from.length < 2) return { count: 0, value: '' }
+  const target = from[focus]
+  if (target !== undefined) {
+    target.focus()
+    try {
+      target.select()
+    } catch (_noSelection) {
+      // A number input has no selection; its one character is replaced by the keystroke's input anyway.
+    }
+  }
+  return { count: from.length, value: from.map(input => input.value).join('') }
 }
 
 /**

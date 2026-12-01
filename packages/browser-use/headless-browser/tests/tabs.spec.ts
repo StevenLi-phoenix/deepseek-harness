@@ -575,7 +575,7 @@ describe('popups', () => {
     const [popup] = await tabs.popupsSince(0, 0)
     expect(popup?.opener).toBe(opener.id)
     expect(see).toHaveBeenCalledWith(expect.objectContaining({ id: opener.id, openedBySessionId: 'opening-session' }))
-    expect(see).toHaveBeenCalledWith(expect.objectContaining({ id: popup?.tab, openedBySessionId: null }))
+    expect(see).toHaveBeenCalledWith(expect.objectContaining({ id: popup?.tab, openedBySessionId: 'opening-session' }))
   })
 
   it('waits briefly and reports nothing when no window opened, and adopts a popup past the tab cap', async () => {

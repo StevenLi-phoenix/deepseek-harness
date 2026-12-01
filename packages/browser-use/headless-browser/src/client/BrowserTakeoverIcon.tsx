@@ -1,7 +1,7 @@
 /** The 浏览器接管 entry in the sidebar's panel list; the sidebar owns the row, label, and selected state. */
 
 import type { ReactNode } from 'react'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the sidebar's SlotMap merge (the 'sidebar.panellist' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 

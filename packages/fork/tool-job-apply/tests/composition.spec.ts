@@ -40,7 +40,12 @@ const namesByPreset = {
     'job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'read_image', 'send_message',
     'skill', 'subagent', 'todo_write', 'web_fetch', 'web_search',
   ],
-  'job-inbox': ['defer_deliver', 'gmail_read', 'gmail_search', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill', 'todo_write'],
+  'job-inbox': [
+    'defer_deliver', 'gmail_draft', 'gmail_read', 'gmail_search',
+    'headless_browser_click', 'headless_browser_close', 'headless_browser_open', 'headless_browser_read',
+    'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
+    'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',
+  ],
   'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'send_message', 'skill', 'subagent', 'todo_write'],
 } as const
 
@@ -99,7 +104,7 @@ it('scopes exactly the shipped tool rosters, even when powerful tools are mounte
     expect(entry).toBeDefined()
     expect(entry).not.toHaveProperty('broken')
     const agent = await agentOf(preset)
-    const schemas = ctx.tools.schemas(agent)
+    const schemas = ctx.tools.getAll(agent)
     const names = schemas.map(tool => tool.name).sort()
     expect(names).toEqual(namesByPreset[preset])
     if (preset === 'job-apply') {
@@ -140,7 +145,10 @@ it('projects only its own captured snapshot through the read_image replacement',
   } as Parameters<typeof tool.execute>[1])
   await expect(run('/tmp/unrelated.png', worker)).rejects.toThrow('belongs to this Session')
   await expect(run(id, inbox)).rejects.toThrow('belongs to this Session')
-  expect(ctx.tools.get('read_image', inbox)).toBeUndefined()
+  const inboxTool = ctx.tools.get('read_image', inbox)
+  if (inboxTool === undefined) throw new Error('Missing the read-only inbox browser image tool')
+  const inboxExec = { agent: inbox, signal: new AbortController().signal } as Parameters<typeof tool.execute>[1]
+  await expect(inboxTool.execute({ file_path: id }, inboxExec)).rejects.toThrow('belongs to this Session')
   expect(saveImage).not.toHaveBeenCalled()
   const value = await run(id, worker)
   expect(saveImage).toHaveBeenCalledExactlyOnceWith({ data: bytes, mediaType: 'image/png', name: 'job-snapshot.png' })

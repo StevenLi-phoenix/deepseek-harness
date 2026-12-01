@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { forgetTrackerRows, IssueItems, listTrackerRows, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
+/** The URL a fetch call was given, whichever of the three input forms it took. */
+function requestURL(input: Parameters<typeof fetch>[0]): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+}
+
 const row = { operation: 'append' as const, company: 'Example Corp', role: 'Software Engineer', url: 'https://jobs.lever.co/example/123', status: 'queued' as const, step: 3, note: 'At the contact details page', location: 'NYC', source: 'company_site' }
 
 describe('narrow tracker calls', () => {
@@ -112,6 +117,22 @@ describe('narrow tracker calls', () => {
     expect(one.rows[0]!.notes).toHaveLength(900)
   })
 
+  it('pages past the first 40 rows with offset and names the next offset', async () => {
+    const signal = new AbortController().signal
+    const rows = Array.from({ length: 90 }, (_, index) => stored(index, `Company ${index}`, 'Engineer', 'queued'))
+    const request = vi.fn<typeof fetch>().mockImplementation(async () => envelope(rows))
+    const first = JSON.parse(await listTrackerRows({ status: 'queued' }, 'test-bearer', signal, request)) as Listed & { hint: string }
+    expect(first.hint).toBe('Newest first; list again with offset 40 for the next 40 rows, or add company, role or url to narrow.')
+    const second = JSON.parse(await listTrackerRows({ status: 'queued', offset: 40 }, 'test-bearer', signal, request)) as Listed & { hint: string; offset: number }
+    expect(second).toMatchObject({ matched: 90, offset: 40, omitted: 50 })
+    expect(second.rows[0]!.id).toBe(rows[40]!.id)
+    expect(second.hint).toBe('Newest first; list again with offset 80 for the next 10 rows, or add company, role or url to narrow.')
+    const last = JSON.parse(await listTrackerRows({ status: 'queued', offset: 80 }, 'test-bearer', signal, request)) as Listed & { hint: string }
+    expect(last.rows).toHaveLength(10)
+    expect(last.hint).toBe('Newest first; add company, role or url to narrow.')
+    await expect(listTrackerRows({ status: 'queued', offset: -1 }, 'test-bearer', signal, request)).rejects.toThrow('Offset must be a whole number of rows from 0 (got -1).')
+  })
+
   it('names a tracker response over the size cap instead of reporting a failed request', async () => {
     const signal = new AbortController().signal
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('x'.repeat(8_000_001)))
@@ -144,7 +165,7 @@ describe('narrow tracker calls', () => {
     const rows = [stored(1, 'Shield AI', 'Flight Software Intern', 'queued'), stored(2, 'TikTok', 'Software Engineer Graduate', 'applied')]
     const added = stored(3, 'Affirm', 'IT Engineer Intern', 'queued')
     const request = vi.fn<typeof fetch>().mockImplementation(async url =>
-      String(url).endsWith('/list_applications') ? envelope(rows)
+      requestURL(url).endsWith('/list_applications') ? envelope(rows)
         : new Response(JSON.stringify({ ok: true, service: 'jobtracker', tool: 'add_application', result: added })))
     const lines: string[] = []
     const log = (line: string) => { lines.push(line) }
@@ -175,7 +196,7 @@ describe('narrow tracker calls', () => {
   it('reads again after a write whose result is not a row, or that failed, and never shares a read across tokens', async () => {
     const signal = new AbortController().signal
     const request = vi.fn<typeof fetch>().mockImplementation(async url =>
-      String(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
+      requestURL(url).endsWith('/list_applications') ? envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]) : new Response('[]'))
     const lookup = () => listTrackerRows({ company: 'Shield AI' }, 'test-bearer', signal, request)
     await writeTrackerRow(row, 'test-bearer', signal, request)
     await lookup()

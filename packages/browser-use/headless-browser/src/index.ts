@@ -9,10 +9,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-agent'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { mkdir } from 'node:fs/promises'
-import { Config } from './config.ts'
+import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
@@ -22,6 +23,7 @@ import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
 import { LiveView } from './live-view.ts'
 import { PAGE_PATH, mountTakeoverRoutes } from './routes.ts'
 import { HeadlessBrowserSession } from './session.ts'
+import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
 import { registerBrowserTools } from './tools.ts'
@@ -92,6 +94,8 @@ export function apply(ctx: Context, config: Config): void {
   })
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
+    isSessionRunning: id => ctx.get('agents')?.list().some(agent => agent.session.id === id && agent.status === 'running') === true,
+    ...guardDeps(ctx, config),
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))
@@ -135,11 +139,21 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
 
-  ctx.effect(() => async () => {
-    detachRelaunch()
-    await keepalives.close()
-    await view.close()
-    await browser.close()
+  ctx.effect(() => {
+    let sweeping: Promise<void> | undefined
+    const timer = (config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES) === 0 ? undefined : setInterval(() => {
+      sweeping ??= browser.sweepIdleTabs(() => takeover.holder === 'human').catch((error: unknown) => {
+        ctx.logger.warn('headless-browser: sweeping idle tabs failed: %s', firstLine(error))
+      }).finally(() => { sweeping = undefined })
+    }, 60_000).unref()
+    return async () => {
+      clearInterval(timer)
+      await sweeping
+      detachRelaunch()
+      await keepalives.close()
+      await view.close()
+      await browser.close()
+    }
   }, 'headless-browser: close the browser')
 
   registerBrowserTools(ctx, {

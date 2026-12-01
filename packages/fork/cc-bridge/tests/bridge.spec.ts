@@ -2,7 +2,7 @@ import { rmSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Bridge from '../src/index.ts'
 import { PeerHub } from '../src/hub.ts'
@@ -39,7 +39,7 @@ async function mount(options: Options = {}) {
   ctx.logger.exporter({ levels: { default: 3 }, export: (m) => { logs.push(m.args.map(String).join(' ')) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   const told: { text: string; from: string; origin?: string }[] = []
   const notifier = options.notifier === undefined
     ? { send: vi.fn(), ownsSession: (id: string) => id === 'chat-1', tellMainAgent: (m: { text: string; from: string; origin?: string }) => { told.push(m); return Promise.resolve('chat-1') } }
@@ -66,13 +66,13 @@ async function mount(options: Options = {}) {
 describe('cc tools', () => {
   it('register with guidance that says the other side is not the owner', async () => {
     const { ctx } = await mount()
-    const names = ctx.tools.schemas().map(schema => schema.name)
+    const names = ctx.tools.getAll().map(schema => schema.name)
     expect(names).toEqual(expect.arrayContaining(['cc_list_sessions', 'cc_send', 'cc_start', 'cc_stop']))
-    const send = ctx.tools.schemas().find(schema => schema.name === 'cc_send')!
+    const send = ctx.tools.getAll().find(schema => schema.name === 'cc_send')!
     expect(send.description).toMatch(/not from the owner/)
     expect(send.description).toMatch(/never as this tool/)
     expect(send.description).toMatch(/Never put secrets/)
-    expect(ctx.tools.schemas().find(schema => schema.name === 'cc_start')!.description).toMatch(/cannot edit files/)
+    expect(ctx.tools.getAll().find(schema => schema.name === 'cc_start')!.description).toMatch(/cannot edit files/)
   })
 
   it('lists sessions with how long each has been quiet, minus ids the model does not need', async () => {
@@ -113,15 +113,15 @@ describe('cc tools', () => {
 
   it('does not register cc_start and cc_stop when spawn is off, and nothing at all when disabled', async () => {
     const off = await mount({ config: { spawn: false } })
-    expect(off.ctx.tools.schemas().map(schema => schema.name)).not.toContain('cc_start')
-    expect(off.ctx.tools.schemas().map(schema => schema.name)).toContain('cc_send')
+    expect(off.ctx.tools.getAll().map(schema => schema.name)).not.toContain('cc_start')
+    expect(off.ctx.tools.getAll().map(schema => schema.name)).toContain('cc_send')
     const disabled = new Context()
     contexts.push(disabled)
     disabled.provide('systemPrompt', { tools: () => () => {} } as never)
     await disabled.plugin(ToolRuntime)
-    await disabled.plugin(NativeToolExecutor)
+    await disabled.plugin(NativeToolRegistry)
     await disabled.plugin(Bridge, { enabled: false } as Bridge.Config)
-    expect(disabled.tools.schemas().map(schema => schema.name)).not.toContain('cc_send')
+    expect(disabled.tools.getAll().map(schema => schema.name)).not.toContain('cc_send')
   })
 
   it('reports a failed start without a session', async () => {

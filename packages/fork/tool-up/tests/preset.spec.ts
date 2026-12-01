@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { leakedServices } from '../../../preset/agent-preset-registry/src/mount.ts'
 import * as ToolUp from '../src/index.ts'
@@ -23,7 +23,7 @@ async function setup() {
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   return { ctx, config: ToolUp.Config({ notes: { file: join(dir, 'notes.json') }, evidence: { saltFile: join(dir, 'salt') } } as never) }
 }
 

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-owner-memory",
   "description": "Owner memory across Sessions: a JSONL store the Host injects into each root Session, memory_search/memory_save/memory_forget tools, and a claude.ai export importer",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
   },
@@ -25,6 +25,10 @@
     "./store": {
       "types": "./lib/types/store.d.ts",
       "default": "./lib/types/store.js"
+    },
+    "./cli": {
+      "types": "./lib/types/cli.d.ts",
+      "default": "./lib/types/cli.js"
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
@@ -64,7 +68,7 @@
     "@deepseek-ai/dsh-event-bus": "workspace:*",
     "@deepseek-ai/dsh-turn-taint": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-owner-memory-admin": "workspace:*",
     "@deepseek-ai/dsh-client-connection": "workspace:*"

@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolBili from '../src/index.ts'
 import { MAX_BLOCK_CHARS } from '../src/limits.ts'
@@ -14,7 +14,7 @@ async function mount(account: Record<string, unknown>) {
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   ctx.provide('bili', account as never)
   await ctx.plugin(ToolBili)
   const call = async (name: string, args: unknown) => {
@@ -42,7 +42,7 @@ const REMOVED = ['bili_comment', 'bili_reply', 'bili_dynamic', 'bili_dm_owner', 
 describe('tool-bili', () => {
   it('registers exactly the reads, the non-speech actions, the journal, and the main-agent message, and nothing that speaks', async () => {
     const { ctx } = await mount({})
-    const schemas = ctx.tools.schemas()
+    const schemas = ctx.tools.getAll()
     expect(schemas.map(schema => schema.name).sort()).toEqual([...TOOLS].sort())
     for (const name of REMOVED) expect(ctx.tools.get(name), name).toBeUndefined()
     expect(schemas.some(schema => /resume|pause|unpause|comment$|reply|dynamic|dm_owner|share/i.test(schema.name))).toBe(false)
@@ -122,7 +122,7 @@ describe('tool-bili', () => {
   it('messages the main agent through the account, which owns the daily limit and the channel', async () => {
     const tellMainAgent = vi.fn(() => Promise.resolve({ outcome: 'sent', detail: 'the main agent got it and takes it up in a turn of its own; its answer goes to the owner on WeChat, not to you. 4 left today.' }))
     const { ctx, call } = await mount({ tellMainAgent })
-    const schema = ctx.tools.schemas().find(entry => entry.name === 'bili_tell_main_agent')!
+    const schema = ctx.tools.getAll().find(entry => entry.name === 'bili_tell_main_agent')!
     expect(Object.keys((schema.parameters as { properties: Record<string, unknown> }).properties)).toEqual(['text'])
     expect(schema.description).toContain('Send one message, at most 2000 characters, to the owner\'s main agent')
     expect(schema.description).toContain('no answer comes back to you')

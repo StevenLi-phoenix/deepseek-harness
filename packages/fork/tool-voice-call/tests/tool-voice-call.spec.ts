@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import type { CallView, RingResult } from '@deepseek-ai/dsh-voice-call'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolVoiceCall from '../src/index.ts'
@@ -15,7 +15,7 @@ async function mount(voiceCall: unknown, config: Partial<ToolVoiceCall.Config> =
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   if (voiceCall !== undefined) ctx.provide('voiceCall', voiceCall as never)
   await ctx.plugin(ToolVoiceCall, ToolVoiceCall.Config(config as never))
   const call = async (args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('call-owner'), name: 'call_owner', arguments: JSON.stringify(args) }] })).results[0]!.result
@@ -74,7 +74,7 @@ describe('call_owner', () => {
   it('rings with the reason and urgency and returns how the call went', async () => {
     const ring = vi.fn(async (_request: unknown, _signal?: AbortSignal) => ended({}, [{ role: 'agent', text: '主人，磁盘满了。' }, { role: 'owner', text: '清理吧' }]))
     const { ctx, call, logs } = await mount({ ring })
-    expect(ctx.tools.schemas().map(schema => schema.name)).toContain('call_owner')
+    expect(ctx.tools.getAll().map(schema => schema.name)).toContain('call_owner')
     expect(await call({ reason: '磁盘满了，要不要清理？', urgent: true })).toMatchObject({
       value: { outcome: 'completed', durationS: 60, transcript: [{ role: 'agent', text: '主人，磁盘满了。' }, { role: 'owner', text: '清理吧' }] },
     })
@@ -102,6 +102,6 @@ describe('call_owner', () => {
 
   it('is absent while no voice-call service is mounted', async () => {
     const { ctx } = await mount(undefined)
-    expect(ctx.tools.schemas().map(schema => schema.name)).not.toContain('call_owner')
+    expect(ctx.tools.getAll().map(schema => schema.name)).not.toContain('call_owner')
   })
 })

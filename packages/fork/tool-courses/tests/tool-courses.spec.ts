@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { CoursesApiError } from '@deepseek-ai/dsh-courses'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolCourses from '../src/index.ts'
 
@@ -33,7 +33,7 @@ async function mount(call: (operation: string, args: Record<string, unknown>) =>
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   const api = { call: vi.fn(async (operation: string, args: Record<string, unknown>) => call(operation, args)) }
   ctx.provide('courses', { api, timeZone: 'America/New_York' } as never)
   await ctx.plugin(ToolCourses)
@@ -52,7 +52,7 @@ function textOf(result: unknown): string {
 describe('course tools', () => {
   it('registers the eight tools and nothing that sends', async () => {
     const { ctx } = await mount(() => ({}))
-    expect(ctx.tools.schemas().map(schema => schema.name).filter(name => name.startsWith('courses_')).sort()).toEqual(['courses_deadlines', 'courses_find', 'courses_get', 'courses_observe', 'courses_record_sync', 'courses_save_memo', 'courses_set_progress', 'courses_sync'])
+    expect(ctx.tools.getAll().map(schema => schema.name).filter(name => name.startsWith('courses_')).sort()).toEqual(['courses_deadlines', 'courses_find', 'courses_get', 'courses_observe', 'courses_record_sync', 'courses_save_memo', 'courses_set_progress', 'courses_sync'])
   })
 
   it('saves a platform read as platform evidence with only the changed fields, the submission named by its platform', async () => {
@@ -109,6 +109,14 @@ describe('course tools', () => {
     expect(api.call.mock.calls.map(call => (call[1]['submission'] as { platform: string }).platform)).toEqual(['Gradescope', 'canvas.example.edu', 'platform'])
   })
 
+  it('never sends submission unknown: a deadline-only observation leaves the saved submission alone', async () => {
+    const { run, api } = await mount(() => ({ id: 'hw5', kind: 'task', version: 5 }))
+    await run('courses_observe', { id: 'hw5', expected_version: 4, url: 'https://brightspace.nyu.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=1', observed: 'Due on Sep 21, 2026 11:59 PM', due_at: '2026-09-21T23:59:59-04:00', submission_status: 'unknown' })
+    const sent = api.call.mock.calls[0]?.[1] as Record<string, unknown>
+    expect(sent['due_at']).toBe('2026-09-21T23:59:59-04:00')
+    expect(sent).not.toHaveProperty('submission')
+  })
+
   it('saves a late date and moves an existing task to another course, and refuses an update that names no task', async () => {
     const { run, api } = await mount(() => ({ id: 'hw5', kind: 'task', version: 5 }))
     const url = 'https://brightspace.nyu.edu/d2l/home'
@@ -151,7 +159,7 @@ describe('course tools', () => {
 
   it('tells the model that a schedule naming a course task rechecks the task when it fires', async () => {
     const { ctx } = await mount(() => ({}))
-    const description = ctx.tools.schemas().find(schema => schema.name === 'courses_deadlines')?.description ?? ''
+    const description = ctx.tools.getAll().find(schema => schema.name === 'courses_deadlines')?.description ?? ''
     expect(description).toContain('Deadline reminders need no schedule')
     expect(description).toContain('read the task with courses_get when it fires')
     expect(description).toContain('when a scheduled prompt names a course task, read it with courses_get before you mention it')
@@ -182,7 +190,7 @@ describe('course tools', () => {
     expect(text).toContain('Sync: failing, last sync 11/1 周日 19:15, 2 failed run(s) since.')
     expect(text).toContain('A failed run does not make what earlier runs read old')
     expect(text).toContain('courses_sync')
-    const description = ctx.tools.schemas().find(schema => schema.name === 'courses_deadlines')?.description ?? ''
+    const description = ctx.tools.getAll().find(schema => schema.name === 'courses_deadlines')?.description ?? ''
     expect(description).toContain('which is when that task\'s own page was last read')
     expect(description).toContain('call courses_sync before you tell the owner a date or status is out of date')
   })
@@ -218,7 +226,7 @@ describe('course tools', () => {
 
   it('does not let a memo be saved with a freshness guess the records do not support', async () => {
     const { ctx } = await mount(() => ({}))
-    const description = ctx.tools.schemas().find(schema => schema.name === 'courses_save_memo')?.description ?? ''
+    const description = ctx.tools.getAll().find(schema => schema.name === 'courses_save_memo')?.description ?? ''
     expect(description).toContain('Never write a guess that a date is old')
   })
 

@@ -75,11 +75,11 @@ export interface ParsedAnswer {
 }
 
 /**
- * Read the model's answer strictly: one JSON object (optionally in a code fence) whose `label` is in the enum.
- * @param text - the model's answer text.
- * @returns the label and the known categories, or undefined when the answer does not follow the protocol.
+ * Read a model's answer as one JSON object, optionally inside a code fence.
+ * @param text - the answer text.
+ * @returns the object, or undefined when the answer is not exactly one JSON object.
  */
-export function parseGuardAnswer(text: string): ParsedAnswer | undefined {
+export function parseAnswerObject(text: string): Record<string, unknown> | undefined {
   const body = text.trim().replace(/^```(?:json)?\s*/iu, '').replace(/\s*```$/u, '').trim()
   let value: unknown
   try {
@@ -88,7 +88,17 @@ export function parseGuardAnswer(text: string): ParsedAnswer | undefined {
     return undefined
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const record = value as Record<string, unknown>
+  return value as Record<string, unknown>
+}
+
+/**
+ * Read the model's answer strictly: one JSON object (optionally in a code fence) whose `label` is in the enum.
+ * @param text - the model's answer text.
+ * @returns the label and the known categories, or undefined when the answer does not follow the protocol.
+ */
+export function parseGuardAnswer(text: string): ParsedAnswer | undefined {
+  const record = parseAnswerObject(text)
+  if (record === undefined) return undefined
   const label = record['label']
   if (typeof label !== 'string' || !(GUARD_LABELS as readonly string[]).includes(label)) return undefined
   const rawCategories = Array.isArray(record['categories']) ? record['categories'] : []
@@ -111,7 +121,10 @@ export interface RawRecord {
   readonly at: string
   readonly promptVersion: string
   readonly purpose: string
-  readonly audience: GuardAudience
+  /** Who would read a checked text; absent for a screened page text. */
+  readonly audience?: GuardAudience
+  /** Origin of a screened page text; absent for a checked text. */
+  readonly origin?: string
   readonly textSha256: string
   readonly model: string
   readonly response: unknown

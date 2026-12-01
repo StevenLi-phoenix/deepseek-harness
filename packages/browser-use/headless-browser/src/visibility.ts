@@ -76,7 +76,8 @@ export interface ElementFacts {
   readonly visibility: string
   /**
    * Product of the computed opacity of the element and its ancestors; for a
-   * styled checkbox or radio at opacity 0, that of the box painted under it or of its label.
+   * styled checkbox or radio at opacity 0, that of the box painted under it or of its label,
+   * and for a select at opacity 0 on top of the box it is drawn as, that of the box.
    */
   readonly opacity: number
   /** Computed pointer-events of the element, which already reflects inheritance. */
@@ -107,7 +108,7 @@ export interface ElementFacts {
   readonly width: number
   /** Height in CSS pixels of the same box. */
   readonly height: number
-  /** Fraction of the border box inside the viewport after scrolling to it. */
+  /** Fraction of the part of the border box no ancestor clips that is inside the viewport after scrolling to it. */
   readonly viewportFraction: number
   /** Fraction of five sampled points where a hit test reaches the element. */
   readonly occlusion: number
@@ -239,19 +240,20 @@ export function probeElement(element: Element): ElementFacts {
   const own = view.getComputedStyle(element)
   const rect = element.getBoundingClientRect()
   const area = rect.width * rect.height
+  // The opacity a node is painted at: its own times every ancestor's.
+  const opacityOf = (node: Element): number => {
+    let product = 1
+    for (let current: Element | null = node; current !== null; current = parentOf(current)) {
+      const value = Number.parseFloat(view.getComputedStyle(current).opacity)
+      if (Number.isFinite(value)) product *= value
+    }
+    return product
+  }
   // A styled checkbox or radio (Workday's terms box) keeps the real input on top
   // at opacity 0 and paints the box a person sees right under it, so a click on
   // the box lands on the input. What a person sees there is that painted box, or
   // else the input's own label, so the opacity test measures that instead.
   if (opacity <= 0.05 && element instanceof HTMLInputElement && (element.type === 'checkbox' || element.type === 'radio') && area > 0) {
-    const opacityOf = (node: Element): number => {
-      let product = 1
-      for (let current: Element | null = node; current !== null; current = parentOf(current)) {
-        const value = Number.parseFloat(view.getComputedStyle(current).opacity)
-        if (Number.isFinite(value)) product *= value
-      }
-      return product
-    }
     const painted = (node: Element): boolean => {
       const box = node.getBoundingClientRect()
       return box.width * box.height > 0 && view.getComputedStyle(node).visibility === 'visible' && opacityOf(node) > 0.05
@@ -269,6 +271,37 @@ export function probeElement(element: Element): ElementFacts {
     const label = Array.from(element.labels ?? []).find(painted)
     const standIn = under !== undefined && painted(under) && overlapsInput(under) ? under : label
     if (standIn !== undefined) opacity = opacityOf(standIn)
+  }
+  // A styled dropdown can keep the native select on top at opacity 0 over the box it paints ("Select..." and a caret
+  // at rowspace.ai), so a click on that box opens the select. What a person sees there is the box under it, which must
+  // draw something: text, a border, a background or an image. A transparent select over blank space stays invisible.
+  if (opacity <= 0.05 && element instanceof HTMLSelectElement && area > 0) {
+    // Text of the box itself, without the select's own option labels.
+    const textOutside = (node: Element): boolean => {
+      const walker = doc.createTreeWalker(node, 4)
+      for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+        if (text.parentElement !== null && !element.contains(text.parentElement) && (text as Text).data.trim() !== '') return true
+      }
+      return false
+    }
+    const draws = (node: Element): boolean => {
+      const style = view.getComputedStyle(node)
+      const colour = (value: string): boolean => value !== '' && value !== 'transparent' && !/rgba\([^)]*,\s*0\)$/u.test(value)
+      return textOutside(node) || colour(style.backgroundColor) || style.backgroundImage !== 'none'
+        || (Number.parseFloat(style.borderTopWidth) > 0 && colour(style.borderTopColor)) || node.tagName === 'IMG' || node.tagName === 'svg'
+    }
+    const holds = (node: Element): boolean => {
+      const box = node.getBoundingClientRect()
+      const across = Math.max(0, Math.min(box.right, rect.right) - Math.max(box.left, rect.left))
+      const down = Math.max(0, Math.min(box.bottom, rect.bottom) - Math.max(box.top, rect.top))
+      // The painted box is about the select's own size and where it is; the page behind it is not.
+      return box.width * box.height <= area * 4 && across * down > 0
+    }
+    const stack = doc.elementsFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+    const painted = stack[0] === element
+      ? stack.slice(1).find(node => holds(node) && view.getComputedStyle(node).visibility === 'visible' && opacityOf(node) > 0.05 && draws(node))
+      : undefined
+    if (painted !== undefined) opacity = opacityOf(painted)
   }
   // A searchable dropdown's input (react-select, which Greenhouse uses for every
   // choice) autosizes to its text, so empty it is a caret wide; a person aims at
@@ -474,7 +507,10 @@ export function probeElement(element: Element): ElementFacts {
     ...partOfExposedControl ? { partOfExposedControl } : {},
     width: aimWidth,
     height: aimHeight,
-    viewportFraction: fraction(inViewWidth * inViewHeight),
+    // Of the part no ancestor clips, since clippingFraction already charges for the rest: measured against the whole
+    // box, a field half inside a clipping container lost that half twice (Kairos Power's Greenhouse Country* scored
+    // viewport=0.47 and clipping=0.47, 0.107 in all, fully scrolled into view).
+    viewportFraction: clippedArea <= 0 ? 0 : Math.min(1, (inViewWidth * inViewHeight) / clippedArea),
     occlusion: inViewWidth <= 0 || inViewHeight <= 0 ? 0 : hits / points.length,
     ...coveredBy === undefined ? {} : { coveredBy },
     ...labelAim === undefined ? {} : { labelAim },
@@ -641,6 +677,39 @@ export function findToggleAim(target: Element): { readonly x: number; readonly y
   if (!painted(hit) || hit.closest(CONTROLS) !== null) return null
   const part = hit.getBoundingClientRect()
   return { x: x - part.left, y: y - part.top }
+}
+
+/**
+ * The dropdown a page draws in place of a native `<select>` it hides: select2 (Avature's Country and Institution at
+ * avature.sandisk.com), Chosen and bootstrap-select keep the real select, hidden or `aria-hidden`, right before the
+ * widget they draw, and a person picks the select's option through that widget. Returns the widget's trigger (its
+ * `role="combobox"` or `aria-haspopup` element) when the select's next sibling is such a widget, drawn, holding no
+ * control but that trigger and a search box, and showing the select's chosen option, or no option text at all
+ * (a placeholder); nothing otherwise, so a hidden select beside an unrelated control stays refused. The trigger is
+ * scored and name-checked like any target. Playwright serialises this function, so it must not reference anything
+ * outside itself.
+ * @param element - the hidden select.
+ * @returns the trigger a person clicks for it, or `null`.
+ */
+export function findSelectStandIn(element: Element): Element | null {
+  const view = element.ownerDocument.defaultView
+  if (view === null || !(element instanceof view.HTMLSelectElement) || element.multiple) return null
+  const widget = element.nextElementSibling
+  if (widget === null) return null
+  const TRIGGER = '[role="combobox"], [aria-haspopup]:not([aria-haspopup="false"])'
+  const trigger = widget.matches(TRIGGER) ? widget : widget.querySelector(TRIGGER)
+  if (trigger === null) return null
+  const box = trigger.getBoundingClientRect()
+  if (box.width * box.height <= 0 || view.getComputedStyle(trigger).visibility !== 'visible') return null
+  const searchBox = (node: Element): boolean =>
+    node instanceof view.HTMLInputElement && (node.type === 'search' || /search/iu.test(node.className))
+  const CONTROLS = 'input, select, textarea, button, a[href], [role="button"], [role="checkbox"], [role="radio"], [role="link"], [role="combobox"]'
+  const others = Array.from(widget.querySelectorAll(CONTROLS))
+    .filter(node => node !== trigger && !trigger.contains(node) && !searchBox(node))
+  if (others.length > 0) return null
+  const fold = (text: string): string => text.replace(/\s+/gu, ' ').trim().toLowerCase()
+  const chosen = fold(element.selectedOptions[0]?.textContent ?? '')
+  return chosen === '' || fold(trigger.textContent).includes(chosen) ? trigger : null
 }
 
 /**

@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ClipboardEvent, KeyboardEvent, PointerEvent } from 'react'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls ui-layout's SlotMap merge (the 'main' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: registers this package's locale namespace for `t`.

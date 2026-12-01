@@ -95,6 +95,7 @@ export interface Tab<Page extends TabsPage = TabsPage> {
   readonly page: Page
   readonly openedAt: string
   lastNavigatedAt: string
+  lastTouchedAt: number
   openedBySessionId: string | null
   title: string
   url: string
@@ -133,6 +134,13 @@ export interface TabsOptions<Page extends TabsPage = TabsPage> {
   readonly nextId?: () => string
   /** Where the context records its tab metadata. */
   readonly store?: TabStore
+  /** Clock used for last-touch ordering and idle age. */
+  readonly now?: () => number
+  /** Present when automatic eviction is enabled. */
+  readonly eviction?: {
+    readonly isOwnerRunning: (owner: string) => boolean
+    readonly onEvict: (id: string, ageMs: number, owner: string | null, reason: 'cap' | 'idle') => void
+  }
 }
 
 /** Public discovery metadata for one interactive page. */
@@ -193,6 +201,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   readonly #tabs = new Map<string, Tab<Page>>()
   readonly #listeners = new Set<() => void>()
   #activeId: string | undefined
+  #lastCallerActiveId: string | undefined
   #sequence = 0
   readonly #pendingPopups = new WeakSet<Page>()
   #queue: Promise<unknown> = Promise.resolve()
@@ -291,6 +300,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       try {
         await tab.page.bringToFront()
         this.#activeId = tab.id
+        this.#touch(tab)
         this.#emit()
         const inspectedUrl = tab.page.url()
         let inspected = await probe(tab.page)
@@ -359,12 +369,15 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   /**
    * A page by tab id, or the active tab's page when no id is named.
    * @param id - tab id, or nothing for the active tab.
+   * @param touch - record a tool or human action, not an infrastructure lookup.
    * @returns the page this operation acts on.
    * @throws TabNotFoundError - when the id names no open tab.
    */
-  async page(id?: string): Promise<Page> {
+  async page(id?: string, touch = false): Promise<Page> {
     return this.#run(async () => {
-      return id === undefined ? (await this.#ensureActive()).page : this.#resolve(id).page
+      const tab = id === undefined ? await this.#ensureActive() : this.#resolve(id)
+      if (touch) this.#touch(tab)
+      return tab.page
     })
   }
 
@@ -379,11 +392,14 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
    */
   async create(url?: string, openedBySessionId?: string, prepare?: (page: Page, id: string) => Promise<void>): Promise<TabInfo> {
     return this.#run(async () => {
-      if (this.#tabs.size >= this.#maxTabs) throw new TabLimitError(this.#maxTabs)
+      const replacement = openedBySessionId === undefined ? undefined : await this.#reclaimCapacity(openedBySessionId)
+      if (replacement === undefined && this.#tabs.size >= this.#maxTabs) throw new TabLimitError(this.#maxTabs)
       const context = await this.#options.context()
-      const page = prepare === undefined && this.#tabs.size === 0 ? await this.#firstPage(context) : await context.newPage()
-      const tab = this.#adopt(page, openedBySessionId)
+      const page = replacement?.page ?? (prepare === undefined && this.#tabs.size === 0
+        ? await this.#firstPage(context) : await context.newPage())
+      const tab = replacement ?? this.#adopt(page, openedBySessionId)
       this.#activeId = tab.id
+      if (openedBySessionId !== undefined) this.#touch(tab)
       await page.bringToFront()
       try {
         await prepare?.(page, tab.id)
@@ -405,31 +421,104 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   async close(id?: string): Promise<ClosedTab> {
     return await this.#run(async () => {
       const tab = id === undefined ? await this.#ensureActive() : this.#resolve(id)
-      const index = this.#position(tab)
-      const replaced = this.#tabs.size === 1
-      tab.closing = true
-      let replacement: Tab<Page> | undefined
-      if (replaced) {
-        const context = await this.#options.context()
-        replacement = this.#adopt(await context.newPage())
-        this.#activeId = replacement.id
-        await replacement.page.bringToFront()
-      }
-      try {
-        await tab.page.close()
-      } catch (error: unknown) {
-        tab.closing = false
-        this.#options.log.warn('headless-browser: closing tab %s failed: %s', tab.id, firstLine(error))
-        throw error
-      }
-      this.#remove(tab)
-      if (replacement === undefined && this.#activeId === tab.id) {
-        const opener = tab.openerId === undefined ? undefined : this.#tabs.get(tab.openerId)
-        this.#activeId = opener?.id ?? this.#idAt(index)
-      }
-      this.#emit()
-      return { closed: tab.id, replaced, tabs: this.state() }
+      const { replacement } = await this.#closeTab(tab)
+      return { closed: tab.id, replaced: replacement !== undefined, tabs: this.state() }
     })
+  }
+
+  /**
+   * Reclaim expired tabs on the tab queue, with eligibility checked at each close.
+   * @param idleMs - untouched time, in milliseconds, after which a tab can be closed.
+   * @param keepActive - whether a person currently holds the active tab.
+   */
+  async sweepIdle(idleMs: number, keepActive: () => boolean): Promise<void> {
+    await this.#run(async () => {
+      if (this.#options.eviction === undefined) return
+      const now = this.#now()
+      for (const tab of this.#leastRecentlyTouched()) {
+        const eligible = (): boolean => this.#canEvict(tab) && now - tab.lastTouchedAt > idleMs
+          && !(tab.id === this.#activeId && (tab.id === this.#lastCallerActiveId || keepActive()))
+          && !(this.#tabs.size === 1 && tab.openedBySessionId === null && tab.url === 'about:blank')
+        if (eligible()) await this.#evict(tab, 'idle', eligible)
+      }
+    })
+  }
+
+  async #reclaimCapacity(owner: string): Promise<Tab<Page> | undefined> {
+    while (this.#tabs.size >= this.#maxTabs && this.#options.eviction !== undefined) {
+      const candidates = this.#leastRecentlyTouched().filter(tab => this.#canEvict(tab))
+      const [victim] = candidates
+      // A popup can leave the strip over capacity. Keep the tabs if no slot would be freed.
+      if (victim === undefined || candidates.length <= this.#tabs.size - this.#maxTabs) break
+      const replacement = await this.#evict(victim, 'cap', () => this.#canEvict(victim), owner)
+      if (replacement !== undefined) return replacement
+    }
+    return undefined
+  }
+
+  #leastRecentlyTouched(): Tab<Page>[] {
+    return [...this.#tabs.values()].sort((a, b) => a.lastTouchedAt - b.lastTouchedAt)
+  }
+
+  #canEvict(tab: Tab<Page>): boolean {
+    return !this.#disposed && !tab.page.isClosed() && !tab.closing && !tab.loading
+      && (tab.openedBySessionId === null || this.#options.eviction?.isOwnerRunning(tab.openedBySessionId) !== true)
+  }
+
+  async #evict(tab: Tab<Page>, reason: 'cap' | 'idle', eligible: () => boolean, replacementOwner?: string): Promise<Tab<Page> | undefined> {
+    const age = Math.max(0, this.#now() - tab.lastTouchedAt)
+    const owner = tab.openedBySessionId
+    const { closed, replacement } = await this.#closeTab(tab, eligible, replacementOwner)
+    if (closed) this.#options.eviction?.onEvict(tab.id, age, owner, reason)
+    return replacement
+  }
+
+  async #closeTab(
+    tab: Tab<Page>, eligible?: () => boolean, replacementOwner?: string,
+  ): Promise<{ closed: boolean; replacement?: Tab<Page> }> {
+    const index = this.#position(tab)
+    let replacementPage: Page | undefined
+    try {
+      if (this.#tabs.size === 1) {
+        const context = await this.#options.context()
+        replacementPage = await context.newPage()
+        // Launching the replacement yields; recheck turn/idle state before the actual close.
+        if (eligible !== undefined && !eligible()) {
+          await replacementPage.close()
+          return { closed: false }
+        }
+        if (eligible === undefined) await replacementPage.bringToFront()
+      }
+      tab.closing = true
+      await tab.page.close()
+    } catch (error: unknown) {
+      tab.closing = false
+      this.#options.log.warn('headless-browser: closing tab %s failed: %s', tab.id, firstLine(error))
+      if (replacementPage !== undefined && !replacementPage.isClosed()) {
+        await replacementPage.close().catch((cleanup: unknown) => {
+          this.#options.log.warn('headless-browser: discarding a replacement tab failed: %s', firstLine(cleanup))
+        })
+      }
+      throw error
+    }
+    const replacement = replacementPage === undefined ? undefined : this.#adopt(replacementPage, replacementOwner)
+    if (replacement !== undefined) this.#activeId = replacement.id
+    this.#remove(tab)
+    if (replacement === undefined && this.#activeId === tab.id) {
+      const opener = tab.openerId === undefined ? undefined : this.#tabs.get(tab.openerId)
+      this.#activeId = opener?.id ?? this.#idAt(index)
+    }
+    this.#emit()
+    return { closed: true, ...replacement === undefined ? {} : { replacement } }
+  }
+
+  #now(): number {
+    return this.#options.now?.() ?? Date.now()
+  }
+
+  #touch(tab: Tab<Page>): void {
+    tab.lastTouchedAt = this.#now()
+    this.#lastCallerActiveId = this.#activeId
   }
 
   /**
@@ -458,6 +547,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
         tab.openedBySessionId = sessionId
         this.#options.store?.see(tab)
       }
+      if (sessionId !== undefined) this.#touch(tab)
       await this.#navigateTab(tab, url)
     })
   }
@@ -627,7 +717,8 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
 
   #adopt(page: Page, openedBySessionId: string | null = null): Tab<Page> {
     const id = this.#options.nextId?.() ?? `t${String(++this.#sequence)}`
-    const openedAt = new Date().toISOString()
+    const lastTouchedAt = this.#now()
+    const openedAt = new Date(lastTouchedAt).toISOString()
     const tab: Tab<Page> = {
       id,
       page,
@@ -635,6 +726,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       url: page.url(),
       openedAt,
       lastNavigatedAt: openedAt,
+      lastTouchedAt,
       openedBySessionId,
       loading: false,
       closing: false,
@@ -683,9 +775,10 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
         if (this.#disposed || popup.isClosed() || this.#hasPage(popup) || (this.#options.reserved?.(popup) ?? false)) return
         const owner = await this.#options.preparePopup?.(popup, opener.openedBySessionId)
         if (popup.isClosed()) return
-        const tab = this.#adopt(popup, owner)
+        const tab = this.#adopt(popup, owner ?? opener.openedBySessionId)
         tab.openerId = opener.id
         this.#activeId = tab.id
+        if (this.#lastCallerActiveId === opener.id) this.#lastCallerActiveId = tab.id
         this.#popups.push({ seq: ++this.#popupSeq, id: tab.id, opener: opener.id })
         if (this.#popups.length > this.#maxTabs * 4) this.#popups.splice(0, this.#popups.length - this.#maxTabs * 4)
         if (this.#tabs.size > this.#maxTabs) {
@@ -720,7 +813,8 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   #recordNavigation(tab: Tab<Page>): void {
     if (!this.#tabs.has(tab.id)) return
     tab.url = tab.page.url()
-    tab.lastNavigatedAt = new Date().toISOString()
+    tab.lastTouchedAt = this.#now()
+    tab.lastNavigatedAt = new Date(tab.lastTouchedAt).toISOString()
     this.#options.store?.see(tab)
   }
 

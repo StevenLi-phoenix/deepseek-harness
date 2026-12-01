@@ -40,7 +40,7 @@ export const zh = {
 /** The system status namespace key union. */
 export type SysmonKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The system status section's copy. */
     'sysmon': SysmonKey

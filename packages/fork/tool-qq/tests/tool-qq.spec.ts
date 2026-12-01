@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { ImageNotSaved, RecorderUnavailable, type DigestRow, type GroupOverview, type MessageRow } from '@deepseek-ai/dsh-qq'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolQq from '../src/index.ts'
 import { groupLine, messageLine, resolveGroup, untrustedBlock } from '../src/format.ts'
@@ -32,7 +32,7 @@ async function mount(observer: Record<string, unknown>, config: Record<string, u
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   ctx.provide('qq', observer as never)
   await ctx.plugin(ToolQq, config as never)
   const call = async (name: string, args: unknown, session?: string): Promise<string> => {
@@ -92,7 +92,7 @@ describe('helpers', () => {
 describe('tool-qq', () => {
   it('registers the four read tools, the picture tool, and the forget tool, none that sends, and says they are read-only and untrusted', async () => {
     const { ctx } = await mount(stand())
-    const schemas = ctx.tools.schemas()
+    const schemas = ctx.tools.getAll()
     expect(schemas.map(schema => schema.name).sort()).toEqual(['qq_digest', 'qq_forget', 'qq_groups', 'qq_image', 'qq_recent', 'qq_search'])
     for (const schema of schemas.filter(entry => entry.name !== 'qq_forget')) {
       expect(schema.description).toContain('Read-only')
@@ -183,7 +183,7 @@ describe('digest mode', () => {
 
   it('registers the two digest tools and none of the read tools', async () => {
     const { ctx } = await mount(digestObserver(), { mode: 'digest' })
-    const names = ctx.tools.definitions().map(tool => tool.name).filter(name => name.startsWith('qq_')).sort()
+    const names = ctx.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('qq_')).sort()
     expect(names).toEqual(['qq_digest_write', 'qq_group_note'])
   })
 
@@ -203,7 +203,7 @@ describe('digest mode', () => {
 
   it('keeps the read mode as it was by default', async () => {
     const { ctx } = await mount(stand())
-    const names = ctx.tools.definitions().map(tool => tool.name).filter(name => name.startsWith('qq_')).sort()
+    const names = ctx.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('qq_')).sort()
     expect(names).toEqual(['qq_digest', 'qq_forget', 'qq_groups', 'qq_image', 'qq_recent', 'qq_search'])
   })
 

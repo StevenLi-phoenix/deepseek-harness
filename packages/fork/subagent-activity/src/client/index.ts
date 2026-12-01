@@ -29,7 +29,7 @@ export type { SubagentToggleProps, ToggleInjected } from './SubagentToggle.tsx'
 export type { SubagentsKey } from './locales.ts'
 export { PANEL_ID, PANEL_KIND } from './definition.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Subagent panel and header toggle copy. */
     'subagent-activity': SubagentsKey

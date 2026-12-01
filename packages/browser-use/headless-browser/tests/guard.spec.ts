@@ -525,6 +525,12 @@ describe('untrusted page data', () => {
   it('marks an opaque page with a null origin', () => {
     expect(untrusted('data:text/html,<title>x</title>', 'x')).toEqual({ untrusted: 'null', content: 'x' })
   })
+
+  it('drops invisible characters from page text and leaves a value that is not text as it is', () => {
+    expect(untrusted('https://example.com/', 'Apply\u200B now\u202E')).toEqual({ untrusted: 'https://example.com', content: 'Apply now' })
+    const frames = [{ url: 'https://example.com/form', width: 600, height: 400 }]
+    expect(untrusted('https://example.com/', frames).content).toBe(frames)
+  })
 })
 
 describe('blocked result', () => {

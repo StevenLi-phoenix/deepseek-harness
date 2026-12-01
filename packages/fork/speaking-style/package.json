@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-speaking-style",
   "description": "Speaking style from real people's words: short QQ group and Bilibili exchanges, filtered without a model, kept in a bounded file the owner edits, and shown to the main agent once a day as quoted data",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
   },
@@ -63,7 +63,7 @@
     "@deepseek-ai/dsh-integrity-watch": "workspace:*",
     "@deepseek-ai/dsh-qq": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
-    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-web": "workspace:*",
     "yaml": "^2.9.0",

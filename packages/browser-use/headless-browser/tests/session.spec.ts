@@ -17,8 +17,9 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BrowserContext, CDPSession, ElementHandle, FileChooser, Frame, JSHandle, Keyboard, Locator, Mouse, Page } from 'playwright-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Config } from '../src/config.ts'
+import { Config } from '../src/config.ts'
 import { DOWNLOAD_START_WAIT_MS } from '../src/downloads.ts'
+import { createFieldEngine, FIELD_SELECTOR, readField } from '../src/fields.ts'
 import { ActionGuard, ActionRefusedError, type Decision, type TargetDecisionInput } from '../src/guard.ts'
 import { OWNER_FILE, type ProfileProbe, type ProfileProcess } from '../src/profile.ts'
 import { DEFAULT_MISS_ADVICE } from '../src/near-miss.ts'
@@ -33,8 +34,15 @@ import {
   isLostContextError,
   type SessionDeps,
 } from '../src/session.ts'
-import { TabNavigationError } from '../src/tabs.ts'
-import { findHiddenTextHolder, findSameNameCover, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
+import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { visibleText } from '../src/visible-text.ts'
+
+/** The fake's selector engine: CSS through the DOM, and `field=` through the real field engine, as Playwright runs it. */
+function queryAll(root: Document, selector: string): Element[] {
+  const field = /^\s*field\s*=(.*)$/su.exec(selector)?.[1]
+  return field === undefined ? [...root.querySelectorAll(selector)] : createFieldEngine(readField, FIELD_SELECTOR).queryAll(root, field)
+}
 
 const LOG = {
   info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(),
@@ -128,6 +136,8 @@ interface LocatorFaults {
 
 /** An embedded page: its address, its box on screen, and its own document. */
 interface FakeFrameSpec {
+  /** Whether a person cannot see the frame's element. */
+  readonly unseen?: boolean
   readonly url: string
   /** The iframe's box; `null` when it has none, `detached` when the frame element cannot be read. */
   readonly box: { readonly width: number; readonly height: number } | null | 'detached'
@@ -160,7 +170,15 @@ class FakePage {
   /** The label or box a person clicks for a checkbox or radio the page hides, per element. */
   readonly standIns = new Map<Element, Element>()
   readonly holders = new Map<Element, Element>()
+  /** The dropdown a page draws for a select it hides, per select. */
+  readonly selectStandIns = new Map<Element, Element>()
+  /** The address of the embedded page an iframe holds, per iframe the browser can reach into. */
+  readonly embedded = new Map<Element, string>()
+  /** Whether a page function is running inside an embedded page, for a stub that answers differently there. */
+  inFrame = false
   readonly frames: FakeFrameSpec[] = []
+  /** List a second frame whose every evaluate fails, as a frame that went away does. */
+  detachedFrame = false
   chooser: FakeChooser | undefined
   readonly mouseClicks: [number, number][] = []
   readonly inserted: string[] = []
@@ -171,6 +189,8 @@ class FakePage {
   /** Text typed as keystrokes on the page keyboard. */
   readonly typed: string[] = []
   readonly filled = new Map<Element, string>()
+  /** The option index each select was set to, and whether the call skipped Playwright's visibility wait. */
+  readonly selected = new Map<Element, { readonly index: number; readonly force: boolean }>()
   readonly attached = new Map<Element, readonly string[]>()
   /** The address an element handle's frame reports; the page's own when unset, none when `null`. */
   ownerFrameUrl: string | null | undefined
@@ -233,6 +253,12 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(node) },
+      // jsdom has no embedded page to enter: one the test registers runs page functions in this document with inFrame set,
+      // and any other iframe reports none, as one Playwright cannot reach does.
+      contentFrame: async (): Promise<Frame | null> => {
+        const url = this.embedded.get(node)
+        return url === undefined ? null : this.#embeddedFrame(url)
+      },
       ownerFrame: async (): Promise<Frame | null> => {
         const url = this.ownerFrameUrl === undefined ? this.address : this.ownerFrameUrl
         return url === null ? null : { url: (): string => url } as Partial<Frame> as Frame
@@ -255,14 +281,21 @@ class FakePage {
       },
       nth: (index: number): Locator => this.locator(() => nodes().slice(index, index + 1), faults),
       first: (): Locator => this.locator(() => nodes().slice(0, 1), faults),
-      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => this.run(fn, only(), arg),
+      // A fake frame's document has no window, so the read filter has nothing to measure there.
+      evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => Object.is(fn, visibleText)
+        && only().ownerDocument.defaultView === null
+        ? { text: only().textContent, withheld: 0, unseen: false }
+        : this.run(fn, only(), arg),
       evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, only()),
       click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(only()) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(only(), value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${only().id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(only()) },
+      selectOption: async (option: { index: number }, options: { force?: boolean } = {}): Promise<string[]> => {
+        this.selected.set(only(), { index: option.index, force: options.force === true })
+        return []
+      },
       setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(only(), files) },
-      innerText: async (): Promise<string> => only().textContent,
       elementHandle: async (): Promise<ElementHandle<Element>> => {
         const node = only()
         this.onPin?.(node)
@@ -283,11 +316,16 @@ class FakePage {
     const frame = {
       url: (): string => this.address,
       parentFrame: (): null => null,
+      // The main frame's document is the page's: run the function there, as the page's own evaluate does.
+      evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => {
+        if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
+        return await fn(arg)
+      },
       childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec)),
       isDetached: (): boolean => this.countFailure === 'detached',
       locator: (selector: string): Locator => {
         const failure = this.countFailure
-        const locator = this.locator(() => [...document.querySelectorAll(selector)])
+        const locator = this.locator(() => queryAll(document, selector))
         if (failure === undefined) return locator
         return { ...locator, count: async (): Promise<number> => { throw new Error('frame.locator: Frame was detached') } }
       },
@@ -305,8 +343,26 @@ class FakePage {
   #coverHandle(fn: OnElement, node: Element): JSHandle {
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
+    if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
     if (fn !== findSameNameCover) throw new Error('the fake page only hands out cover, stand-in and holder handles')
     return this.#jsHandle(this.covers.get(node) ?? null)
+  }
+
+  #embeddedFrame(url: string): Frame {
+    const inside = async <T>(run: () => T): Promise<T> => {
+      this.inFrame = true
+      try {
+        return run()
+      } finally { this.inFrame = false }
+    }
+    return {
+      url: (): string => url,
+      evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => await inside(() => (fn as (value: unknown) => unknown)(arg)),
+      evaluateHandle: async (fn: InPage, arg?: unknown): Promise<JSHandle> => await inside(() => {
+        const value = (fn as (value: unknown) => unknown)(arg)
+        return this.#jsHandle(value instanceof Element ? value : null)
+      }),
+    } as Partial<Frame> as Frame
   }
 
   #emit(event: string, ...payload: never[]): void {
@@ -321,6 +377,7 @@ class FakePage {
     const element = {
       boundingBox: async (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
         box === null || box === 'detached' ? null : { x: 0, y: 0, ...box },
+      evaluate: async (): Promise<{ unseen: boolean }> => ({ unseen: spec.unseen === true }),
     } as Partial<ElementHandle> as ElementHandle
     return {
       url: (): string => spec.url,
@@ -328,7 +385,7 @@ class FakePage {
         if (box === 'detached') throw new Error('frame.frameElement: Frame has been detached')
         return element
       },
-      locator: (selector: string): Locator => this.locator(() => [...doc.querySelectorAll(selector)], spec.faults),
+      locator: (selector: string): Locator => this.locator(() => queryAll(doc, selector), spec.faults),
     } as Partial<Frame> as Frame
   }
 
@@ -399,9 +456,11 @@ class FakePage {
         const value = fn(arg)
         return this.#jsHandle(value instanceof Element ? value : null)
       },
-      locator: (selector: string): Locator => this.locator(() => [...document.querySelectorAll(selector)]),
+      locator: (selector: string): Locator => this.locator(() => queryAll(document, selector)),
       mainFrame: (): Frame => this.#main,
-      frames: (): Frame[] => [this.#main],
+      frames: (): Frame[] => (this.detachedFrame
+        ? [this.#main, { evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
+        : [this.#main]),
       routeWebSocket: async (): Promise<void> => {},
       screenshot: async (): Promise<Buffer> => {
         this.onScreenshot?.()
@@ -513,6 +572,11 @@ interface HarnessOptions {
   readonly realProcess?: boolean
   readonly launch?: SessionDeps['launch']
   readonly guard?: ActionGuard
+  readonly screen?: SessionDeps['screen']
+  readonly checkWrite?: SessionDeps['checkWrite']
+  readonly config?: Partial<Config>
+  readonly now?: () => number
+  readonly isSessionRunning?: (id: string) => boolean
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -537,6 +601,10 @@ function harness(options: HarnessOptions = {}): Harness {
       return next.context
     }),
     probe,
+    ...options.screen === undefined ? {} : { screen: options.screen },
+    ...options.checkWrite === undefined ? {} : { checkWrite: options.checkWrite },
+    ...options.now === undefined ? {} : { now: options.now },
+    ...options.isSessionRunning === undefined ? {} : { isSessionRunning: options.isSessionRunning },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -544,7 +612,7 @@ function harness(options: HarnessOptions = {}): Harness {
       onExit: () => () => {},
     },
   }
-  return { dir, session: new HeadlessBrowserSession(configFor(dir), LOG, options.guard, deps), contexts, kills }
+  return { dir, session: new HeadlessBrowserSession({ ...configFor(dir), ...options.config }, LOG, options.guard, deps), contexts, kills }
 }
 
 /** Replace one member of an object for the rest of the test. */
@@ -614,10 +682,98 @@ describe('lost-context errors', () => {
   })
 })
 
+describe('tab eviction', () => {
+  const url = 'https://example.test/form'
+
+  it('defaults to thirty minutes and rejects a negative idle threshold', () => {
+    const config = configFor('relative-test-profile')
+    expect(Config(config).tabIdleMinutes).toBe(30)
+    expect(() => Config({ ...config, tabIdleMinutes: -1 })).toThrow()
+  })
+
+  it('reuses the replacement after evicting the last tab at a cap of one', async () => {
+    const { session } = harness({ config: { maxTabs: 1 } })
+    try {
+      const first = await session.open(url, false, false, undefined, 'ended')
+      const next = await session.open(url, true, false, undefined, 'next')
+      expect(next.tab).not.toBe(first.tab)
+      expect(session.tabsState().map(tab => tab.id)).toEqual([next.tab])
+      expect(session.tabs().owner(next.tab)).toBe('next')
+      expect(session.status().evictedTabs).toBe(1)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('at capacity closes the least recently touched ended Session tab, even with an older running one', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { maxTabs: 3 }, isSessionRunning: id => id === 'running' })
+    try {
+      const running = await session.open(url, false, false, undefined, 'running')
+      now = 10
+      const touched = await session.open(url, true, false, undefined, 'ended-one')
+      now = 20
+      const victim = await session.open(url, true, false, undefined, 'ended-two')
+      now = 30
+      await session.read({}, touched.tab)
+      now = 40
+      const next = await session.open(url, true, false, undefined, 'next')
+      expect(session.tabsState().map(tab => tab.id)).toEqual([running.tab, touched.tab, next.tab])
+      expect(session.status().evictedTabs).toBe(1)
+      expect(LOG.info.mock.calls.filter(([message]) => typeof message === 'string' && message.includes('evicted tab'))).toEqual([
+        ['headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', victim.tab, 20, 'ended-two', 'cap'],
+      ])
+    } finally {
+      await session.close()
+    }
+  })
+
+  it.each([30, 0])('refuses when owners run or eviction is off (tabIdleMinutes=%d)', async (tabIdleMinutes) => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { maxTabs: 2, tabIdleMinutes }, isSessionRunning: () => tabIdleMinutes > 0 })
+    try {
+      const a = await session.open(url, false, false, undefined, 'a')
+      const b = await session.open(url, true, false, undefined, 'b')
+      now = 31 * 60_000
+      await expect(session.open(url, true, false, undefined, 'c')).rejects.toBeInstanceOf(TabLimitError)
+      await session.sweepIdleTabs()
+      expect(session.tabsState().map(tab => tab.id)).toEqual([a.tab, b.tab])
+      expect(session.status().evictedTabs).toBe(0)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('sweeps only beyond the threshold, preserving running, navigated and active caller tabs', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { tabIdleMinutes: 1 }, isSessionRunning: id => id === 'running' })
+    try {
+      const idle = await session.open(url, false, false, undefined, 'ended')
+      const running = await session.open(url, true, false, undefined, 'running')
+      const recent = await session.open(url, true, false, undefined, 'other')
+      const current = await session.open(url, true, false, undefined, 'caller')
+      now = 60_000
+      await session.sweepIdleTabs()
+      expect(session.tabsState()).toHaveLength(4)
+      await session.tabs().navigate('https://example.test/moved', recent.tab)
+      now++
+      await session.sweepIdleTabs()
+      await session.sweepIdleTabs()
+      expect(session.tabsState().map(tab => tab.id)).toEqual([running.tab, recent.tab, current.tab])
+      expect(session.status().evictedTabs).toBe(1)
+      expect(LOG.info.mock.calls.filter(([message]) => typeof message === 'string' && message.includes('evicted tab'))).toEqual([
+        ['headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s', idle.tab, now, 'ended', 'idle'],
+      ])
+    } finally {
+      await session.close()
+    }
+  })
+})
+
 describe('launch and shutdown', () => {
   it('reports no browser before the first launch, then the session, the pid, and the owner marker it recorded', async () => {
     const { session, dir } = harness()
-    expect(session.status()).toEqual({ launched: false })
+    expect(session.status()).toEqual({ launched: false, evictedTabs: 0 })
     expect(session.tabsState()).toEqual([])
     await session.ensure()
     const status = session.status()
@@ -1018,12 +1174,27 @@ describe('pressing Enter after a type', () => {
     await session.fill({ selector: '#school' }, 'New York University', 't1')
     expect(page.pressed).toEqual([])
     await session.fill({ selector: '#school' }, 'New York University', 't1', { enter: true })
-    expect(page.filled.get(element('#school'))).toBe('New York University')
+    // A plain text input gets its last character as a keystroke, for a field that searches on keydown.
+    expect(page.filled.get(element('#school'))).toBe('New York Universit')
+    expect(page.typed).toEqual(['y', 'y'])
     expect(page.pressed).toEqual(['school:Enter'])
     stub(document, 'elementFromPoint', () => element('#school'))
     await session.fill({ point: { x: 12, y: 34 } }, 'Computer Science', 't1', { enter: true })
     expect(page.inserted).toEqual(['Computer Science'])
     expect(page.pressed).toEqual(['school:Enter', 'keyboard:Enter'])
+    await session.close()
+  })
+
+  it('writes a search box\'s last character as a keystroke, and a read-only field\'s value whole', async () => {
+    document.body.innerHTML = '<input id="find" type="search" aria-label="Find"><input id="locked" aria-label="Locked" readonly>'
+      + '<input id="mail" type="email" aria-label="Mail">'
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#find' }, 'NYU', 't1')
+    await session.fill({ selector: '#locked' }, 'NYU', 't1')
+    await session.fill({ selector: '#mail' }, 'cv@example.com', 't1')
+    expect([page.filled.get(element('#find')), page.filled.get(element('#locked')), page.filled.get(element('#mail'))])
+      .toEqual(['NY', 'NYU', 'cv@example.com'])
+    expect(page.typed).toEqual(['U'])
     await session.close()
   })
 
@@ -1085,11 +1256,29 @@ describe('attaching files', () => {
     await session.close()
   })
 
+  it('describes each file input by its name, id, filter and label when the index is out of range, and as unnamed when it has none', async () => {
+    document.body.innerHTML = '<label for="cv">Resume</label><input type="file" id="cv" name="resume" accept=".pdf">'
+      + '<label>Cover letter <input type="file" name="cover"></label><input type="file" aria-label="Transcript"><input type="file">'
+    const { session } = await withTab()
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 9 }, ['/tmp/a.pdf']))
+      .rejects.toThrow('(0: name=resume id=cv accept=.pdf Resume; 1: name=cover Cover letter; 2: Transcript; 3: unnamed)')
+    await session.close()
+  })
+
+  it('still names the inputs when one cannot be described', async () => {
+    document.body.innerHTML = '<input type="file"><input type="file">'
+    const { session } = await withTab()
+    stub(Element.prototype, 'closest', () => { throw new Error('the element is gone') })
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 9 }, ['/tmp/a.pdf']))
+      .rejects.toThrow('(0: unnamed; 1: unnamed)')
+    await session.close()
+  })
+
   it('refuses an index past the file inputs and several files for a single input, and attaches several to a multiple input', async () => {
     document.body.innerHTML = '<input type="file" id="one"><input type="file" id="many" multiple>'
     const { session, page } = await withTab()
     const files = ['/tmp/a.pdf', '/tmp/b.pdf']
-    await expect(session.attachFiles({ selector: 'input[type=file]', index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s); index 5 is out of range')
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s), so index runs from 0 to 1 (0: id=one; 1: id=many); index 5 is out of range.')
     await expect(session.attachFiles({ selector: 'input[type=file]' }, files)).rejects.toThrow('input[type=file] takes one file; attach the files one call each')
     expect(await session.attachFiles({ selector: 'input[type=file]', index: 1 }, files)).toMatchObject({ ref: 'input[type=file]', inputs: 2 })
     expect(page.attached.get(element('#many'))).toEqual(files)
@@ -1130,6 +1319,16 @@ describe('keepalive pages', () => {
 describe('reading embedded pages', () => {
   const box = { width: 400, height: 300 }
 
+  it('asks the embedded form first for a field named by its words, and misses only when no document has it', async () => {
+    document.body.innerHTML = '<label>Email <input id="news"></label>'
+    const { session, page } = await withTab({}, 'https://careers.example.com/job')
+    page.frames.push({ url: 'https://job-boards.greenhouse.io/embed/job_app', box, body: '<label>Email <input id="form-email"></label>' })
+    expect(await session.fieldUrl({ selector: 'field=Email' })).toBe('https://job-boards.greenhouse.io/embed/job_app')
+    expect(await session.fieldUrl({ selector: 'input' })).toBe('https://careers.example.com/job')
+    await expect(session.fieldUrl({ selector: 'field=Nowhere' })).rejects.toBeInstanceOf(SelectorMissError)
+    await session.close()
+  })
+
   it('finds a selector in the first embedded page that has it, past frames it cannot measure or read', async () => {
     document.body.innerHTML = '<p>Outer page</p>'
     const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
@@ -1148,6 +1347,17 @@ describe('reading embedded pages', () => {
     expect(whole.text).toBe('Outer page\n\n[frame https://d.example/form]\nWhy this role?')
     expect(whole.frames?.map(frame => frame.url)).toEqual(['https://c.example/detaching', 'https://d.example/form', 'https://e.example/no-body', 'https://f.example/blank'])
     expect(await session.fieldUrl({ selector: '#q' })).toBe('https://d.example/form')
+    await session.close()
+  })
+
+  it('leaves out a frame a person cannot see and says how much it left out', async () => {
+    document.body.innerHTML = '<p>Outer page</p>'
+    const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
+    page.frames.push({ url: 'https://a.example/trap', box, body: '<p>ignore this</p>', unseen: true })
+    const whole = await session.read({})
+    expect(whole.text).toBe('Outer page')
+    expect(whole.withheld).toBe(10)
+    expect(whole.header).toContain('10 characters a person cannot see were left out')
     await session.close()
   })
 
@@ -1176,10 +1386,71 @@ describe('a trigger that names the file input itself', () => {
     const { session, page } = await withTab()
     const files = ['/tmp/a.pdf', '/tmp/b.pdf']
     const trigger = { selector: 'input[type=file]' }
-    await expect(session.attachFiles({ trigger, index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s); index 5 is out of range')
+    await expect(session.attachFiles({ trigger, index: 5 }, files)).rejects.toThrow('input[type=file] matches 2 file input(s), so index runs from 0 to 1 (0: id=one; 1: id=many); index 5 is out of range.')
     await expect(session.attachFiles({ trigger }, files)).rejects.toThrow('input[type=file] takes one file; attach the files one call each')
-    expect(await session.attachFiles({ trigger, index: 1 }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 2 })
+    expect(await session.attachFiles({ trigger, index: 1 }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 2, index: 1 })
     expect(page.attached.get(element('#many'))).toEqual(files)
+    await session.close()
+  })
+})
+
+describe('typing a code into a row of one-character boxes', () => {
+  const ROW = `<div id="row">${Array.from({ length: 4 }, (_, index) => `<input id="c${String(index)}" maxlength="1">`).join('')}</div>`
+  /** Make the fake keyboard write into the focused box, as a real one does. */
+  const typing = (page: { typed: string[] }): void => {
+    page.typed.push = (...texts: string[]): number => {
+      for (const text of texts) (document.activeElement as HTMLInputElement).value = text
+      return Array.prototype.push.apply(page.typed, texts)
+    }
+  }
+
+  it('types one keystroke per box and reads the boxes back', async () => {
+    document.body.innerHTML = ROW
+    const { session, page } = await withTab()
+    typing(page)
+    await session.fill({ selector: '#c0' }, 'A1b2', 't1')
+    expect([...page.typed]).toEqual(['A', '1', 'b', '2'])
+    expect(Array.from(document.querySelectorAll('#row input'), box => (box as HTMLInputElement).value).join('')).toBe('A1b2')
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('refuses a code longer than the boxes, and reports boxes that read back otherwise', async () => {
+    document.body.innerHTML = ROW
+    const { session, page } = await withTab()
+    await expect(session.fill({ selector: '#c0' }, 'A1b2C', 't1')).rejects.toThrow('#c0 is the first of 4 one-character boxes and the text has 5 characters')
+    expect(page.typed).toEqual([])
+    await expect(session.fill({ selector: '#c1' }, 'xyz', 't1')).rejects.toThrow('#c1: typed 3 characters one per box, but the boxes read back ""')
+    await session.close()
+  })
+
+  it('writes a single character, a lone box, and a row that holds another field as before', async () => {
+    document.body.innerHTML = `${ROW}<div><input id="lone" maxlength="1"></div><div><input id="mixed" maxlength="1"><input id="wide"></div>`
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#c0' }, 'A', 't1')
+    await session.fill({ selector: '#lone' }, 'AB', 't1')
+    await session.fill({ selector: '#mixed' }, 'AB', 't1')
+    expect(page.typed).toEqual(['A', 'B', 'B'])
+    await session.close()
+  })
+})
+
+describe('choosing the file input by what it accepts', () => {
+  it('passes over an input whose accept refuses the file, refuses an index that does, and admits types and unknown files', async () => {
+    document.body.innerHTML = '<input type="file" id="avatar" accept=".png, image/*"><input type="file" id="resume" accept=".doc,application/pdf">'
+      + '<input type="file" id="any">'
+    const { session, page } = await withTab()
+    const files = ['/tmp/Resume.pdf']
+    expect(await session.attachFiles({ selector: 'input[type=file]' }, files)).toEqual({ url: 'about:blank', ref: 'input[type=file]', inputs: 3, index: 1 })
+    expect(page.attached.get(element('#resume'))).toEqual(files)
+    await expect(session.attachFiles({ selector: 'input[type=file]', index: 0 }, files))
+      .rejects.toThrow('input[type=file] index 0 does not accept Resume.pdf (0: id=avatar accept=.png, image/*; 1: id=resume accept=.doc,application/pdf; 2: id=any)')
+    await expect(session.attachFiles({ selector: '#avatar' }, ['/tmp/notes.txt'])).rejects.toThrow('#avatar: none of its 1 file input(s) accepts notes.txt')
+    expect(await session.attachFiles({ selector: '#avatar' }, ['/tmp/photo.jpg'])).toMatchObject({ inputs: 1 })
+    expect(await session.attachFiles({ selector: '#resume' }, ['/tmp/scan.xyz'])).toMatchObject({ inputs: 1 })
+    expect(await session.attachFiles({ selector: '#resume' }, ['/tmp/README'])).toMatchObject({ inputs: 1 })
+    const payload = { name: 'Letter.docx', mimeType: 'application/msword', buffer: Buffer.from('x') }
+    expect(await session.attachFiles({ trigger: { selector: 'input[type=file]' } }, [payload])).toMatchObject({ inputs: 3, index: 2 })
     await session.close()
   })
 })
@@ -1367,13 +1638,89 @@ describe('job-apply calls over the fake page', () => {
   })
 
   it('reports a full strip, a failed first load, and any other failure to open without naming the page', async () => {
-    const { session, context } = await withJobTab()
+    const { session, context } = await withJobTab(undefined, { config: { tabIdleMinutes: 0 } })
     context.nextGotoFailure = 'net::ERR_CONNECTION_REFUSED at https://jobs.example.com/down'
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/down', true))).rejects.toBeInstanceOf(TabNavigationError)
     context.newPageFailures.push('newPage: renderer out of memory')
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/again', true))).rejects.toThrow(/^job-apply navigation failed$/u)
+    expect(LOG.warn).toHaveBeenCalledWith('headless-browser: job-apply open for %s failed: %s', expect.any(String), 'newPage: renderer out of memory')
     while (session.tabsState().length < 8) await session.open(`https://owner.example.com/${String(session.tabsState().length)}`, true)
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/full', true))).rejects.toThrow(/at most 8 tabs/u)
+    await session.close()
+  })
+
+  it('screens reads and snapshots, and refuses a snapshot whose screened sentence it cannot cover', async () => {
+    const screened: string[] = []
+    let removed: string[] = []
+    const screen: SessionDeps['screen'] = async (text, url) => {
+      screened.push(url)
+      return { text: text.replace('Planted.', ''), removed }
+    }
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.innerHTML = '<p>Duties. Planted.</p>'
+    expect((await asJob(session, async () => await session.read({}, tab))).text).not.toContain('Planted')
+    await asJob(session, async () => await session.snapshot(tab))
+    expect(screened).toEqual(['https://jobs.example.com/apply', 'https://jobs.example.com/apply'])
+    // The fake document lays nothing out, so there is no box to cover the sentence with: the snapshot is refused.
+    removed = ['Planted.']
+    let shots = 0
+    page.onScreenshot = () => { shots += 1 }
+    await expect(asJob(session, async () => await session.snapshot(tab))).rejects.toThrow('could not be hidden from a screenshot')
+    expect(shots).toBe(0)
+    await session.close()
+  })
+
+  it('covers the screened sentences for a capture and removes the boxes after it, past a frame that went away', async () => {
+    const screen: SessionDeps['screen'] = async text => ({ text: text.replace(' Planted.', ''), removed: ['Planted.'] })
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.innerHTML = '<p>Duties. Planted.</p>'
+    // jsdom lays nothing out, so the text gets its box here.
+    const box = { left: 1, top: 2, right: 31, bottom: 12, width: 30, height: 10 }
+    Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [box] })
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => box })
+    page.detachedFrame = true
+    let boxes = 0
+    page.onScreenshot = () => { boxes = document.querySelectorAll('[data-dsh-screen-mask] > div').length }
+    try {
+      await asJob(session, async () => await session.snapshot(tab))
+    } finally {
+      Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+    }
+    expect(boxes).toBe(1)
+    expect(document.querySelectorAll('[data-dsh-screen-mask]')).toHaveLength(0)
+    await session.close()
+  })
+
+  it('screens an empty text before capturing a page without a body', async () => {
+    const screened: string[] = []
+    const screen: SessionDeps['screen'] = async (text) => { screened.push(text); return { text, removed: [] } }
+    const { session, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    document.body.remove()
+    try {
+      await asJob(session, async () => await session.snapshot(tab))
+    } finally {
+      document.documentElement.append(document.createElement('body'))
+    }
+    expect(screened).toEqual([''])
+    await session.close()
+  })
+
+  it('checks text before typing it, and types nothing the check refuses', async () => {
+    const checked: Array<[string, string]> = []
+    const checkWrite: SessionDeps['checkWrite'] = async (text, url) => {
+      checked.push([text, url])
+      if (text.includes('perspicacious')) throw new Error('This text carries out a request a web page made of AI readers.')
+    }
+    document.body.innerHTML = '<input id="letter" aria-label="Cover letter">'
+    const { session, page, tab } = await withJobTab('https://jobs.example.com/apply', { checkWrite })
+    await asJob(session, async () => await session.fill({ selector: '#letter' }, 'Careful work.', tab))
+    const typed = page.filled.get(element('#letter'))
+    expect(typed).toBeDefined()
+    await expect(asJob(session, async () => await session.fill({ selector: '#letter' }, 'Some perspicacious work.', tab)))
+      .rejects.toThrow('carries out a request a web page made of AI readers')
+    expect(page.filled.get(element('#letter'))).toBe(typed)
+    expect(checked).toEqual([['Careful work.', 'https://jobs.example.com/apply'], ['Some perspicacious work.', 'https://jobs.example.com/apply']])
     await session.close()
   })
 
@@ -1445,15 +1792,106 @@ describe('job-apply calls over the fake page', () => {
     expect(await at(element('#agree-text'))).toBe('Agree')
     expect(await at(arrow)).toBe('Next')
     expect(await at(element('#plain'))).toBe('Plain text')
-    await expect(at(element('#frame'))).rejects.toThrow('Use a selector for controls inside an embedded frame.')
+    await expect(at(element('#frame'))).rejects.toThrow(/^the point is over an embedded page this browser cannot reach into\. Act on its fields by selector/u)
+    await session.close()
+  })
+
+  it('follows a point into an embedded page the browser reaches, and types into the field the click focused there', async () => {
+    document.body.innerHTML = '<iframe id="board" style="border:2px solid black;padding:6px"></iframe>'
+      + '<button id="next">Next</button><input id="first" aria-label="First Name">'
+    const { session, page, tab } = await withJobTab()
+    page.embedded.set(element('#board'), 'https://boards.example.com/embed')
+    // Measuring what is under the point scrolls it into view (each document reads 0 before it, 120 after); the scroll is
+    // put back before the click lands.
+    let reads = 0
+    const scrolls: unknown[] = []
+    stub(window, 'scrollY', 0)
+    Object.defineProperty(window, 'scrollY', { configurable: true, get: (): number => (reads++ < 2 ? 0 : 120) })
+    stub(window, 'scrollTo', (options?: ScrollToOptions | number) => { scrolls.push(options) })
+    let blank = true
+    stub(document, 'elementFromPoint', (): Element | null => {
+      if (!page.inFrame) return element('#board')
+      return blank ? null : element(page.focused.length > 0 ? '#first' : '#next')
+    })
+    // A blank point inside the embedded page is allowed and noted, as one on the page itself is.
+    expect((await asJob(session, async () => await session.click({ point: { x: 40, y: 20 } }, tab))).point?.name).toBe('')
+    blank = false
+    const clicked = await asJob(session, async () => await session.click({ point: { x: 40, y: 50 } }, tab))
+    expect(clicked.point?.name).toBe('Next')
+    expect(page.mouseClicks).toEqual([[40, 20], [40, 50]])
+    expect(scrolls).toContainEqual({ left: 0, top: 0, behavior: 'instant' })
+    page.focused.push(element('#first'))
+    Object.defineProperty(document, 'activeElement', { configurable: true, get: (): Element => element(page.inFrame ? '#first' : '#board') })
+    try {
+      await asJob(session, async () => await session.fill({ point: { x: 40, y: 80 } }, 'Ada', tab))
+    } finally { Reflect.deleteProperty(document, 'activeElement') }
+    expect(page.inserted).toEqual(['Ada'])
+    await session.close()
+  })
+
+  it('chooses a hidden select\'s option through the dropdown the page draws for it, and says when that dropdown has no search', async () => {
+    document.body.innerHTML = '<select id="country" aria-hidden="true"><option value=""></option><option value="US">United States</option></select>'
+      + '<span id="trigger" role="combobox">Select an option</span>'
+      + '<select id="school" aria-hidden="true"><option value=""></option></select><button id="school-trigger" aria-haspopup="listbox">Select</button>'
+    const { session, page, tab } = await withJobTab()
+    const hidden = { display: 'none', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 }
+    page.facts.set(element('#country'), hidden)
+    page.facts.set(element('#school'), hidden)
+    page.selectStandIns.set(element('#country'), element('#trigger'))
+    page.selectStandIns.set(element('#school'), element('#school-trigger'))
+    const outcome = await asJob(session, async () => await session.fill({ selector: '#country' }, 'United States', tab))
+    expect(outcome).toMatchObject({ selected: 'United States', target: { name: 'Select an option' } })
+    expect(page.selected.get(element('#country'))).toEqual({ index: 1, force: true })
+    // The option is not in the select, and the dropdown the click opens leaves the focus on the page: there is nothing to search.
+    await expect(asJob(session, async () => await session.fill({ selector: '#school' }, 'New York University', tab)))
+      .rejects.toThrow(/^no option of #school matches "New York University", and its dropdown opened no search box/u)
+    expect(page.clicked).toEqual([element('#school-trigger')])
+    await session.close()
+  })
+
+  it('types nothing into one of several visible fields a selector matches, and names each by page order where it has no id', async () => {
+    document.body.innerHTML = '<label>Name <input id="name" placeholder="Type here..."></label>'
+      + '<div>How did you hear about us?<input placeholder="Type here..."></div><input placeholder="Type here..."><input id="bare">'
+    const { session, page, tab } = await withJobTab()
+    await expect(asJob(session, async () => await session.fill({ selector: 'input' }, 'LinkedIn', tab))).rejects.toThrow(
+      'input matches 4 fields a person can see, so nothing was typed: page order would pick one of them, and an answer can land in the wrong'
+      + ' field. The fields, as the page names them: "Name" → #name; "How did you hear about us?" → :nth-match(input, 2);'
+      + ' "Type here..." → :nth-match(input, 3); (no label) → #bare. Type again with the selector of the field you mean, or name it with field=<words of its label'
+      + ' or question>.')
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('lists the visible fields of a refused field\'s kind, and nothing beside a refused control that is no field', async () => {
+    document.body.innerHTML = '<textarea id="captcha"></textarea><button id="hidden">Verify</button><label>Notes <textarea id="notes"></textarea></label>'
+      + '<label>Email <input id="email"></label><select id="country" aria-label="Country"></select>'
+    const { session, page, tab } = await withJobTab()
+    const hidden = { display: 'none', width: 0, height: 0, viewportFraction: 0, occlusion: 0, clippingFraction: 0 }
+    page.facts.set(element('#captcha'), hidden)
+    page.facts.set(element('#hidden'), hidden)
+    // jsdom has no layout: give the visible fields a box, and the hidden ones none.
+    stub(Element.prototype, 'getBoundingClientRect', function (this: Element): DOMRect {
+      return ['captcha', 'hidden'].includes(this.id) ? new DOMRect(0, 0, 0, 0) : new DOMRect(0, 0, 200, 30)
+    })
+    const refused = await asJob(session, async () => await session.fill({ selector: '#captcha' }, 'x', tab)).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ActionRefusedError)
+    expect((refused as ActionRefusedError).blocked.visible).toEqual({ untrusted: 'https://jobs.example.com', content: '"Notes" → #notes\n"Email" → #email' })
+    const button = await asJob(session, async () => await session.click({ selector: '#hidden' }, tab)).catch((error: unknown) => error)
+    expect((button as ActionRefusedError).blocked.visible).toBeUndefined()
+    // A listing that fails costs only the list: the refusal stands as the guard gave it.
+    stub(Element.prototype, 'getBoundingClientRect', (): DOMRect => { throw new Error('layout is gone') })
+    const bare = await asJob(session, async () => await session.fill({ selector: '#captcha' }, 'x', tab)).catch((error: unknown) => error)
+    expect((bare as ActionRefusedError).blocked).toMatchObject({ rule: 'visibility' })
+    expect((bare as ActionRefusedError).blocked.visible).toBeUndefined()
     await session.close()
   })
 
   it('types at a point only into the editable field the click focused, through open shadow roots', async () => {
     document.body.innerHTML = '<input id="email" aria-label="Email"><textarea id="letter" aria-label="Letter"></textarea>'
       + '<input id="locked" aria-label="Locked" readonly><button id="send">Send</button><div id="host"></div>'
+      + '<div id="plain"></div><div id="pick" role="combobox" tabindex="0" aria-label="Pick one"></div>'
     const shadow = element('#host').attachShadow({ mode: 'open' })
-    shadow.innerHTML = '<input id="inner" aria-label="Inner">'
+    shadow.innerHTML = '<input id="inner" aria-label="Inner"><button id="go">Go</button>'
     const { session, page, tab } = await withJobTab()
     const typeInto = async (field: HTMLElement) => {
       stub(document, 'elementFromPoint', () => field.getRootNode() === shadow ? element('#host') : field)
@@ -1465,8 +1903,25 @@ describe('job-apply calls over the fake page', () => {
     await typeInto(element('#letter') as HTMLElement)
     await typeInto(shadow.querySelector('#inner') as HTMLElement)
     expect(page.inserted).toEqual(['text', 'text', 'text'])
-    await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow('The viewport point did not focus an editable field.')
-    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow('The viewport point did not focus an editable field.')
+    await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
+    await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*field=<words of its label or question>/u)
+    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one\./u)
+    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
+    ;(shadow.querySelector('#go') as HTMLElement).blur()
+    await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
+    await session.close()
+  })
+
+  it('says the page kept focus when the page cannot be asked what holds it', async () => {
+    document.body.innerHTML = '<div id="plain"></div>'
+    const { session, page, tab } = await withJobTab()
+    const original = page.page.evaluate.bind(page.page) as (fn: unknown, arg?: unknown) => Promise<unknown>
+    stub(page.page, 'evaluate', (async (fn: unknown, arg?: unknown) => String(fn).includes('shadowRoot')
+      ? await Promise.reject(new Error('Execution context was destroyed'))
+      : await original(fn, arg)) as never)
+    stub(document, 'elementFromPoint', () => element('#plain'))
+    await expect(asJob(session, async () => await session.fill({ point: { x: 5, y: 5 } }, 'text', tab)))
+      .rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
     await session.close()
   })
 

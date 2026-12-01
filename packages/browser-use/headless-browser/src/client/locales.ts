@@ -227,7 +227,7 @@ export const pt: Record<HeadlessBrowserKey, string> = {
   'stage.focus': 'Clique na tela para operar o navegador',
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The take-over page and its sidebar entry. */
     'headless-browser': HeadlessBrowserKey

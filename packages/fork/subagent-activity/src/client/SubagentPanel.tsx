@@ -10,8 +10,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconRefreshOutlineRegular, IconRightUpOutlineRegular, StateDot, Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'

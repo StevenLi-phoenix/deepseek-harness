@@ -6,7 +6,7 @@
  */
 
 import type { ReactNode } from 'react'
-import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: declares the 'settings.plugin-config' factory this card renders at its foot.
 import type {} from '@deepseek-ai/dsh-plugin-config/client'
 import type { ArchivedRow, ArchiveSweepView, ArchiveView } from '../views.ts'

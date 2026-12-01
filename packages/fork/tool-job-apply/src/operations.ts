@@ -49,6 +49,7 @@ export function forgetTrackerRows(): void {
 
 /** A tracker answer other than 200; `status` is a number the tracker chose, safe to log. */
 export class TrackerHttpError extends Error {
+  /** HTTP status of the answer. */
   readonly status: number
 
   /**
@@ -191,6 +192,8 @@ export interface TrackerFilter {
   company?: string | undefined
   role?: string | undefined
   url?: string | undefined
+  /** Rows to skip before the shown page, so a queue longer than one page can be read through. */
+  offset?: number | undefined
 }
 
 /** Lowercase letters and digits only, so "TikTok Inc." matches "tiktok" and "Software-Engineer" matches "software engineer". */
@@ -221,11 +224,12 @@ function compactRow(row: TrackerRow, fullNotes: boolean): Record<string, string 
 
 /**
  * List tracker rows. A company, role or URL filter reads every status and matches ignoring case and punctuation;
- * otherwise the tracker filters by status. Output is bounded: at most 40 rows, with full notes only when 5 or fewer match.
+ * otherwise the tracker filters by status. Output is bounded: at most 40 rows from `offset`, with full notes only when 5 or fewer match.
  * @param filter Model-supplied filters, fillers already removed.
  * @param token Service-provisioned token.
  * @param signal Cancellation from tool execution.
  * @param request HTTP transport.
+ * @param log Receives one line per read of the tracker (cache hit or fetch), for debugging.
  * @returns JSON text without the supplied bearer token.
  */
 export async function listTrackerRows(
@@ -273,13 +277,22 @@ export async function listTrackerRows(
       fallback = 'No row matched the role or URL; these are every row for the company.'
     }
   }
-  const shown = matched.slice(0, LIST_MAX_ROWS)
+  const offset = filter.offset ?? 0
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error(`Offset must be a whole number of rows from 0 (got ${String(offset)}).`)
+  const shown = matched.slice(offset, offset + LIST_MAX_ROWS)
+  const after = matched.length - offset - shown.length
   const fullNotes = matched.length <= LIST_FULL_NOTES
   return JSON.stringify({
     filter: search ? { company: filter.company, role: filter.role, url: filter.url, statuses: 'all' } : { status: status ?? 'all' },
     matched: matched.length,
     ...(fallback === undefined ? {} : { note: fallback }),
-    ...(matched.length > shown.length ? { omitted: matched.length - shown.length, hint: 'Newest first; add company, role or url to narrow.' } : {}),
+    ...(offset > 0 ? { offset } : {}),
+    ...(matched.length > shown.length ? {
+      omitted: matched.length - shown.length,
+      hint: after > 0
+        ? `Newest first; list again with offset ${String(offset + shown.length)} for the next ${String(Math.min(after, LIST_MAX_ROWS))} rows, or add company, role or url to narrow.`
+        : 'Newest first; add company, role or url to narrow.',
+    } : {}),
     ...(fullNotes ? {} : {
       notes: `Notes are shortened when more than ${LIST_FULL_NOTES} rows match; list by company and role to read a row's full notes before an update.`,
     }),

@@ -30,7 +30,7 @@ async function withAcme(options: Parameters<typeof harness>[0] = {}) {
 describe('watch tools registration', () => {
   it('registers watch_create, watch_list, and watch_delete with model-facing guidance', async () => {
     const { ctx } = await harness()
-    const schemas = ctx.tools.schemas()
+    const schemas = ctx.tools.getAll()
     const create = schemas.find(schema => schema.name === 'watch_create')!
     expect(create.description).toMatch(/baseline/)
     expect(create.description).toMatch(/NO_REPLY/)

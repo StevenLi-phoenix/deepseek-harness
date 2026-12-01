@@ -19,7 +19,7 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { OwnerNote } from '@deepseek-ai/dsh-event-bus'
 import { SESSION_FORMAT_VERSION, SessionId, type Session } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
@@ -115,7 +115,7 @@ async function bootApp(root: string, pool: MemoryMediaPool, google: FakeGoogle):
     async apply(ctx: Context) {
       ctx.provide('systemPrompt', { tools: () => () => {} } as never)
       await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(NativeToolRegistry)
     },
   }
   const modules = new Map<string, unknown>([
@@ -283,7 +283,7 @@ describe('Gmail through the real Loader, the real credential store, and a fake G
 
   it('disposing removes the routes, the sign-in page, and the tools', { timeout: 30_000 }, async () => {
     const app = await bootApp(newRoot(), new MemoryMediaPool(), new FakeGoogle())
-    const names = app.context.tools.definitions().map(tool => tool.name).filter(name => name.startsWith('gmail_')).sort()
+    const names = app.context.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('gmail_')).sort()
     expect(names).toEqual(['gmail_accounts', 'gmail_attachment', 'gmail_draft', 'gmail_modify', 'gmail_read', 'gmail_search', 'gmail_send'])
     await app.context.fiber.dispose()
     apps.splice(apps.indexOf(app), 1)

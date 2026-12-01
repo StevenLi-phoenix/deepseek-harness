@@ -396,9 +396,9 @@ describe('notify_rules and notify_rules_forget', () => {
   it('removes the tools and the service when their rows unload', async () => {
     const b = await bench()
     const tools = await b.ctx.plugin(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
-    expect(b.ctx.tools.schemas().map(schema => schema.name)).toContain('notify_rules')
+    expect(b.ctx.tools.getAll().map(schema => schema.name)).toContain('notify_rules')
     await tools.dispose()
-    expect(b.ctx.tools.schemas().map(schema => schema.name)).not.toContain('notify_rules')
+    expect(b.ctx.tools.getAll().map(schema => schema.name)).not.toContain('notify_rules')
     const learner = b.ctx.get('notifyLearning')!
     const dispose = vi.spyOn(learner, 'dispose')
     await b.ctx.fiber.dispose()

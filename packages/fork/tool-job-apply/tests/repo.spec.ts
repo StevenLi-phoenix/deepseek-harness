@@ -162,8 +162,57 @@ describe('JobRepository.read', () => {
     await writeFile(join(root, '.agents/skills/job-apply/references/Guide v2.md'), 'one\n二\nthree\n')
     await expect(repo.read('.agents/skills/job-apply/references/Guide v2.md', 2, 1)).resolves.toBe('二\n')
     await expect(repo.read('.agents/skills/job-apply/references/Guide v2.md', 8)).resolves.toBe('')
-    await expect(repo.read('TODO.md', 0)).rejects.toThrow('positive line number')
-    await expect(repo.read('TODO.md', 1, 401)).rejects.toThrow('1 through 400')
+    await writeFile(join(root, 'TODO.md'), 'a\nb\n')
+    // The nearest window answers a start below 1 or a limit above the cap; a limit below 1 still names what was given.
+    await expect(repo.read('TODO.md', 0)).resolves.toBe('a\nb\n')
+    await expect(repo.read('TODO.md', 2, 401)).resolves.toBe('b\n')
+    await expect(repo.read('TODO.md', 1, 0)).rejects.toThrow('(got start 1, limit 0); omit both to read the first 400 lines.')
+    await expect(repo.read('TODO.md', 1.5)).rejects.toThrow('whole line number')
+  })
+
+  it('searches an allowlisted file for the lines that contain a query', async () => {
+    await writeFile(join(root, 'answers.md'), '# Answers\nSponsorship: no\nWork authorization: F-1 OPT\n' + `${'x'.repeat(450)} sponsorship\n`)
+    await expect(repo.search('answers.md', ' SPONSORSHIP ')).resolves.toBe(
+      `2 matching line(s) in answers.md:\n2: Sponsorship: no\n4: ${'x'.repeat(400)}…`)
+    await expect(repo.search('answers.md', 'salary')).resolves.toBe('No line of answers.md contains "salary" (5 lines).')
+    await expect(repo.search('answers.md', '  ')).rejects.toThrow('Search needs a nonempty query.')
+    await expect(repo.search('.env', 'x')).rejects.toThrow('not readable')
+    await writeFile(join(root, 'TODO.md'), Array.from({ length: 45 }, (_, index) => `item ${String(index)}`).join('\n'))
+    const many = await repo.search('TODO.md', 'item')
+    expect(many).toMatch(/^45 matching line\(s\) in TODO\.md:\n1: item 0\n/u)
+    expect(many).toContain('40: item 39\n(5 more matches; narrow the query, or read from a line number with start and limit.)')
+  })
+
+  it('names the missing parent and the directories beside it', async () => {
+    await mkdir(join(root, 'cover_letters/Acme'), { recursive: true })
+    await mkdir(join(root, 'cover_letters/Globex'), { recursive: true })
+    await expect(repo.read('cover_letters/Acme Corp/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/Acme Corp/ does not exist.'
+      + ' Directories there: cover_letters/Acme/, cover_letters/Globex/.')
+  })
+
+  it('names the directories beside a missing parent at the clone root, and how many more there are past twenty', async () => {
+    await mkdir(join(root, 'logs'))
+    await expect(repo.read('cover_letters/Acme/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/ does not exist. Directories there: logs/.')
+    await Promise.all(Array.from({ length: 22 }, async (_, index) => mkdir(join(root, 'cover_letters', `Company ${String(index).padStart(2, '0')}`), { recursive: true })))
+    await expect(repo.read('cover_letters/Missing/letter.md')).rejects.toThrow(/Company 19\/, and 2 more\.$/u)
+  })
+
+  it('says a parent that is a file is not a directory, and names nothing beside it', async () => {
+    await writeFile(join(root, 'cover_letters'), 'not a directory\n')
+    await expect(repo.read('cover_letters/Acme/letter.md')).rejects.toThrow(
+      'Repository path parents must be real directories within the clone: cover_letters/ is not a directory.')
+  })
+
+  it.skipIf(process.getuid?.() === 0)('names a missing parent without a listing when the directory beside it cannot be read', async () => {
+    await mkdir(join(root, 'cover_letters'))
+    await chmod(join(root, 'cover_letters'), 0o300)
+    try {
+      await expect(repo.read('cover_letters/Missing/letter.md')).rejects.toThrow(/cover_letters\/Missing\/ does not exist\.$/u)
+    } finally {
+      await chmod(join(root, 'cover_letters'), 0o700)
+    }
   })
 
   it('limits both output lines and UTF-8 bytes, and rejects binary files', async () => {
@@ -195,7 +244,7 @@ describe('JobRepository.read', () => {
     const alias = join(fixture, 'clone-link')
     await symlink(root, alias)
     await expect(new JobRepository(alias, run).read('TODO.md')).rejects.toThrow('canonical directory')
-    await expect(repo.read('logs/secret.txt')).rejects.toThrow('real directories')
+    await expect(repo.read('logs/secret.txt')).rejects.toThrow('real directories within the clone: logs/ is reached through a link')
     await expect(repo.read('TODO.md')).rejects.toThrow('no links')
     await expect(repo.read('answers.md')).rejects.toThrow('no links')
   })
@@ -629,12 +678,28 @@ describe('JobRepository.git', () => {
     ])
   })
 
-  it('still reports the pull failure when aborting the rebase also fails', async () => {
+  it('names the conflicting files when a rebase pull stops on a conflict', async () => {
+    await initialize()
+    const calls: Array<readonly string[]> = []
+    const intercepted = new JobRepository(root, (file, args, abort) => {
+      const command = args.slice(args.indexOf('-C') + 2)
+      if (command[0] === 'pull') return Promise.reject(new Error('The fixed git command did not succeed (1)'))
+      if (command[0] === 'diff') return Promise.resolve('TODO.md\0logs/run.md\0')
+      if (command[0] === 'rebase') calls.push(command)
+      return command[0] === 'rebase' ? Promise.resolve('') : run(file, args, abort)
+    })
+    const failure = intercepted.git('pull', undefined, undefined, signal)
+    await expect(failure).rejects.toThrow('rebase conflict in TODO.md, logs/run.md; the rebase was aborted and local commits are kept')
+    expect(calls).toEqual([['rebase', '--abort']])
+  })
+
+  it('still reports the pull failure when listing conflicts and aborting the rebase also fail', async () => {
     await initialize()
     const intercepted = new JobRepository(root, (file, args, abort) => {
       const command = args.slice(args.indexOf('-C') + 2)
       if (command[0] === 'pull') return Promise.reject(new Error('The fixed git command did not succeed (1)'))
       if (command[0] === 'rebase') return Promise.reject(new Error('No rebase in progress'))
+      if (command[0] === 'diff') return Promise.reject(new Error('Not a conflicted index'))
       return run(file, args, abort)
     })
     await expect(intercepted.git('pull', undefined, undefined, signal)).rejects.toThrow('did not succeed (1)')
@@ -658,6 +723,20 @@ describe('JobRepository.git', () => {
     await git('config', '--global', '--unset', 'url.https://example.test/.insteadOf')
     await writeFile(join(root, '.git', 'commondir'), '../main/.git\n')
     await expect(repo.git('status', undefined, undefined, signal)).rejects.toThrow('ordinary clone')
+  })
+
+  it('syncs with a commit, a pull and a push, and says "done" for a quiet commit and an up-to-date pull', async () => {
+    await fakeClone()
+    const quiet = new JobRepository(root, fakeGit())
+    await expect(quiet.sync('Log batch', undefined, signal)).resolves.toBe('commit: done\npull: up to date\npush: done')
+  })
+
+  it('syncs only the pull and push when nothing changed, and asks for a message when something did', async () => {
+    await fakeClone()
+    const unchanged = new JobRepository(root, fakeGit(command => command[0] === 'status' ? '' : command[0] === 'pull' ? 'Already up to date.\n' : undefined))
+    await expect(unchanged.sync(undefined, undefined, signal)).resolves.toBe('commit: nothing to commit\npull: Already up to date.\npush: done')
+    const changed = new JobRepository(root, fakeGit())
+    await expect(changed.sync(undefined, undefined, signal)).rejects.toThrow('Sync needs a commit message when job-tracking files changed.')
   })
 
   it('refuses incomplete or unexpected Git records', async () => {

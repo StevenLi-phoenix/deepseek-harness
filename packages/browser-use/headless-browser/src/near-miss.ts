@@ -74,6 +74,8 @@ const KEY_PATTERNS: readonly { readonly pattern: RegExp; readonly exact: boolean
   { pattern: new RegExp(String.raw`\[\s*name\s*=\s*(?:${QUOTED}|${REGEX})\s*[is]?\s*\]`, 'gu'), exact: false, inRole: true },
   { pattern: new RegExp(String.raw`\[\s*(?:aria-label|placeholder|title)\s*[*^$~|]?=\s*(?:${QUOTED})\s*[is]?\s*\]`, 'gu'), exact: false },
   { pattern: new RegExp(String.raw`internal:label=(?:${QUOTED}|${REGEX})`, 'gu'), exact: false },
+  // `field=` compares the words of a field's label or question, as `:has-text` compares text.
+  { pattern: new RegExp(String.raw`(?:^|\s)field=(?:${QUOTED}|${REGEX}|(.+?))\s*$`, 'gu'), exact: false },
 ]
 
 /**
@@ -127,6 +129,25 @@ export function selectorKey(selector: string): NameKey | undefined {
 }
 
 /**
+ * The words an id or name in a selector spells, for a selector that names no
+ * words otherwise: a worker guesses a field's id from its label (Roblox's
+ * Greenhouse form had no `input#legal_name`), so `#legal_name` asks for
+ * "legal name" and `[name*='city']` for "city". The last one in the selector
+ * counts. An id that is a number, a hex token or an escaped character
+ * (Avature's `6823`, Ashby's UUIDs) spells nothing.
+ * @param selector - the model's selector.
+ * @returns the key, compared like `:has-text`, or nothing.
+ */
+export function identifierKey(selector: string): NameKey | undefined {
+  const IDENTIFIER = /#((?:[\w-]|\\.)+)|\[\s*(?:id|name)\s*[*^$~|]?=\s*(?:"([^"]*)"|'([^']*)'|([\w-]+))\s*[is]?\s*\]/gu
+  let last: string | undefined
+  for (const match of selector.matchAll(IDENTIFIER)) last = match[1] ?? match[2] ?? match[3] ?? match[4]
+  if (last === undefined || last.includes('\\') || /^[\da-f-]+$/iu.test(last)) return undefined
+  const words = last.replace(/([a-z])([A-Z])/gu, '$1 $2').replace(/[\d_\-[\].]+/gu, ' ').replace(/\s+/gu, ' ').trim().toLowerCase()
+  return /[a-z]{3}/u.test(words) ? { text: words, exact: false } : undefined
+}
+
+/**
  * Find the elements a page names by one key. Playwright serialises this
  * function, so it is self-contained. A match inside a control or link that also
  * matches yields to it, and plain text that holds another match yields to the
@@ -138,7 +159,9 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   const LIMIT = 3
   const MAX_TEXT = 300
   const fold = (text: string): string => text.replace(/\s+/gu, ' ').trim()
-  const loose = fold(key.text).toLowerCase()
+  // Asterisks are required markers, often drawn by CSS, so a key that names one still finds the field.
+  const bare = (text: string): string => fold(text.replace(/\*/gu, ' ')).toLowerCase()
+  const loose = key.flags === undefined ? bare(key.text) : fold(key.text).toLowerCase()
   let test: (name: string) => boolean
   let maxLength = MAX_TEXT
   if (key.flags !== undefined) {
@@ -151,7 +174,7 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     test = name => pattern.test(name)
   } else {
     if (loose === '') return []
-    test = key.exact ? name => name.toLowerCase() === loose : name => name.toLowerCase().includes(loose)
+    test = key.exact ? name => bare(name) === loose : name => bare(name).includes(loose)
     if (!key.exact) maxLength = Math.max(80, loose.length * 3)
   }
   const CONTROL = 'input:not([type=hidden]), select, textarea, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]'
@@ -199,7 +222,7 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     } else if (tag !== 'select' && tag !== 'textarea') {
       // textContent is cheap and holds every rendered word, so it rules an element out before layout is asked for.
       const raw = fold(element.textContent)
-      if (raw !== '' && (key.flags !== undefined ? test(raw) : raw.toLowerCase().includes(loose))) push('text', textOf(element))
+      if (raw !== '' && (key.flags !== undefined ? test(raw) : bare(raw).includes(loose))) push('text', textOf(element))
     }
     return names
   }
@@ -213,7 +236,8 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   // A DOM without CSS.escape (a test document) gets a backslash before every character outside [\w-].
   const cssEscape = (globalThis as { CSS?: { escape?: (value: string) => string } }).CSS?.escape
   const unique = (element: Element): string | undefined => {
-    if (element.id === '') return undefined
+    // An id inside a shadow root is no address: Playwright's CSS pierces shadow roots and can find its host too.
+    if (element.id === '' || element.getRootNode() !== element.ownerDocument) return undefined
     const escaped = `#${cssEscape === undefined ? element.id.replace(/[^\w-]/gu, '\\$&') : cssEscape(element.id)}`
     return element.ownerDocument.querySelectorAll(escaped).length === 1 ? escaped : undefined
   }
@@ -230,7 +254,16 @@ export function findNamedElements(key: NameKey): NamedElement[] {
   const body = document.body as HTMLElement | null
   if (body === null) return []
   const matches: { readonly element: Element; readonly via: NamedElement['via']; readonly name: string }[] = []
-  for (const element of Array.from(body.querySelectorAll('*')).slice(0, 25_000)) {
+  // Web-component forms (SmartRecruiters' spl-input) keep the input and its label in an open shadow root.
+  const all: Element[] = []
+  const collect = (root: ParentNode): void => {
+    for (const element of Array.from(root.querySelectorAll('*'))) {
+      all.push(element)
+      if (element.shadowRoot !== null) collect(element.shadowRoot)
+    }
+  }
+  collect(body)
+  for (const element of all.slice(0, 25_000)) {
     if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'path'].includes(element.tagName)) continue
     const hit = namesOf(element).find(({ name }) => test(name))
     if (hit !== undefined) matches.push({ element, ...hit })
@@ -249,7 +282,13 @@ export function findNamedElements(key: NameKey): NamedElement[] {
     const role = implicitRole(element)
     const idSelector = unique(element)
     const field = element.matches(INTERACTIVE) ? undefined : fieldOf(element)
-    const fieldSelector = field === undefined ? undefined : unique(field)
+    // A field with no id (Lever's custom-question textareas) is named by its unique name attribute.
+    const named = field?.getAttribute('name') ?? ''
+    const byName = field === undefined || named === '' ? undefined : `${field.tagName.toLowerCase()}[name=${JSON.stringify(named)}]`
+    const fieldSelector = field === undefined
+      ? undefined
+      : unique(field) ?? (byName !== undefined && field.getRootNode() === element.ownerDocument
+        && element.ownerDocument.querySelectorAll(byName).length === 1 ? byName : undefined)
     return {
       tag: element.tagName.toLowerCase(),
       ...role === undefined ? {} : { role },
@@ -318,11 +357,13 @@ function describe(miss: NearMiss): string {
  * The advice a selector miss carries.
  * @param key - the words the selector named, if it named any.
  * @param misses - the elements the page names that way.
+ * @param embedded - the origin of the embedded page the misses are in, when the page itself named nothing that way.
  * @returns one line for the model.
  */
-export function missAdvice(key: NameKey | undefined, misses: readonly NearMiss[]): string {
+export function missAdvice(key: NameKey | undefined, misses: readonly NearMiss[], embedded?: string): string {
   if (key === undefined) return DEFAULT_MISS_ADVICE
   const words = key.flags === undefined ? JSON.stringify(key.text) : `/${key.text}/${key.flags}`
   if (misses.length === 0) return `nothing on the page is named ${words} either, so the step may not have loaded; read the page before retrying`
-  return `the page names ${words} on ${misses.map(describe).join('; ')}. Retry with one of these selectors`
+  const where = embedded === undefined ? 'the page' : `the embedded page ${embedded}`
+  return `${where} names ${words} on ${misses.map(describe).join('; ')}. Retry with one of these selectors`
 }

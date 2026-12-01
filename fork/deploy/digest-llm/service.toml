@@ -1,0 +1,56 @@
+# Page-digest model for DSH web_fetch `prompt`: Gemma 4 E4B (QAT 4-bit, MLX), loaded on demand by serve.py and
+# unloaded after DIGEST_IDLE_S idle seconds. Listens on 127.0.0.1 only.
+# Install: uv venv --python 3.12 /Users/Shared/ams-apps/digest-llm/.venv; `uv pip install mlx-lm`;
+#   HF_HOME=/Users/Shared/ams-apps/digest-llm/hf hf download mlx-community/gemma-4-E4B-it-qat-4bit;
+#   point /Users/Shared/ams-apps/digest-llm/model at the downloaded snapshot; copy serve.py next to it.
+# Secret (ams secret set digest-llm DIGEST_KEY, value on stdin): the same value as VLLM_DIGEST_KEY in DSH's .env.
+id = "digest-llm"
+name = "DSH page-digest model (on demand)"
+secrets = ["DIGEST_KEY"]
+
+[start]
+argv = ["/Users/Shared/ams-apps/digest-llm/.venv/bin/python", "/Users/Shared/ams-apps/digest-llm/serve.py"]
+workdir = "/Users/Shared/ams-apps/digest-llm"
+
+[env]
+DIGEST_PORT = "${PORT_main}"
+DIGEST_MODEL_PATH = "/Users/Shared/ams-apps/digest-llm/model"
+DIGEST_IDLE_S = "120"
+# Memory guard (serve.py): loads need normal kernel memory pressure and this much free+inactive+purgeable memory;
+# critical pressure stops the model at once, warn pressure for DIGEST_WARN_UNLOAD_S stops it when idle, and either
+# pauses loads for DIGEST_COOLDOWN_S. Two pages decode at once (each long page adds about 1.4 GB).
+DIGEST_MIN_AVAILABLE_MB = "2500"
+DIGEST_WARN_UNLOAD_S = "20"
+DIGEST_COOLDOWN_S = "300"
+DIGEST_DECODE_CONCURRENCY = "2"
+DIGEST_CACHE_LIMIT_MB = "512"
+HF_HUB_OFFLINE = "1"
+PYTHONDONTWRITEBYTECODE = "1"
+TMPDIR = "/tmp"
+
+[ports]
+main = 18765
+
+[runtime]
+kind = "none"
+
+[health]
+kind = "http"
+port = "main"
+path = "/health"
+interval_s = 30
+timeout_s = 10
+start_period_s = 30
+
+[stop]
+signal = "SIGTERM"
+timeout_s = 20
+
+[restart]
+policy = "always"
+max_retries = 20
+backoff_s = 5
+backoff_max_s = 300
+
+[logging]
+format = "level-prefix"

@@ -168,7 +168,7 @@ export const zh = {
 /** The Gmail section's key union. */
 export type GmailKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The Gmail section's copy. */
     'gmail': GmailKey

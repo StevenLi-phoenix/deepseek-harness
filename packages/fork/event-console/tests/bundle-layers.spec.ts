@@ -123,6 +123,21 @@ describe('fork bundle layers', () => {
     }
   })
 
+  it('keeps apply_patch off for PTC and unattended without replacing the PTC tool roster', () => {
+    const event = entries('fork/bundles/event/cordis.patch.yml')
+    const unattended = event.flatMap(row => row.insert ?? []).find(row => row.id === 'preset-unattended')
+    expect(unattended?.config?.plugins?.find(row => row.id === 'tool-fs')?.config).toMatchObject({ applyPatch: false })
+    const ptc = entries('packages/bundle/web-app/presets/ptc.patch.yml').flatMap(row => row.insert ?? []).find(row => row.id === 'preset-ptc')
+    const override = event.find(row => row.id === 'preset-ptc')
+    expect(ptc?.config?.plugins).toBeDefined()
+    expect(override?.config).toEqual({
+      ...ptc?.config,
+      plugins: ptc?.config?.plugins?.map(row => row.id === 'tool-fs'
+        ? { ...row, config: { ...row.config, applyPatch: false } }
+        : row),
+    })
+  })
+
   it('ships a translated README pair for every bundle', () => {
     for (const layer of forkBundleLayers()) {
       for (const name of ['README.md', 'README.zh.md', 'README.i18n.yaml']) {

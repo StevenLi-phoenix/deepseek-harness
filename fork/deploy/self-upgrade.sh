@@ -158,10 +158,13 @@ stage_plugins() {
 
 replace_running() {
   local name unpacked
-  # A plugin imports only when the reconcile starts it, so a file swapped ahead of that is not half-read.
+  # A plugin imports only when the reconcile starts it, so a file swapped ahead of that is not half-read. Old files stay: a
+  # module already in memory keeps importing its own hashed chunks lazily, and deleting them broke every web_fetch from the
+  # 2026-11-27 17:54 hot deploy until the next restart ("Cannot find module …/dsh-web-fetch-http/lib/public-only-j0CjXJdR.js").
+  # A restart deploys a fresh build directory, which drops them.
   while read -r name unpacked; do
     log "replacing $name"
-    /usr/bin/rsync -rlpc --delete --exclude node_modules "$unpacked/package/" "$APPS/current/node_modules/$name/"
+    /usr/bin/rsync -rlpc --exclude node_modules "$unpacked/package/" "$APPS/current/node_modules/$name/"
   done <"$STAGE/changed"
   "$HERE/install-fork-files.sh" "$(git rev-parse --show-toplevel)" "$APPS/current"
 }

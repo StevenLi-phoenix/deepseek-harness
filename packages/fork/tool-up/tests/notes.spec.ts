@@ -8,7 +8,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as ToolUp from '../src/index.ts'
@@ -55,7 +55,7 @@ async function mount(options: { persistent?: string; bus?: boolean; guard?: fals
     ctx.provide('contentGuard' as never, { check: async (text: string, purpose: never) => { asked.push({ text, purpose }); return check(text, purpose) } } as never)
   }
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') }, ...options.config } as never))
   let n = 0
   const call = async (args: unknown, sessionId = 'up-1') => {
@@ -246,7 +246,7 @@ describe('bili_channel_note', () => {
     contexts.push(ctx)
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
     await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(NativeToolRegistry)
     const gate: SessionGate = { refusal: () => undefined, take: () => true }
     mountNotes(ctx, { callsPerTurn: 5, notes: { file: join(await tmp(), 'notes.json'), maxEntries: 30, maxChars: 40 } }, gate)
     const batch = await ctx.tools.execute({

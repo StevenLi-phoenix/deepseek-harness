@@ -185,7 +185,7 @@ describe('take-over routes', () => {
     const app = await boot()
     const response = await fetch(`${app.base}${STATUS_PATH}`, { headers: { 'x-test-peer': 'owner' } })
     expect(response.status).toBe(200)
-    await expect(response.json()).resolves.toEqual({ holder: 'agent', launched: false, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
+    await expect(response.json()).resolves.toEqual({ holder: 'agent', launched: false, evictedTabs: 0, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
   })
 
   it('refuses an admitted peer that is not the owner on the live socket', async () => {

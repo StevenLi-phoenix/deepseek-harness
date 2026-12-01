@@ -23,13 +23,24 @@ echo "upgrade: building $SHA"
 node "$ROOT/fork/deploy/check-owner-names.mjs" --self-test
 node "$ROOT/fork/deploy/check-owner-names.mjs"
 pnpm install --frozen-lockfile
-pnpm run build:official
-pnpm exec vitest run packages/fork
+# The mini has 16 GB shared with the running DSH, its browser and the digest model. Ten parallel build workers (one per
+# core, the local default) took about 9 GB and, with the digest model, pushed it into swap (2026-11-30). DSH_BUILD_WORKERS
+# caps the build gates and the Vitest forks; a build takes longer, the running service keeps its memory.
+WORKERS=${DSH_BUILD_WORKERS:-3}
+echo "upgrade: $WORKERS build worker(s); memory pressure $(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo '?') (1 normal, 2 warn, 4 critical)"
+DSH_GATE_CONCURRENCY=$WORKERS pnpm run build:official
+pnpm exec vitest run packages/fork --maxWorkers="$WORKERS"
 if [ -n "$BUILD_ONLY" ]; then
   "$ROOT/fork/deploy/pack-hot-plugins.sh" "$DIST/hot"
 elif [ ! -d "$DIST/dsh" ]; then
-  pnpm run release:pack --family vendor --out "$DIST/vendor"
-  pnpm run release:pack --family dsh --out "$DIST/dsh"
+  # Pack beside the final directories and rename only after both packs succeed: a pack killed halfway must not leave a
+  # directory that the next build of this commit takes as finished (2026-11-30: a stopped deploy left dist/<sha>/dsh
+  # without the dsh tarball, and the retry installed a build with no lib/bin.js).
+  rm -rf "$DIST/vendor.partial" "$DIST/dsh.partial" "$DIST/vendor"
+  pnpm run release:pack --family vendor --out "$DIST/vendor.partial"
+  pnpm run release:pack --family dsh --out "$DIST/dsh.partial"
+  mv "$DIST/vendor.partial" "$DIST/vendor"
+  mv "$DIST/dsh.partial" "$DIST/dsh"
 fi
 "$ROOT/fork/deploy/check-prune-builds.sh"
 # Only this commit's tarballs stay: every deploy adds a directory, and any commit rebuilds from git.

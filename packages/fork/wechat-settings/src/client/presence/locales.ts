@@ -62,7 +62,7 @@ export const zh = {
 /** The presence namespace key union. */
 export type PresenceKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The quiet-hours section's copy. */
     'presence': PresenceKey

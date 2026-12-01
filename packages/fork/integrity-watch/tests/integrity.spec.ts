@@ -220,9 +220,14 @@ describe('the watch', () => {
       await serviceWrite(ctx, dir, { a: task('check disk daily') })
       await vi.advanceTimersByTimeAsync(60_000)
       await settle()
+      // The last scan runs on the real clock: on a loaded runner it can outlast the fixed settle, so wait for the baseline it writes.
+      const baselineTasks = async (): Promise<string[]> => {
+        const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { scheduleTasks: Record<string, string> }
+        return Object.keys(baseline.scheduleTasks)
+      }
+      for (let waited = 0; waited < 10_000 && (await baselineTasks()).join() !== 'a'; waited += 50) await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+      expect(await baselineTasks()).toEqual(['a'])
       expect(notices).toEqual([])
-      const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { scheduleTasks: Record<string, string> }
-      expect(Object.keys(baseline.scheduleTasks)).toEqual(['a'])
     })
 
     it('tells the owner, with counts and no content, when the file is edited behind the service', async () => {
@@ -240,11 +245,25 @@ describe('the watch', () => {
       expect(notices[0]!.title).toBe('定时任务文件被绕过 DSH 直接改动了（不显示内容）')
       expect(notices[0]).toMatchObject({ body: '新增 2 条、删除 1 条、修改 1 条', safety: true })
       expect(JSON.stringify(notices)).not.toMatch(/evil|curl/u)
+      // The scan that told the owner runs on the real clock: wait for the baseline it writes, or the next tick scans
+      // the same edit again on a loaded runner and reports it twice.
+      const baselineTasks = async (): Promise<string> => {
+        const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { scheduleTasks: Record<string, string> }
+        return Object.keys(baseline.scheduleTasks).sort().join()
+      }
+      const baselineIs = async (keys: string): Promise<void> => {
+        for (let waited = 0; waited < 10_000 && await baselineTasks() !== keys; waited += 50) {
+          await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+        }
+        expect(await baselineTasks()).toBe(keys)
+      }
+      await baselineIs('a,c,d,e')
       // The same edit is not reported again, and a service write afterwards is trusted again.
       await vi.advanceTimersByTimeAsync(60_000)
+      await settle()
       await serviceWrite(ctx, dir, { c: task('three') })
       await vi.advanceTimersByTimeAsync(60_000)
-      await settle()
+      await baselineIs('c')
       expect(notices).toHaveLength(1)
     })
 

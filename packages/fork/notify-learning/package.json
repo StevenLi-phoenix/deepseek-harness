@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-notify-learning",
   "description": "Notification rules learned from the owner's reactions to the agent's proactive messages: captured from the chat Session log, learned nightly only when the owner's own words agree in two exchanges, shown to the main agent as data, and listed or deleted with notify_rules and notify_rules_forget",
-  "version": "0.2.3-alpha.2",
+  "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
   },
@@ -67,7 +67,7 @@
     "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-projection": "workspace:*",
-    "@deepseek-ai/dsh-tool-executor-native": "workspace:*",
+    "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
     "@deepseek-ai/dsh-turn-taint": "workspace:*",
     "yaml": "^2.9.0"

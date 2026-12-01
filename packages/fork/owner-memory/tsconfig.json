@@ -24,7 +24,7 @@
       "path": "../../core/tools"
     },
     {
-      "path": "../../core/tool-executor-native"
+      "path": "../../core/tool-registry-native"
     },
     {
       "path": "../../llm/llm"

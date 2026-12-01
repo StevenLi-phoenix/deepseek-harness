@@ -4,7 +4,9 @@
     "rootDir": "src",
     "outDir": "lib/types"
   },
-  "include": ["src"],
+  "include": [
+    "src"
+  ],
   "references": [
     {
       "path": "../../../vendor/cosmokit"
@@ -31,7 +33,16 @@
       "path": "../../util/output-retention"
     },
     {
+      "path": "../../util/launch-environment"
+    },
+    {
       "path": "../web"
+    },
+    {
+      "path": "../../preset/agent-preset-registry"
+    },
+    {
+      "path": "../../credentials/credentials"
     }
   ]
 }

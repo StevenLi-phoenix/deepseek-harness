@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { format } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,13 +37,20 @@ async function mount(
   const ctx = new Context()
   contexts.push(ctx)
   const logs: string[] = []
-  ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
+  const lines: string[] = []
+  ctx.logger.exporter({
+    levels: { default: 3 },
+    export: (message) => {
+      logs.push(`${message.type} ${String(message.args[0])}`)
+      lines.push(format(...message.args as [string]))
+    },
+  })
   if (options.withoutLlm !== true) await ctx.plugin(LlmRuntime)
   const adapter = new MockAdapter(script, options.reasoning === 'none' ? undefined : (options.reasoning ?? DEFAULT_REASONING) as never)
   if (options.withoutLlm !== true) ctx.llm.registerAdapter(['mock', 'other'], adapter)
   if (defaultModel) ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'cheap', reasoningEffort: 'low' }) } as never)
   const fiber = await ctx.plugin(Guard, Guard.Config({ dir, memoryFile: join(dir, 'memory.jsonl'), ...config } as never))
-  return { ctx, adapter, dir, logs, fiber }
+  return { ctx, adapter, dir, logs, lines, fiber }
 }
 
 describe('plugin', () => {
@@ -133,6 +141,11 @@ describe('plugin', () => {
     const { logs } = await mount([])
     expect(logs.some(line => line.includes('content-guard: layers patterns=%s canary=%s memory=%s llm=%s'))).toBe(true)
   })
+
+  it('names the screening route it was given in its start log', async () => {
+    const { lines } = await mount([], { screen: { provider: 'p', model: 'screen-model' } } as never)
+    expect(lines.some(line => line.includes('content-guard: page screening on p/screen-model at effort medium'))).toBe(true)
+  })
 })
 
 describe('directory and pruning', () => {
@@ -172,6 +185,7 @@ describe('configuration', () => {
     expect(Guard.Config({} as never)).toMatchObject({
       layers: { patterns: true, canary: true, memory: true, llm: true }, blockLinks: true, extraCanaries: [],
       timeoutMs: 20_000, maxOutputTokens: 400, maxChars: 20_000, cacheHours: 24, rawRetentionDays: 14,
+      screen: { reasoningEffort: 'medium', timeoutMs: 60_000, maxOutputTokens: 2000, maxChars: 400_000, writeWindowHours: 24, writeMaxSentences: 100 },
     })
   })
 
@@ -180,5 +194,6 @@ describe('configuration', () => {
     contexts.push(ctx)
     expect(() => { Guard.apply(ctx, Guard.Config({ canaryFile: 'canaries.txt' } as never)) }).toThrow(/absolute/u)
     expect(() => { Guard.apply(ctx, Guard.Config({ provider: 'x' } as never)) }).toThrow(/together/u)
+    expect(() => { Guard.apply(ctx, Guard.Config({ screen: { model: 'x' } } as never)) }).toThrow('screen.provider and screen.model must be set together')
   })
 })

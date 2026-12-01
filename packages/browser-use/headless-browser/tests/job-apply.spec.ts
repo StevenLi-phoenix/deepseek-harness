@@ -174,9 +174,14 @@ it.skipIf(!existsSync(chromium.executablePath()))('closes a denied popup without
   }
 }, 120_000)
 
-it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an idle job Session at the tab cap and reports a full strip it cannot free', async () => {
+const CAP_EVICTION_LOG = 'headless-browser: evicted tab %s idleMs=%d owner=%s reason=%s'
+
+// Owner rule (2026-12-01): never close a working Session’s tab.
+it.skipIf(!existsSync(chromium.executablePath()))('refuses a full strip of working owners, then lets a normal open evict an idle job Session’s least recently touched tab', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-job-tabs-'))
-  const infos: string[] = []
+  const info = vi.fn<(format: string, ...args: unknown[]) => void>()
+  const running = new Set(['owner', 'busy', 'idle'])
+  let clock = 1_000_000
   const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Posting ${req.url}</title>`) })
   let browser: HeadlessBrowserSession | undefined
   try {
@@ -185,32 +190,127 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an idle job
     if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
     const base = `http://jobs.example.test:${bound.port}`
     browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false } as Config), {
-      debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
+      debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
         args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
       }),
       probe: { listProcesses: async () => [] },
-      jobTabIdleMs: 0,
+      now: () => clock,
+      isSessionRunning: session => running.has(session),
     })
     const active = browser
     const as = <T>(session: string, operation: () => Promise<T>) => active.runJob(session, new ActionGuard({ sensitivePolicy: 'job-apply' }), operation)
-    // The owner's own tabs, the boot page among them, fill the strip: nothing may be closed for a job Session, and the error says why.
-    const ownerTabs: string[] = [(await active.open(`${base}/owner-boot`)).tab]
-    for (let n = 0; active.tabs().state().length < MAX_TABS; n++) ownerTabs.push((await active.open(`${base}/owner-${n}`, true)).tab)
+    const ownerTabs: string[] = [(await active.open(`${base}/owner-boot`, false, false, undefined, 'owner')).tab]
+    for (let n = 0; active.tabs().state().length < MAX_TABS; n++) {
+      ownerTabs.push((await active.open(`${base}/owner-${n}`, true, false, undefined, 'owner')).tab)
+    }
+    expect(ownerTabs.map(tab => active.tabs().owner(tab))).toEqual(Array.from({ length: MAX_TABS }, () => 'owner'))
     await expect(as('busy', async () => await active.open(`${base}/busy`, true))).rejects.toThrow(/at most 8 tabs/u)
     await active.closeTab(ownerTabs.pop())
     await active.closeTab(ownerTabs.pop())
-    const idle = [(await as('idle', async () => await active.open(`${base}/idle-1`, true))).tab]
-    idle.push((await as('idle', async () => await active.open(`${base}/idle-2`, true))).tab)
+    const first = await as('idle', async () => await active.open(`${base}/idle-1`, true))
+    clock += 1_000
+    const second = await as('idle', async () => await active.open(`${base}/idle-2`, true))
+    clock += 1_000
+    await as('idle', async () => await active.read({}, first.tab))
     expect(active.tabs().state()).toHaveLength(MAX_TABS)
-    const busy = await as('busy', async () => await active.open(`${base}/busy`, true))
+    running.delete('idle')
+    clock += 1_000
+    const busy = await active.open(`${base}/busy`, true, false, undefined, 'busy')
     expect(busy.title).toBe('Posting /busy')
     const left = active.tabs().state().map(tab => tab.id)
-    expect(left).not.toContain(idle[0])
-    expect(left).toContain(idle[1])
+    expect(left).toHaveLength(MAX_TABS)
+    expect(left).not.toContain(second.tab)
+    expect(left).toContain(first.tab)
     for (const tab of ownerTabs) expect(left).toContain(tab)
-    expect(infos.some(line => line.includes('closed idle job-apply tab') && line.includes(idle[0] ?? 'missing'))).toBe(true)
+    expect(info).toHaveBeenCalledWith(CAP_EVICTION_LOG, second.tab, expect.any(Number), 'idle', 'cap')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)
+
+it.skipIf(!existsSync(chromium.executablePath()))('evicts enough idle job tabs to fit the cap after a popup burst without closing a working Session’s tab', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-tabs-'))
+  const info = vi.fn<(format: string, ...args: unknown[]) => void>()
+  const running = new Set(['owner', 'finder', 'apply'])
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html')
+    // The search page opens three employer pages at once, as LinkedIn's "Apply on company website" does one at a time.
+    res.end(req.url === '/search'
+      ? '<title>Search</title><script>for (const n of [1, 2, 3]) window.open("/employer-" + n)</script>'
+      : `<title>Posting ${req.url}</title>`)
+  })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false, maxTabs: 2 } as Config), {
+      debug: () => {}, info, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+      isSessionRunning: session => running.has(session),
+    })
+    const active = browser
+    const as = <T>(session: string, operation: () => Promise<T>) => active.runJob(session, new ActionGuard({ sensitivePolicy: 'job-apply' }), operation)
+    const owner = await active.open(`${base}/owner`, false, false, undefined, 'owner')
+    await as('finder', async () => await active.open(`${base}/search`, true))
+    await expect.poll(() => active.tabs().state().length, { timeout: 10_000 }).toBe(5)
+    running.delete('finder')
+    const applied = await as('apply', async () => await active.open(`${base}/apply`, true))
+    expect(applied.title).toBe('Posting /apply')
+    expect(active.tabs().state().map(tab => tab.id).sort()).toEqual([owner.tab, applied.tab].sort())
+    const evictions = info.mock.calls.filter(([format]) => format === CAP_EVICTION_LOG)
+    expect(evictions.map(([, , , owner, reason]) => [owner, reason])).toEqual(Array.from({ length: 4 }, () => ['finder', 'cap']))
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)
+
+it('reads the tab cap from maxTabs, eight by default and at most 32', () => {
+  expect(Config({} as Config).maxTabs).toBe(MAX_TABS)
+  expect(Config({ maxTabs: 12 } as Config).maxTabs).toBe(12)
+  expect(() => Config({ maxTabs: 33 } as Config)).toThrow()
+})
+
+it.skipIf(!existsSync(chromium.executablePath()))('honors the configured cap without reclaiming idle tabs when tabIdleMinutes is zero', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-cap-'))
+  const info = vi.fn<(format: string, ...args: unknown[]) => void>()
+  const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Posting ${req.url}</title>`) })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false, maxTabs: 3, tabIdleMinutes: 0 } as Config), {
+      debug: () => {}, info, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+      isSessionRunning: session => session === 'busy',
+    })
+    const active = browser
+    await active.open(`${base}/owner-boot`, false, false, undefined, 'owner')
+    for (let n = 0; active.tabs().state().length < 3; n++) await active.open(`${base}/owner-${n}`, true, false, undefined, 'owner')
+    const before = active.tabs().state().map(tab => tab.id)
+    expect(before).toHaveLength(3)
+    await expect(active.runJob('busy', new ActionGuard({ sensitivePolicy: 'job-apply' }), async () => await active.open(`${base}/busy`, true))).rejects.toThrow(/at most 3 tabs/u)
+    expect(active.tabs().state().map(tab => tab.id)).toEqual(before)
+    expect(info.mock.calls.some(([format]) => format === CAP_EVICTION_LOG)).toBe(false)
   } finally {
     await browser?.close()
     server.closeAllConnections()
@@ -222,6 +322,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an idle job
 it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s popup at the cap and hands an idle Session’s tabs to the next worker', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-job-lease-'))
   const infos: string[] = []
+  const running = new Set(['owner', 'a', 'b', 'c'])
   let port = 0
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html')
@@ -247,26 +348,38 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s p
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
+      isSessionRunning: session => running.has(session),
     })
     const active = browser
     const as = <T>(session: string, operation: () => Promise<T>) => active.runJob(session, new ActionGuard({ sensitivePolicy: 'job-apply' }), operation)
     const open = () => active.tabs().state().map(tab => tab.id)
-    await active.open(`${base}/owner-boot`)
-    for (let n = 0; open().length < MAX_TABS - 2; n++) await active.open(`${base}/owner-${n}`, true)
+    const owner = await active.open(`${base}/owner-boot`, false, false, undefined, 'owner')
+    for (let n = 0; open().length < MAX_TABS - 2; n++) await active.open(`${base}/owner-${n}`, true, false, undefined, 'owner')
     const posting = await as('a', async () => await active.open(`${base}/apply`, true))
     const clicked = await as('a', async () => await active.click({ selector: '#apply' }, posting.tab))
     const popup = clicked.popups?.[0]?.tab ?? 'missing'
     expect(open()).toHaveLength(MAX_TABS)
     expect(await active.currentJobHost('a')).toBe('ats.example.test')
 
-    // Worker a just clicked Apply: its popup stays, and b is told the strip is busy rather than to close a tab.
+    // The transfer delay still applies between turns.
+    running.delete('a')
     clock += 1_000
-    await expect(as('b', async () => await active.open(`${base}/b`, true))).rejects.toThrow(/at most 8 tabs; every tab belongs to a Session still working/u)
-    expect(open()).toContain(popup)
     await expect(as('b', async () => await active.read({}, posting.tab))).rejects.toThrow('still working in it')
 
-    // After a goes quiet, b sent to continue the form lists a's tabs, resumes one by URL and takes it over.
+    // A turn can run longer than the transfer delay without using the browser.
+    running.add('a')
     clock += JOB_TAB_IDLE_MS
+    await expect(as('b', async () => await active.open(`${base}/b`, true))).rejects.toThrow(/at most 8 tabs/u)
+    expect(open()).toContain(popup)
+    expect(await as('b', async () => await active.listTabs())).toEqual([])
+    await expect(as('b', async () => await active.read({}, posting.tab))).rejects.toThrow('still working in it')
+
+    running.delete('owner')
+    await expect(as('b', async () => await active.read({}, owner.tab))).rejects.toThrow(/not owned/u)
+    expect(active.tabs().owner(owner.tab)).toBe('owner')
+    running.add('owner')
+
+    running.delete('a')
     expect((await as('b', async () => await active.listTabs())).map(tab => tab.id).sort()).toEqual([posting.tab, popup].sort())
     expect((await as('b', async () => await active.resumeTab({ urlSubstring: '/form' }))).tab).toBe(popup)
     expect(active.tabs().owner(popup)).toBe('job-apply:b')
@@ -274,8 +387,8 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s p
     expect(await active.currentJobHost('b')).toBe('ats.example.test')
     await expect(as('a', async () => await active.read({}, popup))).rejects.toThrow('still working in it')
 
-    // Once both are quiet, c's open closes the least recently used idle tab, never one of its own.
-    clock += JOB_TAB_IDLE_MS
+    running.delete('b')
+    clock += 1_000
     const c = await as('c', async () => await active.open(`${base}/c`, true))
     expect(c.title).toBe('Page /c')
     expect(open()).not.toContain(posting.tab)
@@ -289,10 +402,10 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s p
   }
 }, 120_000)
 
-it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an unclaimed blank tab, then from a working Session’s stale side tabs, keeping its current tab and a popup’s opener', async () => {
-  // One LinkedIn search worker kept seven employer pages open while it worked; apply workers found the strip full (2026-11-27).
+it.skipIf(!existsSync(chromium.executablePath()))('can evict an unclaimed blank but never a working Session’s old side tabs', async () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-job-stale-'))
-  const infos: string[] = []
+  const info = vi.fn<(format: string, ...args: unknown[]) => void>()
+  const running = new Set(['scan', 'w', 'b', 'c'])
   let port = 0
   const server = createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html')
@@ -311,13 +424,14 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an unclaime
     port = bound.port
     const base = `http://jobs.example.test:${port}`
     browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false } as Config), {
-      debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
+      debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
         args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
+      isSessionRunning: session => running.has(session),
     })
     const active = browser
     const as = <T>(session: string, operation: () => Promise<T>) => active.runJob(session, new ActionGuard({ sensitivePolicy: 'job-apply' }), operation)
@@ -337,41 +451,38 @@ it.skipIf(!existsSync(chromium.executablePath()))('frees a slot from an unclaime
       side.push((await as('scan', async () => await active.open(`${base}/side-${String(n)}`, true))).tab)
     }
     clock += 1_000
-    const w = await as('w', async () => await active.open(`${base}/w`, true))
+    const w = await active.open(`${base}/w`, true, false, undefined, 'w')
     expect(open()).toHaveLength(MAX_TABS)
     expect(side).toHaveLength(4)
 
-    // The unclaimed blank page goes first.
     clock += 1_000
     const b = await as('b', async () => await active.open(`${base}/b`, true))
     expect(open()).not.toContain(blank)
-    expect(infos.some(line => line.includes('closed unclaimed blank tab') && line.includes(blank))).toBe(true)
+    expect(info).toHaveBeenCalledWith(CAP_EVICTION_LOG, blank, expect.any(Number), '(none)', 'cap')
 
-    // Every tab was used within the idle window: the strip is busy.
-    clock += 1_000
-    await expect(as('c', async () => await active.open(`${base}/c`, true))).rejects.toThrow(/every tab belongs to a Session still working/u)
-
-    // All four keep working; scan works in its popup and its newest side tab and leaves its first side tab behind.
     clock += JOB_TAB_IDLE_MS
+    await as('scan', async () => await active.read({}, posting.tab))
     await as('scan', async () => await active.read({}, popup))
-    clock += 1_000
+    await as('scan', async () => await active.read({}, side[0]))
     await as('scan', async () => await active.read({}, side[3]))
-    await as('w', async () => await active.read({}, w.tab))
-    await as('b', async () => await active.read({}, b.tab))
+    const full = open()
+    await expect(as('c', async () => await active.open(`${base}/c`, true))).rejects.toThrow(/at most 8 tabs/u)
+    expect(open()).toEqual(full)
+
+    running.delete('scan')
     clock += 1_000
     const c = await as('c', async () => await active.open(`${base}/c`, true))
     expect(c.title).toBe('Page /c')
-    expect(open()).not.toContain(side[0])
-    for (const tab of [posting.tab, popup, side[1], side[2], side[3], w.tab, b.tab, c.tab]) expect(open()).toContain(tab)
-    expect(infos.some(line => line.includes('closed stale side tab') && line.includes(side[0] ?? 'missing') && line.includes('job-apply:scan'))).toBe(true)
-    await expect(as('scan', async () => await active.read({}, side[0]))).rejects.toThrow(/is closed/u)
-
-    // The Session that left them gets its own stale side tab back too; the posting that opened its popup stays.
-    clock += 1_000
-    await as('scan', async () => await active.open(`${base}/side-next`, true))
     expect(open()).not.toContain(side[1])
-    expect(open()).toContain(posting.tab)
-    expect(open()).toContain(popup)
+    for (const tab of [posting.tab, popup, side[0], side[2], side[3], w.tab, b.tab, c.tab]) expect(open()).toContain(tab)
+    expect(info).toHaveBeenCalledWith(CAP_EVICTION_LOG, side[1], expect.any(Number), 'scan', 'cap')
+    await expect(as('scan', async () => await active.read({}, side[1]))).rejects.toThrow(/is closed/u)
+
+    running.add('scan')
+    running.delete('w')
+    await as('c', async () => await active.open(`${base}/next`, true))
+    expect(open()).not.toContain(w.tab)
+    expect(info).toHaveBeenCalledWith(CAP_EVICTION_LOG, w.tab, expect.any(Number), 'w', 'cap')
   } finally {
     await browser?.close()
     server.closeAllConnections()
@@ -478,12 +589,16 @@ function execFor(session?: string): ToolRunContext {
 }
 
 describe('the job-apply browser scope', () => {
-  async function mount(options: { readonly attachments?: boolean; readonly inspect?: (guard: ActionGuard) => void } = {}) {
+  async function mount(options: {
+    readonly attachments?: boolean
+    readonly inspect?: (guard: ActionGuard) => void
+    readonly readOnly?: boolean
+  } = {}) {
     const ctx = new Context()
     const definitions = new Map<string, ToolDefinition>()
     const restrict = vi.fn(() => () => {})
     ctx.provide('tools', {
-      definitions: () => [{ name: 'headless_browser_cookies' }, { name: 'headless_browser_open' }, { name: 'bash' }],
+      registeredNames: () => ['headless_browser_cookies', 'headless_browser_open', 'bash'],
       restrict,
       register(definition: ToolDefinition) {
         definitions.set(definition.name, definition)
@@ -524,7 +639,8 @@ describe('the job-apply browser scope', () => {
       inject: ['tools'],
       apply: (scope: Context) => {
         Object.defineProperty(scope, 'logger', { value: logger })
-        mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' } }, {
+        mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' },
+          ...options.readOnly === true ? { readOnly: true } : {} }, {
           browser: browser as never, takeover: new TakeoverState(), credentials: {} as CredentialVault,
         })
       },
@@ -552,6 +668,15 @@ describe('the job-apply browser scope', () => {
     expect(tool('headless_browser_tabs').parameters['required']).toEqual([])
     expect(tool('headless_browser_click').parameters['required']).toEqual(['tab'])
     expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({ files: { description: 'Only Resume.pdf or a cover_letters/<name>.pdf/.docx path.' } })
+  })
+
+  it('mounts only the tools that look and navigate when read-only, for an inbox triage worker', async () => {
+    const { definitions, infos } = await mount({ readOnly: true })
+    expect([...definitions.keys()].sort()).toEqual([
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_open', 'headless_browser_read',
+      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'read_image',
+    ])
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 8')
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {
@@ -583,10 +708,14 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_tabs', 'tabs')).toEqual(unsupported)
     expect(await call('headless_browser_tabs', [])).toEqual(unsupported)
     expect(await call('headless_browser_open', { url: 'https://jobs.example.test/', allowOrigin: true })).toEqual(unsupported)
-    const engines = { error: 'job-apply requires a single selector without internal browser engines' }
-    expect(await call('headless_browser_click', { tab: 't1', selector: 'form >> button' })).toEqual(engines)
-    expect(await call('headless_browser_upload', { tab: 't1', files: ['Resume.pdf'], trigger: 'internal:label="Resume"' })).toEqual(engines)
-    expect(await call('headless_browser_credential', { tab: 't1', action: 'fill', selector: '#password', confirmSelector: 'a >> b' })).toEqual(engines)
+    const refused = (key: string, part: string) => ({ error: `job-apply takes one plain selector per call; ${key} was refused because ${part}.`
+      + ' Pass one CSS selector (for example button:has-text("Apply") or form input[name="email"]), or field=<words of the field\'s label or question>.' })
+    const chained = '`>>` chains several selectors'
+    expect(await call('headless_browser_click', { tab: 't1', selector: 'form >> button' })).toEqual(refused('selector', chained))
+    expect(await call('headless_browser_upload', { tab: 't1', files: ['Resume.pdf'], trigger: 'internal:label="Resume"' }))
+      .toEqual(refused('trigger', '`internal:` names a Playwright-internal engine'))
+    expect(await call('headless_browser_credential', { tab: 't1', action: 'fill', selector: '#password', confirmSelector: 'a >> b' }))
+      .toEqual(refused('confirmSelector', chained))
   })
 
   it('requires a non-blank owned tab id on every call but open and tabs', async () => {
@@ -599,9 +728,30 @@ describe('the job-apply browser scope', () => {
 
   it('refuses to open a denied URL before the browser sees it, naming only its host', async () => {
     const { call, opened, warnings } = await mount()
-    expect(await call('headless_browser_open', { url: 'https://mail.google.com/mail/u/0/#inbox' })).toEqual({ error: 'navigation_refused: mail.google.com' })
+    expect(await call('headless_browser_open', { url: 'https://mail.google.com/mail/u/0/#inbox' })).toEqual({ error: 'navigation_refused: mail.google.com.'
+      + ' The job browser never opens this host; do not retry it here. Read a public page on it with web_fetch (the owner\'s résumé site included).' })
     expect(opened).toEqual([])
     expect(warnings).toEqual(['headless-browser: %s navigation_refused: mail.google.com'])
+  })
+
+  it('adds the refused-host hint to a navigation refusal the browser reports after the page moved, and to nothing else', async () => {
+    const { call, browser } = await mount()
+    const hint = '. The job browser never opens this host; do not retry it here. Read a public page on it with web_fetch'
+      + ' (the owner\'s résumé site included).'
+    const refusal = 'navigation_refused: mail.google.com'
+    const answers: Array<[unknown, unknown]> = [
+      [{ error: refusal }, { error: refusal + hint }],
+      [{ error: refusal + hint }, { error: refusal + hint }],
+      [{ error: 'timeout: the page did not load' }, { error: 'timeout: the page did not load' }],
+      [{ error: 42 }, { error: 42 }],
+      [{ tab: 't1' }, { tab: 't1' }],
+      ['opened', 'opened'],
+      [null, null],
+    ]
+    for (const [answer, expected] of answers) {
+      vi.spyOn(browser, 'runJob').mockResolvedValueOnce(answer as never)
+      expect(await call('headless_browser_open', { url: 'https://jobs.example.test/1' })).toEqual(expected)
+    }
   })
 
   it('opens every page in a new tab under a job-apply guard that audits the application actions it allows', async () => {

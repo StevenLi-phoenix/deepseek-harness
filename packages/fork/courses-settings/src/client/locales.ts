@@ -55,7 +55,7 @@ export const zh = {
 /** The course deadline section's key union. */
 export type CoursesKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The course deadline section's copy. */
     'courses': CoursesKey

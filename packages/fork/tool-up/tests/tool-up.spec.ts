@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolUp from '../src/index.ts'
 import { MAX_BLOCK_CHARS } from '../src/bili-svc.ts'
@@ -24,7 +24,7 @@ async function mount(options: { token?: string | undefined; answer: (seen: Seen)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   ctx.provide('credentials', { resolve: async () => (options.token === undefined ? undefined : { value: options.token }) } as never)
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolExecutor)
+  await ctx.plugin(NativeToolRegistry)
   const requests: Seen[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const seen: Seen = { url, method: init.method ?? 'GET', auth: new Headers(init.headers).get('authorization'), body: init.body as string | undefined }
@@ -52,7 +52,7 @@ const NAMES = ['up_status', 'up_comments', 'up_comment_thread', 'up_dm_sessions'
 describe('up tools', () => {
   it('registers exactly the read tools and the two reply tools', async () => {
     const { ctx } = await mount({ token: 't', answer: () => ({ status: 200, body: {} }) })
-    expect(ctx.tools.schemas().map(schema => schema.name).filter(n => n.startsWith('up_')).sort()).toEqual([...NAMES].sort())
+    expect(ctx.tools.getAll().map(schema => schema.name).filter(n => n.startsWith('up_')).sort()).toEqual([...NAMES].sort())
   })
 
   it('reads with the bearer token and wraps what comes back as untrusted data', async () => {
@@ -120,7 +120,7 @@ describe('up tools', () => {
   it('has no tool beyond reads and the two replies (no shell, files, web, approvals)', async () => {
     const { ctx } = await mount({ token: 't', answer: () => ({ status: 200, body: {} }) })
     const forbidden = /approve|release|login|delete|publish|upload|edit|brake|mode/
-    expect(ctx.tools.schemas().map(schema => schema.name).filter(n => forbidden.test(n))).toEqual([])
+    expect(ctx.tools.getAll().map(schema => schema.name).filter(n => forbidden.test(n))).toEqual([])
   })
 
   it.each([

@@ -2,28 +2,33 @@
  * Model-facing `web_search` and `web_fetch` tools over `ctx.web`. This package owns schemas,
  * validation, prompt guidance, limits, and presentation, never concrete providers. Enablement
  * controls tool registration; an enabled tool remains visible when its provider is unavailable
- * and fails with a structured error at execution time. A model step does not admit
- * `web_search` or `web_fetch` while `ctx.web.searchReady()` or `ctx.web.fetchReady()`
- * reports that the selected provider cannot authenticate for that step's chat route.
+ * and fails with a structured error at execution time. An Agent sees `web_search` or `web_fetch`
+ * only while `ctx.web.searchReady()` or `ctx.web.fetchReady()` reports that the selected provider
+ * can authenticate for the Agent's chat route; the plugin checks again when the route, a
+ * credential, or the registered Web providers change.
  * @module @deepseek-ai/dsh-tool-web
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-web'
 import { applyWebSearchTool, WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, WEB_SEARCH_SUMMARY_MAX_CHARS } from './search.ts'
-import { applyWebFetchTool } from './fetch.ts'
+import { applyWebFetchTool, guardScreen } from './fetch.ts'
+import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
+import { DIGEST_DEFAULTS, PageDigest, type FetchDigestConfig } from './digest.ts'
 
 export { WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, applyWebSearchTool, formatSearchOutput, presentSearchCall, presentSearchResult, searchMetaFromValue, searchMetaFromResult } from './search.ts'
 export type { WebSearchMeta } from './search.ts'
 export { applyWebFetchTool, formatFetchOutput, parseFetchArgs, presentFetchCall, presentFetchResult, fetchMetaFromValue, fetchMetaFromResult } from './fetch.ts'
 export type { WebFetchMeta } from './fetch.ts'
+export type { FetchDigestConfig, DigestOutcome, ResolvedDigestConfig } from './digest.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'tool-web'
 
 /** Services required by the web tool suite. */
-export const inject = ['tools', 'web', 'systemPrompt']
+export const inject = ['tools', 'web', 'systemPrompt', 'agents']
 
 /** Default cooperative tool-call timeout budget (ms) for the web tools. */
 export const DEFAULT_WEB_TOOL_TIMEOUT_MS = 30_000
@@ -55,6 +60,17 @@ export interface Config {
   searchTimeoutMs?: number
   /** Cap on source characters converted and complete `web_fetch` output characters. Defaults to 200000. */
   fetchMaxOutputChars?: number
+  /**
+   * Helper model that answers a `web_fetch` `prompt` from the page (an OpenAI-compatible endpoint such as a self-hosted
+   * vLLM). Unset: `web_fetch` has no `prompt` parameter.
+   */
+  fetchDigest?: FetchDigestConfig | undefined
+  /**
+   * Screen fetched page text through `ctx.contentGuard.screen` before `web_fetch` returns it or a helper model reads
+   * it: a page's sentences written to an automated reader never reach the agent. A fetch fails when the guard is not
+   * mounted or cannot screen the text. Defaults to false.
+   */
+  screen?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -67,10 +83,28 @@ export const Config: z<Config> = z.object({
   fetchTimeoutMs: z.number().default(DEFAULT_WEB_TOOL_TIMEOUT_MS),
   searchTimeoutMs: z.number().default(DEFAULT_WEB_TOOL_TIMEOUT_MS),
   fetchMaxOutputChars: z.number().default(DEFAULT_FETCH_MAX_OUTPUT_CHARS),
+  screen: z.boolean().default(false),
+  fetchDigest: z.union([z.object({
+    baseURL: z.string(),
+    baseURLEnv: z.string(),
+    model: z.string().required(),
+    apiKeyEnv: z.string().role('credential-ref'),
+    maxInputChars: z.number().default(DIGEST_DEFAULTS.maxInputChars),
+    maxOutputTokens: z.number().default(DIGEST_DEFAULTS.maxOutputTokens),
+    timeoutMs: z.number().default(DIGEST_DEFAULTS.timeoutMs),
+    retryAfterMs: z.number().default(DIGEST_DEFAULTS.retryAfterMs),
+    healthURL: z.string(),
+    healthTimeoutMs: z.number().default(DIGEST_DEFAULTS.healthTimeoutMs),
+  }), z.const(undefined)]),
 })
 
 /** Complete config after schemastery applies every field default. */
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Required<Omit<Config, 'fetchDigest'>> & {
+  fetchDigest: (FetchDigestConfig & Required<Pick<FetchDigestConfig, DigestNumberField>>) | undefined
+}
+
+/** The `fetchDigest` limits the schema always fills in. */
+type DigestNumberField = 'maxInputChars' | 'maxOutputTokens' | 'timeoutMs' | 'retryAfterMs' | 'healthTimeoutMs'
 
 /** Configured count, timeout, and character caps must be positive integers. */
 function assertPositiveInteger(name: string, value: number): void {
@@ -97,10 +131,36 @@ export function apply(ctx: Context, config: Config): void {
   assertPositiveInteger('fetchTimeoutMs', resolved.fetchTimeoutMs)
   assertPositiveInteger('searchTimeoutMs', resolved.searchTimeoutMs)
   assertPositiveInteger('fetchMaxOutputChars', resolved.fetchMaxOutputChars)
+  // Search registers first so the declared tool order stays search, then fetch.
+  let fetchTools: AgentToolRegistry | undefined
   if (resolved.search) {
     applyWebSearchTool(
-      ctx, resolved.searchMaxResults, resolved.searchMaxQueries, resolved.searchSummaryMaxChars, resolved.searchTimeoutMs, resolved.fetch,
+      ctx, resolved.searchMaxResults, resolved.searchMaxQueries, resolved.searchSummaryMaxChars, resolved.searchTimeoutMs,
+      scope => fetchTools?.get('web_fetch', scope) !== undefined,
     )
   }
-  if (resolved.fetch) applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly)
+  const digestConfig = resolved.fetchDigest
+  let digest: PageDigest | undefined
+  if (resolved.fetch && digestConfig !== undefined) {
+    for (const field of ['maxInputChars', 'maxOutputTokens', 'timeoutMs', 'retryAfterMs', 'healthTimeoutMs'] as const) {
+      assertPositiveInteger(`fetchDigest.${field}`, digestConfig[field])
+    }
+    const env = launchEnvironmentOf(ctx)
+    const baseURL = (digestConfig.baseURLEnv === undefined ? undefined : env.get(digestConfig.baseURLEnv)?.value) || digestConfig.baseURL
+    if (baseURL === undefined || baseURL === '') {
+      ctx.logger.warn('tool-web: fetchDigest has no base URL (set baseURL or %s); web_fetch has no prompt', digestConfig.baseURLEnv ?? 'baseURLEnv')
+    } else {
+      if (!/^https?:\/\//u.test(baseURL)) throw new Error('tool-web: fetchDigest.baseURL must be an http(s) URL')
+      const healthURL = digestConfig.healthURL === undefined ? undefined : new URL(digestConfig.healthURL, baseURL).href
+      if (healthURL !== undefined && !/^https?:\/\//u.test(healthURL)) throw new Error('tool-web: fetchDigest.healthURL must be an http(s) URL')
+      const keyName = digestConfig.apiKeyEnv
+      const apiKey = (): string | undefined => keyName === undefined ? undefined : launchEnvironmentOf(ctx).get(keyName)?.value || undefined
+      digest = new PageDigest({ ...digestConfig, baseURL, ...healthURL === undefined ? {} : { healthURL } }, apiKey, ctx.logger)
+      ctx.logger.info('tool-web: web_fetch digest via %s (%s)', baseURL, digestConfig.model)
+    }
+  }
+  const screen = resolved.screen ? guardScreen(ctx) : undefined
+  if (resolved.fetch) {
+    fetchTools = applyWebFetchTool(ctx, resolved.fetchTimeoutMs, resolved.fetchMaxOutputChars, resolved.publicOnly, digest, screen)
+  }
 }

@@ -59,6 +59,15 @@ describe('which element a miss meant', () => {
     ])
   })
 
+  it('names the field next to a question by its unique name when it has no id, as Lever\'s question textareas', () => {
+    mount('<ul><li><div class="text">Describe a problem you solved.</div><div><textarea name="cards[a][field1]"></textarea></div></li>'
+      + '<li><div class="text">Describe a goal.</div><div><textarea name="same"></textarea></div></li><li><textarea name="same"></textarea></li>'
+      + '<li><div class="text">Describe nothing.</div><div><textarea></textarea></div></li></ul>')
+    expect(findNamedElements(words('describe')).map(entry => [entry.name, entry.field])).toEqual([
+      ['Describe a problem you solved.', 'textarea[name="cards[a][field1]"]'], ['Describe a goal.', undefined], ['Describe nothing.', undefined],
+    ])
+  })
+
   it('names no field when two sit next to the question, or none sits within four levels of it', () => {
     mount('<div><p>Phone number</p><input id="area"><input id="local"></div>'
       + '<div><input id="far"><div><div><div><div><p>Fax number</p></div></div></div></div></div>'
@@ -136,6 +145,22 @@ describe('the name an element is reported by', () => {
   it('names a field by its label, and reports the label too', () => {
     mount('<label for="email">Work email</label><input id="email">')
     expect(findNamedElements(words('work email')).map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
+  })
+
+  it('finds a field when the words name its required asterisk and its label text has none', () => {
+    mount('<label for="first">First name</label><input id="first">')
+    expect(findNamedElements(words('First name *')).map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
+    expect(findNamedElements({ text: 'First name*', exact: true }).map(entry => entry.tag)).toEqual(['label', 'input'])
+  })
+
+  it('finds a label and field inside an open shadow root, with no id selector the host also answers to', () => {
+    mount('<spl-input id="first"></spl-input>')
+    const root = find('#first').attachShadow({ mode: 'open' })
+    root.innerHTML = '<label for="first">First name</label><input id="first">'
+    for (const element of Array.from(root.querySelectorAll('*'))) drawn.add(element)
+    const found = findNamedElements(words('First name *'))
+    expect(found.map(entry => [entry.tag, entry.via])).toEqual([['label', 'text'], ['input', 'label']])
+    expect(found.map(entry => entry.idSelector)).toEqual([undefined, undefined])
   })
 
   it('reports the rendered text where the engine provides it', () => {

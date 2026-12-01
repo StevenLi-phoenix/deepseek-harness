@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { assertSupportedJsonSchema, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CredentialVault } from '../src/credentials.ts'
 import { registerFormTools, type FormBrowser, type FormUploads } from '../src/form-tools.ts'
@@ -86,7 +86,10 @@ function setup(overrides: Partial<FormBrowser> = {}, uploads?: FormUploads, opti
     async call(name: string, args: object): Promise<unknown> {
       const definition = definitions.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)
-      return await definition.execute(args, EXEC)
+      const value = await definition.execute(args, EXEC)
+      // The pipeline refuses a result its output schema does not admit, so every call here is held to it too.
+      expect(validateJsonSchemaValue(definition.output.schema, JSON.parse(JSON.stringify(value)))).toEqual([])
+      return value
     },
   }
 }
@@ -276,10 +279,10 @@ describe('headless_browser_credential', () => {
 
 describe('headless_browser_upload', () => {
   it('attaches the cleared files to the file input and reports names and sizes', async () => {
-    const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({ url: 'https://jobs.example.com/apply', ref: '#resume', inputs: 2 }))
+    const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({ url: 'https://jobs.example.com/apply', ref: '#resume', inputs: 2, index: 1 }))
     const bench = setup({ attachFiles })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'], selector: '#resume', index: 1 })).toEqual({
-      attached: [{ name: 'resume.pdf', bytes: 10 }], ref: '#resume', url: 'https://jobs.example.com/apply', inputs: 2,
+      attached: [{ name: 'resume.pdf', bytes: 10 }], ref: '#resume', url: 'https://jobs.example.com/apply', inputs: 2, index: 1,
     })
     expect(attachFiles).toHaveBeenCalledWith({ selector: '#resume', index: 1 }, ['/up/resume.pdf'], undefined)
   })

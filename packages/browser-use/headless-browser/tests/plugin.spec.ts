@@ -16,6 +16,7 @@ import { WebSocket, type RawData } from 'ws'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import HttpServer from '@deepseek-ai/dsh-host-webserver'
 import Tools from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { Config } from '../src/config.ts'
 import type { SecurityEvent } from '../src/guard.ts'
@@ -165,6 +166,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
   // The registry describes its tools to the system prompt; no prompt is built here.
   ctx.provide('systemPrompt', { tools: () => () => {} })
   await ctx.plugin(Tools)
+  ctx.tools.setRoot(new NativeToolRegistry())
   const config = configAt(root, options.config?.(root) ?? {})
   const priorHome = process.env['DSH_HOME']
   process.env['DSH_HOME'] = root
@@ -186,7 +188,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
     security,
     keepalive,
     ...origin === undefined ? {} : { origin },
-    toolNames: () => ctx.tools.definitions().map(definition => definition.name),
+    toolNames: () => ctx.tools.getAll().map(definition => definition.name),
     async call(name, args) {
       const definition = ctx.tools.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)
@@ -215,7 +217,7 @@ describe('headless-browser plugin', () => {
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8')
     const status = await fetch(`${origin}${STATUS_PATH}`)
-    await expect(status.json()).resolves.toEqual({ holder: 'agent', launched: false, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
+    await expect(status.json()).resolves.toEqual({ holder: 'agent', launched: false, evictedTabs: 0, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
     expect((await fetch(`${origin}${CREDENTIALS_PATH}`)).status).toBe(200)
     expect(await app.call('headless_browser_hand_over', { reason: 'sign in' }))
       .toEqual({ url: `${origin}${PAGE_PATH}`, holder: 'human', reason: 'sign in' })
@@ -237,6 +239,31 @@ describe('headless-browser plugin', () => {
     await app.fiber.dispose()
     expect(app.toolNames()).toEqual([])
     expect(readdirSync(app.root)).toEqual([])
+  })
+
+  it('sweeps once per minute, never overlaps, and stops when disposed or disabled', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const pending = Promise.withResolvers<undefined>()
+    const sweep = vi.spyOn(HeadlessBrowserSession.prototype, 'sweepIdleTabs')
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error('cannot sweep'))
+    try {
+      const app = await mount({ web: false, config: () => ({ tabIdleMinutes: 1 }) })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(sweep).toHaveBeenCalledTimes(1)
+      pending.resolve(undefined)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(sweep).toHaveBeenCalledTimes(2)
+      expect(app.warnings).toContainEqual(['headless-browser: sweeping idle tabs failed: %s', 'cannot sweep'])
+      await app.fiber.dispose()
+      const disabled = await mount({ web: false, config: () => ({ tabIdleMinutes: 0 }) })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(sweep).toHaveBeenCalledTimes(2)
+      await disabled.fiber.dispose()
+    } finally {
+      pending.resolve(undefined)
+      vi.useRealTimers()
+    }
   })
 
   it('logs the startup and re-arm failures without breaking browser tools', async () => {

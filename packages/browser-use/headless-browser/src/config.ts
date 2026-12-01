@@ -10,17 +10,27 @@ import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
 
+/** Minutes a tab can go untouched before an idle sweep may close it. */
+export const DEFAULT_TAB_IDLE_MINUTES = 30
+
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
   /** Exact employer-facing PDF names mapped to trusted paths relative to the job clone. */
   uploadFiles: Record<string, string>
   /** Canonical job clone containing private PDFs and cover_letters/. */
   coverLetterRoot: string
+  /**
+   * Mount only the tools that look and navigate (open, tabs, resume, snapshot,
+   * read, click, scroll, close): an inbox triage worker reads Handshake messages
+   * but cannot type, upload, or fill a password. @default false
+   */
+  readOnly?: boolean
 }
 
 const jobApplyConfig = z.object({
   uploadFiles: z.dict(z.string()).required(),
   coverLetterRoot: z.string().required(),
+  readOnly: z.boolean().default(false),
 })
 
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -51,6 +61,20 @@ export interface Config {
    * @default true
    */
   sensitiveActions: boolean
+  /**
+   * Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a
+   * screenshot: a page's sentences written to an automated reader never reach the agent. A read or screenshot fails
+   * when the guard is not mounted or cannot screen the text. Off, reads return the page text as it is.
+   * @default false
+   */
+  screenReads?: boolean
+  /**
+   * Check text before it is typed into a page through `ctx.contentGuard.checkWrite`: a text that carries out a sentence
+   * a screened read removed is not typed, and the refusal tells the agent to write it again. A type fails when the
+   * guard is not mounted or cannot check the text. Off, text is typed as given.
+   * @default false
+   */
+  screenWrites?: boolean
   /** Page viewport width in CSS pixels; live-view frames are scaled to it. @default 1280 */
   viewportWidth: number
   /** Page viewport height in CSS pixels. @default 800 */
@@ -105,6 +129,13 @@ export interface Config {
   uploadDirs: string[]
   /** Largest file `headless_browser_upload` attaches, in megabytes. @default 25 */
   maxUploadMB: number
+  /**
+   * Most tabs the browser keeps open, shared by every Session that drives it; opening one more is refused once
+   * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
+   */
+  maxTabs?: number
+  /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
+  tabIdleMinutes?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -115,6 +146,8 @@ export const Config: z<Config> = z.object({
   headless: z.boolean().default(true),
   stealth: z.boolean().default(true),
   sensitiveActions: z.boolean().default(true),
+  screenReads: z.boolean().default(false),
+  screenWrites: z.boolean().default(false),
   viewportWidth: z.natural().min(320).default(1280),
   viewportHeight: z.natural().min(240).default(800),
   jpegQuality: z.natural().min(1).max(100).default(60),
@@ -129,5 +162,7 @@ export const Config: z<Config> = z.object({
   credentialsPath: z.string().default(dshPath('data', 'headless-browser', 'credentials.json')),
   uploadDirs: z.array(z.string()).default([dshPath('data', 'headless-browser', 'uploads')]),
   maxUploadMB: z.natural().min(1).default(25),
+  maxTabs: z.natural().min(1).max(32).default(8),
+  tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
   jobApply: z.union([jobApplyConfig]),
 })

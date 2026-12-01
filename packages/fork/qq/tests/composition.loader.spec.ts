@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
@@ -121,7 +121,7 @@ async function bootApp(rig: Rig, pool: MemoryMediaPool, extra: string[] = []): P
     async apply(ctx: Context) {
       ctx.provide('systemPrompt', { tools: () => () => {} } as never)
       await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolExecutor)
+      await ctx.plugin(NativeToolRegistry)
     },
   }
   const modules = new Map<string, unknown>([
@@ -325,7 +325,7 @@ describe('QQ channel through the real Loader and the real recorder', () => {
     expect([...app.routes.keys()].sort()).toEqual(['/api/qq', '/api/qq.refresh'])
     expect(rig.server.streamCount()).toBe(1)
     expect([...app.claims]).toEqual(['qq'])
-    const names = app.context.tools.definitions().map(tool => tool.name).filter(name => name.startsWith('qq_'))
+    const names = app.context.tools.getAll().map(tool => tool.name).filter(name => name.startsWith('qq_'))
     expect(names).toContain('qq_recent')
     await app.context.fiber.dispose()
     expect(app.routes.size).toBe(0)

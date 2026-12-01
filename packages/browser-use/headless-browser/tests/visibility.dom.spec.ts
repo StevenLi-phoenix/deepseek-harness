@@ -11,7 +11,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { findHiddenTextHolder, findSameNameCover, findToggleAim, findToggleStandIn, probeElement, readElementFacts, scoreVisibility } from '../src/visibility.ts'
+import {
+  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  scoreVisibility,
+} from '../src/visibility.ts'
 
 /** A box in viewport CSS pixels. */
 interface Box {
@@ -292,8 +295,9 @@ describe('measuring what a person sees', () => {
       .place(find('#pane'), { left: 0, top: 0, width: 400, height: 40 })
       .place(input, { left: 50, top: 20, width: 100, height: 40 })
       .paint(input)
-    // Visible x runs 50..98 inside the list's client box, visible y 20..40 inside the pane.
-    expect(probeElement(input)).toMatchObject({ clippedBy: 2, clippingFraction: 0.24, viewportFraction: 0.24, occlusion: 1 })
+    // Visible x runs 50..98 inside the list's client box, visible y 20..40 inside the pane. That part is all in the
+    // viewport, so the viewport test does not charge for the clipped rest again (Kairos Power's Country*, 2026-11-29).
+    expect(probeElement(input)).toMatchObject({ clippedBy: 2, clippingFraction: 0.24, viewportFraction: 1, occlusion: 1 })
   })
 
   it('skips an inline or display:contents ancestor, whose overflow clips nothing and whose client box reads as zero', () => {
@@ -585,6 +589,87 @@ describe('a styled checkbox or radio', () => {
   })
 })
 
+describe('a transparent select over the box it is drawn as', () => {
+  const box: Box = { left: 10, top: 10, width: 300, height: 40 }
+
+  it('measures the select by the box painted under it: its own text, a border, a background or an image', () => {
+    // rowspace.ai, 2026-11-28: "Select..." and a caret under a select with class "absolute inset-0 opacity-0".
+    mount('<div id="text"><span>Select...</span><select id="a" style="opacity:0"><option>Yes</option></select></div>'
+      + '<div id="border" style="border:1px solid rgb(153, 153, 153)"><select id="b" style="opacity:0"></select></div>'
+      + '<div id="fill" style="background-color:rgb(255, 255, 255)"><select id="c" style="opacity:0"></select></div>'
+      + '<div id="image" style="background-image:url(x.png)"><select id="d" style="opacity:0"></select></div>'
+      + '<img id="picture" alt=""><select id="e" style="opacity:0"></select>')
+    for (const [select, under] of [['#a', '#text'], ['#b', '#border'], ['#c', '#fill'], ['#d', '#image'], ['#e', '#picture']] as const) {
+      layout.place(find(select), box).place(find(under), box).paint(find(select), find(under))
+      expect(probeElement(find(select)).opacity).toBe(1)
+    }
+  })
+
+  it('keeps a select transparent over blank space, the page, a faded box, or under something else', () => {
+    mount('<div id="blank" style="border:0 solid red"><select id="a" style="opacity:0"><option>Only its own options</option></select></div>'
+      + '<select id="b" style="opacity:0"></select>'
+      + '<div id="faded" style="opacity:0.02"><span>Select...</span></div><select id="c" style="opacity:0"></select>'
+      + '<span id="veil">On top</span><select id="d" style="opacity:0"></select><select id="e" style="opacity:0"></select>'
+      + '<div id="clear" style="background-color:rgba(0, 0, 0, 0)"><select id="f" style="opacity:0"></select></div>')
+    layout.place(find('#a'), box).place(find('#blank'), box).paint(find('#a'), find('#blank'))
+    expect(probeElement(find('#a')).opacity).toBe(0)
+    layout.place(find('#b'), box).place(document.body, { left: 0, top: 0, width: 1024, height: 2000 }).paint(find('#b'), document.body)
+    expect(probeElement(find('#b')).opacity).toBe(0)
+    layout.place(find('#c'), box).place(find('#faded'), box).paint(find('#c'), find('#faded'))
+    expect(probeElement(find('#c')).opacity).toBe(0)
+    layout.place(find('#d'), box).place(find('#veil'), box).paint(find('#veil'), find('#d'))
+    expect(probeElement(find('#d')).opacity).toBe(0)
+    // No box at all, and a box beside the select rather than under it.
+    expect(probeElement(find('#e')).opacity).toBe(0)
+    layout.place(find('#f'), box).place(find('#clear'), box).paint(find('#f'), find('#clear'))
+    expect(probeElement(find('#f')).opacity).toBe(0)
+  })
+})
+
+describe('the dropdown a page draws for a select it hides', () => {
+  /** Avature's select2: the native select hidden, the widget right after it. */
+  function select2(options: string, widget = ''): Element {
+    mount(`<select id="country" aria-hidden="true">${options}</select><span class="select2-container"><span class="selection">`
+      + `<span id="trigger" role="combobox" aria-haspopup="true"><span id="shown">Select an option</span></span></span>${widget}</span>`)
+    layout.place(find('#trigger'), { left: 10, top: 10, width: 300, height: 30 })
+    return find('#country')
+  }
+
+  it('takes the trigger of a select2 that shows the placeholder or the chosen option, beside its search box', () => {
+    expect(findSelectStandIn(select2('<option value=""></option><option>United States</option>'))).toBe(find('#trigger'))
+    expect(findSelectStandIn(select2('<option selected>Select an option</option>'))).toBe(find('#trigger'))
+    expect(findSelectStandIn(select2('<option></option>', '<input class="select2-search__field">'))).toBe(find('#trigger'))
+    expect(findSelectStandIn(select2('<option></option>', '<input type="search">'))).toBe(find('#trigger'))
+    // A select whose options load later has none yet.
+    expect(findSelectStandIn(select2(''))).toBe(find('#trigger'))
+  })
+
+  it('takes a widget that is its own trigger, as bootstrap-select draws a button', () => {
+    mount('<select id="pick" style="display:none"><option>Yes</option></select><button id="toggle" aria-haspopup="listbox">Yes</button>')
+    layout.place(find('#toggle'), { left: 10, top: 10, width: 120, height: 30 })
+    expect(findSelectStandIn(find('#pick'))).toBe(find('#toggle'))
+  })
+
+  it('finds nothing beside an unrelated control, a showing another option, without a box, or for a select it cannot be', () => {
+    expect(findSelectStandIn(select2('<option selected>Canada</option>'))).toBeNull()
+    expect(findSelectStandIn(select2('<option></option>', '<button>Clear</button>'))).toBeNull()
+    expect(findSelectStandIn(select2('<option></option>', '<input id="other">'))).toBeNull()
+    const hidden = select2('<option></option>')
+    find('#trigger').setAttribute('style', 'visibility:hidden')
+    expect(findSelectStandIn(hidden)).toBeNull()
+    const flat = select2('<option></option>')
+    layout.place(find('#trigger'), NO_BOX)
+    expect(findSelectStandIn(flat)).toBeNull()
+    mount('<select id="last"></select>')
+    expect(findSelectStandIn(find('#last'))).toBeNull()
+    mount('<select id="plain"></select><span>No trigger</span><select id="many" multiple></select><span role="combobox">x</span>'
+      + '<input id="field"><span role="combobox">x</span>')
+    expect(['#plain', '#many', '#field'].map(selector => findSelectStandIn(find(selector)))).toEqual([null, null, null])
+    const detached = document.implementation.createHTMLDocument('detached').createElement('select')
+    expect(findSelectStandIn(detached)).toBeNull()
+  })
+})
+
 describe('a searchable dropdown', () => {
   /** ADP's MDFSelectBox, a react-select: the text input is transparent inside the control a person sees. */
   function selectBox(extra = ''): Element {
@@ -709,7 +794,7 @@ describe('the element that holds text the page marks aria-hidden', () => {
 
 describe('the box that stands in for a checkbox or radio the page hides', () => {
   it('takes the painted label of a radio, as LinkedIn lists the résumé to send', () => {
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#name'), { left: 0, top: 0, width: 200, height: 20 })
     expect(findToggleStandIn(find('#resume'))).toBe(find('#name'))
   })
@@ -758,7 +843,7 @@ describe('the box that stands in for a checkbox or radio the page hides', () => 
     layout.place(find('#notice'), { left: 0, top: 0, width: 16, height: 16 }).paint(find('#notice'), find('#text'), find('#confirm'))
     expect(findToggleStandIn(find('#confirm'))).toBeNull()
     expect(findToggleAim(find('#confirm'))).toBeNull()
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#resume'), { left: 0, top: 0, width: 16, height: 16 }).place(find('#name'), { left: 20, top: 0, width: 200, height: 20 })
     expect(findToggleStandIn(find('#name'))).toBeNull()
     expect(findToggleAim(find('#resume'))).toBeNull()
@@ -777,7 +862,7 @@ describe('the box that stands in for a checkbox or radio the page hides', () => 
   })
 
   it('takes a painted label under an ancestor whose opacity the browser does not report', () => {
-    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Shuyu_Li_Resume.pdf</label>')
+    mount('<input type="radio" id="resume" name="resume"><label id="name" for="resume">Ada_Lovelace_Resume.pdf</label>')
     layout.place(find('#name'), { left: 0, top: 0, width: 200, height: 20 }).unreported(document.body)
     expect(findToggleStandIn(find('#resume'))).toBe(find('#name'))
   })

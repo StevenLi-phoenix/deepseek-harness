@@ -6,8 +6,8 @@
  */
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
-import { SettingsForm, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots'
+import { SettingsForm, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: registers the plugin-config locale namespace this component's `t` reads.
 import type {} from './locales.ts'
 import {

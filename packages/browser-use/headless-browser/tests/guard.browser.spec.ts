@@ -7,7 +7,7 @@
  * rest of the package tests.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -138,7 +138,7 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
       ' style="position:absolute;width:0;height:0;margin:0;opacity:0;pointer-events:none"></div>',
       '<span>Follow Cassidy to stay up to date with their page</span></div>',
       '<input type="radio" id="resume" name="resume" style="position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;clip:rect(0 0 0 0)">',
-      '<label for="resume" style="display:block;padding:8px">Shuyu_Li_Resume.pdf</label>',
+      '<label for="resume" style="display:block;padding:8px">Ada_Lovelace_Resume.pdf</label>',
       '<script>document.getElementById("row").addEventListener("click", () => { const box = document.getElementById("follow"); box.checked = !box.checked })</script>',
     ].join(''))
     const page = await app.browser.page()
@@ -146,7 +146,7 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(follow.target).toMatchObject({ ref: '#follow', index: 1, name: 'Follow Cassidy to stay up to date with their page' })
     expect(await page.locator('#follow').isChecked()).toBe(false)
     const resume = await app.browser.click({ selector: '#resume' })
-    expect(resume.target).toMatchObject({ ref: '#resume', index: 1, name: 'Shuyu_Li_Resume.pdf' })
+    expect(resume.target).toMatchObject({ ref: '#resume', index: 1, name: 'Ada_Lovelace_Resume.pdf' })
     expect(await page.locator('#resume').isChecked()).toBe(true)
   }, 120_000)
 
@@ -409,6 +409,58 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     const outcome = await app.browser.fill({ selector: '#year' }, '2023')
     expect(outcome.target).toMatchObject({ ref: '#year', index: 0, score: 1 })
     expect(await (await app.browser.page()).locator('#display').textContent()).toBe('2023')
+  }, 120_000)
+
+  it('types a code one character per box into a Greenhouse-style row of one-character boxes', async () => {
+    const app = await boot()
+    await load(app, [
+      '<div><label for="code0">Security code</label><div id="row">',
+      ...Array.from({ length: 8 }, (_, index) => `<input id="code${String(index)}" type="text" maxlength="1" style="width:24px;margin:2px">`),
+      '</div></div><script>',
+      'const boxes = Array.from(document.querySelectorAll("#row input"));',
+      // The page moves focus on after each character and spreads a longer value over the boxes from the one written.
+      'boxes.forEach((b, i) => b.addEventListener("input", () => { const v = b.value; if (v.length > 1) { for (let k = 0; k < v.length && i + k < boxes.length; k++) boxes[i + k].value = v[v.length - 1 - k] } else if (v && boxes[i + 1]) boxes[i + 1].focus() }));',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: 'field=Security code' }, 'A1b2C3d4')
+    const page = await app.browser.page()
+    expect(await page.locator('#row input').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value).join(''))).toBe('A1b2C3d4')
+    await expect(app.browser.fill({ selector: '#code0' }, 'A1b2C3d4E')).rejects.toThrow('first of 8 one-character boxes')
+  }, 120_000)
+
+  it('types into a field whose input and label sit in a web component\'s shadow root, as SmartRecruiters\' spl-input', async () => {
+    const app = await boot()
+    await load(app, [
+      '<div><spl-input id="first-name-input"></spl-input><spl-input id="last-name-input"></spl-input></div><script>',
+      'for (const [host, label] of [["first-name-input", "First name"], ["last-name-input", "Last name"]]) {',
+      '  const root = document.getElementById(host).attachShadow({ mode: "open" });',
+      '  root.innerHTML = `<style>label::after { content: "*" }</style><label for="${host}">${label}</label><div><input id="${host}" type="text"></div>`;',
+      '}',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: 'field=First name *' }, 'Ada')
+    const page = await app.browser.page()
+    expect(await page.evaluate(() => document.querySelector('#first-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('Ada')
+    expect(await page.evaluate(() => document.querySelector('#last-name-input')?.shadowRoot?.querySelector('input')?.value)).toBe('')
+  }, 120_000)
+
+  it('passes over a file input whose accept refuses the file, as SmartRecruiters\' image-only avatar ahead of its résumé field', async () => {
+    const app = await boot()
+    const dir = mkdtempSync(join(tmpdir(), 'hb-accept-'))
+    try {
+      const resume = join(dir, 'resume.pdf')
+      writeFileSync(resume, '%PDF-1.4 test')
+      await load(app, [
+        '<div><input id="avatar" type="file" accept=".jpg,.png,.webp" style="display:none">',
+        '<input id="resume" type="file" accept=".doc, .pdf, .docx" style="display:none"></div>',
+      ].join(''))
+      expect(await app.browser.attachFiles({ selector: 'input[type=file]' }, [resume])).toMatchObject({ inputs: 2, index: 1 })
+      const page = await app.browser.page()
+      expect(await page.evaluate(() => (document.getElementById('resume') as HTMLInputElement).files?.[0]?.name)).toBe('resume.pdf')
+      expect(await page.evaluate(() => (document.getElementById('avatar') as HTMLInputElement).files?.length)).toBe(0)
+      await expect(app.browser.attachFiles({ selector: 'input[type=file]', index: 0 }, [resume])).rejects.toThrow(/index 0 does not accept resume\.pdf/u)
+      await expect(app.browser.attachFiles({ selector: '#avatar' }, [resume])).rejects.toThrow(/none of its 1 file input\(s\) accepts resume\.pdf/u)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   }, 120_000)
 
   it('types a month into a Workday-style segment whose display pads the number', async () => {

@@ -8,7 +8,7 @@
 
 import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, PropsLocale, InjectFace } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the layout's SlotMap merge (the 'main' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 // Type-only: registers the event-console locale namespace this component's `t` reads.

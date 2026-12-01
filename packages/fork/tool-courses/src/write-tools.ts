@@ -167,7 +167,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00); "none" when the page shows no date.' },
       late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset.' },
       deadline_certainty: { type: 'string', enum: [...CERTAINTY], description: 'confirmed when the page states the date; tentative when it says the date may change.' },
-      submission_status: { type: 'string', enum: [...SUBMISSION], description: 'submitted when the page shows a submission (e.g. "1 Submission"); not_submitted when it shows none.' },
+      submission_status: { type: 'string', enum: [...SUBMISSION], description: 'submitted when the page shows a submission (e.g. "1 Submission"); not_submitted when it shows none. Leave it out when you did not read it: unknown is not a finding and is never sent.' },
       requirements: { type: 'string', description: 'The assignment\'s instructions and deliverables as the platform words them; replaces the saved text. Leave it out when unchanged or when the page shows none.' },
       materials: {
         type: 'array',
@@ -199,7 +199,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
         ...text(args['due_at']).toLowerCase() === 'none' ? { due_at: null } : text(args['due_at']) === '' ? {} : { due_at: text(args['due_at']) },
         ...text(args['late_at']) === '' ? {} : { late_at: text(args['late_at']) },
         ...text(args['deadline_certainty']) === '' ? {} : { deadline_certainty: text(args['deadline_certainty']) },
-        ...text(args['submission_status']) === '' ? {} : { submission: { status: text(args['submission_status']), platform: platformOf(url) } },
+        ...text(args['submission_status']) === '' || text(args['submission_status']) === 'unknown' ? {} : { submission: { status: text(args['submission_status']), platform: platformOf(url) } },
         ...text(args['requirements']) === '' ? {} : { requirements: text(args['requirements']) },
         ...handed.length === 0 ? {} : { materials: handed },
         ...text(args['date_warning']).toLowerCase() === 'none' ? { date_warning: null } : text(args['date_warning']) === '' ? {} : { date_warning: text(args['date_warning']) },

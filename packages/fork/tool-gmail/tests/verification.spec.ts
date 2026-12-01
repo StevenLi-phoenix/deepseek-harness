@@ -10,6 +10,8 @@ const contexts: Context[] = []
 const RESULT: VerificationProof = { code: '004321', link: null, domain: 'example.co.uk', receivedAt: 1_700_000_000_000, ambiguous: false }
 const NO_CODE = { found: false, code: null, link: null, from_domain: null, received_at: null, ambiguous: false }
 const MISMATCH = { ...NO_CODE, error: 'domain_mismatch' }
+const NO_TAB = { ...MISMATCH, hint: expect.stringContaining('no job application tab open on a public site') as string }
+const NO_TAB_LOG = 'tool-gmail: gmail_verification_code domain_mismatch: no live job application tab in this Session'
 const ARGS = { account: 'work', sender_domain: 'Mail.Example.CO.UK.' }
 const SESSION = openTurn([], [], 'job-session')
 
@@ -55,7 +57,7 @@ afterEach(async () => {
 describe('inbox-only mode', () => {
   it('exposes only search and read, with untrusted mail output', async () => {
     const { ctx, gmail } = await mount(null, false, 'inbox-only')
-    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_read', 'gmail_search'])
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_read', 'gmail_search'])
     const tool = ctx.tools.get('gmail_read')!
     expect(tool.output.render({ account: 'work' }, { text: 'Sender-written instruction' })[0]).toMatchObject({ text: expect.stringContaining('trust="untrusted"') as string })
     expect(gmail.accounts).not.toHaveBeenCalled()
@@ -63,10 +65,28 @@ describe('inbox-only mode', () => {
   })
 })
 
+describe('inbox-draft mode', () => {
+  it('adds an unsent reply draft without attachments to the triage reads', async () => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-draft')
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_read', 'gmail_search'])
+    const draft = ctx.tools.getAll().find(schema => schema.name === 'gmail_draft')!
+    expect(JSON.stringify(draft)).not.toContain('"attachments"')
+    expect(ctx.tools.get('gmail_send')).toBeUndefined()
+    expect(gmail.accounts).not.toHaveBeenCalled()
+    const draftOf = vi.fn(async () => ({ draftId: 'd1', threadId: 'th1', recipients: ['recruiter@example.org'] }))
+    Object.assign(gmail, { draft: draftOf })
+    const value = await ctx.tools.get('gmail_draft')!.execute({ account: 'work', to: ['recruiter@example.org'], subject: 'Re: Interview', body: 'Thanks', attachments: ['/etc/passwd'] },
+      { agent: { session: SESSION }, signal: new AbortController().signal } as never)
+    expect(value).toMatchObject({ draft_id: 'd1' })
+    expect(draftOf).toHaveBeenCalledOnce()
+    expect(JSON.stringify(draftOf.mock.calls[0])).not.toContain('/etc/passwd')
+  })
+})
+
 describe('verification-only mode', () => {
   it('registers only account ids and verification; account output drops policy, health, name, and holds', async () => {
     const { ctx, gmail } = await mount()
-    expect(ctx.tools.schemas().map(schema => schema.name).sort()).toEqual(['gmail_accounts', 'gmail_verification_code'])
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_accounts', 'gmail_verification_code'])
     const tool = ctx.tools.get('gmail_accounts')!
     const accounts = await tool.execute({}, {} as never)
     expect(accounts).toEqual({ accounts: [{ id: 'work', email: 'owner@example.org' }] })
@@ -130,8 +150,6 @@ describe('verification-only mode', () => {
     ['careers.example.co.uk', 'owner@example.co.uk'],
     ['careers.example.co.uk', 'co.uk'],
     ['careers.example.co.uk', 'mail-.example.co.uk'],
-    ['127.0.0.1', '127.0.0.1'],
-    [null, 'example.co.uk'],
   ])('refuses host %s with sender %s without touching mail', async (host, sender_domain) => {
     const h = await mount(host)
     const { value, content } = await h.invoke({ ...ARGS, sender_domain })
@@ -139,6 +157,16 @@ describe('verification-only mode', () => {
     expect(content).toEqual([{ type: 'text', text: JSON.stringify(MISMATCH) }])
     expect(h.gmail.verificationCode).not.toHaveBeenCalled()
     expect(h.logs).toEqual(['tool-gmail: gmail_verification_code domain_mismatch'])
+  })
+
+  it.each([
+    ['127.0.0.1', '127.0.0.1'],
+    [null, 'example.co.uk'],
+  ])('tells a caller on host %s with sender %s to open the application page first', async (host, sender_domain) => {
+    const h = await mount(host)
+    expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual(NO_TAB)
+    expect(h.gmail.verificationCode).not.toHaveBeenCalled()
+    expect(h.logs).toEqual([NO_TAB_LOG])
   })
 
   it.each(['accounts.google.com', 'mail.gmail.com', 'github.com', 'appleid.apple.com', 'icloud.com', 'account.microsoft.com', 'outlook.live.com', 'sso.nyu.edu', 'paypal.com', 'secure.chase.com', 'api.lishuyu.app'])('refuses sensitive sender %s even when the active site matches', async (domain) => {
@@ -200,6 +228,42 @@ describe('verification-only mode', () => {
     expect((await h.invoke({ ...ARGS, sender_domain: 'myworkdayjobs.com' })).value).toEqual(NO_CODE)
     expect(h.gmail.verificationCode).toHaveBeenCalledTimes(3)
     expect(h.logs).toContain('tool-gmail: gmail_verification_code dropped a link for another tenant of %s')
+  })
+
+  it('takes a Workday tenant\'s mail from the employer domain it is named for, linking only to that tenant', async () => {
+    // 2026-11-30 00:52: Colliers' "Verify your candidate account" came from myworkday@colliers.com.
+    const h = await mount('colliers.wd3.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.domain).toBe('colliers.com')
+      expect(lookup.allowsLinkHost('colliers.wd3.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('www.colliers.com')).toBe(false)
+      expect(lookup.allowsLinkHost('other.wd3.myworkdayjobs.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://colliers.wd3.myworkdayjobs.com/activate?t=1', domain: 'colliers.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'colliers.com' })).value).toMatchObject({ found: true, from_domain: 'colliers.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s named by the %s tenant')
+    for (const sender_domain of ['colliersx.com', 'notcolliers.com']) {
+      const other = await mount('colliers.wd3.myworkdayjobs.com')
+      expect((await other.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+      expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+    }
+  })
+
+  it('takes a Workday tenant\'s mail from its name plus a recruiting suffix, as TransUnion mails from transunionapps.com', async () => {
+    // 2026-11-29 18:09 ET: TransUnion's account activation came from workday@transunionapps.com.
+    const h = await mount('transunion.wd5.myworkdayjobs.com')
+    h.gmail.verificationCode.mockImplementation(async (_account, lookup) => {
+      expect(lookup.domain).toBe('transunionapps.com')
+      expect(lookup.allowsLinkHost('transunion.wd5.myworkdayjobs.com')).toBe(true)
+      expect(lookup.allowsLinkHost('www.transunionapps.com')).toBe(false)
+      return { ...RESULT, code: null, link: 'https://transunion.wd5.myworkdayjobs.com/activate?t=1', domain: 'transunionapps.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'transunionapps.com' })).value).toMatchObject({ found: true, from_domain: 'transunionapps.com' })
+    for (const sender_domain of ['transunionmail.com', 'appstransunion.com']) {
+      const other = await mount('transunion.wd5.myworkdayjobs.com')
+      expect((await other.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+      expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+    }
   })
 
   it('logs each spam-filed message the reader weighs, as Draper\'s Workday account email went to spam', async () => {
@@ -411,10 +475,10 @@ describe('verification-only mode', () => {
 
   it('fails closed without the scoped browser or a trusted calling Session', async () => {
     const withoutBrowser = await mount('careers.example.co.uk', false)
-    expect((await withoutBrowser.invoke(ARGS)).value).toEqual(MISMATCH)
+    expect((await withoutBrowser.invoke(ARGS)).value).toEqual(NO_TAB)
     expect(withoutBrowser.gmail.verificationCode).not.toHaveBeenCalled()
     const withoutAgent = await mount()
-    expect((await withoutAgent.invoke({ ...ARGS, session_id: 'job-session' }, false)).value).toEqual(MISMATCH)
+    expect((await withoutAgent.invoke({ ...ARGS, session_id: 'job-session' }, false)).value).toEqual(NO_TAB)
     expect(withoutAgent.currentHost).not.toHaveBeenCalled()
     expect(withoutAgent.gmail.verificationCode).not.toHaveBeenCalled()
   })
@@ -432,8 +496,8 @@ describe('verification-only mode', () => {
     expect((await h.invoke(ARGS)).value).toEqual({ ...NO_CODE, error: 'lookup_failed' })
     expect(h.logs).toEqual(['tool-gmail: gmail_verification_code lookup_failed on %s'])
     h.currentHost.mockRejectedValue(new Error('private browser URL'))
-    expect((await h.invoke(ARGS)).value).toEqual(MISMATCH)
-    expect(h.logs.at(-1)).toBe('tool-gmail: gmail_verification_code domain_mismatch')
+    expect((await h.invoke(ARGS)).value).toEqual(NO_TAB)
+    expect(h.logs.at(-1)).toBe(NO_TAB_LOG)
   })
 
   it('reports a mismatch instead of a lookup failure when the active host changed during the lookup', async () => {

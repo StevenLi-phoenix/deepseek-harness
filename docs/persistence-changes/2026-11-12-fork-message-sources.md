@@ -27,19 +27,19 @@ id: 2026-11-12-fork-message-sources
 baseline: false
 changes:
   - root: "event:agent/inbox/spliced"
-    previous: "2026-11-19-cua-input-notices"
+    previous: "2026-11-24-todo-reminder-source"
     after: "79a56e5943e5fb5f86a23e5e9f8356bcbd721e38dd00633a504ea4ca7263139a"
     decision: same-version
   - root: "event:developer/message"
-    previous: "2026-11-19-cua-input-notices"
+    previous: "2026-11-24-todo-reminder-source"
     after: "743fc214e30e61140d5ed08798086282f2a5032ebb6cd8ceae7d48e971f10f03"
     decision: same-version
   - root: "event:session/title-llm-request"
-    previous: "2026-11-19-cua-input-notices"
+    previous: "2026-11-24-todo-reminder-source"
     after: "1727b1c2adfbe7bd64895ef86e33b1615b77a314ed61610a6af0e07b98dc2502"
     decision: same-version
   - root: "event:user/message"
-    previous: "2026-11-19-cua-input-notices"
+    previous: "2026-11-24-todo-reminder-source"
     after: "f638e6da07a1cb69c06f40336571fea828b1481782fd12f5da20dcdb59ff964f"
     decision: same-version
 ```

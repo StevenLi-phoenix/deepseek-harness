@@ -1,14 +1,16 @@
 /** Filesystem and Git operations for one deployment-owned, ordinary job-tracking clone. */
 import { constants, lstatSync, renameSync } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { lstat, mkdir, mkdtemp, open, realpath, rmdir, unlink } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
 
 const ORIGIN = 'https://github.com/StevenLi-phoenix/jobapplication.git'
 const MAIN = 'refs/heads/main'
 const MAX_LINES = 400
+const SEARCH_MATCHES = 40
+const SEARCH_LINE_CHARS = 400
 const MAX_SCAN = 1024 * 1024
 const MAX_RESULT = 64 * 1024
 const MAX_COMMIT_PATHS = 100
@@ -43,7 +45,9 @@ export type TextRule = 'empty' | 'length' | 'control' | 'shell-syntax' | 'local-
 
 /** Why validateText refused a value; `field` and `rule` are trusted names, so logs can carry them without the text. */
 export class TextRuleError extends Error {
+  /** Trusted name of the refused field. */
   readonly field: string
+  /** The rule the value broke. */
   readonly rule: TextRule
 
   /**
@@ -88,7 +92,7 @@ function located(text: string, index: number, token: string): string {
   const from = Math.max(0, index - 16)
   const to = Math.min(text.length, index + token.length + 16)
   const around = `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
-  return `"${token}" at character ${[...text.slice(0, index)].length + 1} (${around})`
+  return `"${token}" at character ${Array.from(text.slice(0, index)).length + 1} (${around})`
 }
 
 /** The word a delimiter-led match starts on: the match without its leading delimiter, through the next space. */
@@ -116,7 +120,7 @@ export function validateText(value: string, field: string, max: number): string 
   if (control !== null) {
     // The match is one code point, so codePointAt(0) is always defined.
     const code = Number(control[0].codePointAt(0)).toString(16).toUpperCase().padStart(4, '0')
-    refuse('control', `it has the invisible character U+${code} at character ${[...text.slice(0, control.index)].length + 1}; remove it.`)
+    refuse('control', `it has the invisible character U+${code} at character ${Array.from(text.slice(0, control.index)).length + 1}; remove it.`)
   }
   const shell = SHELL_SYNTAX.exec(text)
   if (shell !== null) {
@@ -215,6 +219,24 @@ async function readAtMost(handle: FileHandle): Promise<Buffer> {
   return buffer.subarray(0, end)
 }
 
+/**
+ * Name the directories beside a missing one, so a mistyped or guessed path can be corrected in one call.
+ * @param directory Absolute directory that exists.
+ * @param shown Its path relative to the clone, '' for the root.
+ * @returns A sentence listing up to 20 subdirectories, or '' when there are none or they cannot be listed.
+ */
+async function siblings(directory: string, shown: string): Promise<string> {
+  try {
+    const names = (await readdir(directory, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name).sort()
+    if (names.length === 0) return ''
+    const listed = names.slice(0, 20).map(name => `${shown === '' ? '' : `${shown}/`}${name}/`).join(', ')
+    return ` Directories there: ${listed}${names.length > 20 ? `, and ${String(names.length - 20)} more` : ''}.`
+  } catch {
+    return ''
+  }
+}
+
 function sliceLines(buffer: Buffer, start: number, limit: number): string {
   const capped = buffer.length > MAX_SCAN
   const scanned = buffer.subarray(0, MAX_SCAN)
@@ -270,11 +292,16 @@ export class JobRepository {
   async #parents(parts: readonly string[], expectedRoot: Stats, create = false): Promise<string> {
     if (!sameFile(expectedRoot, await this.#rootStat())) throw new Error('The job repository root changed during the operation.')
     let parent = this.#root
-    for (const part of parts.slice(0, -1)) {
+    for (const [depth, part] of parts.slice(0, -1).entries()) {
       parent = join(parent, part)
       if (create && await inspect(parent) === undefined) await mkdir(parent, { mode: 0o700 })
-      if (!(await inspect(parent))?.isDirectory() || await realpath(parent) !== parent) {
-        throw new Error('Repository path parents must be real directories within the clone.')
+      const found = await inspect(parent)
+      if (!found?.isDirectory() || await realpath(parent) !== parent) {
+        const named = parts.slice(0, depth + 1).join('/')
+        const why = found === undefined ? 'does not exist'
+          : found.isSymbolicLink() || found.isDirectory() ? 'is reached through a link' : 'is not a directory'
+        throw new Error(`Repository path parents must be real directories within the clone: ${named}/ ${why}.`
+          + (found === undefined ? await siblings(dirname(parent), parts.slice(0, depth).join('/')) : ''))
       }
     }
     return parent
@@ -300,9 +327,40 @@ export class JobRepository {
   async read(path: string, start = 1, limit = MAX_LINES): Promise<string> {
     const parts = pathParts(path)
     if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
-    if (!Number.isSafeInteger(start) || start < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LINES) {
-      throw new Error('Start must be a positive line number and limit must be from 1 through 400.')
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(limit) || limit < 1) {
+      throw new Error(`Start must be a whole line number and limit a whole number from 1 through ${String(MAX_LINES)}`
+        + ` (got start ${String(start)}, limit ${String(limit)}); omit both to read the first ${String(MAX_LINES)} lines.`)
     }
+    // Workers asked for start 0 or a limit above the cap 88 times in one round and retried each refusal; the nearest
+    // window is what they meant.
+    const first = Math.max(start, 1)
+    const count = Math.min(limit, MAX_LINES)
+    return sliceLines(await this.#readText(path, parts), first, count)
+  }
+
+  /**
+   * Finds the lines of one allowlisted file that contain a literal, case-insensitive query, so a long answers or
+   * skill file can be consulted without reading it whole: the job lead re-read answers.md (22k characters) and the
+   * skill (26k) after each compaction to look up one entry.
+   * @param path Slash-separated path relative to the repository root.
+   * @param query Nonempty literal text to look for.
+   * @returns Up to 40 matching lines with their line numbers, each cut to 400 characters, and the match count.
+   */
+  async search(path: string, query: string): Promise<string> {
+    const parts = pathParts(path)
+    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const needle = query.trim().toLowerCase()
+    if (needle === '') throw new Error('Search needs a nonempty query.')
+    const lines = (await this.#readText(path, parts)).subarray(0, MAX_SCAN).toString('utf8').split('\n')
+    const hits = lines.flatMap((line, index) => line.toLowerCase().includes(needle) ? [{ number: index + 1, line }] : [])
+    if (hits.length === 0) return `No line of ${path} contains "${query.trim()}" (${String(lines.length)} lines).`
+    const shown = hits.slice(0, SEARCH_MATCHES).map(({ number, line }) =>
+      `${String(number)}: ${line.length > SEARCH_LINE_CHARS ? `${line.slice(0, SEARCH_LINE_CHARS)}…` : line}`)
+    const more = hits.length > SEARCH_MATCHES ? `\n(${String(hits.length - SEARCH_MATCHES)} more matches; narrow the query, or read from a line number with start and limit.)` : ''
+    return `${String(hits.length)} matching line(s) in ${path}:\n${shown.join('\n')}${more}`
+  }
+
+  async #readText(path: string, parts: readonly string[]): Promise<Buffer> {
     const root = await this.#rootStat()
     await this.#parents(parts, root)
     const file = join(this.#root, path)
@@ -310,7 +368,7 @@ export class JobRepository {
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       await this.#verifyOpen(handle, file, parts, root)
-      return sliceLines(await readAtMost(handle), start, limit)
+      return await readAtMost(handle)
     } finally {
       await handle.close()
     }
@@ -554,8 +612,14 @@ export class JobRepository {
         try {
           return await this.#git(['pull', '--rebase', '--autostash', '--no-tags', '--no-recurse-submodules', '--', ORIGIN, MAIN], signal)
         } catch (error) {
+          // Name the conflicting files: a bare exit code left the job lead retrying a pull that could never succeed.
+          const conflicted = await this.#git(['diff', '--name-only', '-z', '--diff-filter=U'], signal).then(nulRecords, () => [])
           await this.#git(['rebase', '--abort'], signal).catch(() => undefined)
-          throw error
+          if (conflicted.length === 0) throw error
+          const files = conflicted.slice(0, 10).join(', ')
+          throw new Error(`Pull stopped on a rebase conflict in ${files}; the rebase was aborted and local commits are kept. `
+            + 'Another runner edited the same lines: re-read those files, commit any edits, and pull again; '
+            + 'a repeat conflict is a repository gap to record, not a reason to stop committing.', { cause: error })
         }
       case 'push':
         return this.#git(['push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--', ORIGIN, `${MAIN}:${MAIN}`], signal)

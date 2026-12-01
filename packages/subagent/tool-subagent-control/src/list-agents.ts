@@ -18,6 +18,31 @@ interface ListAgentsEntry {
   readonly description?: string
 }
 
+/**
+ * Inactive descendants listed by default, the most recent in tree order. A long-lived lead accumulates hundreds of
+ * finished workers, and listing every one on each poll made this tool the largest share of the lead's context.
+ */
+export const RECENT_INACTIVE_LIMIT = 10
+
+/** One listed descendant with the Session id that decides whether it is the caller. */
+interface ProjectedEntry {
+  readonly id: SessionId
+  readonly entry: ListAgentsEntry
+}
+
+/**
+ * Keep every row except the older inactive ones: running and diagnostic rows, the caller, and the most recent
+ * inactive rows stay, in their original order.
+ * @param rows - projected descendants in stable pre-order.
+ * @param callerId - the calling agent's Session id, always listed.
+ * @returns kept rows and how many inactive rows were left out.
+ */
+export function keepRecent(rows: readonly ProjectedEntry[], callerId: SessionId): { kept: ListAgentsEntry[]; omitted: number } {
+  const inactive = rows.filter(row => row.entry.status === 'inactive' && row.id !== callerId)
+  const dropped = new Set(inactive.slice(0, Math.max(0, inactive.length - RECENT_INACTIVE_LIMIT)).map(row => row.id))
+  return { kept: rows.filter(row => !dropped.has(row.id)).map(row => row.entry), omitted: dropped.size }
+}
+
 /** Report turn activity without exposing whether the child is loaded. */
 function statusOf(agents: { get(id: SessionId): Agent | undefined }, id: SessionId): 'running' | 'inactive' {
   return agents.get(id)?.status === 'running' ? 'running' : 'inactive'
@@ -27,13 +52,13 @@ function statusOf(agents: { get(id: SessionId): Agent | undefined }, id: Session
 function project(
   agents: { get(id: SessionId): Agent | undefined },
   entry: SubagentDescendantListEntry,
-): ListAgentsEntry | undefined {
+): ProjectedEntry | undefined {
   const name = entry.path ?? entry.id
-  if (entry.kind === 'diagnostic') return { name, status: entry.reason }
+  if (entry.kind === 'diagnostic') return { id: entry.id, entry: { name, status: entry.reason } }
   // One-shot children cannot be continued by send_message, so the model
   // never selects them; discovery still traversed them for descendants.
   if (entry.mode !== 'continuable') return undefined
-  return { name, status: statusOf(agents, entry.id), description: entry.label }
+  return { id: entry.id, entry: { name, status: statusOf(agents, entry.id), description: entry.label } }
 }
 
 /**
@@ -53,8 +78,15 @@ export function registerListAgents(ctx: Context): ToolDefinition {
       + 'corrupt, unsupported, or unavailable means this row\'s own descendants could not be read; the row itself is '
       + 'still a member you can message. '
       + 'While you remain active, you will be notified when a direct child finishes; there is no need to keep checking its status. '
+      + `By default only the ${RECENT_INACTIVE_LIMIT} most recent inactive descendants are listed, and the result says how many `
+      + 'older ones were left out; pass all=true to list every one. '
       + 'Use send_message to continue the conversation.',
-    parameters: {},
+    parameters: {
+      all: {
+        type: 'boolean',
+        description: `List every inactive descendant, not only the ${RECENT_INACTIVE_LIMIT} most recent. Defaults to false.`,
+      },
+    },
     // Catalog observations are read-only and release their Session handles.
     isConcurrencySafe: () => true,
     output: {
@@ -64,6 +96,7 @@ export function registerListAgents(ctx: Context): ToolDefinition {
         properties: {
           running: { type: 'integer', required: true },
           limit: { type: 'integer', required: true },
+          omittedInactive: { type: 'integer' },
           agents: {
             type: 'array', required: true,
             items: {
@@ -84,10 +117,13 @@ export function registerListAgents(ctx: Context): ToolDefinition {
           `Subagent capacity: running=${value.running}, limit=${value.limit}`,
           ...value.agents.map(entry =>
             `${entry.name} [${entry.status}]${entry.description === undefined ? '' : ` — ${entry.description}`}`),
+          ...value.omittedInactive === undefined ? [] : [
+            `(${value.omittedInactive} older inactive descendant(s) not listed; pass all=true to list them)`,
+          ],
         ].join('\n'),
       }],
     },
-    async execute(_args, exec) {
+    async execute(args, exec) {
       const parent = exec.agent
       if (!parent) {
         // Non-agent callers have no session whose children could be listed.
@@ -95,13 +131,19 @@ export function registerListAgents(ctx: Context): ToolDefinition {
       }
       const root = ctx.subagents.rootOf(parent)
       const entries = await ctx.subagents.listDescendants(root.id, exec.signal)
+      const rows = entries
+        .map(entry => project(ctx.agents, entry))
+        .filter(entry => entry !== undefined)
+      const { kept, omitted } = args.all === true
+        ? { kept: rows.map(row => row.entry), omitted: 0 }
+        : keepRecent(rows, parent.session.id)
+      if (omitted > 0) ctx.logger.debug(`list_agents: ${omitted} of ${rows.length} descendant(s) left out as older inactive`)
       return {
         ...ctx.subagents.capacityOf(parent),
+        ...omitted > 0 ? { omittedInactive: omitted } : {},
         agents: [
           { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent' },
-          ...entries
-            .map(entry => project(ctx.agents, entry))
-            .filter(entry => entry !== undefined),
+          ...kept,
         ],
       }
     },
