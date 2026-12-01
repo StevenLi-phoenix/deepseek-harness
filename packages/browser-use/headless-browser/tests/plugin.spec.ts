@@ -376,7 +376,7 @@ describe('headless-browser plugin', () => {
     const app = await mount({ web: false, config: () => ({ maxTabs: 1 }), agents })
     const first = await app.call('headless_browser_open', { url: page }, 'busy') as { tab: string }
     expect(await app.call('headless_browser_open', { url: page, newTab: true }, 'next'))
-      .toMatchObject({ error: expect.stringContaining('at most 1 tabs') as unknown })
+      .toMatchObject({ error: expect.stringContaining('at most 1 tabs') as string })
     agents[1] = { id: 'busy', status: 'idle' }
     const next = await app.call('headless_browser_open', { url: page, newTab: true }, 'next') as { tab: string }
     expect(next.tab).not.toBe(first.tab)
