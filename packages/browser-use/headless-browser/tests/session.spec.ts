@@ -747,7 +747,7 @@ describe('tab eviction', () => {
 
   it('sweeps by the default threshold, and a tab a person switched to is not held when nobody has the take-over view', async () => {
     let now = 0
-    const { session } = harness({ now: () => now, config: { tabIdleMinutes: undefined } })
+    const { session } = harness({ now: () => now, config: { tabIdleMinutes: undefined } as unknown as Partial<Config> })
     try {
       const first = await session.open(url, false, false, undefined, 'ended')
       const second = await session.open(url, true, false, undefined, 'other')
