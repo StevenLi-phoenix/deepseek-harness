@@ -43,6 +43,8 @@ const TOOL_NAMES = [
   'headless_browser_hand_back',
   'headless_browser_cookies',
   'headless_browser_keepalive',
+  'headless_browser_read_page',
+  'headless_browser_find',
   'headless_browser_upload',
   'headless_browser_credential',
 ]

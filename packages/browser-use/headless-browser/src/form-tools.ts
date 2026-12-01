@@ -149,7 +149,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
       selector: { type: 'string', description: 'CSS selector of the input[type=file]; e.g. input[type=file] or #resume-upload input[type=file].' },
       index: { type: 'integer', description: 'Which matching file input, counting from 0 in document order; when omitted, the first whose accept admits the files.' },
       trigger: { type: 'string', description: 'CSS selector of the visible button that opens the file chooser, instead of selector; a trigger that names the file input itself (by its label) attaches to that input.' },
-      triggerAxId: { type: 'string', description: 'Accessibility id of that button, instead of trigger.' },
+      triggerAxId: { type: 'string', description: 'Ref of that button from headless_browser_read_page or headless_browser_find, such as ref_12, instead of trigger.' },
       tab: { type: 'string', description: 'Tab id; the active tab when omitted.' },
     },
     output: {
@@ -226,7 +226,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'fill', 'list'], description: 'create a new account password, fill a saved one, or list the saved accounts.' },
       selector: { type: 'string', description: 'CSS selector of the field to write (create and fill).' },
-      axId: { type: 'string', description: 'Accessibility id of the field, instead of selector.' },
+      axId: { type: 'string', description: 'Ref of the field from headless_browser_read_page or headless_browser_find, such as ref_12, instead of selector.' },
       confirmSelector: { type: 'string', description: 'The "confirm password" field, which receives the same password (create, and fill with field password).' },
       field: { type: 'string', enum: ['password', 'username'], description: 'fill only: which half of the account to write; password when omitted.' },
       username: { type: 'string', description: 'create: the login name (usually the e-mail address) of the new account; fill: which account, when the host has several.' },

@@ -659,9 +659,9 @@ describe('the job-apply browser scope', () => {
     const { definitions, restrict, tool } = await mount()
     expect(restrict).toHaveBeenCalledWith({ deny: ['headless_browser_cookies', 'headless_browser_open'], preserveLocal: true })
     expect([...definitions.keys()].sort()).toEqual([
-      'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_open', 'headless_browser_read',
-      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'headless_browser_type',
-      'headless_browser_upload', 'read_image',
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
+      'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
+      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'read_image',
     ])
     expect(Object.keys(tool('headless_browser_open').parameters['properties'] as object)).toEqual(['url'])
     expect(tool('headless_browser_open').parameters['required']).toEqual(['url'])
@@ -673,10 +673,11 @@ describe('the job-apply browser scope', () => {
   it('mounts only the tools that look and navigate when read-only, for an inbox triage worker', async () => {
     const { definitions, infos } = await mount({ readOnly: true })
     expect([...definitions.keys()].sort()).toEqual([
-      'headless_browser_click', 'headless_browser_close', 'headless_browser_open', 'headless_browser_read',
-      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'read_image',
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
+      'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
+      'read_image',
     ])
-    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 8')
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 10')
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {

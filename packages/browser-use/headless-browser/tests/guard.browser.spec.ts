@@ -572,10 +572,12 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(blocked.failing).toContain('opacity')
   }, 120_000)
 
-  it('reports that no accessibility id map exists instead of guessing an element', async () => {
+  it('refuses a ref no element tree handed out instead of guessing an element', async () => {
     const app = await boot()
     await load(app, '<button id="real">Continue</button>')
-    await expect(app.browser.click({ axId: 'e12' })).rejects.toThrow('no page read has registered an id map')
+    const blocked = await refusalOf(app.browser.click({ axId: 'ref_12' }))
+    expect(blocked.rule).toBe('ax-id')
+    expect(blocked.reason).toBe('accessibility id ref_12 names no element on this page')
   }, 120_000)
 
   it('refuses a click that would leave the site, then runs it when the origin is allowed', async () => {

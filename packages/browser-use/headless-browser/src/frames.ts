@@ -1,0 +1,47 @@
+/**
+ * The pages a tab embeds that a read, a selector, or an element tree reaches
+ * into: an iCIMS or Greenhouse application shown inside a careers page.
+ *
+ * @module @deepseek-ai/dsh-headless-browser/frames
+ */
+
+import type { Frame, Page } from 'playwright-core'
+import { firstLine } from './error.ts'
+import { MAX_READ_FRAMES, MIN_FRAME_AREA, type FrameRef } from './read.ts'
+
+/** One embedded page and the address and box a result names it by. */
+export interface EmbeddedFrame {
+  readonly frame: Frame
+  readonly ref: FrameRef
+}
+
+/**
+ * The http(s) pages embedded in a page's main frame, with their box on screen;
+ * a frame that detached while it was listed is left out.
+ * @param page - the tab's page.
+ * @returns each child frame with an address and a box, in document order.
+ */
+export async function childFrames(page: Page): Promise<EmbeddedFrame[]> {
+  const found: EmbeddedFrame[] = []
+  for (const frame of page.mainFrame().childFrames()) {
+    const url = frame.url()
+    if (!/^https?:/iu.test(url)) continue
+    try {
+      const box = await (await frame.frameElement()).boundingBox()
+      if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
+    } catch (error: unknown) {
+      void firstLine(error)
+    }
+  }
+  return found
+}
+
+/**
+ * The embedded pages big enough to hold a form, the ones a whole-page read lists:
+ * at least {@link MIN_FRAME_AREA}, at most {@link MAX_READ_FRAMES}.
+ * @param page - the tab's page.
+ * @returns those frames, in document order.
+ */
+export async function formFrames(page: Page): Promise<EmbeddedFrame[]> {
+  return (await childFrames(page)).filter(entry => entry.ref.width * entry.ref.height >= MIN_FRAME_AREA).slice(0, MAX_READ_FRAMES)
+}

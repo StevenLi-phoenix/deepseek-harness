@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import { mkdir } from 'node:fs/promises'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
+import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
@@ -165,6 +166,8 @@ export function apply(ctx: Context, config: Config): void {
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`
     },
   })
+
+  registerElementTools(ctx, { browser, takeover })
 
   registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger })
 

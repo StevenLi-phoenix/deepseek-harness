@@ -21,7 +21,9 @@ import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './chall
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
+import { AxRefs, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
 import { firstLine } from './error.ts'
+import { childFrames, formFrames } from './frames.ts'
 import {
   ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf, untrusted,
   type Decision, type PointChoice, type PointDecisionInput, type TargetChoice, type TargetDecisionInput,
@@ -32,8 +34,8 @@ import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, register
 import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
 import { coverSentences, uncover } from './mask.ts'
 import {
-  MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError,
-  type FrameRef, type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
+  readText, SelectorMissError,
+  type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
@@ -741,7 +743,9 @@ export class HeadlessBrowserSession {
   /** The owner of each job-apply browser call in flight, once per call. */
   readonly #jobInFlight: string[] = []
   readonly #jobSnapshots = new JobSnapshots()
-  #axResolver: AxTargetResolver | undefined
+  /** The ref maps `headless_browser_read_page` and `_find` fill. */
+  readonly #refs: AxRefs
+  #axResolver: AxTargetResolver
   #context: BrowserContext | undefined
   #launching: Promise<BrowserContext> | undefined
   #recovering: Promise<void> | undefined
@@ -784,6 +788,8 @@ export class HeadlessBrowserSession {
       retainMs: config.downloadRetainDays * 86_400_000,
       log,
     })
+    this.#refs = new AxRefs(log)
+    this.#axResolver = this.#refs
   }
 
   /**
@@ -797,11 +803,11 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * Register the accessibility id map a read tool owns, so click and type can
-   * name an element by the id the model read.
-   * @param resolver - the read tool's map, or nothing to stop resolving ids.
+   * Replace the ref map click, type, and upload resolve a ref through; the
+   * session's own map, which the element tree and find fill, by default.
+   * @param resolver - the map to resolve refs through.
    */
-  setAxResolver(resolver: AxTargetResolver | undefined): void {
+  setAxResolver(resolver: AxTargetResolver): void {
     this.#axResolver = resolver
   }
 
@@ -1503,6 +1509,43 @@ export class HeadlessBrowserSession {
         this.#log.info('headless-browser: a read of %s on %s left out %d characters a person cannot see', tab, origin, result.withheld)
       }
       return result
+    })
+  }
+
+  /**
+   * List one tab's elements as an accessibility tree whose refs click, type,
+   * and upload resolve. With `screenReads` the tree text is screened like a read.
+   * @param request - filter, depth, focus ref, and character budget.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the tree text, the viewport, and what the tree left out.
+   * @throws StaleRefError - when the request's ref names no element on the page now.
+   */
+  async elementTree(request: ElementTreeRequest, tabId?: string): Promise<ElementTree> {
+    return await this.#guarded('reading the elements', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const tree = await this.#refs.tree(page, request)
+      const screen = this.#deps.screen
+      return screen === undefined || tree.text === '' ? tree : { ...tree, text: (await screen(tree.text, tree.url)).text }
+    })
+  }
+
+  /**
+   * Rank one tab's elements against a query in plain words. With `screenReads`
+   * the answer is screened like a read.
+   * @param query - what the model called the element.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the best matches with their refs.
+   * @throws FindMissError - when nothing on the page matches.
+   */
+  async findElements(query: string, tabId?: string): Promise<FoundElements> {
+    return await this.#guarded('finding elements', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const found = await this.#refs.find(page, query)
+      const screen = this.#deps.screen
+      if (screen === undefined) return found
+      return { ...found, answer: { ...found.answer, text: (await screen(found.answer.text, found.url)).text } }
     })
   }
 
@@ -2211,11 +2254,7 @@ export class HeadlessBrowserSession {
    */
   async #resolve(page: Page, request: TargetRequest): Promise<Resolution> {
     if (request.axId !== undefined) {
-      const resolver = this.#axResolver
-      if (resolver === undefined) {
-        throw new Error(`accessibility id ${request.axId} cannot be resolved: no page read has registered an id map in this build; pass a selector instead`)
-      }
-      const handle = await resolver.resolve(page, request.axId)
+      const handle = await this.#axResolver.resolve(page, request.axId)
       if (handle === undefined) {
         return {
           ref: request.axId,
@@ -2874,37 +2913,6 @@ function readable(page: Page): ReadPage {
 
 /** How long reading one embedded page's text may take before the read goes on without it. */
 const FRAME_READ_TIMEOUT_MS = 5000
-
-/**
- * The http(s) pages embedded in a page's main frame, with their box on screen;
- * a frame that detached while it was listed is left out.
- * @param page - the tab's page.
- * @returns each child frame with an address and a box, in document order.
- */
-async function childFrames(page: Page): Promise<{ readonly frame: Frame; readonly ref: FrameRef }[]> {
-  const found: { frame: Frame; ref: FrameRef }[] = []
-  for (const frame of page.mainFrame().childFrames()) {
-    const url = frame.url()
-    if (!/^https?:/iu.test(url)) continue
-    try {
-      const box = await (await frame.frameElement()).boundingBox()
-      if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
-    } catch (error: unknown) {
-      void firstLine(error)
-    }
-  }
-  return found
-}
-
-/**
- * The embedded pages big enough to hold a form, the ones a whole-page read lists:
- * at least {@link MIN_FRAME_AREA}, at most {@link MAX_READ_FRAMES}.
- * @param page - the tab's page.
- * @returns those frames, in document order.
- */
-async function formFrames(page: Page): Promise<{ readonly frame: Frame; readonly ref: FrameRef }[]> {
-  return (await childFrames(page)).filter(entry => entry.ref.width * entry.ref.height >= MIN_FRAME_AREA).slice(0, MAX_READ_FRAMES)
-}
 
 /** A selector's matches, and the embedded page they are in when the page itself had none. */
 interface Located {
