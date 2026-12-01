@@ -23,8 +23,13 @@ echo "upgrade: building $SHA"
 node "$ROOT/fork/deploy/check-owner-names.mjs" --self-test
 node "$ROOT/fork/deploy/check-owner-names.mjs"
 pnpm install --frozen-lockfile
-pnpm run build:official
-pnpm exec vitest run packages/fork
+# The mini has 16 GB shared with the running DSH, its browser and the digest model. Ten parallel build workers (one per
+# core, the local default) took about 9 GB and, with the digest model, pushed it into swap (2026-11-30). DSH_BUILD_WORKERS
+# caps the build gates and the Vitest forks; a build takes longer, the running service keeps its memory.
+WORKERS=${DSH_BUILD_WORKERS:-3}
+echo "upgrade: $WORKERS build worker(s); memory pressure $(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo '?') (1 normal, 2 warn, 4 critical)"
+DSH_GATE_CONCURRENCY=$WORKERS pnpm run build:official
+pnpm exec vitest run packages/fork --maxWorkers="$WORKERS"
 if [ -n "$BUILD_ONLY" ]; then
   "$ROOT/fork/deploy/pack-hot-plugins.sh" "$DIST/hot"
 elif [ ! -d "$DIST/dsh" ]; then
