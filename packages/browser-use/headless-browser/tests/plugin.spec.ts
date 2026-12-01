@@ -73,7 +73,7 @@ interface Mounted {
   /** Names of the tools the registry holds, in registration order. */
   toolNames(): string[]
   /** Run one registered tool body. */
-  call(name: string, args: object): Promise<unknown>
+  call(name: string, args: object, session?: string): Promise<unknown>
 }
 
 interface MountOptions {
@@ -83,6 +83,8 @@ interface MountOptions {
   readonly config?: (root: string) => Partial<Config>
   /** Hand `apply` the config as given instead of resolving it through the plugin's `Config` schema. */
   readonly resolved?: boolean
+  /** Agents the `agents` service reports, as session id and status. */
+  readonly agents?: readonly { readonly id: string; readonly status: string }[]
   /** Prepare the temporary directory before the plugin mounts. */
   readonly prepare?: (root: string) => void
 }
@@ -165,6 +167,10 @@ async function mount(options: MountOptions): Promise<Mounted> {
   }
   // The registry describes its tools to the system prompt; no prompt is built here.
   ctx.provide('systemPrompt', { tools: () => () => {} })
+  const agents = options.agents
+  if (agents !== undefined) {
+    ctx.provide('agents', { list: () => agents.map(agent => ({ session: { id: agent.id }, status: agent.status })) } as never)
+  }
   await ctx.plugin(Tools)
   ctx.tools.setRoot(new NativeToolRegistry())
   const config = configAt(root, options.config?.(root) ?? {})
@@ -189,10 +195,11 @@ async function mount(options: MountOptions): Promise<Mounted> {
     keepalive,
     ...origin === undefined ? {} : { origin },
     toolNames: () => ctx.tools.getAll().map(definition => definition.name),
-    async call(name, args) {
+    async call(name, args, session) {
       const definition = ctx.tools.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)
-      return await definition.execute(args, EXEC)
+      const exec = session === undefined ? EXEC : Object.assign({}, EXEC, { agent: { session: { id: session } } })
+      return await definition.execute(args, exec)
     },
   }
   mounted.push(app)
@@ -244,13 +251,16 @@ describe('headless-browser plugin', () => {
   it('sweeps once per minute, never overlaps, and stops when disposed or disabled', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const pending = Promise.withResolvers<undefined>()
+    const holders: boolean[] = []
     const sweep = vi.spyOn(HeadlessBrowserSession.prototype, 'sweepIdleTabs')
-      .mockReturnValueOnce(pending.promise)
+      .mockImplementationOnce(async (keepActive) => { holders.push(keepActive?.() ?? true); await pending.promise })
       .mockRejectedValueOnce(new Error('cannot sweep'))
     try {
       const app = await mount({ web: false, config: () => ({ tabIdleMinutes: 1 }) })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(sweep).toHaveBeenCalledTimes(1)
+      // Nobody holds the take-over view, so the sweep may close the tab the caller left active.
+      expect(holders).toEqual([false])
       pending.resolve(undefined)
       await vi.advanceTimersByTimeAsync(60_000)
       expect(sweep).toHaveBeenCalledTimes(2)
@@ -358,5 +368,18 @@ describe('headless-browser plugin', () => {
     for (const hook of hooks) expect(process.listeners('exit')).not.toContain(hook)
     // Playwright drops its own exit handler once the browser process has exited.
     await vi.waitFor(() => { expect(process.listeners('exit')).toEqual(before) }, { timeout: 10_000 })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('keeps a running agent\'s tab at the cap and frees it once that agent has ended', async () => {
+    const page = 'data:text/html,<title>owned</title>'
+    const agents = [{ id: 'other', status: 'running' }, { id: 'busy', status: 'running' }]
+    const app = await mount({ web: false, config: () => ({ maxTabs: 1 }), agents })
+    const first = await app.call('headless_browser_open', { url: page }, 'busy') as { tab: string }
+    expect(await app.call('headless_browser_open', { url: page, newTab: true }, 'next'))
+      .toMatchObject({ error: expect.stringContaining('at most 1 tabs') as unknown })
+    agents[1] = { id: 'busy', status: 'idle' }
+    const next = await app.call('headless_browser_open', { url: page, newTab: true }, 'next') as { tab: string }
+    expect(next.tab).not.toBe(first.tab)
+    expect(JSON.stringify(await app.call('headless_browser_tabs', {}))).not.toContain(first.tab)
   }, 120_000)
 })

@@ -147,6 +147,15 @@ describe('tell_job_lead', () => {
     expect(ctx.tools.get('tell_job_lead')!.presentCall?.({ text: 'check the queue' })).toEqual({ card: 'generic', title: 'Message the job lead', kind: 'other' })
   })
 
+  it('admits the tool to a main chat created after the plugin mounted', async () => {
+    const notifier = { canTellJobLead: (id: string) => id === 'late', tellJobLead: vi.fn(async () => ({ queued: true })) }
+    const { ctx } = await mount(notifier)
+    const late = { session: { id: 'late' } } as never
+    expect(ctx.tools.getAll(late).map(tool => tool.name)).not.toContain('tell_job_lead')
+    ctx.emit('agent/created', { agent: late } as never)
+    expect(ctx.tools.getAll(late).map(tool => tool.name)).toContain('tell_job_lead')
+  })
+
   it('prevents dispatch of other main-agent tools during an untrusted job report', async () => {
     const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
     const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })

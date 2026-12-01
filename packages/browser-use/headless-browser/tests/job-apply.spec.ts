@@ -812,3 +812,33 @@ function tabsLike(): ToolDefinition {
     execute: async () => ({ tabs: [] }),
   }
 }
+
+it.skipIf(!existsSync(chromium.executablePath()))('ranks a job tab no call has used yet below the one that has, by the Session\'s own use', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-unused-'))
+  const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Posting ${req.url}</title>`) })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false } as Config), {
+      debug: () => {}, info: () => {}, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+    })
+    const active = browser
+    // The launch page is claimed by the first navigation; only a job call's own open records that the Session used a tab.
+    await active.open(`${base}/claimed`, false, false, undefined, 'job-apply:w')
+    await active.runJob('w', new ActionGuard({ sensitivePolicy: 'job-apply' }), async () => await active.open(`${base}/used`, true))
+    expect(await active.currentJobHost('w')).toBe('jobs.example.test')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)

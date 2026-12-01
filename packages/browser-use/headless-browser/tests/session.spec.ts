@@ -745,6 +745,26 @@ describe('tab eviction', () => {
     }
   })
 
+  it('sweeps by the default threshold, and a tab a person switched to is not held when nobody has the take-over view', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: { tabIdleMinutes: undefined } })
+    try {
+      const first = await session.open(url, false, false, undefined, 'ended')
+      const second = await session.open(url, true, false, undefined, 'other')
+      await session.tabs().activate(first.tab)
+      now = 29 * 60_000
+      await session.sweepIdleTabs()
+      expect(session.tabsState()).toHaveLength(2)
+      now = 31 * 60_000
+      await session.sweepIdleTabs()
+      // The caller's own last tab stays; the one a person switched to is reclaimed.
+      expect(session.tabsState().map(tab => tab.id)).toEqual([second.tab])
+      expect(session.status().evictedTabs).toBe(1)
+    } finally {
+      await session.close()
+    }
+  })
+
   it('sweeps only beyond the threshold, preserving running, navigated and active caller tabs', async () => {
     let now = 0
     const { session } = harness({ now: () => now, config: { tabIdleMinutes: 1 }, isSessionRunning: id => id === 'running' })
