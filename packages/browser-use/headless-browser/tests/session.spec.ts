@@ -612,7 +612,8 @@ function harness(options: HarnessOptions = {}): Harness {
       onExit: () => () => {},
     },
   }
-  return { dir, session: new HeadlessBrowserSession({ ...configFor(dir), ...options.config }, LOG, options.guard, deps), contexts, kills }
+  const config: Config = Object.assign(configFor(dir), options.config)
+  return { dir, session: new HeadlessBrowserSession(config, LOG, options.guard, deps), contexts, kills }
 }
 
 /** Replace one member of an object for the rest of the test. */
@@ -688,7 +689,7 @@ describe('tab eviction', () => {
   it('defaults to thirty minutes and rejects a negative idle threshold', () => {
     const config = configFor('relative-test-profile')
     expect(Config(config).tabIdleMinutes).toBe(30)
-    expect(() => Config({ ...config, tabIdleMinutes: -1 })).toThrow()
+    expect(() => Config(Object.assign(config, { tabIdleMinutes: -1 }))).toThrow()
   })
 
   it('reuses the replacement after evicting the last tab at a cap of one', async () => {
