@@ -362,8 +362,10 @@ export class ToolsService extends Service implements ToolRegistry {
           break
         }
       }
-      if (inherited === undefined) inherited = this.layers.global.candidate(name, scope)
+      // Check restrictions before reading the global candidate: a denied name must not surface a conflict among its
+      // global definitions (upstream "lets a restriction hide a conflict inside an included registry").
       if (!layers.every(layer => layer.admits(name, layer === from))) return undefined
+      if (inherited === undefined) inherited = this.layers.global.candidate(name, scope)
       return resolveToolCandidate(name, inherited)
     }))
   }
