@@ -44,7 +44,8 @@ import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
 import {
-  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn,
+  probeElement, readElementFacts,
   scoreVisibility, undrawn,
   VISIBILITY_THRESHOLD,
   type ElementFacts,
@@ -589,6 +590,11 @@ function labelOf(words: string | undefined): string {
  * @param resolution - the candidates a target resolved to.
  * @returns indices of the candidates that are `input[type=file]`, in document order.
  */
+/** The element handle behind a candidate, which a locator resolves to now. */
+async function pin(element: Actionable): Promise<ElementHandle<Element>> {
+  return 'elementHandle' in element ? await element.elementHandle() : element
+}
+
 async function fileInputsOf(resolution: Resolution): Promise<number[]> {
   const inputs: number[] = []
   for (let index = 0; index < resolution.facts.length; index += 1) {
@@ -2001,7 +2007,7 @@ export class HeadlessBrowserSession {
       if (this.#job.getStore() === undefined) await element.fill(secret)
       else {
         this.#authorizeTarget(resolution.url, resolution.facts[target.index])
-        const pinned: ElementHandle<Element> = 'elementHandle' in element ? await element.elementHandle() : element
+        const pinned = await pin(element)
         try {
           const frame = await pinned.ownerFrame()
           if (frame === null || hostOf(frame.url()) !== host) throw new SecretFieldError('the credential target moved away from its saved host')
@@ -2053,6 +2059,22 @@ export class HeadlessBrowserSession {
           this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to input %d of %d on %s',
             resolution.ref, paths.length, position, inputs.length, pageOrigin(page.url()))
           return { url: page.url(), ref: resolution.ref, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
+        }
+        if (resolution.facts.length === 1) {
+          const cover = (await (await pin(resolution.element(0))).evaluateHandle(findFileInputCover)).asElement()
+          if (cover !== null) {
+            // A transparent file input over the button takes its click (SuccessFactors), so it takes the files instead.
+            if (paths.length > 1 && !await cover.evaluate(node => node.multiple)) {
+              throw new Error(`${resolution.ref} is covered by a file input that takes one file; attach the files one call each`)
+            }
+            if (this.#job.getStore() !== undefined) {
+              this.#authorizeTarget(resolution.url, readElementFacts(await cover.evaluate(probeElement)))
+            }
+            await cover.setInputFiles(paths)
+            this.#log.info('headless-browser: trigger %s is covered by a file input; attached %d file(s) to it on %s',
+              resolution.ref, paths.length, pageOrigin(page.url()))
+            return { url: page.url(), ref: resolution.ref, inputs: 1 }
+          }
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])

@@ -26,6 +26,7 @@ const FORM = `<!doctype html><title>signup</title><style>html { scroll-behavior:
 <input id="many" type="file" multiple style="opacity:0;position:absolute;width:1px;height:1px">
 <button id="chooser" type="button">Attach transcript</button>
 <span class="attachmentLabel" style="position:relative;display:inline-block"><span id="sfLabel">Upload from Device</span><input id="sf" type="file" aria-labelledby="sfLabel" style="opacity:0;position:absolute;left:0;top:0;width:100%;height:100%"></span>
+<span style="position:relative;display:inline-block"><button id="cnhUpload" type="button">Attach a resume</button><input id="289:_file" type="file" style="opacity:0;position:absolute;left:0;top:0;width:100%;height:100%"></span>
 <button id="google" type="button" onclick="window.open('/popup', 'signin', 'width=480,height=600')">Continue with Google</button>
 <div style="position:relative;width:180px;height:40px"><button id="reset" type="button" aria-hidden="true" tabindex="-1" style="width:180px;height:40px">Reset Password</button><div id="cover" role="button" tabindex="0" aria-label="Reset Password" style="position:absolute;inset:0" onclick="document.getElementById('shown').textContent = 'reset sent'"></div></div>
 <div style="position:relative;width:180px;height:40px"><button id="decoy" type="button" aria-hidden="true" tabindex="-1" style="width:180px;height:40px" onclick="document.getElementById('shown').textContent = 'decoy'">Show details</button><div role="button" tabindex="0" aria-label="Continue" style="position:absolute;inset:0"></div></div>
@@ -227,13 +228,17 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     const resume = join(app.files, 'resume.pdf')
     const transcript = join(app.files, 'transcript.pdf')
     expect(await app.browser.attachFiles({ selector: '#resume' }, [resume])).toMatchObject({ ref: '#resume', inputs: 1 })
-    expect(await app.browser.attachFiles({ selector: 'input[type=file]', index: 1 }, [resume, transcript])).toMatchObject({ inputs: 3 })
+    expect(await app.browser.attachFiles({ selector: 'input[type=file]', index: 1 }, [resume, transcript])).toMatchObject({ inputs: 4 })
     const viaChooser = await app.browser.attachFiles({ trigger: { selector: '#chooser' } }, [transcript])
     expect(viaChooser.target?.name).toBe('Attach transcript')
     // SAP SuccessFactors labels its transparent file input "Upload from Device", so the trigger names the input itself.
     expect(await app.browser.attachFiles({ trigger: { selector: 'role=button[name="Upload from Device"]' } }, [resume])).toMatchObject({ inputs: 1 })
+    // CNH's SuccessFactors form lays an unnamed transparent file input over its upload button; the input takes the files.
+    await expect(app.browser.attachFiles({ trigger: { selector: '#cnhUpload' } }, [resume, transcript])).rejects.toThrow(/covered by a file input that takes one file/u)
+    expect(await app.browser.attachFiles({ trigger: { selector: '#cnhUpload' } }, [resume])).toMatchObject({ ref: '#cnhUpload', inputs: 1 })
     const page = await app.browser.page()
-    expect(await page.locator('#shown').textContent()).toBe('resume:resume.pdf/12 many:resume.pdf/12+transcript.pdf/10 sf:resume.pdf/12 picker:transcript.pdf/10')
+    expect(await page.locator('#shown').textContent())
+      .toBe('resume:resume.pdf/12 many:resume.pdf/12+transcript.pdf/10 sf:resume.pdf/12 289:_file:resume.pdf/12 picker:transcript.pdf/10')
     await expect(app.browser.attachFiles({ selector: '#email' }, [resume])).rejects.toThrow(/matches no input\[type=file\]/u)
     await expect(app.browser.attachFiles({ selector: '#resume' }, [resume, transcript])).rejects.toThrow(/takes one file/u)
   }, 120_000)

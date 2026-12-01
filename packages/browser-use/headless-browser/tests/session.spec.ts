@@ -35,7 +35,7 @@ import {
   type SessionDeps,
 } from '../src/session.ts'
 import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
-import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 import { visibleText } from '../src/visible-text.ts'
 
 /** The fake's selector engine: CSS through the DOM, and `field=` through the real field engine, as Playwright runs it. */
@@ -167,6 +167,7 @@ class FakePage {
   readonly facts = new Map<Element, Partial<ElementFacts>>()
   /** The same-name control drawn over an element, per element. */
   readonly covers = new Map<Element, Element>()
+  readonly fileCovers = new Map<Element, Element>()
   /** The label or box a person clicks for a checkbox or radio the page hides, per element. */
   readonly standIns = new Map<Element, Element>()
   readonly holders = new Map<Element, Element>()
@@ -253,6 +254,7 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(node) },
+      setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(node, files) },
       // jsdom has no embedded page to enter: one the test registers runs page functions in this document with inFrame set,
       // and any other iframe reports none, as one Playwright cannot reach does.
       contentFrame: async (): Promise<Frame | null> => {
@@ -344,6 +346,7 @@ class FakePage {
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
     if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
+    if (fn === findFileInputCover) return this.#jsHandle(this.fileCovers.get(node) ?? null)
     if (fn !== findSameNameCover) throw new Error('the fake page only hands out cover, stand-in and holder handles')
     return this.#jsHandle(this.covers.get(node) ?? null)
   }
@@ -1319,6 +1322,23 @@ describe('attaching files', () => {
     expect(several.files).toEqual(files)
     await session.close()
   })
+
+  it('attaches to the transparent file input over an upload button, one file unless it takes several', async () => {
+    document.body.innerHTML = '<button id="device">Upload from Device</button><input type="file" id="behind"><button id="other">Choose</button>'
+    const { session, page } = await withTab()
+    page.fileCovers.set(element('#device'), element('#behind'))
+    const files = ['/tmp/a.pdf', '/tmp/b.pdf']
+    await expect(session.attachFiles({ trigger: { selector: '#device' } }, files))
+      .rejects.toThrow('#device is covered by a file input that takes one file; attach the files one call each')
+    expect(await session.attachFiles({ trigger: { selector: '#device' } }, files.slice(0, 1))).toMatchObject({ ref: '#device', inputs: 1 })
+    expect(page.attached.get(element('#behind'))).toEqual(['/tmp/a.pdf'])
+    element('#behind').setAttribute('multiple', '')
+    expect(await session.attachFiles({ trigger: { selector: '#device' } }, files)).toMatchObject({ inputs: 1 })
+    // Two matching triggers go through the click guard's choice, even when one sits under a file input.
+    page.chooser = { multiple: true }
+    expect(await session.attachFiles({ trigger: { selector: 'button' } }, files)).toMatchObject({ ref: 'button', target: { name: 'Upload from Device' } })
+    await session.close()
+  })
 })
 
 describe('keepalive pages', () => {
@@ -1786,6 +1806,9 @@ describe('job-apply calls over the fake page', () => {
     expect(await attach({ trigger: { selector: '#resume' } })).toMatchObject({ ref: '#resume', inputs: 1 })
     page.chooser = { multiple: false, input: element('#behind') }
     expect(await attach({ trigger: { selector: '#pick' } })).toMatchObject({ ref: '#pick' })
+    page.fileCovers.set(element('#pick'), element('#behind'))
+    expect(await attach({ trigger: { selector: '#pick' } })).toMatchObject({ ref: '#pick', inputs: 1 })
+    page.fileCovers.clear()
     page.ownerFrameUrl = null
     await expect(attach({ trigger: { selector: '#pick' } })).rejects.toThrow('navigation_refused: [invalid URL]')
     page.ownerFrameUrl = undefined
