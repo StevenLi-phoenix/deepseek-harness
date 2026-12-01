@@ -1087,7 +1087,7 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * Close the first tab {@link #freeJobSlot} may close, when the strip is at the cap.
+   * Close the first tab {@link #freeJobSlot} may close; it calls this only while the strip is at or over the cap.
    * @param caller - the scoped owner asking for a slot.
    * @returns whether a tab was closed.
    */
@@ -1096,7 +1096,6 @@ export class HeadlessBrowserSession {
     const open = tabs.state()
     const live = new Set(open.map(tab => tab.id))
     for (const id of this.#jobTabUse.keys()) if (!live.has(id)) this.#jobTabUse.delete(id)
-    if (open.length < this.#maxTabs()) return false
     const rows: SlotRow[] = open
       .map(tab => ({ id: tab.id, url: tab.url, owner: tabs.owner(tab.id), used: this.#jobTabUsedAt(tab.id) }))
       .sort((a, b) => a.used - b.used)
