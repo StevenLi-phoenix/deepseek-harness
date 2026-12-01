@@ -1381,6 +1381,34 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Move a tab one step back or forward through its history after the guard clears the page it lands on, as Claude in
+   * Chrome's navigate takes "back" and "forward".
+   * @param direction - back or forward.
+   * @param allowOrigin - whether the agent allowed a move to another registrable domain.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the settled URL, the document title, and the tab's id.
+   * @throws ActionRefusedError - when the page it lands on is on another site and the agent did not allow it.
+   * @throws Error - when the tab's history has no page that way.
+   */
+  async history(direction: 'back' | 'forward', allowOrigin = false, tabId?: string): Promise<OpenResult> {
+    return await this.#guarded(`going ${direction}`, async () => {
+      const page = await this.page(tabId)
+      const { currentIndex, entries } = await (await this.#cdpFor(page)).send('Page.getNavigationHistory')
+      const destination = entries[currentIndex + (direction === 'back' ? -1 : 1)]
+      if (destination === undefined) throw new Error(`the tab has no page to go ${direction} to`)
+      this.#assertJobUrl(destination.url)
+      const decision = this.#activeGuard().decideNavigation({ action: 'open', url: page.url(), target: destination.url, allowOrigin })
+      if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      const tab = tabId ?? (await this.tabs().active()).id
+      await (direction === 'back' ? this.tabs().back(tab) : this.tabs().forward(tab))
+      this.#assertJobUrl(page.url())
+      this.#activeGuard().anchor(page.url())
+      this.#log.info('headless-browser: went %s to %s in tab %s', direction, pageOrigin(page.url()), tab)
+      return { url: page.url(), title: await page.title(), tab }
+    })
+  }
+
+  /**
    * Navigate the active or a named tab and report what settled.
    * @param url - absolute URL to load.
    * @param tabId - tab to navigate; the active tab when omitted.

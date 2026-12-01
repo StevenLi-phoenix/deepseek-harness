@@ -424,6 +424,22 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await page.locator('.pair').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).checked))).toEqual([false, false])
   }, 120_000)
 
+  it('goes back and forward through a tab\'s history, guarding the page it lands on like an open', async () => {
+    const app = await boot()
+    const other = app.base.replace('127.0.0.1', 'localhost')
+    const first = await app.browser.open(`${app.base}/a`)
+    await app.browser.open(`${app.base}/b`, false, false, first.tab)
+    expect(await app.browser.history('back', false, first.tab)).toEqual({ url: `${app.base}/a`, title: 'signup', tab: first.tab })
+    expect(await app.browser.history('forward')).toMatchObject({ url: `${app.base}/b` })
+    await expect(app.browser.history('forward')).rejects.toThrow('the tab has no page to go forward to')
+    await app.browser.open(`${other}/c`, false, true)
+    const refused = await app.browser.history('back').then(() => undefined, (error: unknown) => error)
+    expect(refused).toBeInstanceOf(ActionRefusedError)
+    expect(refused instanceof ActionRefusedError ? refused.blocked.rule : undefined).toBe('origin')
+    expect((await app.browser.page()).url()).toBe(`${other}/c`)
+    expect(await app.browser.history('back', true)).toMatchObject({ url: `${app.base}/b` })
+  }, 120_000)
+
   it('reports a checkbox that stops being one after the click', async () => {
     const app = await boot()
     await app.browser.open(`data:text/html,${encodeURIComponent(

@@ -23,6 +23,7 @@ import {
   registerBrowserTools,
   registerTool,
   renderJson,
+  withScheme,
   withoutBlankOptionals,
   type ToolBrowser,
 } from '../src/tools.ts'
@@ -108,6 +109,7 @@ const EXEC = {
 function fakeBrowser(overrides: Partial<ToolBrowser> = {}): ToolBrowser {
   return {
     open: async () => ({ url: 'https://example.com/', title: 'Example', tab: 't1' }),
+    history: async () => ({ url: 'https://example.com/', title: 'Example', tab: 't1' }),
     listTabs: async () => [{ id: 't1', url: 'https://example.com/', title: 'Example', openedAt: '2026-01-01T00:00:00.000Z', lastNavigatedAt: '2026-01-01T00:00:01.000Z', active: true }],
     resumeTab: async () => ({ tab: 't1', url: 'https://example.com/', title: 'Example', hasForm: true }),
     cookies: async () => COOKIES,
@@ -753,6 +755,58 @@ describe('failures and targets', () => {
     const tools = bench(fakeBrowser({ click }))
     expect(await tools.call('headless_browser_click', { axId: 'e12' })).toEqual({ error: 'clicking e12 failed: the page went away' })
     expect(click).toHaveBeenCalledWith({ axId: 'e12' }, undefined, LEFT_CLICK)
+  })
+})
+
+describe('opening a bare host and moving through history', () => {
+  it('gives a bare host https and leaves a URL that names its scheme as written', () => {
+    expect(withScheme('example.com/jobs')).toBe('https://example.com/jobs')
+    expect(withScheme('  localhost:3000/apply ')).toBe('https://localhost:3000/apply')
+    expect(withScheme('example.com:8443')).toBe('https://example.com:8443')
+    expect(withScheme('http://example.com')).toBe('http://example.com')
+    expect(withScheme('data:text/html,<p>hi')).toBe('data:text/html,<p>hi')
+    expect(withScheme('about:blank')).toBe('about:blank')
+    expect(withScheme('mailto:a@example.com')).toBe('mailto:a@example.com')
+    expect(withScheme('1a:b')).toBe('https://1a:b')
+    expect(withScheme(':8080')).toBe('https://:8080')
+    expect(withScheme('  ')).toBe('  ')
+  })
+
+  it('opens a bare host over https', async () => {
+    const open = vi.fn(async (url: string) => ({ url, title: 'Jobs', tab: 't1' }))
+    const tools = bench(fakeBrowser({ open }))
+    expect(await tools.call('headless_browser_open', { url: 'example.com/jobs' })).toMatchObject({ url: 'https://example.com/jobs' })
+    expect(open).toHaveBeenCalledWith('https://example.com/jobs', false, false, undefined)
+  })
+
+  it('takes back and forward as history steps in the named tab, and refuses them in a new tab', async () => {
+    const history = vi.fn(async (_direction: 'back' | 'forward', _allowOrigin?: boolean, tab?: string) =>
+      ({ url: 'https://example.com/list', title: 'List', tab: tab ?? 't1' }))
+    const open = vi.fn(async () => ({ url: 'https://example.com/', title: 'Example', tab: 't1' }))
+    const tools = bench(fakeBrowser({ history, open }))
+    expect(await tools.call('headless_browser_open', { url: ' Back ', tab: 't2' })).toEqual({
+      url: 'https://example.com/list',
+      tab: 't2',
+      title: { untrusted: 'https://example.com', content: 'List' },
+    })
+    await tools.call('headless_browser_open', { url: 'forward', allowOrigin: true })
+    expect(history.mock.calls).toEqual([['back', false, 't2'], ['forward', true, undefined]])
+    expect(await tools.call('headless_browser_open', { url: 'back', newTab: true })).toEqual({
+      error: 'back moves an open tab through its history; leave newTab out',
+    })
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('reports a history step the browser could not take', async () => {
+    const tools = bench(fakeBrowser({ history: async () => { throw new Error('the tab has no page to go forward to') } }))
+    expect(await tools.call('headless_browser_open', { url: 'forward' })).toEqual({ error: 'going forward failed: the tab has no page to go forward to' })
+  })
+
+  it('names a history step on the card', () => {
+    const definition = definitionOf(bench(fakeBrowser({})), 'headless_browser_open')
+    expect(definition.presentCall?.({ url: 'back' })).toEqual({ card: 'generic', title: 'Go back', kind: 'execute' })
+    expect(definition.presentCall?.({ url: 'FORWARD' })).toEqual({ card: 'generic', title: 'Go forward', kind: 'execute' })
+    expect(definition.presentCall?.({ url: 'example.com' })).toMatchObject({ title: 'Open example.com', rawInput: 'example.com' })
   })
 })
 
