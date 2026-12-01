@@ -153,6 +153,17 @@ interface FakeChooser {
   files?: readonly string[]
 }
 
+/** The value a main-frame handle stands for, which an argument carrying the handle receives in its place, as Playwright does. */
+const HELD = Symbol('held page value')
+
+/** An argument with every main-frame handle among its fields replaced by the value it holds. */
+function unheld(arg: unknown): unknown {
+  if (typeof arg !== 'object' || arg === null) return arg
+  const fields: [string, unknown][] = Object.entries(arg)
+  if (!fields.some(([, value]) => typeof value === 'object' && value !== null && HELD in value)) return arg
+  return Object.fromEntries(fields.map(([key, value]) => [key, typeof value === 'object' && value !== null && HELD in value ? value[HELD] : value]))
+}
+
 /** One tab's page, backed by the jsdom document. */
 class FakePage {
   closed = false
@@ -321,7 +332,13 @@ class FakePage {
       // The main frame's document is the page's: run the function there, as the page's own evaluate does.
       evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => {
         if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
-        return await fn(arg)
+        return await fn(unheld(arg))
+      },
+      // The element tree keeps its ref map in the page and passes the handle back in a later call's argument.
+      evaluateHandle: async (fn: InPage, arg?: unknown): Promise<JSHandle> => {
+        if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
+        const value = await fn(unheld(arg))
+        return Object.assign(this.#jsHandle(value instanceof Element ? value : null), { [HELD]: value })
       },
       childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec)),
       isDetached: (): boolean => this.countFailure === 'detached',
@@ -1687,6 +1704,26 @@ describe('job-apply calls over the fake page', () => {
     expect(LOG.warn).toHaveBeenCalledWith('headless-browser: job-apply open for %s failed: %s', expect.any(String), 'newPage: renderer out of memory')
     while (session.tabsState().length < 8) await session.open(`https://owner.example.com/${String(session.tabsState().length)}`, true)
     await expect(asJob(session, async () => await session.open('https://jobs.example.com/full', true))).rejects.toThrow(/at most 8 tabs/u)
+    await session.close()
+  })
+
+  it('screens the element tree and a find like a read, and leaves an empty tree unscreened', async () => {
+    const screened: string[] = []
+    const screen: SessionDeps['screen'] = async (text) => {
+      screened.push(text)
+      return { text: text.replace('Planted.', 'withheld'), removed: [] }
+    }
+    const { session, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 20))
+    document.body.innerHTML = '<button>Apply</button><p>Duties. Planted.</p>'
+    const tree = await asJob(session, async () => await session.elementTree({}, tab))
+    expect(tree.text).toBe('button "Apply" [ref_1]\ngeneric "Duties. withheld" [ref_2]')
+    const found = await asJob(session, async () => await session.findElements('duties', tab))
+    expect(found.answer.text.split('\n')[1]).toBe('ref_2 generic "Duties. withheld"')
+    expect(found.answer.refs[0]).toBe('ref_2')
+    document.body.innerHTML = ''
+    expect((await asJob(session, async () => await session.elementTree({}, tab))).text).toBe('')
+    expect(screened).toHaveLength(2)
     await session.close()
   })
 

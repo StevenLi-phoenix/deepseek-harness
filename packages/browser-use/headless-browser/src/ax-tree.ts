@@ -89,10 +89,10 @@ export interface AxWalkOutput {
   readonly viewport: { readonly width: number; readonly height: number }
   /** Set when `focus` was given: `unknown` names no ref this document assigned, `gone` an element no longer in it. */
   readonly focus?: 'unknown' | 'gone'
-  /** The ranking records, in find mode. */
-  readonly nodes?: readonly AxNode[]
-  /** Whether the detail budget ran out, so later nodes carry only their names. */
-  readonly partial?: boolean
+  /** The ranking records; empty outside find mode. */
+  readonly nodes: readonly AxNode[]
+  /** Whether the detail budget ran out, so later nodes carry only their names; false outside find mode. */
+  readonly partial: boolean
 }
 
 /**
@@ -188,7 +188,7 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
   const tagOf = (element: Element): string => element.tagName.toLowerCase()
   const typeOf = (element: Element): string => (element.getAttribute('type') ?? '').toLowerCase()
   const isFileInput = (element: Element): boolean => tagOf(element) === 'input' && typeOf(element) === 'file'
-  const firstRole = (element: Element): string => (element.getAttribute('role') ?? '').trim().split(/\s+/u)[0] ?? ''
+  const firstRole = (element: Element): string => (element.getAttribute('role') ?? '').trim().replace(/\s.*$/su, '')
   const roleOf = (element: Element): string => {
     const explicit = firstRole(element).replace(/[^A-Za-z-]/gu, '')
     if (explicit !== '') return explicit
@@ -205,7 +205,7 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
   const landmark = (element: Element): boolean => LANDMARK_TAGS.has(tagOf(element)) || element.hasAttribute('role')
   const ownText = (element: Element): string => {
     let text = ''
-    for (const child of Array.from(element.childNodes)) if (child.nodeType === Node.TEXT_NODE) text += child.textContent ?? ''
+    for (const child of Array.from(element.childNodes)) if (child instanceof Text) text += child.data
     return text.trim()
   }
   /** Text under an element: aria-labels and alt texts stand for their subtrees; `skipControls` leaves nested controls out. */
@@ -241,14 +241,17 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
   }
   const byIds = (element: Element, attribute: string, max: number): string => {
     const ids = (element.getAttribute(attribute) ?? '').split(/\s+/u).filter(id => id !== '').slice(0, 3)
+    // A walked element is connected, so its root is a shadow root or the document.
     const root = element.getRootNode()
-    if (!(root instanceof Document || root instanceof ShadowRoot)) return ''
-    return clip(ids.map(id => root.getElementById(id)).filter(found => found !== null).map(found => textOf(found, max)).join(' '), max)
+    const scope = root instanceof ShadowRoot ? root : document
+    return clip(ids.map(id => scope.getElementById(id)).filter(found => found !== null).map(found => textOf(found, max)).join(' '), max)
   }
   const labelsOf = (element: Element): readonly HTMLLabelElement[] => {
     const labelled = element instanceof HTMLInputElement || element instanceof HTMLSelectElement
       || element instanceof HTMLTextAreaElement || element instanceof HTMLButtonElement
-    return labelled ? Array.from(element.labels ?? []).slice(0, 3) : []
+    // `labels` is null only on a hidden input, which the walk skips; other elements have none.
+    const labels = labelled ? element.labels : null
+    return labels === null ? [] : Array.from(labels).slice(0, 3)
   }
   const labelText = (element: Element, max: number): string =>
     clip([byIds(element, 'aria-labelledby', max), ...labelsOf(element).map(label => ownText(label) || textOf(label, max, true))].join(' '), max)
@@ -277,13 +280,13 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
       return plain('')
     }
     if (tag === 'img' || tag === 'textarea') return plain('')
-    if (/^h[1-6]$/u.test(tag)) return plain(element.textContent)
+    if (/^h[1-6]$/u.test(tag)) return { name: clip(element.textContent, 100), fromText: true }
     if (interactive(element)) {
       const text = textOf(element, 100)
       if (text !== '') return { name: text, fromText: true }
     }
     const own = ownText(element)
-    if (own.length >= 3) return plain(own.length > 100 ? `${own.slice(0, 100)}...` : own)
+    if (own.length >= 3) return plain(own.length > 100 ? `${own.slice(0, 97)}...` : own)
     return plain('')
   }
   const shown = (element: Element, style: CSSStyleDeclaration): boolean => {
@@ -452,7 +455,7 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
     }
     if (element instanceof HTMLSelectElement) return
     const below = listed ? level + 1 : level
-    // A control named by its own text already says what its plain descendants would.
+    // A control or heading named by its own text already says what its plain descendants would.
     const hush = quiet || !find && listed && named.fromText
     for (const child of childrenOf(element)) walk(child, below, domDepth + 1, false, hush)
   }
@@ -497,6 +500,7 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
     total: full.length,
     viewport,
     ...focus === undefined ? {} : { focus },
-    ...find ? { nodes, partial } : {},
+    nodes,
+    partial,
   }
 }

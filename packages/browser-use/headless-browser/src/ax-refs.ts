@@ -215,9 +215,9 @@ export class AxRefs {
             filter: 'all', depth: FIND_DEPTH, maxChars: MAX_TREE_CHARS, maxElements: MAX_TREE_ELEMENTS, maxOptions: 0,
             find: true, budgetMs: Math.max(0, FIND_DETAIL_MS - (Date.now() - started)),
           })
-          nodes.push(...out.nodes ?? [])
+          nodes.push(...out.nodes)
           capped ||= out.capped
-          partial ||= out.partial === true
+          partial ||= out.partial
         } catch (error: unknown) {
           if (scope.ref === undefined) throw error
           this.#log.debug('headless-browser: searching an embedded page of %s failed: %s', pageOrigin(page.url()), firstLine(error))
