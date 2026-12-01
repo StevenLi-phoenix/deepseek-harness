@@ -251,7 +251,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('closes idle tabs until a slot
     const busy = await as('apply', async () => await active.open(`${base}/apply`, true))
     expect(busy.title).toBe('Posting /apply')
     expect(active.tabs().state().length).toBeLessThanOrEqual(2)
-    expect(infos).toContain('headless-browser: closed %d tabs to bring the strip under the %d-tab cap for %s 3 2 job-apply:apply')
+    expect(infos.filter(line => line.startsWith('headless-browser: closed idle job-apply tab'))).toHaveLength(3)
   } finally {
     await browser?.close()
     server.closeAllConnections()

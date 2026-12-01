@@ -1082,7 +1082,7 @@ export class HeadlessBrowserSession {
     const over = this.tabs().state().length - this.#maxTabs() + 1
     let freed = 0
     while (freed < over && await this.#freeOneJobSlot(caller)) freed++
-    if (freed > 1) this.#log.info('headless-browser: closed %d tabs to bring the strip under the %d-tab cap for %s', freed, this.#maxTabs(), caller)
+    this.#log.debug('headless-browser: closed %d tab(s) toward the %d-tab cap for %s', freed, this.#maxTabs(), caller)
     return freed > 0 && this.tabs().state().length < this.#maxTabs()
   }
 
