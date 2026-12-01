@@ -297,11 +297,11 @@ describe('headless_browser_upload', () => {
 
   it('passes a trigger through as a guarded click target', async () => {
     const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({
-      url: 'https://jobs.example.com/apply', ref: 'button.upload', target: { ref: 'button.upload', index: 0, name: 'Upload résumé', score: 0.9 },
+      url: 'https://jobs.example.com/apply', ref: 'button.upload', target: { ref: 'button.upload', index: 1, name: 'Upload résumé', score: 0.9, runnerUpScore: 0.3 },
     }))
     const bench = setup({ attachFiles })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'], trigger: 'button.upload', tab: 't2' })).toMatchObject({
-      ref: 'button.upload', target: { name: { untrusted: 'https://jobs.example.com', content: 'Upload résumé' } },
+      ref: 'button.upload', target: { index: 1, name: { untrusted: 'https://jobs.example.com', content: 'Upload résumé' }, runnerUpScore: 0.3 },
     })
     expect(attachFiles).toHaveBeenCalledWith({ trigger: { selector: 'button.upload' } }, ['/up/resume.pdf'], 't2')
   })

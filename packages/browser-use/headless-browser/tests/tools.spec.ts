@@ -552,17 +552,9 @@ describe('page actions and control', () => {
       .toMatchObject({ tab: 't3' })
     expect(open).toHaveBeenLastCalledWith('https://example.com/', false, false, 't3')
     expect(await tools.call('headless_browser_click', { selector: 'a.next', tab: 't2', allowOrigin: true }))
-      .toEqual({
-        clicked: 'a.next',
-        url: 'https://example.com/next',
-        target: { ref: 'a.next', index: 0, name: { untrusted: 'https://example.com', content: 'Next' }, score: 1 },
-      })
+      .toEqual({ clicked: 'a.next', url: 'https://example.com/next' })
     expect(click).toHaveBeenCalledWith({ selector: 'a.next', allowOrigin: true }, 't2')
-    expect(await tools.call('headless_browser_type', { selector: '#q', text: '作业' })).toEqual({
-      typed: 'a.next',
-      url: 'https://example.com/next',
-      target: { ref: 'a.next', index: 0, name: { untrusted: 'https://example.com', content: 'Next' }, score: 1 },
-    })
+    expect(await tools.call('headless_browser_type', { selector: '#q', text: '作业' })).toEqual({ typed: 'a.next', url: 'https://example.com/next' })
     expect(fill).toHaveBeenCalledWith({ selector: '#q' }, '作业', undefined)
   })
 
@@ -771,7 +763,7 @@ describe('results that carry every optional field', () => {
     expect(await tools.call('headless_browser_read', {})).toEqual({ ...READ_WRAPPED, nextOffset: 12, frames })
   })
 
-  it('reports a coordinate click by its point, with the score, the note, and the popups it opened', async () => {
+  it('reports a coordinate click by its point, with the note on what it hit and the popups it opened', async () => {
     const click = vi.fn(async (_request: unknown, _tab?: string): Promise<ActionOutcome> => ({
       url: 'https://example.com/signin',
       point: { x: 10, y: 20, name: 'Continue with Google', score: 0.9, note: 'the point hit a button' },
@@ -781,19 +773,13 @@ describe('results that carry every optional field', () => {
     expect(await tools.call('headless_browser_click', { x: 10, y: 20 })).toEqual({
       clicked: 'point (10, 20)',
       url: 'https://example.com/signin',
-      point: {
-        x: 10,
-        y: 20,
-        name: { untrusted: 'https://example.com', content: 'Continue with Google' },
-        score: 0.9,
-        note: 'the point hit a button',
-      },
+      note: 'the point hit a button',
       popups: [{ tab: 't3', opener: 't1', url: 'https://accounts.example.com/' }],
     })
     expect(click).toHaveBeenCalledWith({ point: { x: 10, y: 20 } }, undefined)
   })
 
-  it('reports a typed point without a score, and the option a select chose', async () => {
+  it('reports a typed point with nothing notable about it, and the option a select chose', async () => {
     const fill = async (): Promise<ActionOutcome> => ({
       url: 'https://example.com/form',
       point: { x: 30, y: 40, name: '' },
@@ -803,19 +789,20 @@ describe('results that carry every optional field', () => {
     expect(await tools.call('headless_browser_type', { x: 30, y: 40, text: 'Canada' })).toEqual({
       typed: 'point (30, 40)',
       url: 'https://example.com/form',
-      point: { x: 30, y: 40, name: { untrusted: 'https://example.com', content: '' } },
       selected: { untrusted: 'https://example.com', content: 'Canada' },
     })
   })
 
-  it('reports the runner-up score of a chosen element', async () => {
+  it('reports the chosen element only when the guard picked it over another match', async () => {
     const click = async (): Promise<ActionOutcome> => ({
       url: HIT.url,
       target: { ref: 'a.next', index: 0, name: 'Next', score: 1, runnerUpScore: 0.2 },
     })
     const tools = bench(fakeBrowser({ click }))
-    expect(await tools.call('headless_browser_click', { selector: 'a.next' })).toMatchObject({
-      target: { ref: 'a.next', score: 1, runnerUpScore: 0.2 },
+    expect(await tools.call('headless_browser_click', { selector: 'a.next' })).toEqual({
+      clicked: 'a.next',
+      url: HIT.url,
+      target: { index: 0, name: { untrusted: 'https://example.com', content: 'Next' }, score: 1, runnerUpScore: 0.2 },
     })
   })
 

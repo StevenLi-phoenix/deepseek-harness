@@ -173,16 +173,15 @@ export const AX_ID_ROUTE = 'A ref from headless_browser_read_page or headless_br
 /** That a point over an embedded page acts inside it. */
 const POINT_FRAMES = 'A point over an embedded application page acts on what is under it there.'
 
-/** Input schema of a tool that acts on one element: the `ref` a prior snapshot assigned it. */
+/** The element a guarded action chose over other matches of its selector. */
 export const TARGET_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   properties: {
-    ref: { type: 'string', required: true },
-    index: { type: 'integer' },
+    index: { type: 'integer', required: true },
     name: UNTRUSTED_SCHEMA,
     score: { type: 'number', required: true },
-    runnerUpScore: { type: 'number' },
+    runnerUpScore: { type: 'number', required: true },
   },
 } as const
 
@@ -228,19 +227,6 @@ const DOWNLOADS_SCHEMA = {
       savedAt: { type: 'string', required: true },
       error: { type: 'string' },
     },
-  },
-} as const
-
-/** The viewport point a coordinate action hit. */
-const POINT_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    x: { type: 'number', required: true },
-    y: { type: 'number', required: true },
-    name: UNTRUSTED_SCHEMA,
-    score: { type: 'number' },
-    note: { type: 'string' },
   },
 } as const
 
@@ -539,48 +525,28 @@ export function pageText(url: string, content: string): PageText {
 }
 
 /**
- * Shape the chosen element or point for a tool result.
+ * Shape what a guarded action reached, keeping only what the model needs beyond `clicked` or `typed`:
+ * the chosen element when the guard picked it over other matches, and the note on a point that hit nothing.
  * @param url - the page the action ran on.
  * @param outcome - what the guarded action did.
- * @returns the target and point fields of the result.
+ * @returns the target and note fields of the result, each present only when notable.
  */
-export function outcomeFields(url: string, outcome: ActionOutcome): {
+export function outcomeFields(url: string, outcome: Pick<ActionOutcome, 'target' | 'point'>): {
   readonly target?: {
-    readonly ref: string
     readonly index: number
     readonly name: PageText
     readonly score: number
-    readonly runnerUpScore?: number
+    readonly runnerUpScore: number
   }
-  readonly point?: {
-    readonly x: number
-    readonly y: number
-    readonly name: PageText
-    readonly score?: number
-    readonly note?: string
-  }
+  readonly note?: string
 } {
   const target = outcome.target
-  const point = outcome.point
+  const note = outcome.point?.note
   return {
-    ...target === undefined ? {} : {
-      target: {
-        ref: target.ref,
-        index: target.index,
-        name: pageText(url, target.name),
-        score: target.score,
-        ...target.runnerUpScore === undefined ? {} : { runnerUpScore: target.runnerUpScore },
-      },
+    ...target?.runnerUpScore === undefined ? {} : {
+      target: { index: target.index, name: pageText(url, target.name), score: target.score, runnerUpScore: target.runnerUpScore },
     },
-    ...point === undefined ? {} : {
-      point: {
-        x: point.x,
-        y: point.y,
-        name: pageText(url, point.name),
-        ...point.score === undefined ? {} : { score: point.score },
-        ...point.note === undefined ? {} : { note: point.note },
-      },
-    },
+    ...note === undefined ? {} : { note },
   }
 }
 
@@ -860,7 +826,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
               clicked: { type: 'string', required: true },
               url: { type: 'string', required: true },
               target: TARGET_SCHEMA,
-              point: POINT_SCHEMA,
+              note: { type: 'string' },
               downloads: DOWNLOADS_SCHEMA,
               popups: POPUPS_SCHEMA,
             },
@@ -915,7 +881,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
               typed: { type: 'string', required: true },
               url: { type: 'string', required: true },
               target: TARGET_SCHEMA,
-              point: POINT_SCHEMA,
+              note: { type: 'string' },
               selected: UNTRUSTED_SCHEMA,
             },
           },

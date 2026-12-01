@@ -33,7 +33,6 @@ import {
   describeTarget,
   guarded,
   outcomeFields,
-  pageText,
   registerTool,
   renderJson,
   targetOf,
@@ -194,14 +193,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
           url: outcome.url,
           ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
           ...outcome.index === undefined ? {} : { index: outcome.index },
-          ...outcome.target === undefined ? {} : {
-            target: {
-              ref: outcome.target.ref,
-              index: outcome.target.index,
-              name: pageText(outcome.url, outcome.target.name),
-              score: outcome.target.score,
-            },
-          },
+          ...outcomeFields(outcome.url, outcome),
         }
       })
     },
