@@ -296,7 +296,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_tabs` 返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。达到上限且自动清理无法腾出位置时，打开新标签页会返回上限错误和处理建议。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
+`headless_browser_tabs` 返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题（和标签页列表一样以 `{ untrusted, content }` 给出）、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。达到上限且自动清理无法腾出位置时，打开新标签页会返回上限错误和处理建议。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
 
 #### Token 影响
 

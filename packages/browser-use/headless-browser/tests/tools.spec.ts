@@ -392,16 +392,15 @@ describe('closing tabs through the tool', () => {
     const tools = bench(fakeBrowser({ closeTab }))
     const value = await tools.call('headless_browser_close', {})
     expect(closeTab).toHaveBeenCalledWith(undefined)
-    expect(value).toMatchObject({ closed: 't2', replaced: false })
-    expect((value as { tabs: TabInfo[] }).tabs).toEqual([TABS[0]])
+    expect(value).toEqual({ closed: 't2', replaced: false, tabs: [{ ...TABS[0], title: { untrusted: 'https://example.com', content: 'first' } }] })
   })
 
-  it('closes the named tab and reports the blank replacement of the last one', async () => {
+  it('closes the named tab and reports the blank replacement of the last one, its title as page data', async () => {
     const blank: TabInfo = { id: 't3', title: '', url: 'about:blank', loading: false, active: true }
     const closeTab = vi.fn(async (): Promise<ClosedTab> => ({ closed: 't2', replaced: true, tabs: [blank] }))
     const tools = bench(fakeBrowser({ closeTab }))
     expect(await tools.call('headless_browser_close', { tab: 't2' }))
-      .toEqual({ closed: 't2', replaced: true, tabs: [blank] })
+      .toEqual({ closed: 't2', replaced: true, tabs: [{ ...blank, title: { untrusted: 'null', content: '' } }] })
     expect(closeTab).toHaveBeenCalledWith('t2')
   })
 
