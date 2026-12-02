@@ -33,16 +33,18 @@ interface Calls {
   readonly presses: [readonly KeyChord[], number, string | undefined, boolean | undefined][]
   readonly hovers: [TargetRequest, string | undefined][]
   readonly drags: [ViewportPoint, ViewportPoint, string | undefined, boolean | undefined][]
+  readonly resizes: [{ readonly width: number; readonly height: number }, string | undefined][]
 }
 
 function setup(overrides: Partial<InputToolBrowser> = {}) {
-  const calls: Calls = { presses: [], hovers: [], drags: [] }
+  const calls: Calls = { presses: [], hovers: [], drags: [], resizes: [] }
   const browser: InputToolBrowser = {
     press: async (chords, repeat, tabId, allowOrigin) => { calls.presses.push([chords, repeat, tabId, allowOrigin]); return { url: URL } },
     hover: async (request, tabId) => {
       calls.hovers.push([request, tabId])
       return request.point === undefined ? { url: URL, target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Account', score: 1 } } : { url: URL }
     },
+    resize: async (size, tabId) => { calls.resizes.push([size, tabId]); return { ...size, url: URL } },
     drag: async (from, to, tabId, allowOrigin) => { calls.drags.push([from, to, tabId, allowOrigin]); return { url: URL, point: { ...from, name: 'Handle', score: 1 } } },
     ...overrides,
   }
@@ -74,7 +76,7 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
 describe('input tool registration', () => {
   it('registers the key tool with output schemas the pipeline accepts, and removes it on dispose', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_wait'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_wait', 'headless_browser_resize'])
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     expect(bench.definitions.get('headless_browser_key')?.presentCall?.({ text: 'ctrl+a' })).toEqual({ card: 'generic', title: 'Press ctrl+a', kind: 'execute' })
     const hover = bench.definitions.get('headless_browser_hover')
@@ -83,6 +85,8 @@ describe('input tool registration', () => {
     ].map(title => ({ card: 'generic', title, kind: 'execute' })))
     expect(bench.definitions.get('headless_browser_drag')?.presentCall?.({ x: 1, y: 2, toX: 3, toY: 4 })).toEqual({ card: 'generic', title: 'Drag (1, 2) to (3, 4)', kind: 'execute' })
     expect(bench.definitions.get('headless_browser_wait')?.presentCall?.({ seconds: 1.5 })).toEqual({ card: 'generic', title: 'Wait 1.5 s', kind: 'other' })
+    const resize = bench.definitions.get('headless_browser_resize')
+    expect(resize?.presentCall?.({ width: 390, height: 844 })).toEqual({ card: 'generic', title: 'Resize to 390x844', kind: 'execute' })
   })
 })
 
@@ -215,5 +219,21 @@ describe('headless_browser_wait', () => {
     const waiting = definition.execute({ seconds: 10 }, { ...EXEC, signal: controller.signal })
     controller.abort()
     expect(await waiting).toMatchObject({ error: expect.stringContaining('waiting failed') as string })
+  })
+})
+
+describe('headless_browser_resize', () => {
+  it('sets the size it names, refuses one out of range, and answers the user\'s hold with an error', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_resize', { width: 390, height: 844, tab: 't2' })).toEqual({ width: 390, height: 844, url: URL })
+    expect(bench.calls.resizes).toEqual([[{ width: 390, height: 844 }, 't2']])
+    for (const [width, height] of [[319, 800], [3841, 800], [800, 239], [800, 2161]]) {
+      const size = { width, height }
+      expect(await bench.call('headless_browser_resize', size)).toEqual({ error: 'width must be 320 to 3840 and height 240 to 2160' })
+    }
+    bench.takeover.take('sign in')
+    const held = await bench.call('headless_browser_resize', { width: 390, height: 844 })
+    expect(held).toMatchObject({ error: expect.stringContaining('sign in') as string })
+    expect(bench.calls.resizes).toHaveLength(1)
   })
 })

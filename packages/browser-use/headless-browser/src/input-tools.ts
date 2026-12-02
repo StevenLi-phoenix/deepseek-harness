@@ -3,7 +3,8 @@
  * computer tool offers them: `headless_browser_key` presses keys and chords at
  * the focused element, `headless_browser_hover` moves the mouse over an
  * element or a point without pressing, `headless_browser_drag` drags from
- * one point to another, and `headless_browser_wait` lets a page settle.
+ * one point to another, `headless_browser_wait` lets a page settle, and
+ * `headless_browser_resize` sets a tab's viewport.
  *
  * Each one acts on the page, so a page the user holds refuses it, and each
  * press the action guard would refuse as a click or a type comes back as a
@@ -16,9 +17,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { chordName, MAX_KEY_REPEAT, parseKeys, type KeyChord } from './keys.ts'
-import type { ActionOutcome, KeyOutcome, TargetRequest, ViewportPoint } from './session.ts'
+import type { ActionOutcome, KeyOutcome, TargetRequest, ViewportPoint, ViewportSize } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import {
+  acting,
   attempt,
   AX_ID_ROUTE,
   BLOCKED_SCHEMA,
@@ -41,6 +43,7 @@ export interface InputToolBrowser {
   press(chords: readonly KeyChord[], repeat: number, tabId?: string, allowOrigin?: boolean): Promise<KeyOutcome>
   hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome>
   drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin?: boolean): Promise<ActionOutcome>
+  resize(size: ViewportSize, tabId?: string): Promise<ViewportSize & { readonly url: string }>
 }
 
 /** What the input tools act on. */
@@ -60,6 +63,9 @@ interface KeyArgs {
 /** Longest wait one call takes, in seconds, as Claude in Chrome caps it. */
 export const MAX_WAIT_SECONDS = 10
 
+/** Smallest and largest viewport a resize sets, in CSS pixels: a small phone to a 4K screen. */
+export const VIEWPORT_LIMITS = { minWidth: 320, maxWidth: 3840, minHeight: 240, maxHeight: 2160 } as const
+
 /** Arguments accepted by `headless_browser_drag`. */
 interface DragArgs {
   readonly x: number
@@ -71,7 +77,8 @@ interface DragArgs {
 }
 
 /**
- * Register `headless_browser_key`, `headless_browser_hover`, `headless_browser_drag`, and `headless_browser_wait`.
+ * Register `headless_browser_key`, `headless_browser_hover`, `headless_browser_drag`, `headless_browser_wait`, and
+ * `headless_browser_resize`.
  * @param ctx - the mounting scope's context.
  * @param deps - the browser and the control state.
  * @param register - optional scoped registration decorator.
@@ -238,5 +245,40 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       })
     },
     presentCall: args => ({ card: 'generic', title: `Wait ${String(args.seconds)} s`, kind: 'other' }),
+  }))
+
+  register(ctx, defineTool({
+    name: 'headless_browser_resize',
+    description: 'Set a tab\'s viewport to a width and height in CSS pixels, so the page lays itself out as on that screen (390x844 for a phone, 1920x1080 for a wide desktop); other tabs keep their size. Later snapshots and points use the new size.',
+    parameters: {
+      width: { type: 'integer', required: true, description: `Viewport width, ${String(VIEWPORT_LIMITS.minWidth)} to ${String(VIEWPORT_LIMITS.maxWidth)}.` },
+      height: { type: 'integer', required: true, description: `Viewport height, ${String(VIEWPORT_LIMITS.minHeight)} to ${String(VIEWPORT_LIMITS.maxHeight)}.` },
+      tab: { type: 'string', description: 'Tab id to resize; the active tab when omitted.' },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              width: { type: 'integer', required: true },
+              height: { type: 'integer', required: true },
+              url: { type: 'string', required: true },
+            },
+          },
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    execute: async (args: { width: number; height: number; tab?: string }) => {
+      const { minWidth, maxWidth, minHeight, maxHeight } = VIEWPORT_LIMITS
+      if (args.width < minWidth || args.width > maxWidth || args.height < minHeight || args.height > maxHeight) {
+        return { error: `width must be ${String(minWidth)} to ${String(maxWidth)} and height ${String(minHeight)} to ${String(maxHeight)}` }
+      }
+      return await acting(deps, 'resizing the tab', async () => await deps.browser.resize({ width: args.width, height: args.height }, args.tab))
+    },
+    presentCall: args => ({ card: 'generic', title: `Resize to ${String(args.width)}x${String(args.height)}`, kind: 'execute' }),
   }))
 }

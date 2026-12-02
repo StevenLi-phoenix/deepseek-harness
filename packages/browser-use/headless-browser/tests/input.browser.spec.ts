@@ -215,3 +215,14 @@ describe.skipIf(!AVAILABLE)('a zoomed snapshot in a real page', () => {
     expect(pngSize(whole.path)).toEqual({ width: 1280, height: 800 })
   }, 120_000)
 })
+
+describe.skipIf(!AVAILABLE)('resizing a real tab', () => {
+  it('lays the page out at the new size, which later snapshots take, and leaves other tabs alone', async () => {
+    const app = await boot()
+    const first = await app.browser.open(`${app.base}/wide`)
+    const second = await app.browser.open(`${app.base}/menu`, true)
+    expect(await app.browser.resize({ width: 390, height: 844 }, second.tab)).toEqual({ width: 390, height: 844, url: `${app.base}/menu` })
+    expect(pngSize((await app.browser.snapshot(second.tab)).path)).toEqual({ width: 390, height: 844 })
+    expect(pngSize((await app.browser.snapshot(first.tab)).path)).toEqual({ width: 1280, height: 800 })
+  }, 120_000)
+})

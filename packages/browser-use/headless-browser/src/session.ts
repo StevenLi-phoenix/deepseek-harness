@@ -253,6 +253,12 @@ export interface SnapshotResult {
 /** Largest scale a snapshot draws a region at. */
 export const MAX_ZOOM_SCALE = 4
 
+/** A viewport's width and height, in CSS pixels. */
+export interface ViewportSize {
+  readonly width: number
+  readonly height: number
+}
+
 /** A point in the viewport, in CSS pixels. */
 export interface ViewportPoint {
   readonly x: number
@@ -1853,6 +1859,23 @@ export class HeadlessBrowserSession {
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
       return { url: page.url(), point }
+    })
+  }
+
+  /**
+   * Set one tab's viewport, as Claude in Chrome's resize_window sets the window: the page lays itself out again at the
+   * new size, as a responsive site does for a phone or a wide screen. Other tabs keep their size.
+   * @param size - the viewport width and height in CSS pixels.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the size the tab now has and its URL.
+   */
+  async resize(size: ViewportSize, tabId?: string): Promise<ViewportSize & { readonly url: string }> {
+    return await this.#guarded('resizing', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      await page.setViewportSize({ width: size.width, height: size.height })
+      this.#log.info('headless-browser: resized %s to %dx%d', page.url().split('?')[0], size.width, size.height)
+      return { width: size.width, height: size.height, url: page.url() }
     })
   }
 
