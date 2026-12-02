@@ -1,8 +1,9 @@
 /**
  * `headless_browser_batch` runs several browser tool calls in one call, as
  * Claude in Chrome's browser_batch does: in order, each with the input the
- * tool takes on its own, stopping at the first one that fails or is blocked,
- * so a later step never runs on a page an earlier step did not reach. Each
+ * tool takes on its own, stopping at the first one that fails, is blocked, or
+ * runs a page script that throws, so a later step never runs on a page an
+ * earlier step did not reach. Each
  * step runs through its own tool, with that tool's control check, action
  * guard, and result wrapping. Batches do not nest.
  *
@@ -12,7 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type InferValue, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { firstLine } from './error.ts'
-import { ERROR_SCHEMA, isFailure, registerTool, renderJson, withoutBlankOptionals } from './tools.ts'
+import { ERROR_SCHEMA, isFailure, registerTool, renderWithImages, withoutBlankOptionals } from './tools.ts'
 
 /** The batch tool's own name, which no step may use. */
 export const BATCH_TOOL = 'headless_browser_batch'
@@ -85,7 +86,7 @@ function plan(actions: readonly BatchAction[], tools: ReadonlyMap<string, ToolDe
 export function registerBatchTool(ctx: Context, deps: BatchToolDeps, register = registerTool): void {
   register(ctx, defineTool({
     name: BATCH_TOOL,
-    description: `Run up to ${String(MAX_BATCH_ACTIONS)} headless_browser_* tool calls in one call, in order, each with the input that tool takes on its own; the batch stops at the first step that returns an error or is blocked, so plan steps you can predict (open, click a field, type, press Enter, snapshot). Each step keeps its own checks and its result, including page data as {untrusted, content}. Points in a step refer to the page as it was before the batch. Batches do not nest.`,
+    description: `Run up to ${String(MAX_BATCH_ACTIONS)} headless_browser_* tool calls in one call, in order, each with the input that tool takes on its own; the batch stops at the first step that returns an error, is blocked, or runs a script that throws, so plan steps you can predict (open, click a field, type, press Enter, snapshot). Each step keeps its own checks and its result, including page data as {untrusted, content}. Points in a step refer to the page as it was before the batch. Batches do not nest.`,
     parameters: {
       actions: {
         type: 'array',
@@ -127,7 +128,7 @@ export function registerBatchTool(ctx: Context, deps: BatchToolDeps, register = 
           ERROR_SCHEMA,
         ],
       },
-      render: renderJson,
+      render: renderWithImages,
     },
     execute: async (args: { actions: readonly BatchAction[] }, exec) => {
       const steps = plan(args.actions, deps.tools)

@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { ImageAttachmentRef, ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { CredentialVault } from './credentials.ts'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -14,7 +14,7 @@ import { ActionGuard } from './guard.ts'
 import { deniedJobUrl, JobNavigationRefused, registrableDomain, safeHost } from './job-apply-network.ts'
 import type { HeadlessBrowserSession } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
-import { registerBrowserTools, registerTool } from './tools.ts'
+import { IMAGE_SCHEMA, registerBrowserTools, registerTool } from './tools.ts'
 import { MAX_UPLOAD_FILES, UploadRefusedError, type UploadFile } from './uploads.ts'
 
 const supported = new Map([
@@ -43,8 +43,6 @@ const READ_ONLY_TOOLS = new Set(['headless_browser_open', 'headless_browser_tabs
 const barePdf = /^[a-zA-Z0-9_-]+\.pdf$/u
 const coverLetter = /^cover_letters\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\.(?:pdf|docx))$/u
 const docxType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-const SNAPSHOT_MEDIA_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const satisfies readonly ImageMediaType[]
-const REQUIRED_INTEGER = { type: 'integer', required: true } as const
 
 /**
  * What a worker does after a refused host, added to the tool's answer only (the log keeps the bare host). Workers retried
@@ -236,13 +234,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         path: { type: 'string', required: true },
-        image: { type: 'object', required: true, additionalProperties: false, properties: {
-          attachmentId: { type: 'string', required: true },
-          mediaType: { type: 'string', enum: SNAPSHOT_MEDIA_TYPES, required: true },
-          bytes: REQUIRED_INTEGER,
-          width: REQUIRED_INTEGER,
-          height: REQUIRED_INTEGER,
-        } },
+        image: { ...IMAGE_SCHEMA, required: true },
       } },
       render: (_args, value) => [
         { type: 'text', text: `Untrusted browser screenshot (${value.path})` },

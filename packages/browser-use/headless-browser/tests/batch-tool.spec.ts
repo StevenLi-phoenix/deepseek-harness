@@ -40,6 +40,7 @@ function steps(log: string[]): Map<string, ToolDefinition> {
     output: { schema: { type: 'json' }, render: () => [] },
     execute: async (args) => {
       log.push(`fail ${args.kind}`)
+      if (args.kind === 'threw') return { url: 'https://example.com/', threw: { untrusted: 'https://example.com', content: 'Error: boom' } }
       return args.kind === 'blocked' ? { blocked: { rule: 'sensitive' } } : { error: 'the click failed' }
     },
   })
@@ -88,7 +89,7 @@ describe('headless_browser_batch', () => {
     expect(bench.log).toEqual(['echo one', 'echo two in t2'])
   })
 
-  it('stops at the first step that fails, is blocked, or has arguments its tool refuses, and says how many it skipped', async () => {
+  it('stops at the first step that fails, is blocked, runs a script that throws, or has arguments its tool refuses, and says how many it skipped', async () => {
     const bench = setup()
     expect(await bench.call([
       { name: 'headless_browser_echo', input: { text: 'one' } },
@@ -101,10 +102,12 @@ describe('headless_browser_batch', () => {
     })
     expect(await bench.call([{ name: 'headless_browser_fail', input: { kind: 'blocked' } }, { name: 'headless_browser_echo', input: { text: 'never' } }]))
       .toMatchObject({ results: [{ result: { blocked: { rule: 'sensitive' } } }], stoppedAt: 0, skipped: 1 })
+    expect(await bench.call([{ name: 'headless_browser_fail', input: { kind: 'threw' } }, { name: 'headless_browser_echo', input: { text: 'never' } }]))
+      .toMatchObject({ results: [{ result: { threw: { content: 'Error: boom' } } }], stoppedAt: 0, skipped: 1 })
     expect(await bench.call([{ name: 'headless_browser_echo', input: { words: 'x' } }])).toMatchObject({
       results: [{ name: 'headless_browser_echo', result: { error: expect.stringContaining('text') as string } }], stoppedAt: 0, skipped: 0,
     })
-    expect(bench.log).toEqual(['echo one', 'fail error', 'fail blocked'])
+    expect(bench.log).toEqual(['echo one', 'fail error', 'fail blocked', 'fail threw'])
   })
 
   it('stops before the next step once the call is cancelled', async () => {

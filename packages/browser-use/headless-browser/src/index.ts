@@ -42,7 +42,7 @@ import { HeadlessBrowserSession } from './session.ts'
 import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
-import { registerBrowserTools, registerTool } from './tools.ts'
+import { attachmentImages, registerBrowserTools, registerTool } from './tools.ts'
 import { UploadPolicy } from './uploads.ts'
 
 export { Config } from './config.ts'
@@ -208,6 +208,7 @@ export function apply(ctx: Context, config: Config): void {
     browser,
     keepalives,
     takeover,
+    images: attachmentImages(ctx),
     pageUrl: () => {
       const server = ctx.get('webServer')
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`

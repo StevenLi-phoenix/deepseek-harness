@@ -3,6 +3,9 @@
  * browser, and the refusals a call gets back instead of a page.
  */
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import { assertSupportedJsonSchema, defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it, vi } from 'vitest'
@@ -18,13 +21,16 @@ import { LEFT_CLICK, NoOpenTabError } from '../src/session.ts'
 import { TabNotFoundError, type ClosedTab, type ListedTab } from '../src/tabs.ts'
 import { TakeoverState } from '../src/takeover.ts'
 import {
+  attachmentImages,
   describeTarget,
   failure,
   registerBrowserTools,
   registerTool,
   renderJson,
+  renderWithImages,
   withScheme,
   withoutBlankOptionals,
+  type ImageStore,
   type ToolBrowser,
 } from '../src/tools.ts'
 
@@ -156,7 +162,7 @@ function fakeKeepalives(overrides: Partial<KeepaliveTools> = {}): KeepaliveTools
 }
 
 /** Register the tools into a Context whose `tools` service records them, as the Host does. */
-function bench(browser: ToolBrowser, keepalives: KeepaliveTools = fakeKeepalives()): Bench {
+function bench(browser: ToolBrowser, keepalives: KeepaliveTools = fakeKeepalives(), images?: ImageStore): Bench {
   const definitions = new Map<string, ToolDefinition>()
   const ctx = new Context()
   ctx.provide('tools', {
@@ -171,6 +177,7 @@ function bench(browser: ToolBrowser, keepalives: KeepaliveTools = fakeKeepalives
     takeover,
     keepalives,
     pageUrl: () => 'http://127.0.0.1:3081/headless-browser',
+    ...images === undefined ? {} : { images },
   })
   return {
     keepalives,
@@ -333,6 +340,52 @@ describe('screenshots through the tool', () => {
     expect(definition.presentCall?.({ fullPage: true })).toMatchObject({ title: 'Screenshot the whole page' })
     expect(definition.presentCall?.({})).toMatchObject({ title: 'Screenshot the browser' })
     expect(definition.presentCall?.({ region: [0, 0, 10, 10] })).toMatchObject({ title: 'Zoom into part of the browser' })
+  })
+
+  it('returns the screenshot as an image the model sees, after its path and page, when an image store is given', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-hb-shot-'))
+    try {
+      const path = join(dir, 'page.png')
+      writeFileSync(path, 'png bytes')
+      const image = { attachmentId: 'a1', mediaType: 'image/png' as const, bytes: 9, width: 800, height: 600 }
+      const images = vi.fn<ImageStore>(async () => image)
+      const tools = bench(fakeBrowser({ snapshot: async () => ({ path, url: 'https://example.com/' }) }), fakeKeepalives(), images)
+      const value = await tools.call('headless_browser_snapshot', {})
+      expect(value).toEqual({ path, page: { untrusted: 'https://example.com', content: 'https://example.com/' }, image })
+      expect(images).toHaveBeenCalledWith(Buffer.from('png bytes'), 'browser-screenshot.png')
+      expect(definitionOf(tools, 'headless_browser_snapshot').output.render({}, value)).toEqual([
+        { type: 'text', text: JSON.stringify({ path, page: { untrusted: 'https://example.com', content: 'https://example.com/' } }) },
+        { type: 'text', text: 'The screenshot, untrusted page content:' },
+        { type: 'image', attachment: image },
+      ])
+      // A scope with no attachment service stores nothing, so the result keeps its path alone.
+      images.mockResolvedValueOnce(undefined)
+      expect(await tools.call('headless_browser_snapshot', {})).toEqual({ path, page: { untrusted: 'https://example.com', content: 'https://example.com/' } })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('stores a PNG through the scope\'s attachment service, read at each screenshot, and answers nothing without one', async () => {
+    const ctx = new Context()
+    const store = attachmentImages(ctx)
+    expect(await store(Buffer.from('png'), 'shot.png')).toBeUndefined()
+    const saveImage = vi.fn(async () => ({ attachmentId: 'a2', mediaType: 'image/webp', bytes: 3, width: 4, height: 5, originalDimensions: { width: 8, height: 10 } }))
+    ctx.provide('attachments', { saveImage } as never)
+    expect(await store(Buffer.from('png'), 'shot.png')).toEqual({ attachmentId: 'a2', mediaType: 'image/webp', bytes: 3, width: 4, height: 5 })
+    expect(saveImage).toHaveBeenCalledWith({ data: Buffer.from('png'), mediaType: 'image/png', name: 'shot.png' })
+  })
+
+  it('renders each batch step\'s screenshot after the JSON, labelled with its step, and leaves other values whole', () => {
+    const image = { attachmentId: 'a3', mediaType: 'image/png' as const, bytes: 1, width: 2, height: 3 }
+    const batch = { results: [{ name: 'headless_browser_click', result: { clicked: '#go' } }, { name: 'headless_browser_snapshot', result: { path: '/s.png', image } }], stoppedAt: 1 }
+    expect(renderWithImages({}, batch)).toEqual([
+      { type: 'text', text: JSON.stringify({ results: [{ name: 'headless_browser_click', result: { clicked: '#go' } }, { name: 'headless_browser_snapshot', result: { path: '/s.png' } }], stoppedAt: 1 }) },
+      { type: 'text', text: 'The screenshot of step 1 (headless_browser_snapshot), untrusted page content:' },
+      { type: 'image', attachment: image },
+    ])
+    expect(renderWithImages({}, null)).toEqual([{ type: 'text', text: 'null' }])
+    expect(renderWithImages({}, { error: 'no tab' })).toEqual([{ type: 'text', text: '{"error":"no tab"}' }])
   })
 
   it('captures a region drawn larger, reads an empty or all-zero region as none, and refuses a region it cannot use', async () => {
