@@ -155,9 +155,9 @@ describe('headless_browser_gif', () => {
 
   it('starts with a frame, stops with one, exports the GIF to the snapshot directory, and clears', async () => {
     const bench = setup()
-    expect(await bench.call({ action: 'start', tab: 't1' })).toEqual({ action: 'start', recording: true, frames: 1 })
+    expect(await bench.call({ action: 'start_recording', tab: 't1' })).toEqual({ action: 'start_recording', recording: true, frames: 1 })
     await recordedTool(tool('headless_browser_click'), bench).execute({ x: 100, y: 50 }, EXEC)
-    expect(await bench.call({ action: 'stop' })).toEqual({ action: 'stop', recording: false, frames: 3 })
+    expect(await bench.call({ action: 'stop_recording' })).toEqual({ action: 'stop_recording', recording: false, frames: 3 })
     expect(bench.pages).toEqual(['t1', undefined, undefined])
     for (const quality of [0, 31]) {
       expect(await bench.call({ action: 'export', quality })).toEqual({ error: 'quality takes 1 to 30' })
@@ -176,7 +176,7 @@ describe('headless_browser_gif', () => {
   it('drops an export onto the page at a point, and reports how many actions a full recording left out', async () => {
     const dropFile = vi.fn(async (at: { x: number; y: number }) => ({ url: 'https://docs.example.com/d/1', point: { ...at, name: '', note: 'the point hit no element; the click reaches the page itself' } }))
     const bench = setup({ dropFile })
-    await bench.call({ action: 'start' })
+    await bench.call({ action: 'start_recording' })
     Object.defineProperty(bench.recorder, 'dropped', { value: 2 })
     expect(await bench.call({ action: 'export', x: 30, y: 40, tab: 't4', filename: 'demo.gif' })).toMatchObject({
       action: 'export', recording: true, frames: 1, dropped: 2, to: 'point (30, 40)', url: 'https://docs.example.com/d/1',
@@ -199,9 +199,9 @@ describe('headless_browser_gif', () => {
         })
       },
     })
-    await refused.call({ action: 'start' })
+    await refused.call({ action: 'start_recording' })
     expect(await refused.call({ action: 'export', x: 1, y: 1 })).toMatchObject({ blocked: { rule: 'sensitive' } })
     refused.takeover.take('reviewing')
-    expect(await refused.call({ action: 'stop' })).toMatchObject({ error: expect.stringContaining('reviewing') as string })
+    expect(await refused.call({ action: 'stop_recording' })).toMatchObject({ error: expect.stringContaining('reviewing') as string })
   })
 })

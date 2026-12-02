@@ -146,7 +146,7 @@ export function recordedTool(definition: ToolDefinition, deps: Pick<GifToolDeps,
 
 /** Arguments of `headless_browser_gif`. */
 interface GifArgs {
-  readonly action: 'start' | 'stop' | 'export' | 'clear'
+  readonly action: 'start_recording' | 'stop_recording' | 'export' | 'clear'
   readonly tab?: string
   readonly filename?: string
   readonly x?: number
@@ -169,10 +169,10 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
   const recorder = deps.recorder
   register(ctx, defineTool({
     name: 'headless_browser_gif',
-    description: 'Record the browser\'s actions as an animated GIF, as Claude in Chrome\'s gif_creator does. start begins a recording with a frame of the page; every browser action that succeeds after it adds a frame of the page it acted on; stop ends it with a last frame; export draws the actions on the frames (rings at clicked points, arrows along drags, labels, a progress bar), saves the GIF, and returns its path, or drops it onto the page at x and y; clear discards the recording. Labels name each action\'s target, never typed text.',
+    description: 'Record the browser\'s actions as an animated GIF, as Claude in Chrome\'s gif_creator does. start_recording begins a recording with a frame of the page; every browser action that succeeds after it adds a frame of the page it acted on; stop_recording ends it with a last frame; export draws the actions on the frames (rings at clicked points, arrows along drags, labels, a progress bar), saves the GIF, and returns its path, or drops it onto the page at x and y; clear discards the recording. Labels name each action\'s target, never typed text.',
     parameters: {
-      action: { type: 'string', required: true, enum: ['start', 'stop', 'export', 'clear'], description: 'start, stop, export, or clear the recording.' },
-      tab: { type: 'string', description: 'Tab whose page start and stop frame; the active tab when omitted.' },
+      action: { type: 'string', required: true, enum: ['start_recording', 'stop_recording', 'export', 'clear'], description: 'start_recording, stop_recording, export, or clear the recording.' },
+      tab: { type: 'string', description: 'Tab whose page start_recording and stop_recording frame; the active tab when omitted.' },
       filename: { type: 'string', description: 'File name an export saves as, ending in .gif; recording-<time>.gif when omitted.' },
       x: { type: 'number', description: 'Viewport x of a drop zone to drop an export onto; give with y.' },
       y: { type: 'number', description: 'Viewport y of that drop zone; give with x.' },
@@ -225,13 +225,13 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
           recorder.clear()
           return state()
         }
-        if (args.action === 'start') {
+        if (args.action === 'start_recording') {
           recorder.start()
           await recorder.capture(await deps.browser.page(args.tab))
           deps.log.info('headless-browser: started a GIF recording')
           return state()
         }
-        if (args.action === 'stop') {
+        if (args.action === 'stop_recording') {
           await recorder.capture(await deps.browser.page(args.tab))
           recorder.stop()
           return state()

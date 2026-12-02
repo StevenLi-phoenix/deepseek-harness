@@ -254,7 +254,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 工具共用一个守卫。会操作页面的工具先调用 `TakeoverState.assertAgent`，并在错误结果里带上用户的理由；截图工具跳过守卫，因为它只读页面、不动页面，而读取文本保留守卫，因为读和点击是同一个「看页面—操作页面」循环的前后两半。`headless_browser_scroll` 发送 CDP 滚轮输入并读取 `Page.getLayoutMetrics`，因此移动页面而不执行页面脚本。随后会操作页面的工具再问 `ActionGuard`：给「人会去点」的那个元素打分，检查敏感名称表和会话所在的站点，把拒绝变成 `blocked` 结果；读取文本和截图同样跳过这个守卫，因为它们不操作任何元素。
 
-两个浏览器测试守住与 Claude in Chrome 的一致性。`tests/cic-parity.browser.spec.ts` 在真实的 Chromium 里经注册的工具跑一遍 open-claude-in-chrome 自己的端到端步骤（它的 `test/e2e/run.mjs`：同样的页面、调用和检查），再覆盖那份测试没走到的功能。`tests/code-mode.browser.spec.ts` 在真实的 Node PTC 进程里经 `run_code` 跑一段多步浏览器程序，对应 Claude in Chrome 的 `execute_code` 在 Worker 沙箱里做的事。
+两个浏览器测试守住与 Claude in Chrome 的一致性。`tests/cic-parity.browser.spec.ts` 在真实的 Chromium 里经注册的工具，为 Claude in Chrome 的每个功能各写一个测试：先是 open-claude-in-chrome 自己的端到端步骤（它的 `test/e2e/run.mjs`：同样的页面、调用和检查），再是其余每个工具、参数和 computer 动作，细到 gif_creator 的每个选项。整套跑两遍：一遍关掉敏感名称规则，和 Claude in Chrome 的行为一致；一遍用 DSH 的默认设置，此时规则会拒绝「Submit order」，等主人决定。`tests/code-mode.browser.spec.ts` 在真实的 Node PTC 进程里经 `run_code` 跑一段多步浏览器程序，对应 Claude in Chrome 的 `execute_code` 在 Worker 沙箱里做的事。
 
 | 文件 | 作用 |
 |---|---|
@@ -453,7 +453,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_gif`（`action`：`start`、`stop`、`export` 或 `clear`；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
+`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
 
 #### Token 影响
 
