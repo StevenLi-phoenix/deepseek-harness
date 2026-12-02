@@ -13,9 +13,10 @@ from urllib.parse import urlsplit
 from unittest.mock import patch
 
 from courses_collector.cli import main, write_report
-from courses_collector.collector import AREAS, collect, human_summary
+from courses_collector.captures import CaptureMissing
+from courses_collector.collector import AREAS, collect, human_summary, merge_reports
 from courses_collector.config import BRIGHTSPACE_ORIGIN, COURSES_API_BASE, Config, load_config
-from courses_collector.model import Course, Material, ReadError, RenderUnavailable
+from courses_collector.model import Course, Material, ReadError
 from courses_collector.pages import PageCapture, PageLink, PageRow, RenderedPageReader
 from courses_collector.store import Courses
 from courses_collector.transport import MAX_FILE, Brightspace, Reply, ResponseTooLarge
@@ -256,18 +257,53 @@ class CollectorTests(unittest.TestCase):
                 row = self.course(report, 'discussions')
                 self.assertEqual((row['status'], row['http_status'], row['count']), (classification, status, 0))
 
-    def test_unavailable_renderer_is_a_hard_failure_not_needs_ui(self):
-        def capture(url, area):
-            raise RenderUnavailable('rendered fallback requires the optional browser dependency')
-        page = RenderedPageReader(ORIGIN, capture)
+    def test_missing_capture_is_needs_ui_and_lists_the_page_to_capture(self):
+        class Missing:
+            needed = []
+
+            def __call__(self, url, area):
+                self.needed.append({'area': area, 'url': url})
+                raise CaptureMissing('rendered page not captured yet')
+        page = RenderedPageReader(ORIGIN, Missing())
         self.wire.add_assignment(submissions=Reply(403, b''))
         self.wire.lms[f'{LE}/discussions/forums/'] = Reply(403, b'')
         report = self.run_areas('assignments', 'discussions', dry=True, page=page)
         for area in ('assignments', 'discussions'):
             with self.subTest(area=area):
-                row = self.course(report, area)
-                self.assertEqual((report['areas'][area]['status'], row['status']), ('failed', 'failed'))
-                self.assertIn('optional browser dependency', row['reason'])
+                self.assertEqual(self.course(report, area)['status'], 'needs_ui')
+                self.assertIn('not captured', self.course(report, area)['reason'])
+        self.assertEqual([(p['area'], p['course']) for p in report['pages_needed']],
+                         [('assignments', 'demo'), ('discussions', 'demo')])
+        self.assertIn('pages to capture with courses_capture_pages: assignments/demo, discussions/demo',
+                      human_summary(report))
+
+    def test_news_403_fails_without_requesting_a_page(self):
+        def capture(url, area):
+            raise AssertionError('announcements never use a rendered page')
+        self.wire.lms[f'{LE}/news/'] = Reply(403, b'')
+        report = self.run_areas('announcements', dry=True, page=RenderedPageReader(ORIGIN, capture))
+        row = self.course(report, 'announcements')
+        self.assertEqual((row['status'], row['http_status']), ('failed', 403))
+        self.assertEqual(report['pages_needed'], [])
+
+    def test_rerun_merges_into_the_earlier_report(self):
+        self.wire.add_assignment(submissions=Reply(403, b''))
+        self.wire.add_announcements('Body')
+        first = self.run_areas('assignments', 'announcements', dry=True)
+        first['pages_needed'] = [{'area': 'assignments', 'course': 'demo', 'url': 'x'}]
+        self.assertEqual(first['areas']['assignments']['status'], 'needs_ui')
+        page = RenderedPageReader(ORIGIN, lambda url, area: PageCapture(url, rows=(
+            PageRow('', ('Assignments', 'Completion Status'), header=True),
+            PageRow('', ('Lab', '1 Submission, 1 File'), (PageLink('Lab', ASSIGNMENT),)),
+        )))
+        second = self.run_areas('assignments', dry=True, page=page)
+        merged = merge_reports(first, second)
+        self.assertEqual(merged['areas']['assignments']['status'], 'checked')
+        self.assertEqual(merged['areas']['announcements'], first['areas']['announcements'])
+        self.assertEqual((merged['ok'], merged['pages_needed'], merged['read_at']), (True, [], first['read_at']))
+        self.assertEqual(merged['merged'], [{'read_at': second['read_at'], 'areas': ['assignments'], 'courses': ['demo']}])
+        with self.assertRaisesRegex(ReadError, 'cannot be merged'):
+            merge_reports({**first, 'dry_run': False}, second)
 
     def test_areas_selection_and_course_without_gradescope_is_checked_from_config(self):
         report = self.run_areas('gradescope', dry=True)

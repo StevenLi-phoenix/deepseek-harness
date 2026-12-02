@@ -12,8 +12,8 @@ from . import assignments as legacy
 from .areas import AreaReader
 from .config import Config
 from .gradescope import GRADESCOPE_ORIGIN, Gradescope, read_gradescope
-from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence, permission_gap
-from .pages import FolderTitle
+from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
+from .pages import FolderTitle, approved_capture_course
 from .store import Courses, stable_url
 from .transport import MAX_FILE, Brightspace, ResponseTooLarge
 
@@ -48,8 +48,7 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
                 tasks = [TaskEvidence(t.platform_id, t.title, t.url, t.due_at, due_known=t.due_known) for t in tasks]
             return Reading(tasks=tasks, source="page", fallback_http=403, count=len(tasks))
         except ReadError as error:
-            return Reading(source="page", fallback_http=403,
-                           failure=permission_gap(f"listing API HTTP 403; {error}", 403, error))
+            return Reading(source="page", fallback_http=403, failure=NeedsUI(f"listing API HTTP 403; {error}", 403))
     needs_page = [row for row in folders if row.get("needs_ui")]
     if needs_page:
         fallback = 403 if any(not row["group"] for row in needs_page) else None
@@ -63,7 +62,7 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
                          for row in folders}
                 page_status = page_reader.assignment_statuses(course, known)
             except ReadError as error:
-                needs_ui = permission_gap(f"{page_label}; {error}", fallback, error)
+                needs_ui = NeedsUI(f"{page_label}; {error}", fallback)
         unresolved = sum(page_status.get(str(row["folder_id"])) not in ("submitted", "not_submitted")
                          for row in needs_page)
         if unresolved:
@@ -336,8 +335,50 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                 if status == "failed" or area_report["status"] == "checked":
                     area_report["status"] = status
             area_report["count"] += summary["count"]
+    needed = getattr(page_reader.capture, "needed", []) if page_reader is not None else []
+    slugs = {str(course.org_unit_id): course.slug for course in config.courses}
+    result["pages_needed"] = [
+        {"area": page["area"], "course": slugs[approved_capture_course(brightspace.base_url, page["area"], page["url"])],
+         "url": page["url"]} for page in needed]
     result["ok"] = all(value["status"] == "checked" for value in result["areas"].values())
     return result
+
+
+def _area_status(courses: dict) -> str:
+    statuses = {row["status"] for row in courses.values()}
+    return "failed" if "failed" in statuses else "needs_ui" if "needs_ui" in statuses else "checked"
+
+
+def merge_reports(previous: dict, current: dict) -> dict:
+    """Fold a narrower rerun into the earlier report of the same day.
+
+    Each area and course the rerun read replaces the earlier entry; area statuses, counts and `ok`
+    are recomputed; `pages_needed` keeps earlier entries the rerun did not read plus the rerun's own.
+
+    @param previous: The earlier full report.
+    @param current: The rerun's report.
+    @returns: The merged report, with `merged` listing each rerun's read time, areas and courses.
+    @raises ReadError: The reports differ in schema, source, or dry-run mode.
+    """
+    if (previous.get("schema_version") != current["schema_version"] or previous.get("source_url") != current["source_url"]
+            or previous.get("dry_run") != current["dry_run"] or not isinstance(previous.get("areas"), dict)):
+        raise ReadError("the earlier report cannot be merged with this run")
+    merged = {**previous, "areas": {area: {**group, "courses": dict(group["courses"])}
+                                    for area, group in previous["areas"].items()}}
+    reread = set()
+    for area, group in current["areas"].items():
+        target = merged["areas"].setdefault(area, {"status": "checked", "count": 0, "courses": {}})
+        for course, row in group["courses"].items():
+            target["courses"][course] = row
+            reread.add((area, course))
+        target["status"] = _area_status(target["courses"])
+        target["count"] = sum(row["count"] for row in target["courses"].values())
+    merged["pages_needed"] = ([page for page in previous.get("pages_needed", []) if (page["area"], page["course"]) not in reread]
+                              + current["pages_needed"])
+    merged["merged"] = [*previous.get("merged", []), {"read_at": current["read_at"], "areas": list(current["areas"]),
+                        "courses": sorted({course for group in current["areas"].values() for course in group["courses"]})}]
+    merged["ok"] = all(group["status"] == "checked" for group in merged["areas"].values())
+    return merged
 
 
 def human_summary(report: dict) -> str:
@@ -369,4 +410,7 @@ def human_summary(report: dict) -> str:
                 lines.append(f"  {course} ambiguous {task['id']}: {task['reason']}")
             if row["unmatched_tasks"]:
                 lines.append(f"  {course} {len(row['unmatched_tasks'])} unmatched assignment IDs (see report)")
+    if report["pages_needed"]:
+        pages = ", ".join(f"{page['area']}/{page['course']}" for page in report["pages_needed"])
+        lines.append(f"pages to capture with courses_capture_pages: {pages}")
     return "\n".join(lines)
