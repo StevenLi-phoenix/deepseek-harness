@@ -44,9 +44,9 @@
     "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/dsh-lazy-require": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
-    "@rrweb/record": "2.3.1",
+    "@rrweb/record": "2.2.2",
     "playwright-core": "1.63.0-alpha-2026-08-31",
-    "rrweb-player": "2.3.1",
+    "rrweb-player": "2.2.2",
     "sharp": "0.35.5",
     "tldts": "7.4.5",
     "ws": "^8.21.3"
