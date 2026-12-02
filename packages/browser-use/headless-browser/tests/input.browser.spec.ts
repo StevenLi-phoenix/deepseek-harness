@@ -39,6 +39,17 @@ const PAGES: Record<string, string> = {
 <button id="ghost" type="button" style="display:none">Hidden</button>
 <p id="where"></p>
 <script>document.addEventListener('mousemove', (event) => { document.getElementById('where').textContent = event.clientX + ',' + event.clientY })</script>`,
+  '/slider': `<!doctype html><title>Slider</title><body style="margin:0">
+<div id="track" style="position:absolute;left:0;top:0;width:400px;height:40px;background:#ddd"></div>
+<button id="trash" type="button" style="position:absolute;left:500px;top:0;width:80px;height:40px">Delete</button>
+<p id="log" style="position:absolute;top:100px"></p>
+<script>
+  let down = null; let moves = 0
+  const log = document.getElementById('log')
+  document.addEventListener('mousedown', (event) => { down = event.clientX + ',' + event.clientY; moves = 0 })
+  document.addEventListener('mousemove', () => { if (down !== null) moves += 1 })
+  document.addEventListener('mouseup', (event) => { log.textContent = down + ' to ' + event.clientX + ',' + event.clientY + ' in ' + moves; down = null })
+</script>`,
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -148,5 +159,14 @@ describe.skipIf(!AVAILABLE)('the pointer in a real page', () => {
     expect(await app.browser.hover({ point: { x: 300, y: 300 } })).toEqual({ url: `${app.base}/menu` })
     expect((await app.browser.read({ selector: '#where' })).text).toBe('300,300')
     await expect(app.browser.hover({ selector: '#ghost' })).rejects.toThrow(ActionRefusedError)
+  }, 120_000)
+
+  it('drags between two points in steps, and refuses a drag that would drop onto a control the guard refuses', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/slider`)
+    expect(await app.browser.drag({ x: 10, y: 20 }, { x: 310, y: 20 })).toMatchObject({ url: `${app.base}/slider`, point: { x: 10, y: 20 } })
+    expect((await app.browser.read({ selector: '#log' })).text).toBe('10,20 to 310,20 in 10')
+    await expect(app.browser.drag({ x: 10, y: 20 }, { x: 540, y: 20 })).rejects.toThrow(ActionRefusedError)
+    expect((await app.browser.read({ selector: '#log' })).text).toBe('10,20 to 310,20 in 10')
   }, 120_000)
 })

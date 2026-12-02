@@ -1,8 +1,9 @@
 /**
  * The keyboard and pointer tools beyond click and type, as Claude in Chrome's
  * computer tool offers them: `headless_browser_key` presses keys and chords at
- * the focused element, and `headless_browser_hover` moves the mouse over an
- * element or a point without pressing.
+ * the focused element, `headless_browser_hover` moves the mouse over an
+ * element or a point without pressing, and `headless_browser_drag` drags from
+ * one point to another.
  *
  * Each one acts on the page, so a page the user holds refuses it, and each
  * press the action guard would refuse as a click or a type comes back as a
@@ -14,7 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { chordName, MAX_KEY_REPEAT, parseKeys, type KeyChord } from './keys.ts'
-import type { ActionOutcome, KeyOutcome, TargetRequest } from './session.ts'
+import type { ActionOutcome, KeyOutcome, TargetRequest, ViewportPoint } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import {
   AX_ID_ROUTE,
@@ -37,6 +38,7 @@ import {
 export interface InputToolBrowser {
   press(chords: readonly KeyChord[], repeat: number, tabId?: string, allowOrigin?: boolean): Promise<KeyOutcome>
   hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome>
+  drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin?: boolean): Promise<ActionOutcome>
 }
 
 /** What the input tools act on. */
@@ -53,8 +55,18 @@ interface KeyArgs {
   readonly tab?: string
 }
 
+/** Arguments accepted by `headless_browser_drag`. */
+interface DragArgs {
+  readonly x: number
+  readonly y: number
+  readonly toX: number
+  readonly toY: number
+  readonly allowOrigin?: boolean
+  readonly tab?: string
+}
+
 /**
- * Register `headless_browser_key` and `headless_browser_hover`.
+ * Register `headless_browser_key`, `headless_browser_hover`, and `headless_browser_drag`.
  * @param ctx - the mounting scope's context.
  * @param deps - the browser and the control state.
  * @param register - optional scoped registration decorator.
@@ -155,5 +167,45 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       title: `Hover over ${args.selector ?? args.axId ?? (args.x === undefined ? 'a point' : `(${String(args.x)}, ${String(args.y ?? 0)})`)}`,
       kind: 'execute',
     }),
+  }))
+
+  register(ctx, defineTool({
+    name: 'headless_browser_drag',
+    description: 'Drag with the left button from one viewport point to another, as a person drags a slider, a map, a card between columns, or a file onto a drop zone; the pointer travels in steps, so the page sees the drag. Both points are judged like a click at a point, so a drag that starts on or drops onto a control the guard refuses comes back blocked. Take a snapshot first to read the points off it.',
+    parameters: {
+      x: { type: 'number', required: true, description: 'Viewport x in CSS pixels where the button goes down.' },
+      y: { type: 'number', required: true, description: 'Viewport y in CSS pixels where the button goes down.' },
+      toX: { type: 'number', required: true, description: 'Viewport x in CSS pixels where the button comes up.' },
+      toY: { type: 'number', required: true, description: 'Viewport y in CSS pixels where the button comes up.' },
+      allowOrigin: { type: 'boolean', description: 'Allow a move to another registrable domain; only after the owner agreed.' },
+      tab: { type: 'string', description: 'Tab id to drag in; the active tab when omitted.' },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              dragged: { type: 'string', required: true },
+              url: { type: 'string', required: true },
+              note: { type: 'string' },
+            },
+          },
+          BLOCKED_SCHEMA,
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    execute: async (args: DragArgs) => {
+      if (Math.min(args.x, args.y, args.toX, args.toY) < 0) return { error: 'x, y, toX, and toY must not be negative' }
+      const dragged = `(${String(args.x)}, ${String(args.y)}) to (${String(args.toX)}, ${String(args.toY)})`
+      return await guarded(deps, `dragging ${dragged}`, async () => {
+        const outcome = await deps.browser.drag({ x: args.x, y: args.y }, { x: args.toX, y: args.toY }, args.tab, args.allowOrigin === true)
+        return { dragged, url: outcome.url, ...outcomeFields(outcome.url, outcome) }
+      })
+    },
+    presentCall: args => ({ card: 'generic', title: `Drag (${String(args.x)}, ${String(args.y)}) to (${String(args.toX)}, ${String(args.toY)})`, kind: 'execute' }),
   }))
 }

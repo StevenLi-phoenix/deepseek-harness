@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { ActionRefusedError } from '../src/guard.ts'
 import { registerInputTools, type InputToolBrowser } from '../src/input-tools.ts'
 import type { KeyChord } from '../src/keys.ts'
-import type { TargetRequest } from '../src/session.ts'
+import type { TargetRequest, ViewportPoint } from '../src/session.ts'
 import { TakeoverState } from '../src/takeover.ts'
 
 /**
@@ -32,16 +32,18 @@ const URL = 'https://shop.example.com/cart'
 interface Calls {
   readonly presses: [readonly KeyChord[], number, string | undefined, boolean | undefined][]
   readonly hovers: [TargetRequest, string | undefined][]
+  readonly drags: [ViewportPoint, ViewportPoint, string | undefined, boolean | undefined][]
 }
 
 function setup(overrides: Partial<InputToolBrowser> = {}) {
-  const calls: Calls = { presses: [], hovers: [] }
+  const calls: Calls = { presses: [], hovers: [], drags: [] }
   const browser: InputToolBrowser = {
     press: async (chords, repeat, tabId, allowOrigin) => { calls.presses.push([chords, repeat, tabId, allowOrigin]); return { url: URL } },
     hover: async (request, tabId) => {
       calls.hovers.push([request, tabId])
       return request.point === undefined ? { url: URL, target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Account', score: 1 } } : { url: URL }
     },
+    drag: async (from, to, tabId, allowOrigin) => { calls.drags.push([from, to, tabId, allowOrigin]); return { url: URL, point: { ...from, name: 'Handle', score: 1 } } },
     ...overrides,
   }
   const definitions = new Map<string, ToolDefinition>()
@@ -72,13 +74,14 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
 describe('input tool registration', () => {
   it('registers the key tool with output schemas the pipeline accepts, and removes it on dispose', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag'])
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     expect(bench.definitions.get('headless_browser_key')?.presentCall?.({ text: 'ctrl+a' })).toEqual({ card: 'generic', title: 'Press ctrl+a', kind: 'execute' })
     const hover = bench.definitions.get('headless_browser_hover')
     expect([{ selector: '#menu' }, { axId: 'ref_3' }, { x: 10, y: 20 }, { x: 10 }, {}].map(args => hover?.presentCall?.(args))).toEqual([
       'Hover over #menu', 'Hover over ref_3', 'Hover over (10, 20)', 'Hover over (10, 0)', 'Hover over a point',
     ].map(title => ({ card: 'generic', title, kind: 'execute' })))
+    expect(bench.definitions.get('headless_browser_drag')?.presentCall?.({ x: 1, y: 2, toX: 3, toY: 4 })).toEqual({ card: 'generic', title: 'Drag (1, 2) to (3, 4)', kind: 'execute' })
   })
 })
 
@@ -161,5 +164,32 @@ describe('headless_browser_hover', () => {
     const held = setup()
     held.takeover.take('sign in')
     expect(await held.call('headless_browser_hover', { selector: '.menu' })).toMatchObject({ error: expect.stringContaining('sign in') as string })
+  })
+})
+
+describe('headless_browser_drag', () => {
+  it('drags between the two points it names and notes a start point that hit nothing', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_drag', { x: 10, y: 20, toX: 300, toY: 20, tab: 't2', allowOrigin: true })).toEqual({ dragged: '(10, 20) to (300, 20)', url: URL })
+    expect(bench.calls.drags).toEqual([[{ x: 10, y: 20 }, { x: 300, y: 20 }, 't2', true]])
+    const blank = setup({ drag: async () => ({ url: URL, point: { x: 0, y: 0, name: '', note: 'the point hit no element; the click reaches the page itself' } }) })
+    expect(await blank.call('headless_browser_drag', { x: 0, y: 0, toX: 5, toY: 5 })).toEqual({
+      dragged: '(0, 0) to (5, 5)', url: URL, note: 'the point hit no element; the click reaches the page itself',
+    })
+  })
+
+  it('refuses a negative coordinate before the mouse moves, and reports a refused point as blocked', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_drag', { x: 10, y: 20, toX: -1, toY: 20 })).toEqual({ error: 'x, y, toX, and toY must not be negative' })
+    expect(bench.calls.drags).toEqual([])
+    const refused = setup({
+      drag: async () => {
+        throw new ActionRefusedError({
+          rule: 'sensitive', url: URL, ref: 'point (300, 20)', name: { untrusted: 'https://shop.example.com', content: 'Delete' },
+          reason: 'the element under the point "Delete" matches the sensitive action "delete"', hint: 'hand the browser to the user', failing: [],
+        })
+      },
+    })
+    expect(await refused.call('headless_browser_drag', { x: 10, y: 20, toX: 300, toY: 20 })).toMatchObject({ blocked: { rule: 'sensitive' } })
   })
 })

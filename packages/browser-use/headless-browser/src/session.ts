@@ -232,6 +232,15 @@ export interface ActionTarget {
   readonly point?: { readonly x: number; readonly y: number }
 }
 
+/** A point in the viewport, in CSS pixels. */
+export interface ViewportPoint {
+  readonly x: number
+  readonly y: number
+}
+
+/** Mouse moves a drag takes between its two points, as Claude in Chrome's drag does, so a page sees the pointer travel. */
+const DRAG_STEPS = 10
+
 /** One click or type request, as the model asked for it. */
 export interface TargetRequest extends ActionTarget {
   /** Allow a move to another registrable domain, as the agent re-requested it after a refusal. */
@@ -1735,6 +1744,36 @@ export class HeadlessBrowserSession {
       await resolution.element(target.index).hover()
       this.#log.info('headless-browser: hovering over %s', resolution.ref)
       return { url: page.url(), target }
+    })
+  }
+
+  /**
+   * Drag with the left button from one viewport point to another, as a person drags a slider, a card, or a file. The
+   * guard judges both points like a point click, so a drag cannot start on or drop onto a control it would refuse.
+   * @param from - where the button goes down, in CSS pixels.
+   * @param to - where it comes up.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @returns the page URL after the drop, and what the start point hit.
+   * @throws ActionRefusedError - when the guard refuses either point; the mouse does not move.
+   */
+  async drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin = false): Promise<ActionOutcome> {
+    return await this.#guarded('dragging', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const point = await this.#decideAtPoint(page, from, 'click', allowOrigin, tabId)
+      await this.#decideAtPoint(page, to, 'click', allowOrigin, tabId)
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.down()
+      try {
+        await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS })
+      } finally {
+        await page.mouse.up()
+      }
+      this.#log.info('headless-browser: dragged from (%d, %d) to (%d, %d)', from.x, from.y, to.x, to.y)
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), point }
     })
   }
 
