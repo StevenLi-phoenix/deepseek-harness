@@ -15,7 +15,7 @@ function client(answers: (Response | Error)[]) {
   const slept: number[] = []
   const deps: TranscribeDeps = {
     fetch: async (url, init) => {
-      calls.push({ url: String(url), init: init ?? {} })
+      calls.push({ url: url instanceof Request ? url.url : url.toString(), init: init ?? {} })
       const next = answers.shift()
       if (next === undefined) throw new Error('no more answers')
       if (next instanceof Error) throw next

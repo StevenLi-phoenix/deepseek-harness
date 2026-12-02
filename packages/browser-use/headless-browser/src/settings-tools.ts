@@ -58,6 +58,13 @@ const HAND_SCHEMA = {
   },
 } as const
 
+/** Arguments of `headless_browser_set_config`. */
+interface SetArgs {
+  readonly key: SettingKey
+  readonly value: SettingValue
+  readonly tab?: string
+}
+
 /** The setting names, for the key parameter. */
 const KEYS = Object.keys(SETTING_KEYS) as SettingKey[]
 
@@ -81,6 +88,23 @@ function unknownTab(browser: SettingsToolBrowser, tab: string | undefined): stri
 export function registerSettingsTools(ctx: Context, deps: SettingsToolDeps, register = registerTool): void {
   const { browser, settings } = deps
   const open = (): string[] => browser.tabsState().map(tab => tab.id)
+
+  /**
+   * The settings get_config reports.
+   * @param tab - the tab whose settings to add, if any.
+   * @returns the report, or an error for a tab that is not open.
+   */
+  const readSettings = (tab: string | undefined) => {
+    const error = unknownTab(browser, tab)
+    if (error !== undefined) return { error }
+    return {
+      default: settings.defaults,
+      perTab: settings.perTab(open()),
+      recognizedKeys: SETTING_KEYS,
+      activeHand: settings.activeHand() ?? null,
+      ...tab === undefined ? {} : { effectiveForTab: { tab, config: settings.effective(tab) } },
+    }
+  }
 
   register(ctx, defineTool({
     name: 'headless_browser_get_config',
@@ -113,19 +137,31 @@ export function registerSettingsTools(ctx: Context, deps: SettingsToolDeps, regi
       },
       render: renderJson,
     },
-    execute: async (args: { readonly tab?: string }) => {
-      const error = unknownTab(browser, args.tab)
-      if (error !== undefined) return { error }
-      return {
-        default: settings.defaults,
-        perTab: settings.perTab(open()),
-        recognizedKeys: SETTING_KEYS,
-        activeHand: settings.activeHand() ?? null,
-        ...args.tab === undefined ? {} : { effectiveForTab: { tab: args.tab, config: settings.effective(args.tab) } },
-      }
-    },
+    execute: (args: { readonly tab?: string }) => Promise.resolve(readSettings(args.tab)),
     presentCall: () => ({ card: 'generic', title: 'Read browser settings', kind: 'read' }),
   }))
+
+  /**
+   * Change one setting as set_config asks.
+   * @param args - the setting, its value, and the tab to override it for.
+   * @returns what the scope now uses, or the reason the change was refused.
+   */
+  const change = (args: SetArgs) => {
+    const missing = unknownTab(browser, args.tab)
+    if (missing !== undefined) return { error: missing }
+    const effective = settings.set(args.key, args.value, args.tab)
+    if (typeof effective === 'string') return { error: effective }
+    deps.log.info('headless-browser: set %s to %s for %s', args.key, JSON.stringify(args.value), args.tab ?? 'every tab')
+    // Build the hand now, so a pinned seed or a new speed can be read back before an action relies on it.
+    const hand = args.key.startsWith('humanize') ? settings.hand(effective) : undefined
+    return {
+      key: args.key,
+      value: args.value,
+      scope: args.tab === undefined ? 'default (every tab)' : `tab ${args.tab}`,
+      effective,
+      ...hand === undefined ? {} : { activeHand: settings.viewOf(hand) },
+    }
+  }
 
   register(ctx, defineTool({
     name: 'headless_browser_set_config',
@@ -158,22 +194,7 @@ export function registerSettingsTools(ctx: Context, deps: SettingsToolDeps, regi
       },
       render: renderJson,
     },
-    execute: async (args: { readonly key: SettingKey; readonly value: SettingValue; readonly tab?: string }) => {
-      const missing = unknownTab(browser, args.tab)
-      if (missing !== undefined) return { error: missing }
-      const effective = settings.set(args.key, args.value, args.tab)
-      if (typeof effective === 'string') return { error: effective }
-      deps.log.info('headless-browser: set %s to %s for %s', args.key, JSON.stringify(args.value), args.tab ?? 'every tab')
-      // Build the hand now, so a pinned seed or a new speed can be read back before an action relies on it.
-      const hand = args.key.startsWith('humanize') ? settings.hand(effective) : undefined
-      return {
-        key: args.key,
-        value: args.value,
-        scope: args.tab === undefined ? 'default (every tab)' : `tab ${args.tab}`,
-        effective,
-        ...hand === undefined ? {} : { activeHand: settings.viewOf(hand) },
-      }
-    },
+    execute: (args: SetArgs) => Promise.resolve(change(args)),
     presentCall: args => ({ card: 'generic', title: `Set ${args.key}${args.tab === undefined ? '' : ` for ${args.tab}`}`, kind: 'execute' }),
   }))
 }

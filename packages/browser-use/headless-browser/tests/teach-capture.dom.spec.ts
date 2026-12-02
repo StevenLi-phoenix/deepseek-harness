@@ -52,7 +52,7 @@ beforeAll(() => {
   if (top !== undefined) Object.defineProperty(window, 'top', top)
   Reflect.deleteProperty(globalThis, '__teachTest')
   startTeachCapture(OPTIONS)
-  Object.assign(globalThis, { __teachTest: (payload: string) => { sent.push(JSON.parse(payload)) } })
+  Object.assign(globalThis, { __teachTest: (payload: string) => { sent.push(JSON.parse(payload) as CapturedAct | CapturedCursor) } })
   startTeachCapture(OPTIONS)
   startTeachCapture(OPTIONS)
 })
@@ -165,7 +165,8 @@ describe('the pointer', () => {
       mouse('pointermove', document.body, { clientX: x * 100, clientY: 5 })
       vi.advanceTimersByTime(60)
     }
-    expect(cursors()).toEqual([{ kind: 'cursor', points: expect.arrayContaining([expect.objectContaining({ x: 100, y: 5 })]), vw: innerWidth, vh: innerHeight }])
+    const sampled = expect.arrayContaining([expect.objectContaining({ x: 100, y: 5 })]) as CapturedCursor['points']
+    expect(cursors()).toEqual([{ kind: 'cursor', points: sampled, vw: innerWidth, vh: innerHeight }])
     mouse('pointermove', document.body, { clientX: 500, clientY: 5 })
     mouse('pointermove', document.body, { clientX: 510, clientY: 5 })
     vi.advanceTimersByTime(700)

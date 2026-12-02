@@ -44,7 +44,7 @@ function setup() {
     settings,
     logged,
     definitions,
-    async call(name: string, args: object): Promise<unknown> {
+    call: async (name: string, args: object): Promise<unknown> => {
       const definition = definitions.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)
       const value = await definition.execute(args, EXEC)

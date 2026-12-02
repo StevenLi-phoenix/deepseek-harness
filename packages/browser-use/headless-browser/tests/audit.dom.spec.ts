@@ -20,8 +20,8 @@ beforeEach(() => {
   emit = undefined
   sent = []
   Object.assign(globalThis, {
-    rrwebRecord: { record: (options: { emit(event: unknown): void }) => { emit = options.emit } },
-    __auditTest: (payload: string) => { sent.push(JSON.parse(payload)) },
+    rrwebRecord: { record: (options: { emit: (event: unknown) => void }) => { emit = (event) => { options.emit(event) } } },
+    __auditTest: (payload: string) => { sent.push(JSON.parse(payload) as (typeof sent)[number]) },
   })
 })
 

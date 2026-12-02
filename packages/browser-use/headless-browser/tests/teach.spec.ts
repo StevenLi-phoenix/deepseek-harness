@@ -48,7 +48,7 @@ function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second'
   let calls = 0
   const deps: TranscribeDeps = {
     fetch: async (url) => {
-      posts.push(String(url))
+      posts.push(url instanceof Request ? url.url : url.toString())
       calls += 1
       if (options.transcription === 'fail-second' && calls === 2) return new Response('{"error":"bad key"}', { status: 401 })
       return Response.json({ segments: [{ start: 0.2, end: 1.5, text: ` utterance ${String(calls)}` }, { start: 0.2, end: 1, text: `aside ${String(calls)}` }] })

@@ -56,7 +56,8 @@ async function bodyOf(request: IncomingMessage, max: number): Promise<Buffer | u
  */
 export function mountTeachRoutes(server: WebServer, deps: TeachRoutesDeps): () => void {
   const { recorder } = deps
-  const route = (name: string, run: (request: IncomingMessage, response: ServerResponse) => Promise<void>): () => void => server.register({
+  type Run = (request: IncomingMessage, response: ServerResponse) => Promise<void> | void
+  const route = (name: string, run: Run): () => void => server.register({
     kind: 'exact',
     path: `${TEACH_PATH}/${name}`,
     auth: 'required',
@@ -73,7 +74,7 @@ export function mountTeachRoutes(server: WebServer, deps: TeachRoutesDeps): () =
     },
   })
   const removers = [
-    route('status', async (_request, response) => { answer(response, 200, { recording: recorder.recording ?? null }) }),
+    route('status', (_request, response) => { answer(response, 200, { recording: recorder.recording ?? null }) }),
     route('start', async (_request, response) => {
       const started = await recorder.start()
       if (typeof started === 'string') answer(response, 409, { error: started })
