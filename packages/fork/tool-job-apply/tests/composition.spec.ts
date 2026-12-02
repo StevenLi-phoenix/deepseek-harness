@@ -46,7 +46,7 @@ const namesByPreset = {
     'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
     'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',
   ],
-  'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'send_message', 'skill', 'subagent', 'todo_write'],
+  'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'send_message', 'skill', 'subagent', 'todo_write', 'wait_agent'],
 } as const
 
 const contexts: Context[] = []

@@ -27,6 +27,7 @@ const ROW_OWNER: Record<string, string> = {
   'web-search-searxng': 'event',
   'owner-relay': 'event',
   'time-gap': 'event',
+  'reasoning-loop-guard': 'event',
   'notify-learning': 'event',
   'event-bus': 'event',
   'event-ingest': 'event',
