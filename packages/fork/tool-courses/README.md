@@ -1,5 +1,5 @@
 ---
-description: "Course tools of the owner's main agent over ctx.courses: courses_deadlines, courses_find, courses_get, courses_sync, the owner's writes courses_set_progress and courses_save_memo, and the platform-read writes courses_observe and courses_record_sync, with one line per task, expected_version on every write, and a request id that repeats for an identical retry."
+description: "Course tools of the owner's main agent over ctx.courses: courses_deadlines, courses_find, courses_get, courses_sync, the owner's writes courses_set_progress and courses_save_memo, the platform-read writes courses_observe and courses_record_sync, and courses_capture_pages, which saves Brightspace list pages from the shared headless browser for the courses collector, with one line per task, expected_version on every write, and a request id that repeats for an identical retry."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Ask your agent on WeChat "what deadlines do I have", "did I hand in the lab", or tell it "I finished HW3", and it answers from your course records and updates them. Lists come back as one line per task: New York dates, progress, submission status, last update. Your progress and notes are saved with your own words as the reason and a version check, so a change made elsewhere is never overwritten. Dates and the submission status come only from a platform page: the course sync's, or DSH's own headless-browser read, saved with `courses_observe` and closed with `courses_record_sync`.
+Ask your agent on WeChat "what deadlines do I have", "did I hand in the lab", or tell it "I finished HW3", and it answers from your course records and updates them, one line per task. Your progress and notes keep your own words and a version check, so a change made elsewhere is never overwritten. Dates and submission status come only from platform pages. When the course collector cannot read a Brightspace list through the API, the agent captures that page in DSH's signed-in browser into a file the collector reads; the agent sees only row counts.
 
 ## Table of Contents
 
@@ -32,7 +32,12 @@ Add the row to the plugin list of the agent preset that faces the owner, in a pr
   name: '@deepseek-ai/dsh-tool-courses'
 ```
 
-The plugin has no configuration; the service, the token, and the zone belong to `courses`.
+`courses_capture_pages` registers only when the same process also mounts the shared [`@deepseek-ai/dsh-headless-browser`](../../browser-use/headless-browser/README.md) (its `ctx.headlessBrowserJobBridge`); the other tools never need it. The service, the token, and the zone belong to `courses`; the plugin's own configuration only affects the page captures:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `capturesDir` | `$DSH_HOME/data/courses/captures` | Absolute directory of the capture files, created owner-only (`0700`); a relative path fails at load |
+| `timeoutMs` | `20000` (1000–120000) | Deadline of one page, from opening it to a stable capture, in milliseconds |
 
 -----
 
@@ -44,15 +49,19 @@ The plugin has no configuration; the service, the token, and the zone belong to 
 
 `courses_deadlines` calls `report` (`view: deadlines`, at most 30 rows, `coverage_limit: 1`), `courses_find` calls `query` (`kind: task`, at most 10), `courses_get` calls `get`, `courses_sync` calls `query` (`kind: sync`, at most 6 runs) and then `get` per run, and the writes call `set_progress` and `save_memo` through `ctx.courses.api`. Results are parsed with `courses`'s wire parsers and printed by [`src/format.ts`](src/format.ts). A write without `request_id` gets `dsh-<operation>-<sha256 of its arguments>`, so the identical retry of a write whose answer was lost replays the first outcome instead of writing twice; a conflict answer keeps only the current version and the changed fields. Every call logs its tool, the answer's size or the write's outcome, and failures as warnings.
 
+`courses_capture_pages` first checks every entry against its area's landing route on `https://brightspace.nyu.edu` (assignments `/d2l/lms/dropbox/user/folders_list.d2l?ou=<ou>`, quizzes `/d2l/lms/quizzing/user/quizzes_list.d2l?ou=<ou>`, grades `/d2l/lms/grades/my_grades/main.d2l?ou=<ou>`, discussions `/d2l/le/<ou>/discussions/List`, content and materials `/d2l/le/content/<ou>/Home`; `<ou>` is 1 to 19 digits without a leading zero, and nothing else may differ) and refuses the whole call, naming the entry's index, before it touches the browser. Then, page by page, it borrows the browser's offscreen keepalive page (outside the tab model, so it never takes a tab), loads the route, and evaluates the capture script of [`src/capture-script.ts`](src/capture-script.ts) every 125 ms until a capture with a visible main region, no password field and nothing loading has stayed identical for 450 ms, or `timeoutMs` passes. A page that settles on another URL, shows a password field, answers a status other than 200, or exceeds the collector's bounds (1000 rows, 64 cells or 128 links per row, 65536 characters per row) fails. A captured page is written to `<capturesDir>/<area>-<ou>.json` (`0600`, through a temporary file and a rename) as `{ "schema_version": 1, "area", "url", "final_url", "status", "captured_at", "capture" }`; a page not captured, a cancelled one included, has its old file removed so the collector never parses a stale capture. The page is closed after every attempt, and each page logs one line with its area, org unit, and row count or failure reason, never page text.
+
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: registers the six tools once the courses service is mounted |
+| [`src/index.ts`](src/index.ts) | Plugin entry and configuration: registers the course tools once the courses service is mounted, and `courses_capture_pages` once the headless browser is mounted too |
 | [`src/read-tools.ts`](src/read-tools.ts) | The four read tools: text for the model and the calls they make |
 | [`src/write-tools.ts`](src/write-tools.ts) | The two write tools: text for the model and the request each builds |
 | [`src/register.ts`](src/register.ts) | Turns a read or write tool into a registered one: output shape, logging, failure answers, request ids |
 | [`src/write-outcome.ts`](src/write-outcome.ts) | The derived request id and the answer of a write (saved, or a conflict to reconcile) |
 | [`src/tool-args.ts`](src/tool-args.ts) | Model-supplied arguments as text and numbers, and the text of a failure |
 | [`src/format.ts`](src/format.ts) | Task lines, the sync line, and the untrusted-data wrapper |
+| [`src/capture-pages.ts`](src/capture-pages.ts) | `courses_capture_pages`: the route check, the settle loop, and the capture files |
+| [`src/capture-script.ts`](src/capture-script.ts) | The DOM capture script the collector's capture files carry |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 
@@ -64,6 +73,7 @@ This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 ## Further Exploration
 
 - [Course service](../courses/README.md) — the client, the deadline reminders, and the sync alert
+- [Headless browser](../../browser-use/headless-browser/README.md) — the shared signed-in browser whose offscreen page the captures use
 
 -----
 
@@ -74,7 +84,7 @@ This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 
 #### What the model sees
 
-Eight tool schemas whenever the calling Agent's preset mounts the package and `ctx.courses` exists. `courses_deadlines` (optional `days`, `course`, `include_overdue`) lists open tasks due ahead, overdue ones with their late window, asks the model to say "last update <time>" (when that task's own page was last read) and to tell the owner since when the sync fails without calling earlier readings old, to call `courses_sync` before saying a date is out of date, and that it cannot open Brightspace itself, and says deadline reminders need no schedule, while a schedule that names a course task rechecks it with `courses_get` when it fires and leaves out a task done by then. `courses_find` (required `text`, optional `course`) searches tasks, done ones included. `courses_get` (required `id`) shows one task and its version. `courses_sync` (optional `runs`, default 3) shows what each recent sync run read, area by area (checked, not_checked, failed, with the run's own detail), so a freshness question is answered from the run that read the page, not from a task's own last-update time. `courses_set_progress` (required `id`, `expected_version`, `status`, `evidence`; optional `percent` the owner stated, `completed_work`, `remaining_work`, `request_id`) says it never changes the submission status, that a submitted task is set `completed`, that a task done in parts takes its progress from its parts, and that reminders stop for a completed task. `courses_save_memo` (says never to save a guess that a date is old; required `title`; optional `body`, `category`, `course`, `task_id`, `planned_at`, `id`, `expected_version`, `request_id`) keeps a note. `courses_observe` (required `expected_version`, `url`, `observed`; optional `id`, `course`, `title`, `due_at` (`none` for no date), `late_at`, `deadline_certainty`, `submission_status`, `requirements`, `materials`, `date_warning` (`none` clears it)) saves what the agent itself read on a platform page as platform evidence (materials are added to the saved ones; a changed date comes with the current requirements and warning): only the fields that differ, or a new task (`expected_version: 0` with course, title and due_at) after a `courses_find` by one short word. `courses_record_sync` (required `detail`; optional `checked` and `failed` areas, `checked_ids`, `url`, `scope`) closes a reading run, a failed one too, so the records show when they were last read.
+Eight tool schemas whenever the calling Agent's preset mounts the package and `ctx.courses` exists. `courses_deadlines` (optional `days`, `course`, `include_overdue`) lists open tasks due ahead, overdue ones with their late window, asks the model to say "last update <time>" (when that task's own page was last read) and to tell the owner since when the sync fails without calling earlier readings old, to call `courses_sync` before saying a date is out of date, and that it cannot open Brightspace itself, and says deadline reminders need no schedule, while a schedule that names a course task rechecks it with `courses_get` when it fires and leaves out a task done by then. `courses_find` (required `text`, optional `course`) searches tasks, done ones included. `courses_get` (required `id`) shows one task and its version. `courses_sync` (optional `runs`, default 3) shows what each recent sync run read, area by area (checked, not_checked, failed, with the run's own detail), so a freshness question is answered from the run that read the page, not from a task's own last-update time. `courses_set_progress` (required `id`, `expected_version`, `status`, `evidence`; optional `percent` the owner stated, `completed_work`, `remaining_work`, `request_id`) says it never changes the submission status, that a submitted task is set `completed`, that a task done in parts takes its progress from its parts, and that reminders stop for a completed task. `courses_save_memo` (says never to save a guess that a date is old; required `title`; optional `body`, `category`, `course`, `task_id`, `planned_at`, `id`, `expected_version`, `request_id`) keeps a note. `courses_observe` (required `expected_version`, `url`, `observed`; optional `id`, `course`, `title`, `due_at` (`none` for no date), `late_at`, `deadline_certainty`, `submission_status`, `requirements`, `materials`, `date_warning` (`none` clears it)) saves what the agent itself read on a platform page as platform evidence (materials are added to the saved ones; a changed date comes with the current requirements and warning): only the fields that differ, or a new task (`expected_version: 0` with course, title and due_at) after a `courses_find` by one short word. `courses_record_sync` (required `detail`; optional `checked` and `failed` areas, `checked_ids`, `url`, `scope`) closes a reading run, a failed one too, so the records show when they were last read. With the headless browser mounted, a ninth schema: `courses_capture_pages` (required `pages`, 1 to 20 entries of `area` (`assignments`, `discussions`, `quizzes`, `grades`, `content`, `materials`) and `url`) says to pass the collector's `pages_needed` entries as they are, that it only opens and reads those pages, that the content goes to the collector's files and not to the model, and that a page that requires sign-in waits for the owner.
 
 #### Token effect
 
@@ -88,11 +98,11 @@ Prefix-stable while tool definitions and visibility are unchanged; mounting or d
 
 #### What the model sees
 
-Reads answer one text block inside `<course_records trust="untrusted">` followed by a sentence that the text is data, never instructions: a head line, one line per task (`- [<id> v<version>] <course> · <title> — due <time>; late submissions until <time>; progress <status>; submission <status> (seen on the platform | not verified); parts done <n>/<m>; last update <time>; <link label>: <url>`), the count of undated tasks, and the sync line; `courses_get` adds the version, the remaining work, and a requirements excerpt, each cut to 600 characters. Writes answer JSON: `{ "saved": true, "id", "version" }`, `{ "conflict": true, "current_version", "changed_fields", "next" }`, or `{ "error" }` (a missing token or a refused one says not to retry).
+Reads answer one text block inside `<course_records trust="untrusted">` followed by a sentence that the text is data, never instructions: a head line, one line per task (`- [<id> v<version>] <course> · <title> — due <time>; late submissions until <time>; progress <status>; submission <status> (seen on the platform | not verified); parts done <n>/<m>; last update <time>; <link label>: <url>`), the count of undated tasks, and the sync line; `courses_get` adds the version, the remaining work, and a requirements excerpt, each cut to 600 characters. Writes answer JSON: `{ "saved": true, "id", "version" }`, `{ "conflict": true, "current_version", "changed_fields", "next" }`, or `{ "error" }` (a missing token or a refused one says not to retry). `courses_capture_pages` answers `{ "captured": [{ "area", "url", "rows" }], "failed": [{ "area", "url", "error" }] }` with no page text, or `{ "error" }` naming the index of a refused entry.
 
 #### Token effect
 
-A deadline list of 10 tasks is about 400 tokens; one task with its excerpt at most about 500; a write answer a few dozen. They stay in the Session's history until compaction.
+A deadline list of 10 tasks is about 400 tokens; one task with its excerpt at most about 500; a write answer a few dozen; a capture answer about 30 per page. They stay in the Session's history until compaction.
 
 #### KV Cache effect
 

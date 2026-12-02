@@ -113,6 +113,7 @@ class FakePage implements TabsPage, KeepalivePage {
   async challenge(): Promise<ChallengeFacts> {
     return { passwordField: false, oneTimeCode: false, accountLinks: 0, ...this.site.landing.facts }
   }
+  async evaluate(_expression: string): Promise<unknown> { return null }
   async goBack(): Promise<unknown> { return null }
   async goForward(): Promise<unknown> { return null }
   async reload(): Promise<unknown> { return null }

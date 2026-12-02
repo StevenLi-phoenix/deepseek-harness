@@ -19,6 +19,15 @@
     },
     {
       "path": "../../util/values"
+    },
+    {
+      "path": "../../browser-use/headless-browser/tsconfig.host.json"
+    },
+    {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../../vendor/schemastery"
     }
   ]
 }

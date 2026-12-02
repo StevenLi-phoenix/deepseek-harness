@@ -428,6 +428,7 @@ describe.skipIf(!AVAILABLE)('session warming over a real browser', () => {
     const kept = await app.browser.keepalivePage()
     await kept.goto(SIGNED_IN_PAGE, { waitUntil: 'load', timeout: 10_000 })
     expect(await kept.challenge()).toEqual({ passwordField: false, oneTimeCode: false, accountLinks: 0 })
+    expect(await kept.evaluate('Promise.resolve({ title: document.title, links: document.links.length })')).toEqual({ title: 'inbox', links: 0 })
     expect(app.browser.tabsState()).toEqual(before)
     await kept.goto(SIGN_IN_PAGE, { waitUntil: 'load', timeout: 10_000 })
     expect(await kept.challenge()).toMatchObject({ passwordField: true })

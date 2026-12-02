@@ -249,7 +249,7 @@ export const FORK_SERVICE_PAGE: Readonly<Record<string, string>> = {
 /** Fork services for `SERVICE_WALK_EXEMPTIONS` in `gen-cordis-catalog.ts`, with the reason each is left out of the service walk. */
 export const FORK_SERVICE_WALK_EXEMPTIONS: Readonly<Record<string, string>> = {
   settingsNavigation: 'fork-local client-side Settings navigation — packages/fork/UPSTREAM.md owns the entry',
-  headlessBrowserJobBridge: 'fork-local Host-only bridge from the root browser to the job-apply preset mount — packages/fork/tool-job-apply/README.md owns the entry',
+  headlessBrowserJobBridge: 'fork-local Host-only bridge from the root browser to the job-apply preset mount and courses_capture_pages — packages/fork/tool-job-apply/README.md owns the entry',
   jobApplyBrowser: 'fork-local current-tab context for gmail_verification_code in the job-apply scope — packages/fork/tool-job-apply/README.md owns the entry',
 }
 

@@ -157,7 +157,10 @@ export interface KeepaliveEvent {
   readonly lastAttemptAt?: string
 }
 
-/** One page a check drives; the session's offscreen page satisfies it. */
+/**
+ * One offscreen page in the shared browser context: keepalive checks drive it,
+ * and other read-only offscreen reads borrow it; the session's offscreen page satisfies it.
+ */
 export interface KeepalivePage {
   /** URL the page has settled on. */
   url(): string
@@ -173,6 +176,12 @@ export interface KeepalivePage {
   text(): Promise<string>
   /** @returns the document's structural facts, measured by the challenge probe. */
   challenge(): Promise<ChallengeFacts>
+  /**
+   * Evaluate a JavaScript expression in the landed document; a returned promise is awaited.
+   * @param expression - source of one expression whose value is JSON-serializable.
+   * @returns the expression's value, serialized out of the page.
+   */
+  evaluate(expression: string): Promise<unknown>
   /** Close the page, so the pool can replace it. */
   close(): Promise<void>
 }
