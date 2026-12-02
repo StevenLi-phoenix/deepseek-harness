@@ -8,6 +8,7 @@
 
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
+import { HUMAN_SPEEDS, type HumanSpeed } from './humanize.ts'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
 
 /** Minutes a tab can go untouched before an idle sweep may close it. */
@@ -144,6 +145,17 @@ export interface Config {
    * @default true
    */
   javascript?: boolean
+  /**
+   * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
+   * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
+   * same; actions take longer. This is the default `headless_browser_set_config` starts from and may change while the
+   * plugin runs, for every tab or one. @default false
+   */
+  humanize?: boolean
+  /** How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed`. @default 'fast' */
+  humanizeSpeed?: HumanSpeed
+  /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
+  humanizeSeed?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -173,5 +185,8 @@ export const Config: z<Config> = z.object({
   maxTabs: z.natural().min(1).max(32).default(8),
   tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
   javascript: z.boolean().default(true),
+  humanize: z.boolean().default(false),
+  humanizeSpeed: z.union(HUMAN_SPEEDS).default('fast'),
+  humanizeSeed: z.natural().max(0xffff_ffff),
   jobApply: z.union([jobApplyConfig]),
 })

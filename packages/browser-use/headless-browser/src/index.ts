@@ -24,6 +24,8 @@ import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
 import { registerInputTools } from './input-tools.ts'
+import { BrowserSettings } from './settings.ts'
+import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
 import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
@@ -99,7 +101,14 @@ export function apply(ctx: Context, config: Config): void {
     onEvent: (event) => { ctx.emit('headless-browser/security', event) },
     sensitiveActions: config.sensitiveActions,
   })
+  // The runtime settings start from the configuration; the settings tools change them while the plugin runs.
+  const settings = new BrowserSettings({
+    humanize: config.humanize === true,
+    humanize_speed: config.humanizeSpeed ?? 'fast',
+    humanize_seed: config.humanizeSeed ?? null,
+  })
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
+    settings,
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
     isSessionRunning: id => ctx.get('agents')?.list().some(agent => agent.session.id === id && agent.status === 'running') === true,
     ...guardDeps(ctx, config),
@@ -189,6 +198,8 @@ export function apply(ctx: Context, config: Config): void {
   registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
   registerFormTools(ctx, { browser, takeover, credentials, uploads, snapshotDir: config.snapshotDir, log: ctx.logger }, offer)
+
+  registerSettingsTools(ctx, { browser, settings, log: ctx.logger }, offer)
 
   registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger })
 

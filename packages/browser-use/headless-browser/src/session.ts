@@ -60,6 +60,8 @@ import { isIllegalReturn, pinnedExpression, SCRIPT_TIMEOUT_MS, scriptOutcome, ty
 import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
 import { dropAt } from './drop.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
+import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
+import type { BrowserSettings } from './settings.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -156,6 +158,8 @@ export interface SessionDeps {
   readonly screen?: PageScreen
   /** Checks text before it is typed into a page; text is typed unchecked without it. */
   readonly checkWrite?: PageWriteCheck
+  /** The runtime settings, whose humanize setting makes the pointer and keys move as a person's; actions are direct without it. */
+  readonly settings?: BrowserSettings
 }
 
 /**
@@ -270,6 +274,27 @@ export interface ViewportPoint {
 
 /** Mouse moves a drag takes between its two points, as Claude in Chrome's drag does, so a page sees the pointer travel. */
 const DRAG_STEPS = 10
+
+/** The smaller side assumed for a point's target, in CSS pixels, when a humanized move has no element to measure. */
+const HUMAN_TARGET_SIZE = 24
+
+/** How long a humanized press waits for a drawn point inside its element to be pressable before aiming at the centre. */
+const HUMAN_AIM_TIMEOUT_MS = 1_000
+
+/** The CDP modifier bit for Shift. */
+const SHIFT_MODIFIER = 8
+
+/** What a trial of a direct action takes: a position inside the element and a time limit. */
+interface HumanTrial {
+  readonly position?: { readonly x: number; readonly y: number }
+  readonly timeout?: number
+}
+
+/** Where a humanized press or hover lands, and the element's smaller side, which sets how long the move takes. */
+interface HumanAim {
+  readonly point: ViewportPoint
+  readonly size: number
+}
 
 /** One click or type request, as the model asked for it. */
 export interface TargetRequest extends ActionTarget {
@@ -860,6 +885,8 @@ export class HeadlessBrowserSession {
   readonly #navigationMethods = new WeakMap<Page, string>()
   /** What each adopted page logged and requested, for the console and network tools. */
   readonly #pageLog = new PageLog()
+  /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
+  readonly #cursor = new WeakMap<Page, ViewportPoint>()
   readonly #relaunchListeners = new Set<() => void>()
   /** Keeps what the pages download; see `downloads.ts`. */
   readonly #downloads: DownloadStore
@@ -1544,7 +1571,17 @@ export class HeadlessBrowserSession {
     return await this.#guarded('scrolling', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      return await this.#scrollPage(page, request, tabId)
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) return await this.#scrollPage(page, request, tabId)
+      // The wheel itself is the same single event: a humanized scroll ends where a direct one does. The cursor's approach
+      // to the wheel point and the pause after it are what change.
+      const size = this.#viewportOf(page)
+      const at = { x: Math.round(request.x ?? size.width / 2), y: Math.round(request.y ?? size.height / 2) }
+      const from = this.#cursor.get(page)
+      if (from !== undefined && (from.x !== at.x || from.y !== at.y)) await this.#runHuman(page, 'scroll', planHover(hand, from, at, HUMAN_TARGET_SIZE), [])
+      const result = await this.#scrollPage(page, request, tabId)
+      await (this.#deps.sleep ?? sleepMs)(thinkDelay(hand, 0.5))
+      return result
     })
   }
 
@@ -1578,8 +1615,16 @@ export class HeadlessBrowserSession {
    */
   async #scrollPage(page: Page, request: ScrollRequest, tabId: string | undefined): Promise<ScrollResult> {
     const cdp = await this.cdp(tabId)
-    const size = page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
-    return await scrollPage(cdpScrollChannel(cdp), request, size)
+    return await scrollPage(cdpScrollChannel(cdp), request, this.#viewportOf(page))
+  }
+
+  /**
+   * A page's viewport size.
+   * @param page - the page.
+   * @returns its size, or the configured one when the page reports none.
+   */
+  #viewportOf(page: Page): ViewportSize {
+    return page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
   }
 
   /**
@@ -1754,7 +1799,12 @@ export class HeadlessBrowserSession {
         const mark = this.#downloads.mark()
         const popupMark = this.tabs().popupMark()
         const at = request.point
-        await this.#clickOn(page, async () => { await clickAtPoint(page, at, press) })
+        const hand = await this.#handFor(tabId)
+        await this.#clickOn(page, async () => {
+          if (hand === undefined) await clickAtPoint(page, at, press)
+          else await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, at), at, { ...press, targetSize: HUMAN_TARGET_SIZE }), press.modifiers)
+        })
+        this.#cursor.set(page, at)
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
         return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
@@ -1771,7 +1821,17 @@ export class HeadlessBrowserSession {
         clickCount: press.clickCount,
         modifiers: [...press.modifiers],
       }
-      await this.#clickOn(page, async () => { await resolution.element(target.index).click(options) })
+      const hand = await this.#handFor(tabId)
+      const element = resolution.element(target.index)
+      await this.#clickOn(page, async () => {
+        if (hand === undefined) {
+          await element.click(options)
+          return
+        }
+        const trial = async (extra: HumanTrial): Promise<void> => { await element.click({ ...options, trial: true, ...extra }) }
+        const aimed = await this.#humanAim(element, position, hand, trial)
+        await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, aimed.point), aimed.point, { ...press, targetSize: aimed.size }), press.modifiers)
+      })
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
       return { url: page.url(), target, ...await this.#openedSince(mark, popupMark) }
@@ -1827,13 +1887,23 @@ export class HeadlessBrowserSession {
     return await this.#guarded('hovering', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
+      const hand = await this.#handFor(tabId)
       if (request.point !== undefined) {
-        await page.mouse.move(request.point.x, request.point.y)
+        const at = request.point
+        if (hand === undefined) await page.mouse.move(at.x, at.y)
+        else await this.#runHuman(page, 'hover', planHover(hand, this.#cursorFrom(page, at), at, HUMAN_TARGET_SIZE), [])
+        this.#cursor.set(page, at)
         return { url: page.url() }
       }
       const resolution = await this.#resolveSettled(page, request)
       const target = await this.#decideVisible('hover', resolution, false)
-      await resolution.element(target.index).hover()
+      const element = resolution.element(target.index)
+      if (hand === undefined) {
+        await element.hover()
+      } else {
+        const aimed = await this.#humanAim(element, undefined, hand, async (extra) => { await element.hover({ trial: true, ...extra }) })
+        await this.#runHuman(page, 'hover', planHover(hand, this.#cursorFrom(page, aimed.point), aimed.point, aimed.size), [])
+      }
       this.#log.info('headless-browser: hovering over %s', resolution.ref)
       return { url: page.url(), target }
     })
@@ -1855,13 +1925,19 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
       const point = await this.#decideAtPoint(page, from, 'click', allowOrigin, tabId)
       await this.#decideAtPoint(page, to, 'click', allowOrigin, tabId)
-      await page.mouse.move(from.x, from.y)
-      await page.mouse.down()
-      try {
-        await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS })
-      } finally {
-        await page.mouse.up()
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) {
+        await page.mouse.move(from.x, from.y)
+        await page.mouse.down()
+        try {
+          await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS })
+        } finally {
+          await page.mouse.up()
+        }
+      } else {
+        await this.#runHuman(page, 'drag', planDrag(hand, this.#cursor.get(page) ?? from, from, to), [])
       }
+      this.#cursor.set(page, to)
       this.#log.info('headless-browser: dragged from (%d, %d) to (%d, %d)', from.x, from.y, to.x, to.y)
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
@@ -1981,6 +2057,132 @@ export class HeadlessBrowserSession {
    * @param page - the page the click lands on.
    * @param click - the click itself.
    */
+  /**
+   * The humanize hand for one tab, when its settings turn humanize on.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the hand, or nothing for a direct action.
+   */
+  async #handFor(tabId: string | undefined): Promise<HumanHand | undefined> {
+    const settings = this.#deps.settings
+    if (settings?.humanizing() !== true) return undefined
+    const values = settings.effective(tabId ?? (await this.tabs().active()).id)
+    return values.humanize ? settings.hand(values) : undefined
+  }
+
+  /**
+   * Where a humanized move to a point starts: where the page's cursor was left, or up and to the left of the point
+   * before the first move.
+   * @param page - the page.
+   * @param to - the point the move ends at.
+   * @returns the start.
+   */
+  #cursorFrom(page: Page, to: ViewportPoint): ViewportPoint {
+    return this.#cursor.get(page) ?? { x: Math.max(0, to.x - 220), y: Math.max(0, to.y - 160) }
+  }
+
+  /**
+   * Where a humanized press or hover lands on an element. A trial of the direct action first scrolls the element into
+   * view and waits until it is ready, as the direct action does, without acting. Then the point is the position the
+   * resolution aims at, or one drawn inside the element's box when the element itself receives it there; a drawn point
+   * something else covers gives way to the centre, where the direct action lands.
+   * @param element - the element.
+   * @param position - the position inside it the resolution aims at, if any.
+   * @param hand - the hand that draws the point.
+   * @param trial - the direct action as a trial, at a position and within a time limit when given.
+   * @returns the viewport point and the element's smaller side.
+   */
+  async #humanAim(
+    element: Actionable,
+    position: ClickPoint | undefined,
+    hand: HumanHand,
+    trial: (extra: HumanTrial) => Promise<void>,
+  ): Promise<HumanAim> {
+    await trial(position === undefined ? {} : { position })
+    let offset = position
+    if (offset === undefined) {
+      const size = await this.#boxOf(element)
+      const drawn = sampleInBox({ x: 0, y: 0, width: size.width, height: size.height }, hand.rng, hand.persona)
+      offset = drawn
+      try {
+        await trial({ position: drawn, timeout: HUMAN_AIM_TIMEOUT_MS })
+      } catch (error: unknown) {
+        this.#log.debug('headless-browser: the drawn point (%d, %d) is covered, so the humanized pointer aims at the centre: %s',
+          drawn.x, drawn.y, firstLine(error))
+        // A trial that failed may have scrolled the page to try other alignments, so the centre is tried where it is now.
+        offset = { x: size.width / 2, y: size.height / 2 }
+        await trial({})
+      }
+    }
+    // Read after every trial, since a trial may scroll the element.
+    const box = await this.#boxOf(element)
+    return { point: { x: Math.round(box.x + offset.x), y: Math.round(box.y + offset.y) }, size: Math.min(box.width, box.height) }
+  }
+
+  /**
+   * An element's box in the viewport, which a trial of an action just found visible.
+   * @param element - the element.
+   * @returns the box.
+   */
+  async #boxOf(element: Actionable): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+    const box = await element.boundingBox()
+    /* v8 ignore next -- the trial just found the element visible, so only a detach in between leaves it without a box. */
+    if (box === null) throw new Error('the element left the page before the humanized pointer reached it')
+    return box
+  }
+
+  /**
+   * Click into a field as a person does and type the text with a key down and up per character, replacing what the
+   * field held.
+   * @param page - the page.
+   * @param element - the field.
+   * @param ref - the selector or accessibility id, for the log.
+   * @param text - the text.
+   * @param hand - the hand.
+   */
+  async #humanTypeInto(page: Page, element: Actionable, ref: string, text: string, hand: HumanHand): Promise<void> {
+    const aimed = await this.#humanAim(element, undefined, hand, async (extra) => { await element.click({ trial: true, ...extra }) })
+    await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, aimed.point), aimed.point, { ...LEFT_CLICK, targetSize: aimed.size }), [])
+    // What the field held goes as a person removes it, so the typed text replaces it as a written value does.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.press('Backspace')
+    await this.#guardJobFocus(page)
+    await this.#runHuman(page, 'type', planType(hand, text), [])
+    this.#log.info('headless-browser: typed %d character(s) into %s as a person types', Array.from(text).length, ref)
+  }
+
+  /**
+   * Dispatch a humanize plan on a page, with keys held through it.
+   * @param page - the page.
+   * @param action - what the plan does, for the log.
+   * @param plan - the steps.
+   * @param modifiers - keys held down through the plan, in the order they go down.
+   */
+  async #runHuman(page: Page, action: string, plan: readonly HumanStep[], modifiers: readonly ClickModifier[]): Promise<void> {
+    const cdp = await this.#cdpFor(page)
+    const input: PlanInput = {
+      move: async (x, y) => {
+        await page.mouse.move(x, y)
+        this.#cursor.set(page, { x, y })
+      },
+      down: async (button, clickCount) => { await page.mouse.down({ button, clickCount }) },
+      up: async (button, clickCount) => { await page.mouse.up({ button, clickCount }) },
+      key: async (type, key) => {
+        await cdp.send('Input.dispatchKeyEvent', {
+          type, key: key.key, code: key.code, windowsVirtualKeyCode: key.keyCode, modifiers: key.shift ? SHIFT_MODIFIER : 0,
+        })
+      },
+      insertText: async (text) => { await cdp.send('Input.insertText', { text }) },
+    }
+    const started = Date.now()
+    for (const key of modifiers) await page.keyboard.down(key)
+    try {
+      await runPlan(plan, input, this.#deps.sleep ?? sleepMs, this.#cursor.get(page))
+    } finally {
+      for (const key of [...modifiers].reverse()) await page.keyboard.up(key)
+    }
+    this.#log.debug('headless-browser: humanized %s in %d steps over %d ms', action, plan.length, Date.now() - started)
+  }
+
   async #clickOn(page: Page, click: () => Promise<void>): Promise<void> {
     try {
       await click()
@@ -2058,9 +2260,14 @@ export class HeadlessBrowserSession {
       await this.#deps.checkWrite?.(text, page.url())
       if (request.point !== undefined) {
         const point = await this.#decideAtPoint(page, request.point, 'type', request.allowOrigin === true, tabId)
-        await page.mouse.click(request.point.x, request.point.y)
+        const at = request.point
+        const hand = await this.#handFor(tabId)
+        if (hand === undefined) await page.mouse.click(at.x, at.y)
+        else await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, at), at, { ...LEFT_CLICK, targetSize: HUMAN_TARGET_SIZE }), [])
+        this.#cursor.set(page, at)
         await this.#guardJobFocus(page)
-        await page.keyboard.insertText(text)
+        if (hand === undefined) await page.keyboard.insertText(text)
+        else await this.#runHuman(page, 'type', planType(hand, text), [])
         if (enter) {
           await this.#guardJobFocus(page)
           await page.keyboard.press('Enter')
@@ -2095,6 +2302,7 @@ export class HeadlessBrowserSession {
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
       }
       const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
+      const hand = await this.#handFor(tabId)
       if (slots.count > 1) {
         await this.#typeIntoCodeSlots(page, element, resolution.ref, text, slots.count)
       } else if (await element.evaluate(isSpinButton)) {
@@ -2106,6 +2314,8 @@ export class HeadlessBrowserSession {
         await page.keyboard.press('Backspace')
         await page.keyboard.type(text)
         this.#log.info('headless-browser: typed %d keystroke(s) into spin button %s', text.length, resolution.ref)
+      } else if (hand !== undefined && await element.evaluate(acceptsTyping)) {
+        await this.#humanTypeInto(page, element, resolution.ref, text, hand)
       } else {
         const characters = Array.from(text)
         const last = characters.at(-1)

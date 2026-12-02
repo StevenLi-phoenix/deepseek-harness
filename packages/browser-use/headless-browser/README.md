@@ -41,6 +41,9 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `screenReads` | `false` | Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a screenshot; a read or screenshot fails when the guard is missing or cannot screen the text |
 | `screenWrites` | `false` | Check text through `ctx.contentGuard.checkWrite` before it is typed; nothing is typed when the guard refuses it, is missing, or cannot check it |
 | `javascript` | `true` | Offer `headless_browser_javascript`; a script runs as the page and can press what the guard refuses by name or visibility, so `false` keeps every page action behind the guard |
+| `humanize` | `false` | Move the mouse and type as a person does, the default `headless_browser_set_config` starts from; outcomes stay the same and actions take longer |
+| `humanizeSpeed` | `fast` | How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed` |
+| `humanizeSeed` | none | A 32-bit seed that pins the humanize persona so runs repeat; a fresh persona per start when omitted |
 | `viewportWidth` | `1280` | Page viewport width in CSS pixels |
 | `viewportHeight` | `800` | Page viewport height in CSS pixels |
 | `jpegQuality` | `60` | JPEG quality of live-view frames |
@@ -251,6 +254,9 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/drop.ts`](src/drop.ts) | The page-side drop of a file at a viewport point, for `headless_browser_upload_image` |
 | [`src/gif.ts`](src/gif.ts) | The browser's one GIF recording, the marks drawn over each frame, and the export through sharp |
 | [`src/gif-tool.ts`](src/gif-tool.ts) | `headless_browser_gif`, and the wrapper that adds each browser action's frame while a recording runs |
+| [`src/humanize.ts`](src/humanize.ts) | Claude in Chrome's humanize planners: the seeded persona, cursor paths, key identities, the steps of a click, hover, drag, and type, and their dispatch |
+| [`src/settings.ts`](src/settings.ts) | The runtime settings: the default, per-tab overrides, and the one humanize hand |
+| [`src/settings-tools.ts`](src/settings-tools.ts) | `headless_browser_get_config` and `headless_browser_set_config` |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
@@ -424,6 +430,20 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 #### Token effect
 
 One more definition on every request whose scope mounts the package; a result is one short object, and the frames never enter the context.
+
+#### KV Cache effect
+
+Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
+
+### Settings tools
+
+#### What the model sees
+
+`headless_browser_get_config` (`tab`) and `headless_browser_set_config` (`key`, `value`, `tab`) read and change the browser's settings, as Claude in Chrome's get_config and set_config do. get_config answers `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`, plus `effectiveForTab` when `tab` is named; `activeHand` is the persona humanized actions use (`seed`, `speed`, `steadiness`, `overshoot`, `typeTempo`). set_config without `tab` sets the default for every tab, with `tab` overrides it for that tab until the tab closes, and `null` clears it back to the configuration or the default; it answers `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`, and a value the setting does not take or a tab that is not open answers an error. With `humanize` on, a click, hover, drag, and type move as a person's do: the cursor travels a curved path that accelerates, decelerates, and sometimes overshoots and corrects, sampled every 8 milliseconds; a press lands off-centre inside the element where the element itself receives it (else at its centre) and holds the button for a moment; typed text goes in as a key down that inserts nothing, the character, and a key up, with right-skewed gaps between keys, into an editable text field, text area, or editable content, replacing what it held; and a scroll first moves the cursor to the wheel point. The outcome is the same as a direct action: the same element, text, and scroll position. `humanize_speed` scales the time, from `fastest` (about a fifth of human cadence) to `relaxed`; `humanize_seed` pins the persona. Settings changes last until the plugin restarts.
+
+#### Token effect
+
+Two more definitions on every request whose scope mounts the package; a result is one short object. Humanize adds no tokens; it makes actions take longer.
 
 #### KV Cache effect
 

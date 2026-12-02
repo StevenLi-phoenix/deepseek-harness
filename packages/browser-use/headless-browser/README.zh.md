@@ -41,6 +41,9 @@ kind: "package-reference"
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
 | `javascript` | `true` | 提供 `headless_browser_javascript`；脚本以页面身份运行，能按下守卫因名称或可见度拒绝的控件，所以设为 `false` 可让所有页面操作都经过守卫 |
+| `humanize` | `false` | 像人一样移动鼠标和打字，是 `headless_browser_set_config` 的起始默认值；结果不变，动作耗时更长 |
+| `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
+| `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
 | `viewportWidth` | `1280` | 页面视口宽度（CSS 像素） |
 | `viewportHeight` | `800` | 页面视口高度（CSS 像素） |
 | `jpegQuality` | `60` | 实时画面 JPEG 质量 |
@@ -251,6 +254,9 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/drop.ts`](src/drop.ts) | 在页面里把文件拖放到视口坐标处，供 `headless_browser_upload_image` 使用 |
 | [`src/gif.ts`](src/gif.ts) | 整个浏览器唯一的 GIF 录制、每帧上画的标注，以及经 sharp 导出 |
 | [`src/gif-tool.ts`](src/gif-tool.ts) | `headless_browser_gif`，以及录制期间给每个浏览器动作添一帧的包装 |
+| [`src/humanize.ts`](src/humanize.ts) | Claude in Chrome 的拟人规划器：带种子的人设、光标路径、按键标识、点击/悬停/拖拽/输入的步骤及其派发 |
+| [`src/settings.ts`](src/settings.ts) | 运行时设置：默认值、单标签页覆盖，以及唯一的拟人"手" |
+| [`src/settings-tools.ts`](src/settings-tools.ts) | `headless_browser_get_config` 和 `headless_browser_set_config` |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
@@ -424,6 +430,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 #### Token 影响
 
 挂载本包的作用域里，每次请求多一个工具定义；结果是一个短对象，帧本身从不进入上下文。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 设置工具
+
+#### 模型看到什么
+
+`headless_browser_get_config`（`tab`）和 `headless_browser_set_config`（`key`、`value`、`tab`）读取和修改浏览器设置，和 Claude in Chrome 的 get_config、set_config 一样。get_config 回答 `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`，指定 `tab` 时再加上 `effectiveForTab`；`activeHand` 是拟人动作所用的人设（`seed`、`speed`、`steadiness`、`overshoot`、`typeTempo`）。set_config 不带 `tab` 时设置所有标签页的默认值，带 `tab` 时只为该标签页覆盖，直到它关闭；`null` 清除设置，回到配置值或默认值。它回答 `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`；设置不接受的值或未打开的标签页回答错误。开启 `humanize` 后，点击、悬停、拖拽和输入都像人一样：光标沿弯曲路径移动，先加速再减速，有时冲过头再修正，每 8 毫秒采样一次；按下点落在元素内偏离中心、且该元素自己接收事件的位置（否则落在中心），按住按键片刻再松开；输入的文字逐字符发送，先是一个不插入文字的按键按下，再插入字符，再松开按键，字符间隔呈右偏分布，输入对象是可编辑的文本框、文本区域或可编辑内容，并替换原有内容；滚动前光标先移到滚轮位置。结果与直接动作相同：同一元素、同样的文字、同样的滚动位置。`humanize_speed` 调整耗时，从 `fastest`（约人类节奏的五分之一）到 `relaxed`；`humanize_seed` 固定人设。设置的修改持续到插件重启。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义；结果是一个短对象。拟人化不增加 token，只让动作耗时更长。
 
 #### KV Cache 影响
 

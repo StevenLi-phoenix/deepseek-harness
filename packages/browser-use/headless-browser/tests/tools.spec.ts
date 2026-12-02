@@ -1031,6 +1031,7 @@ describe('call titles', () => {
     expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ to: 'bottom' })).toMatchObject({ title: 'Scroll to bottom' })
     expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ selector: '.plan' })).toMatchObject({ title: 'Scroll to .plan' })
     expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ axId: 'ref_7' })).toMatchObject({ title: 'Scroll to ref_7' })
+    expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ deltaY: 300 })).toMatchObject({ title: 'Scroll the page' })
     expect(definitionOf(tools, 'headless_browser_close').presentCall?.({ tab: 't2' })).toMatchObject({ title: 'Close tab t2' })
   })
 })

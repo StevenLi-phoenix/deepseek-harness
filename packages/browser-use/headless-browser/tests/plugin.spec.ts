@@ -56,6 +56,8 @@ const TOOL_NAMES = [
   'headless_browser_upload',
   'headless_browser_upload_image',
   'headless_browser_credential',
+  'headless_browser_get_config',
+  'headless_browser_set_config',
   'headless_browser_gif',
   'headless_browser_batch',
 ]
@@ -287,6 +289,17 @@ describe('headless-browser plugin', () => {
       pending.resolve(undefined)
       vi.useRealTimers()
     }
+  })
+
+  it('starts the browser settings from the humanize configuration', async () => {
+    const app = await mount({ web: false, config: () => ({ humanize: true, humanizeSpeed: 'natural', humanizeSeed: 3 }) })
+    expect(await app.call('headless_browser_get_config', {})).toMatchObject({
+      default: { humanize: true, humanize_speed: 'natural', humanize_seed: 3 },
+      activeHand: null,
+    })
+    expect(await app.call('headless_browser_set_config', { key: 'humanize_speed', value: 'fastest' }))
+      .toMatchObject({ effective: { humanize_speed: 'fastest' }, activeHand: { seed: 3 } })
+    await app.fiber.dispose()
   })
 
   it('logs the startup and re-arm failures without breaking browser tools', async () => {

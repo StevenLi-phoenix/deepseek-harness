@@ -23,6 +23,7 @@ import { createFieldEngine, FIELD_SELECTOR, readField } from '../src/fields.ts'
 import { ActionGuard, ActionRefusedError, type Decision, type TargetDecisionInput } from '../src/guard.ts'
 import { OWNER_FILE, type ProfileProbe, type ProfileProcess } from '../src/profile.ts'
 import { DEFAULT_MISS_ADVICE } from '../src/near-miss.ts'
+import { parseKeys, type KeyChord } from '../src/keys.ts'
 import { SelectorMissError } from '../src/read.ts'
 import {
   BrowserUnavailableError,
@@ -1990,6 +1991,22 @@ describe('job-apply calls over the fake page', () => {
     await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
     ;(shadow.querySelector('#go') as HTMLElement).blur()
     await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
+    await session.close()
+  })
+
+  it('presses a key at the page itself without judging an element, and judges the focused field it types into', async () => {
+    document.body.innerHTML = '<input id="email" aria-label="Email">'
+    const { session, page, tab } = await withJobTab()
+    const chords = (text: string): readonly KeyChord[] => {
+      const parsed = parseKeys(text)
+      if (!parsed.ok) throw new Error(parsed.error)
+      return parsed.chords
+    }
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await asJob(session, async () => await session.press(chords('a'), 1, tab))
+    ;(element('#email') as HTMLElement).focus()
+    await asJob(session, async () => await session.press(chords('b'), 1, tab))
+    expect(page.pressed).toEqual(['keyboard:a', 'keyboard:b'])
     await session.close()
   })
 

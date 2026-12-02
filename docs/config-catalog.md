@@ -2764,7 +2764,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:37`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:38`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2878,6 +2878,17 @@ export interface Config {
    * @default true
    */
   javascript?: boolean
+  /**
+   * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
+   * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
+   * same; actions take longer. This is the default `headless_browser_set_config` starts from and may change while the
+   * plugin runs, for every tab or one. @default false
+   */
+  humanize?: boolean
+  /** How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed`. @default 'fast' */
+  humanizeSpeed?: HumanSpeed
+  /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
+  humanizeSeed?: number
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -2899,6 +2910,9 @@ export interface KeepaliveExpectation extends Record<string, unknown> {
   /** Milliseconds to wait after load for required text; when omitted, check once. */
   readonly waitForTextMs?: number
 }
+
+/** One speed tier. */
+export type HumanSpeed = typeof HUMAN_SPEEDS[number]
 
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
