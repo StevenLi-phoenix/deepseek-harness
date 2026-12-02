@@ -13,6 +13,7 @@ from .areas import AreaReader
 from .config import Config
 from .gradescope import GRADESCOPE_ORIGIN, Gradescope, read_gradescope
 from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence, permission_gap
+from .pages import FolderTitle
 from .store import Courses, stable_url
 from .transport import MAX_FILE, Brightspace, ResponseTooLarge
 
@@ -57,9 +58,10 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
             source = "api+page"
             try:
                 title_counts = Counter(row["name"] for row in folders)
-                wanted = {str(row["folder_id"]): row["name"] if title_counts[row["name"]] == 1 else None
-                          for row in needs_page}
-                page_status = page_reader.assignment_statuses(course, wanted)
+                known = {str(row["folder_id"]): FolderTitle(row["name"] if title_counts[row["name"]] == 1 else None,
+                                                            row["group"])
+                         for row in folders}
+                page_status = page_reader.assignment_statuses(course, known)
             except ReadError as error:
                 needs_ui = permission_gap(f"{page_label}; {error}", fallback, error)
         unresolved = sum(page_status.get(str(row["folder_id"])) not in ("submitted", "not_submitted")

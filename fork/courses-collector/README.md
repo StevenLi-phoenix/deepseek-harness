@@ -48,7 +48,7 @@ Without `--report`, stdout is JSON and stderr is the human summary. With it, the
 
 | Area | Source |
 | --- | --- |
-| Assignments | Dropbox folder and submission API; rendered assignment rows for 403/group folders. Only explicit, uniquely attributable status is evidence. |
+| Assignments | Dropbox folder and submission API; rendered assignment rows for 403/group folders. Only explicit, uniquely attributable status is evidence: a row with a folder link counts for that folder; a closed row without one counts only when its title, whitespace-normalized, fits exactly one API folder, where a group folder may show as `<group>: <title>`. |
 | Announcements | News API; rendered same-course index and announcement bodies if the API forbids access. |
 | Content | Content table of contents API. The report counts visible module/topic descriptors and saves descriptions present in that response, not details from individual topics. Rendered index fallback fails closed when it cannot verify the inventory. |
 | Grades | Learner's own grade values API; rendered grades table on 403. |

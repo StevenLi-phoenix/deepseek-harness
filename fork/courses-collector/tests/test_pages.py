@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 
 from courses_collector.model import Course, ReadError
-from courses_collector.pages import PageCapture, PageLink, PageRow, RenderedPageReader, landing_url
+from courses_collector.pages import FolderTitle, PageCapture, PageLink, PageRow, RenderedPageReader, landing_url
 from courses_collector.playwright_pages import PlaywrightCapture, _route_get, _safe_request
 
 ORIGIN = 'https://learn.example.test'
@@ -153,11 +153,21 @@ class RenderedListTests(unittest.TestCase):
         doubled = PageRow('', ('Repeated', '1 Submission', ''))
         group = PageRow('', ('Group 4: Essay\nDue on Feb 2, 2040 8:00 PM', '1 Submission', ''), (
             PageLink('Group 4: Essay', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=42&db=20'),))
-        reader = reader_for(capture_for('assignments', [header, linked, closed, doubled, doubled, group]))
-        self.assertEqual(reader.assignment_statuses(COURSE, {
-            '15': 'Lab', '16': 'Lab final', '17': 'Repeated', '18': 'Missing', '19': None, '20': 'Essay',
-        }), {'15': 'not_submitted', '16': 'submitted', '17': 'unknown', '18': 'unknown', '19': 'unknown',
-             '20': 'submitted'})
+        closed_group = PageRow('', ('Team A13: Team form\nDue on Feb 2, 2040 8:00 PM', '1 Submission', ''))
+        spaced = PageRow('', ('Design  principles', 'Not Submitted', ''))
+        rows = [header, linked, closed, doubled, doubled, group, closed_group, spaced]
+        reader = reader_for(capture_for('assignments', rows))
+        folders = {'15': FolderTitle('Lab'), '16': FolderTitle('Lab final'), '17': FolderTitle('Repeated'),
+                   '18': FolderTitle('Missing'), '19': FolderTitle(None), '20': FolderTitle('Essay', True),
+                   '21': FolderTitle('Team form', True), '22': FolderTitle('Design principles ')}
+        self.assertEqual(reader.assignment_statuses(COURSE, folders), {
+            '15': 'not_submitted', '16': 'submitted', '17': 'unknown', '18': 'unknown', '19': 'unknown',
+            '20': 'submitted', '21': 'submitted', '22': 'not_submitted'})
+        # A group prefix is never accepted for an individual folder, nor when another folder claims the row.
+        individual = dict(folders, **{'21': FolderTitle('Team form')})
+        self.assertEqual(reader.assignment_statuses(COURSE, individual)['21'], 'unknown')
+        claimed = dict(folders, **{'23': FolderTitle('Team A13: Team form')})
+        self.assertEqual(reader.assignment_statuses(COURSE, claimed)['21'], 'unknown')
         with self.assertRaises(ReadError):
             reader.assignment_task_rows(COURSE)
         with self.assertRaises(ReadError):
@@ -165,7 +175,7 @@ class RenderedListTests(unittest.TestCase):
         single = reader_for(capture_for('assignments', [header, closed]))
         self.assertIn('Lab final\nDue on Feb 2, 2040 8:00 PM\n1 Submission, 2 Files', single.assignment_page(COURSE))
         externally_submitted = replace(COURSE, assignment_submissions=False)
-        self.assertEqual(single.assignment_statuses(externally_submitted, {'16': 'Lab final'}), {'16': 'unknown'})
+        self.assertEqual(single.assignment_statuses(externally_submitted, {'16': FolderTitle('Lab final')}), {'16': 'unknown'})
 
     def test_assignment_list_only_uses_proven_ids_and_real_dates(self):
         header = PageRow('', ('Assignment', 'Submission Status'), header=True)

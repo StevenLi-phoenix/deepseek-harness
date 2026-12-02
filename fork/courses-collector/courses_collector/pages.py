@@ -55,6 +55,18 @@ class PageRow:
 
 
 @dataclass(frozen=True)
+class FolderTitle:
+    """API facts that let an unlinked rendered row name one assignment folder."""
+    # None when the API lists the title more than once; such a folder matches only by link.
+    title: str | None
+    group: bool = False
+
+
+def _title_key(text: str) -> str:
+    return ' '.join(text.split())
+
+
+@dataclass(frozen=True)
 class PageCapture:
     """Visible structured facts from the main landmark; never whole-document text."""
     url: str
@@ -312,26 +324,44 @@ class RenderedPageReader:
             raise ReadError('rendered assignment list has conflicting evidence')
         return entries
 
-    def assignment_statuses(self, course: Course, folders: dict[str, str | None]) -> dict[str, str]:
-        """Resolve each wanted folder from exactly one rendered status cell.
+    def assignment_statuses(self, course: Course, folders: dict[str, FolderTitle]) -> dict[str, str]:
+        """Resolve each API folder from exactly one rendered status cell.
 
-        A row with a same-course folder link answers only for that folder ID, so a group row whose
-        title carries the group name still matches. A row without one answers for the folder whose
-        unique API title equals the row title. The API list bounds the folders, so a paginated page
-        resolves its visible rows and leaves the others `unknown` for the caller to report.
+        A row with a same-course folder link answers only for that folder ID. An unlinked (closed)
+        row answers for the folder whose unique API title equals its title after whitespace
+        normalization, or, for a group folder, for a title shown as `<group name>: <API title>`.
+        An unlinked row that fits more than one folder answers for none. The API list bounds the
+        folders, so a paginated page resolves its visible rows and leaves the others `unknown`.
 
         @param course: Configured course.
-        @param folders: Folder ID to its API title when that title is unique in the course, else None.
+        @param folders: Every visible API folder ID with its title facts.
         @returns: Folder ID to `submitted`, `not_submitted`, or `unknown`.
         """
         entries = self._assignment_rows(course, partial=True)
-        by_id, by_name = {}, {}
+        by_id, unlinked = {}, []
         for title, item_id, _, _, status_cell in entries:
             status = parse_status_cell(status_cell) if course.assignment_submissions else 'unknown'
-            found, key = (by_id, item_id) if item_id else (by_name, title)
-            found[key] = status if key not in found else 'unknown'
-        return {folder: by_id[folder] if folder in by_id else by_name.get(name, 'unknown') if name else 'unknown'
-                for folder, name in folders.items()}
+            if item_id:
+                by_id[item_id] = status if item_id not in by_id else 'unknown'
+            else:
+                unlinked.append((_title_key(title), status))
+
+        def fits(row_title: str, folder: str) -> bool:
+            facts = folders[folder]
+            if facts.title is None:
+                return False
+            key = _title_key(facts.title)
+            return row_title == key or facts.group and row_title.endswith(': ' + key) and len(row_title) > len(key) + 2
+
+        result = {}
+        for folder in folders:
+            if folder in by_id:
+                result[folder] = by_id[folder]
+                continue
+            rows = [(title, status) for title, status in unlinked if fits(title, folder)]
+            unique = len(rows) == 1 and [other for other in folders if fits(rows[0][0], other)] == [folder]
+            result[folder] = rows[0][1] if unique else 'unknown'
+        return result
 
     def assignment_page(self, course: Course) -> str:
         """Legacy plain-text representation; prefer assignment_statuses for attribution."""
