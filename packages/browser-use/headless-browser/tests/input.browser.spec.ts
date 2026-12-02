@@ -14,6 +14,7 @@ import { chromium } from 'playwright-core'
 import { Context } from '@deepseek-ai/cordis'
 import { ActionGuard, ActionRefusedError } from '../src/guard.ts'
 import { parseKeys, type KeyChord } from '../src/keys.ts'
+import { LeaveRefusedError } from '../src/leave.ts'
 import { HeadlessBrowserSession, type PageWriteCheck } from '../src/session.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
@@ -73,6 +74,8 @@ const PAGES: Record<string, string> = {
     document.getElementById('out').textContent = file.name + ' ' + file.type + ' ' + file.size
   })
 </script>`,
+  '/form': `<!doctype html><title>Form</title><body><input id="draft" aria-label="Draft">
+<script>addEventListener('beforeunload', (event) => { if (document.getElementById('draft').value !== '') event.preventDefault() })</script>`,
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -194,15 +197,46 @@ describe.skipIf(!AVAILABLE)('the pointer in a real page', () => {
   }, 120_000)
 })
 
+describe.skipIf(!AVAILABLE)('leaving a page with unsaved changes', () => {
+  it('keeps a tab whose page would ask "Leave site?", and leaves it when forced', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/form`)
+    await app.browser.fill({ selector: '#draft' }, 'half a cover letter')
+    await expect(app.browser.open(`${app.base}/keys`)).rejects.toThrow(LeaveRefusedError)
+    await expect(app.browser.history('back')).rejects.toThrow(LeaveRefusedError)
+    expect((await app.browser.page()).url()).toBe(`${app.base}/form`)
+    expect(await app.browser.open(`${app.base}/keys`, false, false, undefined, undefined, true)).toMatchObject({ url: `${app.base}/keys` })
+    // A page whose handler does not object, or one never touched, is left without asking.
+    expect(await app.browser.history('back')).toMatchObject({ url: `${app.base}/form` })
+    expect(await app.browser.history('forward', false, undefined, true)).toMatchObject({ url: `${app.base}/keys` })
+  }, 120_000)
+})
+
+describe.skipIf(!AVAILABLE)('typing at the focus in a real page', () => {
+  it('types at the caret of the focused field, presses Enter after, and refuses a focus that is no field', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/keys`)
+    await app.browser.click({ selector: '#name' })
+    await app.browser.press(keys('End'), 1)
+    expect(await app.browser.typeFocused(' and more', undefined, false)).toEqual({ url: `${app.base}/keys` })
+    expect(await (await app.browser.page()).locator('#name').inputValue()).toBe('old text and more')
+    await app.browser.typeFocused('!', undefined, true)
+    expect(await (await app.browser.page()).locator('#name').inputValue()).toBe('old text and more!')
+    await app.browser.click({ selector: '#go' })
+    await expect(app.browser.typeFocused('x', undefined, false)).rejects.toThrow(/^The focus is not on an editable field; it focused <button>/u)
+  }, 120_000)
+})
+
 describe.skipIf(!AVAILABLE)('tab focus in a real page', () => {
   it('makes the tab it names the active one, and refuses a tab that is not open', async () => {
     const app = await boot()
     const first = await app.browser.open(`${app.base}/keys`)
     const second = await app.browser.open(`${app.base}/menu`, true)
     expect((await app.browser.listTabs()).find(tab => tab.active)?.id).toBe(second.tab)
-    expect(await app.browser.focusTab(first.tab)).toEqual({ tab: first.tab, url: `${app.base}/keys` })
+    expect(await app.browser.focusTab(first.tab, false)).toEqual({ tab: first.tab, url: `${app.base}/keys` })
     expect((await app.browser.listTabs()).find(tab => tab.active)?.id).toBe(first.tab)
-    await expect(app.browser.focusTab('t99')).rejects.toThrow()
+    expect(await app.browser.focusTab(second.tab, true)).toEqual({ tab: second.tab, url: `${app.base}/menu`, window: 'headless' })
+    await expect(app.browser.focusTab('t99', false)).rejects.toThrow()
   }, 120_000)
 })
 
@@ -245,6 +279,15 @@ describe.skipIf(!AVAILABLE)('a zoomed snapshot in a real page', () => {
     const whole = await app.browser.snapshot()
     expect(whole).not.toHaveProperty('scale')
     expect(pngSize(whole.path)).toEqual({ width: 1280, height: 800 })
+    // A smaller image keeps points in CSS pixels: the scale maps them back.
+    const half = await app.browser.snapshot(undefined, false, undefined, 0.5)
+    expect(half.scale).toBe(0.5)
+    expect(pngSize(half.path)).toEqual({ width: 640, height: 400 })
+    const page = await app.browser.snapshot(undefined, true, undefined, 0.25)
+    expect(pngSize(page.path)).toEqual({ width: 750, height: 750 })
+    const halfZoom = await app.browser.snapshot(undefined, false, { x0: 0, y0: 0, x1: 640, y1: 100 }, 0.5)
+    expect(halfZoom.scale).toBe(1)
+    expect(pngSize(halfZoom.path)).toEqual({ width: 640, height: 100 })
   }, 120_000)
 })
 

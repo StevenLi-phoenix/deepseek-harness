@@ -45,7 +45,7 @@ export interface InputToolBrowser {
   hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome>
   drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin?: boolean): Promise<ActionOutcome>
   resize(size: ViewportSize, tabId?: string): Promise<ViewportSize & { readonly url: string }>
-  focusTab(tabId: string): Promise<{ readonly tab: string; readonly url: string }>
+  focusTab(tabId: string, focusWindow: boolean): Promise<{ readonly tab: string; readonly url: string; readonly window?: 'raised' | 'headless' }>
 }
 
 /** What the input tools act on. */
@@ -292,6 +292,7 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       + ' warrant it.',
     parameters: {
       tab: { type: 'string', required: true, description: 'Tab id to bring to the front; headless_browser_tabs lists them.' },
+      focusWindow: { type: 'boolean', description: 'Also restore and raise the browser window above other applications, interrupting the user; for a headed browser only, and only when that is warranted.' },
     },
     output: {
       schema: {
@@ -299,14 +300,19 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
           {
             type: 'object',
             additionalProperties: false,
-            properties: { tab: { type: 'string', required: true }, url: { type: 'string', required: true } },
+            properties: {
+              tab: { type: 'string', required: true },
+              url: { type: 'string', required: true },
+              window: { type: 'string', enum: ['raised', 'headless'] },
+            },
           },
           ERROR_SCHEMA,
         ],
       },
       render: renderJson,
     },
-    execute: async (args: { readonly tab: string }) => await acting(deps, 'focusing the tab', async () => await deps.browser.focusTab(args.tab)),
+    execute: async (args: { readonly tab: string; readonly focusWindow?: boolean }) =>
+      await acting(deps, 'focusing the tab', async () => await deps.browser.focusTab(args.tab, args.focusWindow === true)),
     presentCall: args => ({ card: 'generic', title: `Bring ${args.tab} to the front`, kind: 'execute' }),
   }))
 }

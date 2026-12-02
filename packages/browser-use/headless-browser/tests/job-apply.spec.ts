@@ -666,6 +666,8 @@ describe('the job-apply browser scope', () => {
     expect(Object.keys(tool('headless_browser_open').parameters['properties'] as object)).toEqual(['url'])
     expect(tool('headless_browser_open').parameters['required']).toEqual(['url'])
     expect(tool('headless_browser_tabs').parameters['required']).toEqual([])
+    // A job tab is always new, so it never leaves a page, and the scope never opens a tab it does not protect.
+    expect(Object.keys(tool('headless_browser_tabs').parameters['properties'] as object)).toEqual([])
     expect(tool('headless_browser_click').parameters['required']).toEqual(['tab'])
     expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({ files: { description: 'Only Resume.pdf or a cover_letters/<name>.pdf/.docx path.' } })
   })
@@ -766,7 +768,7 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_open', { url })).toEqual({
       owner: 'worker', result: expect.objectContaining({ url: 'https://jobs.example.test/1', tab: 't1' }) as object,
     })
-    expect(opened).toEqual([[url, true, false, undefined, 'worker']])
+    expect(opened).toEqual([[url, true, false, undefined, 'worker', false]])
     expect(events.map(event => [event.kind, event.rule])).toEqual([['allow', 'sensitive-name'], ['refusal', 'sensitive']])
     expect(infos).toEqual(['headless-browser: authorized application action %s on %s click jobs.example.test'])
     expect(await call('headless_browser_tabs', {})).toEqual({ owner: 'worker', result: { tabs: [] } })

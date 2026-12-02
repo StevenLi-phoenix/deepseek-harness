@@ -59,6 +59,7 @@ import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMai
 import { isIllegalReturn, pinnedExpression, SCRIPT_TIMEOUT_MS, scriptOutcome, type EvaluateAnswer, type ScriptOutcome } from './javascript.ts'
 import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
 import { dropAt } from './drop.ts'
+import { LeaveRefusedError, wouldPromptOnLeave } from './leave.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
@@ -1383,15 +1384,52 @@ export class HeadlessBrowserSession {
    * Make one tab the active one and bring its page to the front, as Claude in Chrome's set_tab_focus selects a tab: the
    * take-over view and the in-app page then show it, and later calls without a tab act on it.
    * @param tabId - the tab.
-   * @returns the tab and its page URL.
+   * @param focusWindow - also restore and raise the browser window, as set_tab_focus's focus_window does; a headless
+   *   browser has no window to raise, and says so.
+   * @returns the tab, its page URL, and with `focusWindow` whether a window was raised.
    * @throws TabNotFoundError - when no open tab has that id.
    */
-  async focusTab(tabId: string): Promise<{ readonly tab: string; readonly url: string }> {
+  async focusTab(tabId: string, focusWindow: boolean): Promise<{ readonly tab: string; readonly url: string; readonly window?: 'raised' | 'headless' }> {
     return await this.#guarded('focusing a tab', async () => {
       const page = await this.page(tabId)
       await this.tabs().activate(tabId)
       this.#log.info('headless-browser: brought tab %s to the front', tabId)
-      return { tab: tabId, url: page.url() }
+      if (!focusWindow) return { tab: tabId, url: page.url() }
+      if (this.#config.headless) return { tab: tabId, url: page.url(), window: 'headless' }
+      // A minimized window comes back to its normal state; bringing the page to the front then raises it.
+      const cdp = await this.#cdpFor(page)
+      const { windowId } = await cdp.send('Browser.getWindowForTarget')
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+      await page.bringToFront()
+      this.#log.info('headless-browser: raised the browser window of tab %s', tabId)
+      return { tab: tabId, url: page.url(), window: 'raised' }
+    })
+  }
+
+  /**
+   * Type into the field that has the focus, as Claude in Chrome's computer type does: the text goes in at the caret, after
+   * the write check reads it and the guard judges the focused field as a type target.
+   * @param text - the text.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param enter - press Enter after the text.
+   * @returns the page URL after typing.
+   * @throws Error - when no editable field has the focus; nothing is typed.
+   * @throws ActionRefusedError - when the guard refuses the focused field.
+   */
+  async typeFocused(text: string, tabId: string | undefined, enter: boolean): Promise<ActionOutcome> {
+    return await this.#guarded('typing', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      await this.#deps.checkWrite?.(text, page.url())
+      await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element, 'The focus is not on an editable field') })
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) await page.keyboard.insertText(text)
+      else await this.#runHuman(page, 'type', planType(hand, text), [])
+      if (enter) await page.keyboard.press('Enter')
+      this.#log.info('headless-browser: typed %d character(s) into the focused field%s', Array.from(text).length, enter ? ' and pressed Enter' : '')
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url() }
     })
   }
 
@@ -1485,11 +1523,15 @@ export class HeadlessBrowserSession {
    * @param allowOrigin - allow the move when the destination is another registrable domain.
    * @param tabId - tab to load the URL in; the active tab when omitted.
    * @param openedBySessionId - the DSH Session opening a new tab or using an unclaimed blank tab.
+   * @param force - leave a page that would ask before discarding unsaved changes, discarding them.
    * @returns the settled URL, the document title, and the tab it loaded in.
    * @throws ActionRefusedError - when the destination is another site and this call did not allow it.
    * @throws TabNotFoundError - when `tabId` names no open tab.
+   * @throws LeaveRefusedError - when the tab's page would ask before discarding unsaved changes and `force` is off.
    */
-  async open(url: string, newTab = false, allowOrigin = false, tabId?: string, openedBySessionId?: string): Promise<OpenResult> {
+  async open(
+    url: string, newTab = false, allowOrigin = false, tabId?: string, openedBySessionId?: string, force = false,
+  ): Promise<OpenResult> {
     const named = newTab ? undefined : tabId
     return await this.#guarded('opening the page', async () => {
       this.#assertJobUrl(url)
@@ -1498,6 +1540,7 @@ export class HeadlessBrowserSession {
         : await this.page(named)
       const decision = this.#activeGuard().decideNavigation({ action: 'open', url: current?.url() ?? 'about:blank', target: url, allowOrigin })
       if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      if (!newTab && current !== undefined) await this.#refuseUnsavedLeave(current, force)
       const mark = this.#downloads.mark()
       let opened: { url: string; title: string; tab: string }
       try {
@@ -1530,11 +1573,13 @@ export class HeadlessBrowserSession {
    * @param direction - back or forward.
    * @param allowOrigin - whether the agent allowed a move to another registrable domain.
    * @param tabId - tab id, or nothing for the active tab.
+   * @param force - leave a page that would ask before discarding unsaved changes, discarding them.
    * @returns the settled URL, the document title, and the tab's id.
    * @throws ActionRefusedError - when the page it lands on is on another site and the agent did not allow it.
    * @throws Error - when the tab's history has no page that way.
+   * @throws LeaveRefusedError - when the page would ask before discarding unsaved changes and `force` is off.
    */
-  async history(direction: 'back' | 'forward', allowOrigin = false, tabId?: string): Promise<OpenResult> {
+  async history(direction: 'back' | 'forward', allowOrigin = false, tabId?: string, force = false): Promise<OpenResult> {
     return await this.#guarded(`going ${direction}`, async () => {
       const page = await this.page(tabId)
       const { currentIndex, entries } = await (await this.#cdpFor(page)).send('Page.getNavigationHistory')
@@ -1543,6 +1588,7 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(destination.url)
       const decision = this.#activeGuard().decideNavigation({ action: 'open', url: page.url(), target: destination.url, allowOrigin })
       if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      await this.#refuseUnsavedLeave(page, force)
       const tab = tabId ?? (await this.tabs().active()).id
       await (direction === 'back' ? this.tabs().back(tab) : this.tabs().forward(tab))
       this.#assertJobUrl(page.url())
@@ -1550,6 +1596,24 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: went %s to %s in tab %s', direction, pageOrigin(page.url()), tab)
       return { url: page.url(), title: await page.title(), tab }
     })
+  }
+
+  /**
+   * Refuse to leave a page that would ask before discarding unsaved changes, as Claude in Chrome's navigate refuses a
+   * "Leave site?" dialog unless forced. A page that cannot be asked (one still loading) is left.
+   * @param page - the page about to be left.
+   * @param force - leave it anyway.
+   * @throws LeaveRefusedError - when the page would ask and `force` is off.
+   */
+  async #refuseUnsavedLeave(page: Page, force: boolean): Promise<void> {
+    if (force) return
+    const prompts = await page.evaluate(wouldPromptOnLeave).catch((error: unknown) => {
+      this.#log.debug('headless-browser: could not ask %s about unsaved changes: %s', pageOrigin(page.url()), firstLine(error))
+      return false
+    })
+    if (!prompts) return
+    this.#log.info('headless-browser: kept %s, which holds unsaved changes', pageOrigin(page.url()))
+    throw new LeaveRefusedError()
   }
 
   /**
@@ -1693,14 +1757,16 @@ export class HeadlessBrowserSession {
    * @param region - a part of the viewport to capture alone, rendered larger, as Claude in Chrome's zoom does.
    * @returns the file path, the page it captured, and for a region how many image pixels show one CSS pixel.
    */
-  async snapshot(tabId?: string, fullPage = false, region?: SnapshotRegion): Promise<SnapshotResult> {
+  async snapshot(tabId?: string, fullPage = false, region?: SnapshotRegion, shrink?: number): Promise<SnapshotResult> {
     return await this.#guarded('taking a snapshot', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
       const covered = await this.#coverScreened(page)
       try {
         const url = page.url()
-        const zoom = region === undefined ? undefined : await this.#zoomOf(page, tabId, region)
+        const zoom = region === undefined
+          ? shrink === undefined ? undefined : await this.#shrunkShot(tabId, fullPage, shrink)
+          : await this.#zoomOf(page, tabId, region, shrink ?? 1)
         const data = zoom === undefined ? await page.screenshot({ fullPage, type: 'png' }) : zoom.data
         const scale = zoom === undefined ? {} : { scale: zoom.scale }
         const scoped = this.#job.getStore()
@@ -1725,20 +1791,50 @@ export class HeadlessBrowserSession {
    * @param page - the tab's page.
    * @param tabId - tab id, or nothing for the active tab.
    * @param region - the part of the viewport, in CSS pixels.
-   * @returns the PNG and its scale: as large as fits the viewport, from 1 to {@link MAX_ZOOM_SCALE}.
+   * @param shrink - a factor from 0.1 to 1 the drawn region is made smaller by, to spend fewer image tokens.
+   * @returns the PNG and its scale: as large as fits the viewport, from 1 to {@link MAX_ZOOM_SCALE}, times `shrink`.
    */
-  async #zoomOf(page: Page, tabId: string | undefined, region: SnapshotRegion): Promise<{ readonly data: Buffer; readonly scale: number }> {
+  async #zoomOf(
+    page: Page,
+    tabId: string | undefined,
+    region: SnapshotRegion,
+    shrink: number,
+  ): Promise<{ readonly data: Buffer; readonly scale: number }> {
     const cdp = await this.cdp(tabId)
     const view = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport
     const width = region.x1 - region.x0
     const height = region.y1 - region.y0
     const fit = Math.min(view.clientWidth / width, view.clientHeight / height)
-    const scale = Math.round(Math.min(MAX_ZOOM_SCALE, Math.max(1, fit)) * 100) / 100
+    const scale = Math.round(Math.min(MAX_ZOOM_SCALE, Math.max(1, fit)) * shrink * 100) / 100
     const shot = await cdp.send('Page.captureScreenshot', {
       format: 'png',
       clip: { x: view.pageX + region.x0, y: view.pageY + region.y0, width, height, scale },
     })
     this.#log.info('headless-browser: captured region %dx%d of %s at %sx', width, height, page.url().split('?')[0], String(scale))
+    return { data: Buffer.from(shot.data, 'base64'), scale }
+  }
+
+  /**
+   * Capture the viewport or the whole page smaller, as Claude in Chrome's screenshot scale does: the browser draws it at
+   * the factor, so the image costs fewer tokens while a point on it maps back as viewport x = image x / scale.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param fullPage - capture the whole scrollable page instead of the viewport.
+   * @param scale - the factor, from 0.1 to 1.
+   * @returns the PNG and its scale.
+   */
+  async #shrunkShot(
+    tabId: string | undefined,
+    fullPage: boolean,
+    scale: number,
+  ): Promise<{ readonly data: Buffer; readonly scale: number }> {
+    const cdp = await this.cdp(tabId)
+    const metrics = await cdp.send('Page.getLayoutMetrics')
+    const view = metrics.cssVisualViewport
+    const clip = fullPage
+      ? { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height, scale }
+      : { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale }
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: fullPage })
+    this.#log.info('headless-browser: captured %s at %sx', fullPage ? 'the whole page' : 'the viewport', String(scale))
     return { data: Buffer.from(shot.data, 'base64'), scale }
   }
 
@@ -3205,7 +3301,7 @@ export class HeadlessBrowserSession {
   async #guardJobFocus(page: Page): Promise<void> {
     if (this.#job.getStore() === undefined) return
     this.#assertJobUrl(page.url())
-    await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element) })
+    await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element, 'The viewport point did not focus an editable field') })
   }
 
   /**
@@ -3258,11 +3354,11 @@ export class HeadlessBrowserSession {
    * @param scope - the page or embedded page that holds the focus.
    * @param element - the focused element, if any.
    */
-  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null): Promise<void> {
+  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null, lead: string): Promise<void> {
     const url = scope.url()
     this.#assertJobUrl(url)
     if (element === null || !await element.evaluate(isEditableField)) {
-      throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(scope)}.`
+      throw new Error(`${lead}; it focused ${await focusedDescription(scope)}.`
         + ' Type by the field\'s selector, or name it with field=<words of its label or question>; a select or combobox takes its option text that way too.')
     }
     const hit = readElementFacts(await element.evaluate(probeElement))

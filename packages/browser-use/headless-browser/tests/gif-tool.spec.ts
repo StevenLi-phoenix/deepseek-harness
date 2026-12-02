@@ -159,7 +159,10 @@ describe('headless_browser_gif', () => {
     await recordedTool(tool('headless_browser_click'), bench).execute({ x: 100, y: 50 }, EXEC)
     expect(await bench.call({ action: 'stop' })).toEqual({ action: 'stop', recording: false, frames: 3 })
     expect(bench.pages).toEqual(['t1', undefined, undefined])
-    const exported = await bench.call({ action: 'export', filename: 'checkout.gif', progressBar: false })
+    for (const quality of [0, 31]) {
+      expect(await bench.call({ action: 'export', quality })).toEqual({ error: 'quality takes 1 to 30' })
+    }
+    const exported = await bench.call({ action: 'export', filename: 'checkout.gif', progressBar: false, watermark: false, quality: 20 })
     expect(exported).toMatchObject({ action: 'export', recording: false, frames: 3, path: join(bench.dir, 'snapshots', 'checkout.gif') })
     const meta = await sharp(join(bench.dir, 'snapshots', 'checkout.gif'), { animated: true }).metadata()
     expect(meta).toMatchObject({ format: 'gif', pages: 3, width: 320 })

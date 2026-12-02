@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { firstLine } from './error.ts'
-import { renderGif, type FramePage, type GifAction, type GifRecorder } from './gif.ts'
+import { GIF_QUALITY, renderGif, type FramePage, type GifAction, type GifRecorder } from './gif.ts'
 import type { ActionOutcome, UploadPayload, ViewportPoint } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import { BLOCKED_SCHEMA, ERROR_SCHEMA, guarded, isFailure, outcomeFields, registerTool, renderJson } from './tools.ts'
@@ -155,6 +155,8 @@ interface GifArgs {
   readonly dragPaths?: boolean
   readonly actionLabels?: boolean
   readonly progressBar?: boolean
+  readonly watermark?: boolean
+  readonly quality?: number
 }
 
 /**
@@ -178,6 +180,11 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
       dragPaths: { type: 'boolean', description: 'Draw a red arrow along each drag; true when omitted.' },
       actionLabels: { type: 'boolean', description: 'Label each frame with its action; true when omitted.' },
       progressBar: { type: 'boolean', description: 'Draw an orange progress bar along the bottom; true when omitted.' },
+      watermark: { type: 'boolean', description: 'Draw a small DeepSeek Harness mark in the bottom-right corner; true when omitted.' },
+      quality: {
+        type: 'integer',
+        description: `Palette quality, ${String(GIF_QUALITY.min)} (finest, largest file) to ${String(GIF_QUALITY.max)} (coarsest); ${String(GIF_QUALITY.default)} when omitted.`,
+      },
     },
     output: {
       schema: {
@@ -207,6 +214,8 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
       if ((args.x === undefined) !== (args.y === undefined)) return { error: 'give both x and y, or neither' }
       const name = args.filename ?? `recording-${new Date().toISOString().replaceAll(':', '-')}.gif`
       if (!/^[^/\\]{1,128}\.gif$/u.test(name)) return { error: 'filename must be a plain file name ending in .gif, without / or \\' }
+      const quality = args.quality ?? GIF_QUALITY.default
+      if (quality < GIF_QUALITY.min || quality > GIF_QUALITY.max) return { error: `quality takes ${String(GIF_QUALITY.min)} to ${String(GIF_QUALITY.max)}` }
       return await guarded(deps, `${args.action === 'export' ? 'exporting' : 'recording'} the GIF`, async () => {
         const state = (): { action: string; recording: boolean; frames: number; dropped?: number } => ({
           action: args.action, recording: recorder.recording, frames: recorder.frames.length,
@@ -234,7 +243,8 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
           dragPaths: args.dragPaths !== false,
           actionLabels: args.actionLabels !== false,
           progressBar: args.progressBar !== false,
-        })
+          watermark: args.watermark !== false,
+        }, quality)
         await mkdir(deps.snapshotDir, { recursive: true })
         const path = join(deps.snapshotDir, name)
         await writeFile(path, gif)

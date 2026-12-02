@@ -5,10 +5,10 @@
 
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { frameDelays, GIF_WIDTH, GifRecorder, MAX_GIF_FRAMES, overlaySvg, renderGif, type GifFrame, type GifMarks } from '../src/gif.ts'
+import { encodingOf, frameDelays, GIF_WIDTH, GifRecorder, MAX_GIF_FRAMES, overlaySvg, renderGif, type GifFrame, type GifMarks } from '../src/gif.ts'
 
-const ALL: GifMarks = { clickIndicators: true, dragPaths: true, actionLabels: true, progressBar: true }
-const NONE: GifMarks = { clickIndicators: false, dragPaths: false, actionLabels: false, progressBar: false }
+const ALL: GifMarks = { clickIndicators: true, dragPaths: true, actionLabels: true, progressBar: true, watermark: true }
+const NONE: GifMarks = { clickIndicators: false, dragPaths: false, actionLabels: false, progressBar: false, watermark: false }
 const PLACED = { scale: 0.5, left: 10, top: 0 }
 
 /** A solid JPEG of one size, as a page screenshot would be. */
@@ -59,6 +59,8 @@ describe('the marks over a frame', () => {
     const long = overlaySvg({ label: 'x'.repeat(100) }, 0, 1, { width: 400, height: 300 }, PLACED, ALL)
     expect(long).toContain(`>${'x'.repeat(79)}…</text>`)
     expect(long).toContain('width="384" height="26"')
+    expect(click).toContain('text-anchor="end"')
+    expect(click).toContain('>DeepSeek Harness</text>')
   })
 
   it('draws nothing it was told to leave out, and no action marks on a frame without an action', () => {
@@ -85,9 +87,25 @@ describe('exporting a GIF', () => {
       { image: wide, at: 0 },
       { image: narrow, at: 1_000, action: { label: 'Resize to 390x844' } },
       { image: wide, at: 2_000, action: { label: 'Click (640, 400)', point: { x: 640, y: 400 } } },
-    ], ALL)
+    ], ALL, 10)
     const meta = await sharp(gif, { animated: true }).metadata()
     expect(meta).toMatchObject({ format: 'gif', width: GIF_WIDTH, pages: 3, loop: 0, delay: [1_000, 1_000, 2_000] })
     expect(meta.pageHeight).toBe(500)
+  })
+
+  it('draws a coarser palette at a higher quality number, as Claude in Chrome\'s quality does', async () => {
+    expect([encodingOf(1), encodingOf(10), encodingOf(30)]).toEqual([
+      { colours: 256, interFrameMaxError: 0 }, { colours: 182, interFrameMaxError: 10 }, { colours: 16, interFrameMaxError: 32 },
+    ])
+    // A gradient has many more colours than a palette keeps, so the palette size shows in the file.
+    const pixels = Buffer.alloc(128 * 128 * 3)
+    for (let index = 0; index < 128 * 128; index += 1) {
+      pixels.set([(index % 128) * 2, Math.floor(index / 128) * 2, (index * 7) % 256], index * 3)
+    }
+    const gradient = await sharp(pixels, { raw: { width: 128, height: 128, channels: 3 } }).jpeg().toBuffer()
+    const frames: [GifFrame, ...GifFrame[]] = [{ image: gradient, at: 0 }]
+    const fine = await renderGif(frames, NONE, 1)
+    const coarse = await renderGif(frames, NONE, 30)
+    expect(coarse.length).toBeLessThan(fine.length)
   })
 })

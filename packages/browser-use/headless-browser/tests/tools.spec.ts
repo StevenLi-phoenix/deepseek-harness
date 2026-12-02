@@ -15,7 +15,7 @@ import type { ActionOutcome } from '../src/session.ts'
 import { SelectorMissError, type ReadRequest, type ReadResult } from '../src/read.ts'
 import type { ScrollRequest, ScrollResult } from '../src/scroll.ts'
 import { LEFT_CLICK, NoOpenTabError } from '../src/session.ts'
-import { TabNotFoundError, type ClosedTab } from '../src/tabs.ts'
+import { TabNotFoundError, type ClosedTab, type ListedTab } from '../src/tabs.ts'
 import { TakeoverState } from '../src/takeover.ts'
 import {
   describeTarget,
@@ -118,6 +118,8 @@ function fakeBrowser(overrides: Partial<ToolBrowser> = {}): ToolBrowser {
     read: async () => READ,
     click: async () => HIT,
     fill: async () => HIT,
+    typeFocused: async () => ({ url: 'https://example.com/next' }),
+    page: async () => ({}),
     scroll: async () => SCROLLED,
     scrollTo: async request => ({ ...SCROLLED, url: 'https://example.com/', target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Pricing', score: 1 } }),
     closeTab: async (tabId?: string): Promise<ClosedTab> => ({
@@ -317,9 +319,16 @@ describe('screenshots through the tool', () => {
       path: '/tmp/page.png',
       page: { untrusted: 'https://example.com', content: 'https://example.com/' },
     })
-    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined)
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined, undefined)
     await tools.call('headless_browser_snapshot', { tab: 't2', fullPage: true })
-    expect(snapshot).toHaveBeenLastCalledWith('t2', true, undefined)
+    expect(snapshot).toHaveBeenLastCalledWith('t2', true, undefined, undefined)
+    await tools.call('headless_browser_snapshot', { scale: 0.5 })
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined, 0.5)
+    await tools.call('headless_browser_snapshot', { scale: 1 })
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined, undefined)
+    for (const scale of [0.05, 1.5]) {
+      expect(await tools.call('headless_browser_snapshot', { scale })).toEqual({ error: 'scale takes a number from 0.1 to 1' })
+    }
     const definition = definitionOf(tools, 'headless_browser_snapshot')
     expect(definition.presentCall?.({ fullPage: true })).toMatchObject({ title: 'Screenshot the whole page' })
     expect(definition.presentCall?.({})).toMatchObject({ title: 'Screenshot the browser' })
@@ -334,10 +343,10 @@ describe('screenshots through the tool', () => {
     expect(await tools.call('headless_browser_snapshot', { region: [100, 40, 612, 200] })).toEqual({
       path: '/tmp/zoom.png', page: { untrusted: 'https://example.com', content: 'https://example.com/' }, scale: 2.5,
     })
-    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, { x0: 100, y0: 40, x1: 612, y1: 200 })
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, { x0: 100, y0: 40, x1: 612, y1: 200 }, undefined)
     for (const region of [[], [0, 0, 0, 0]]) {
       await tools.call('headless_browser_snapshot', { region })
-      expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined)
+      expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined, undefined)
     }
     expect(await tools.call('headless_browser_snapshot', { region: [1, 2, 3] })).toEqual({ error: 'region takes four numbers: [x0, y0, x1, y1]' })
     for (const region of [[-1, 0, 10, 10], [10, 0, 10, 10], [0, 20, 10, 10]]) {
@@ -586,6 +595,11 @@ describe('calls that fill every optional argument', () => {
       error: 'give exactly one target, not selector and x/y: leave the others out or empty',
     })
     expect(await tools.call('headless_browser_click', { selector: '', axId: '', tab: '' })).toEqual({ error: 'give a target: selector, axId, or x with y' })
+    // Typing without a target goes in at the caret of the focused field.
+    expect(await tools.call('headless_browser_type', { text: 'hello', enter: true })).toEqual({ typed: 'the focused field', url: 'https://example.com/next' })
+    const type = definitionOf(tools, 'headless_browser_type')
+    expect(type.presentCall?.({ text: 'hi' })).toMatchObject({ title: 'Type into the focused field' })
+    expect(type.presentCall?.({ text: 'hi', x: 1, y: 2 })).toMatchObject({ title: 'Type into a point' })
     expect(click).not.toHaveBeenCalled()
   })
 
@@ -612,10 +626,10 @@ describe('page actions and control', () => {
     const tools = bench(fakeBrowser({ open, click, fill }))
     expect(await tools.call('headless_browser_open', { url: 'https://example.com/', newTab: true }))
       .toEqual({ url: 'https://example.com/', tab: 't2', title: { untrusted: 'https://example.com', content: 'Example' } })
-    expect(open).toHaveBeenCalledWith('https://example.com/', true, false, undefined)
-    expect(await tools.call('headless_browser_open', { url: 'https://example.com/', tab: 't3' }))
+    expect(open).toHaveBeenCalledWith('https://example.com/', true, false, undefined, undefined, false)
+    expect(await tools.call('headless_browser_open', { url: 'https://example.com/', tab: 't3', force: true }))
       .toMatchObject({ tab: 't3' })
-    expect(open).toHaveBeenLastCalledWith('https://example.com/', false, false, 't3')
+    expect(open).toHaveBeenLastCalledWith('https://example.com/', false, false, 't3', undefined, true)
     expect(await tools.call('headless_browser_click', { selector: 'a.next', tab: 't2', allowOrigin: true }))
       .toEqual({ clicked: 'a.next', url: 'https://example.com/next' })
     expect(click).toHaveBeenCalledWith({ selector: 'a.next', allowOrigin: true }, 't2', LEFT_CLICK)
@@ -839,7 +853,7 @@ describe('opening a bare host and moving through history', () => {
     const open = vi.fn(async (url: string) => ({ url, title: 'Jobs', tab: 't1' }))
     const tools = bench(fakeBrowser({ open }))
     expect(await tools.call('headless_browser_open', { url: 'example.com/jobs' })).toMatchObject({ url: 'https://example.com/jobs' })
-    expect(open).toHaveBeenCalledWith('https://example.com/jobs', false, false, undefined)
+    expect(open).toHaveBeenCalledWith('https://example.com/jobs', false, false, undefined, undefined, false)
   })
 
   it('takes back and forward as history steps in the named tab, and refuses them in a new tab', async () => {
@@ -852,8 +866,8 @@ describe('opening a bare host and moving through history', () => {
       tab: 't2',
       title: { untrusted: 'https://example.com', content: 'List' },
     })
-    await tools.call('headless_browser_open', { url: 'forward', allowOrigin: true })
-    expect(history.mock.calls).toEqual([['back', false, 't2'], ['forward', true, undefined]])
+    await tools.call('headless_browser_open', { url: 'forward', allowOrigin: true, force: true })
+    expect(history.mock.calls).toEqual([['back', false, 't2', false], ['forward', true, undefined, true]])
     expect(await tools.call('headless_browser_open', { url: 'back', newTab: true })).toEqual({
       error: 'back moves an open tab through its history; leave newTab out',
     })
@@ -1046,6 +1060,20 @@ describe('tab discovery and resume', () => {
       openedAt: '2026-01-01T00:00:00.000Z', lastNavigatedAt: '2026-01-01T00:00:01.000Z', active: true,
     }] })
     expect(JSON.stringify(await tools.call('headless_browser_resume', { tab: 't1' }))).toContain('owner checking the form')
+  })
+
+  it('opens a blank tab first when none is open and the call asks for one', async () => {
+    const open: ListedTab[] = []
+    const page = vi.fn(async () => {
+      open.push({ id: 't1', url: 'about:blank', title: '', openedAt: '2026-01-01T00:00:00.000Z', lastNavigatedAt: '2026-01-01T00:00:00.000Z', active: true })
+      return {}
+    })
+    const tools = bench(fakeBrowser({ listTabs: async () => [...open], page }))
+    expect(await tools.call('headless_browser_tabs', {})).toEqual({ tabs: [] })
+    expect(page).not.toHaveBeenCalled()
+    expect(await tools.call('headless_browser_tabs', { createIfEmpty: true })).toMatchObject({ tabs: [{ id: 't1', url: 'about:blank', active: true }] })
+    await tools.call('headless_browser_tabs', { createIfEmpty: true })
+    expect(page).toHaveBeenCalledTimes(1)
   })
 
   it('requires one selector and sends either an id or a URL substring to the context', async () => {

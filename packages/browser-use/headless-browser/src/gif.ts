@@ -59,6 +59,22 @@ export interface GifMarks {
   readonly dragPaths: boolean
   readonly actionLabels: boolean
   readonly progressBar: boolean
+  /** A small "DeepSeek Harness" mark in the bottom-right corner, as Claude in Chrome's export marks its GIFs. */
+  readonly watermark: boolean
+}
+
+/** The palette quality Claude in Chrome's export takes: 1 is the finest, 30 the coarsest. */
+export const GIF_QUALITY = { min: 1, max: 30, default: 10 } as const
+
+/**
+ * How a quality trades detail for size: the palette shrinks from 256 colours at 1 to 16 at 30, and pixels that changed
+ * less than the error between frames are kept from the frame before, from 0 at 1 to 32 at 30.
+ * @param quality - the quality, from {@link GIF_QUALITY} min to max.
+ * @returns the colours and the largest error between frames left unchanged.
+ */
+export function encodingOf(quality: number): { readonly colours: number; readonly interFrameMaxError: number } {
+  const coarseness = (quality - GIF_QUALITY.min) / (GIF_QUALITY.max - GIF_QUALITY.min)
+  return { colours: Math.round(256 - coarseness * 240), interFrameMaxError: Math.round(coarseness * 32) }
 }
 
 /** What a frame is taken from; a Playwright `Page` satisfies it. */
@@ -180,6 +196,9 @@ export function overlaySvg(
     parts.push(`<rect x="8" y="8" rx="4" width="${String(width)}" height="26" fill="#000" fill-opacity="0.75"/>`,
       `<text x="18" y="26" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="14" fill="#fff">${escapeXml(label)}</text>`)
   }
+  if (marks.watermark) {
+    parts.push(`<text x="${String(size.width - 10)}" y="${String(size.height - 12)}" text-anchor="end" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" fill="#fff" fill-opacity="0.7" stroke="#000" stroke-opacity="0.4" stroke-width="0.5">DeepSeek Harness</text>`)
+  }
   if (marks.progressBar) {
     parts.push(`<rect x="0" y="${String(size.height - 5)}" width="${String(Math.round(size.width * (index + 1) / total))}" height="5" fill="#ff8c00"/>`)
   }
@@ -204,9 +223,10 @@ export function frameDelays(frames: readonly GifFrame[]): number[] {
  * {@link GIF_WIDTH} wide; a frame of another size is scaled to fit and centred on black.
  * @param frames - the frames, oldest first; at least one.
  * @param marks - which marks to draw.
+ * @param quality - the palette quality, from {@link GIF_QUALITY} min (finest) to max.
  * @returns the GIF.
  */
-export async function renderGif(frames: readonly [GifFrame, ...GifFrame[]], marks: GifMarks): Promise<Buffer> {
+export async function renderGif(frames: readonly [GifFrame, ...GifFrame[]], marks: GifMarks, quality: number): Promise<Buffer> {
   const sharp = requireSharp()
   const first = await sharp(frames[0].image).metadata()
   const width = Math.min(GIF_WIDTH, first.width)
@@ -225,5 +245,5 @@ export async function renderGif(frames: readonly [GifFrame, ...GifFrame[]], mark
   // sharp joins two images or more; one frame is a still GIF.
   const [only, ...more] = drawn
   const joined = more.length === 0 ? sharp(only) : sharp(drawn, { join: { animated: true } })
-  return await joined.gif({ delay: frameDelays(frames), loop: 0 }).toBuffer()
+  return await joined.gif({ delay: frameDelays(frames), loop: 0, ...encodingOf(quality) }).toBuffer()
 }

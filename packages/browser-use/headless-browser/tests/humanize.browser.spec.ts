@@ -195,6 +195,10 @@ describe.skipIf(!AVAILABLE)('humanized actions in a real page', () => {
     expect(typed.map(event => event.code)).toEqual(['KeyH', 'KeyI', 'Space', 'KeyT', 'KeyH', 'KeyE', 'KeyR', 'KeyE', 'Digit1'])
     await app.browser.fill({ point: { x: 700, y: 315 } }, 'ab', undefined, { enter: true })
     expect(await page.locator('#note').inputValue()).toBe('ab')
+    await seen(app)
+    await app.browser.typeFocused('cd', undefined, false)
+    expect(await page.locator('#note').inputValue()).toBe('abcd')
+    expect(ofType(await seen(app), 'keydown').map(event => event.code)).toEqual(['KeyC', 'KeyD'])
   }, 120_000)
 
   it('hovers, drags, and scrolls as a person, ending where the direct action ends', async () => {

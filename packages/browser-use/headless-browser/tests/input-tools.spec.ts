@@ -46,7 +46,10 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
       return request.point === undefined ? { url: URL, target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Account', score: 1 } } : { url: URL }
     },
     resize: async (size, tabId) => { calls.resizes.push([size, tabId]); return { ...size, url: URL } },
-    focusTab: async (tabId) => { calls.focuses.push(tabId); return { tab: tabId, url: URL } },
+    focusTab: async (tabId, focusWindow) => {
+      calls.focuses.push(tabId)
+      return focusWindow ? { tab: tabId, url: URL, window: 'headless' } : { tab: tabId, url: URL }
+    },
     drag: async (from, to, tabId, allowOrigin) => { calls.drags.push([from, to, tabId, allowOrigin]); return { url: URL, point: { ...from, name: 'Handle', score: 1 } } },
     ...overrides,
   }
@@ -245,8 +248,9 @@ describe('headless_browser_focus_tab', () => {
   it('brings the tab it names to the front, and answers the user\'s hold with an error', async () => {
     const bench = setup()
     expect(await bench.call('headless_browser_focus_tab', { tab: 't2' })).toEqual({ tab: 't2', url: URL })
+    expect(await bench.call('headless_browser_focus_tab', { tab: 't2', focusWindow: true })).toEqual({ tab: 't2', url: URL, window: 'headless' })
     bench.takeover.take('reviewing the cart')
     expect(await bench.call('headless_browser_focus_tab', { tab: 't1' })).toMatchObject({ error: expect.stringContaining('reviewing the cart') as string })
-    expect(bench.calls.focuses).toEqual(['t2'])
+    expect(bench.calls.focuses).toEqual(['t2', 't2'])
   })
 })

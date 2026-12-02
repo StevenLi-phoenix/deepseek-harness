@@ -35,7 +35,7 @@ const supported = new Map([
   ['headless_browser_credential', 'Create or fill a host-bound password, or list saved accounts for an owned tab’s exact host.'],
   ['headless_browser_upload', 'Attach the résumé/transcript PDF by basename or a PDF/DOCX in cover_letters/, in an owned tab.'],
 ])
-const removed = new Set(['allowOrigin', 'newTab', 'urlSubstring'])
+const removed = new Set(['allowOrigin', 'newTab', 'urlSubstring', 'force', 'createIfEmpty'])
 /** The tools a read-only job browser keeps: none of them writes into a page, attaches a file, or fills a password. */
 const READ_ONLY_TOOLS = new Set(['headless_browser_open', 'headless_browser_tabs', 'headless_browser_resume', 'headless_browser_snapshot',
   'headless_browser_read', 'headless_browser_read_page', 'headless_browser_find', 'headless_browser_click', 'headless_browser_scroll',

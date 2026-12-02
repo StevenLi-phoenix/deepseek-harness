@@ -697,6 +697,30 @@ async function withTab(options: HarnessOptions = {}, url?: string): Promise<Harn
   return Object.assign(state, { page: context.first() })
 }
 
+describe('bringing a tab to the front', () => {
+  it('restores and raises the window of a headed browser when asked', async () => {
+    const { session, contexts } = await withTab({ config: { headless: false } }, 'https://example.com/form')
+    const [tab] = session.tabsState()
+    if (tab === undefined) throw new Error('no tab opened')
+    expect(await session.focusTab(tab.id, true)).toEqual({ tab: tab.id, url: 'https://example.com/form', window: 'raised' })
+    const sent = contexts[0]?.sent.map(([method]) => method)
+    expect(sent).toEqual(expect.arrayContaining(['Browser.getWindowForTarget', 'Browser.setWindowBounds']))
+    await session.close()
+  })
+})
+
+describe('leaving a page with unsaved changes', () => {
+  it('leaves a page that cannot be asked, as one still loading', async () => {
+    const { session, page } = await withTab({}, 'https://example.com/form')
+    const original = page.page.evaluate.bind(page.page) as (fn: unknown, arg?: unknown) => Promise<unknown>
+    stub(page.page, 'evaluate', (async (fn: unknown, arg?: unknown) => String(fn).includes('userActivation')
+      ? await Promise.reject(new Error('Execution context was destroyed'))
+      : await original(fn, arg)) as never)
+    await expect(session.open('https://example.com/next')).resolves.toMatchObject({ url: 'https://example.com/next' })
+    await session.close()
+  })
+})
+
 describe('lost-context errors', () => {
   it('reads a thrown string the same way as an error', () => {
     expect(isLostContextError('Target closed')).toBe(true)
