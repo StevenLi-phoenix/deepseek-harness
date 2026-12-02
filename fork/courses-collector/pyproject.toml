@@ -8,9 +8,6 @@ version = "0.1.0"
 description = "Deterministic read-only Brightspace collection for DSH course sync"
 requires-python = ">=3.9"
 
-[project.optional-dependencies]
-browser = ["playwright>=1.48,<2"]
-
 [project.scripts]
 courses-collector = "courses_collector.cli:main"
 bs-collect = "courses_collector.assignments:main"

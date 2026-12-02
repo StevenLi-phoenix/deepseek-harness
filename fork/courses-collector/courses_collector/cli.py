@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -9,12 +10,12 @@ import sys
 import tempfile
 from dataclasses import replace
 
-from .collector import AREAS, collect, human_summary
+from .captures import FileCapture
+from .collector import AREAS, collect, human_summary, merge_reports
 from .config import load_config
 from .gradescope import Gradescope
 from .model import ReadError
 from .pages import RenderedPageReader
-from .playwright_pages import PlaywrightCapture
 from .store import Courses
 from .transport import Brightspace
 
@@ -44,7 +45,17 @@ def main(argv=None) -> int:
     parser.add_argument("--course", action="append", help="restrict to these configured course slugs")
     parser.add_argument("--dry-run", action="store_true", help="read and compare, never write to courses service")
     parser.add_argument("--report", help="write JSON here and print only the human summary to stdout")
+    parser.add_argument("--captures", help="directory of rendered list captures from DSH's courses_capture_pages "
+                        "(default: $DSH_HOME/data/courses/captures)")
+    parser.add_argument("--capture-max-age-minutes", type=int, default=120,
+                        help="older captures count as missing and are listed in pages_needed (default: 120)")
+    parser.add_argument("--merge-report", action="store_true",
+                        help="fold this narrower rerun into the existing --report instead of replacing it")
     args = parser.parse_args(argv)
+    if args.merge_report and not args.report:
+        parser.error("--merge-report requires --report")
+    if not 1 <= args.capture_max_age_minutes <= 1440:
+        parser.error("--capture-max-age-minutes must be between 1 and 1440")
     areas = tuple(area for arg in args.areas for area in arg.split(",")) if args.areas else AREAS
     if len(set(areas)) != len(areas) or set(areas) - set(AREAS):
         parser.error("--areas requires distinct names: " + ", ".join(AREAS))
@@ -65,9 +76,18 @@ def main(argv=None) -> int:
         # Optional: only a course with gradescope_course_id needs it, and its area fails without it.
         gradescope_cookie = os.environ.get("GS_COOKIE", "").strip()
         gradescope = Gradescope(gradescope_cookie) if gradescope_cookie else None
-        with PlaywrightCapture(config.brightspace_origin, cookie_header=cookie) as capture:
-            page_reader = RenderedPageReader(config.brightspace_origin, capture)
-            report = collect(config, areas, client, courses, page_reader, gradescope=gradescope)
+        now = datetime.now(timezone.utc)
+        home = Path(os.environ.get("DSH_HOME") or Path.home() / ".dsh")
+        capture = FileCapture(config.brightspace_origin, Path(args.captures) if args.captures else home / "data" / "courses" / "captures",
+                              read_at=now, max_age=timedelta(minutes=args.capture_max_age_minutes))
+        page_reader = RenderedPageReader(config.brightspace_origin, capture)
+        report = collect(config, areas, client, courses, page_reader, gradescope=gradescope, read_at=now.isoformat())
+        if args.merge_report:
+            try:
+                previous = json.loads(Path(args.report).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raise ReadError("cannot read the earlier report to merge into") from None
+            report = merge_reports(previous, report)
         text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.report:
             write_report(args.report, text)

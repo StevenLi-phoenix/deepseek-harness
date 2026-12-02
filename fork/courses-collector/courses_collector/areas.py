@@ -12,7 +12,7 @@ import re
 from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit, urlunsplit
 
-from .model import Course, Material, NeedsUI, ReadError, Reading, permission_gap
+from .model import Course, Material, NeedsUI, ReadError, Reading
 
 
 class ReadClient(Protocol):
@@ -302,7 +302,8 @@ class AreaReader:
         except ReadError as error:
             status = error.http_status
             needs_ui = area == 'discussions' and status == 403
-            if status != 403 and not (area == 'quizzes' and status == 404):
+            # Announcement bodies are not captured, so the news API is the only source.
+            if area == 'announcements' or status != 403 and not (area == 'quizzes' and status == 404):
                 raise
             if self.page_reader is None:
                 if needs_ui:
@@ -314,10 +315,8 @@ class AreaReader:
                     raise result.failure
                 _unique(result.records)
             except ReadError as page_error:
-                message = f'{error}; page fallback: {page_error}'
-                if needs_ui:
-                    raise permission_gap(message, status, page_error) from None
-                raise ReadError(message, status) from None
+                error_type = NeedsUI if needs_ui else ReadError
+                raise error_type(f'{error}; page fallback: {page_error}', status) from None
             return replace(result, source='page', fallback_http=status)
         _unique(records)
         missing = self._missing_ids.get((area, course.org_unit_id, checked_at))

@@ -3394,9 +3394,10 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * A page a keepalive check drives: created in this context, so it carries the
-   * same profile, cookies, and stealth identity, and kept out of the tab model
-   * so it never counts against the tab cap or moves the active tab.
+   * An offscreen page for a keepalive check or another read-only offscreen read:
+   * created in this context, so it carries the same profile, cookies, and stealth
+   * identity, and kept out of the tab model so it never counts against the tab
+   * cap or moves the active tab.
    * @returns the page, which the caller closes.
    */
   async keepalivePage(): Promise<KeepalivePage> {
@@ -3419,6 +3420,7 @@ export class HeadlessBrowserSession {
         goto: async (url, options) => (await page.goto(url, options))?.status(),
         challenge: async (): Promise<ChallengeFacts> => readChallengeFacts(await page.evaluate(probeChallenge)),
         text: async () => await page.evaluate(() => document.querySelector('body')?.innerText ?? ''),
+        evaluate: async (expression: string): Promise<unknown> => await page.evaluate(expression),
         close: async () => {
           await page.close()
         },

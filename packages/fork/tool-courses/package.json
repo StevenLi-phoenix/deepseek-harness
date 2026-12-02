@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-tool-courses",
-  "description": "Course tools of the owner's main agent: courses_deadlines, courses_find, courses_get, and the writes courses_set_progress and courses_save_memo over the owner's course records",
+  "description": "Course tools of the owner's main agent: courses_deadlines, courses_find, courses_get, the writes courses_set_progress and courses_save_memo over the owner's course records, and courses_capture_pages, which reads Brightspace list pages in the shared headless browser for the courses collector",
   "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
@@ -34,15 +34,26 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-courses": "workspace:*",
+    "@deepseek-ai/dsh-headless-browser": "workspace:*",
+    "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-util-values": "workspace:*"
+    "@deepseek-ai/dsh-util-values": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-headless-browser": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-courses": "workspace:*",
+    "@deepseek-ai/dsh-headless-browser": "workspace:*",
+    "@deepseek-ai/dsh-home-paths": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
-    "@deepseek-ai/dsh-util-values": "workspace:*"
+    "@deepseek-ai/dsh-util-values": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
   }
 }

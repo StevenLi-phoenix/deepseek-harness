@@ -6781,6 +6781,25 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-bash-persistent -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->
+<a id="deepseek-aidsh-tool-courses"></a>
+
+## `@deepseek-ai/dsh-tool-courses`
+
+- `inject`: `tools`
+- `source`: [`packages/fork/tool-courses/src/index.ts:34`](../packages/fork/tool-courses/src/index.ts)
+
+```ts config-catalog
+/** Plugin configuration; it only affects `courses_capture_pages`. */
+export interface Config {
+  /** Absolute directory of the capture files; defaults to `$DSH_HOME/data/courses/captures`. */
+  capturesDir?: string
+  /** Deadline of one page, from opening it to a stable capture, in milliseconds. */
+  timeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-document -->
 <a id="deepseek-aidsh-tool-document"></a>
 
@@ -8465,7 +8484,6 @@ export interface Config {
 | `@deepseek-ai/dsh-tool-bili` | `tools` | [`packages/fork/tool-bili/src/index.ts`](../packages/fork/tool-bili/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
-| `@deepseek-ai/dsh-tool-courses` | `tools` | [`packages/fork/tool-courses/src/index.ts`](../packages/fork/tool-courses/src/index.ts) |
 | `@deepseek-ai/dsh-tool-monitor` | `tools` · `storageDomain` · `sessionController` · `sessionPersistence` | [`packages/fork/tool-monitor/src/index.ts`](../packages/fork/tool-monitor/src/index.ts) |
 | `@deepseek-ai/dsh-tool-registry-native` | `tools` | [`packages/core/tool-registry-native/src/index.ts`](../packages/core/tool-registry-native/src/index.ts) |
 | `@deepseek-ai/dsh-tool-schedule` | `tools` · `systemPrompt` | [`packages/schedule/tool-schedule/src/index.ts`](../packages/schedule/tool-schedule/src/index.ts) |

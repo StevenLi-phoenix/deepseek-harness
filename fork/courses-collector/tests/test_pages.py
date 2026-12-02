@@ -1,11 +1,14 @@
-"""Synthetic rendered capture and network-policy tests; no browser/network required."""
+"""Synthetic rendered captures and capture files; no browser or network required."""
 from dataclasses import replace
-from types import SimpleNamespace
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import tempfile
 import unittest
 
-from courses_collector.model import Course, ReadError
-from courses_collector.pages import PageCapture, PageLink, PageRow, RenderedPageReader, landing_url
-from courses_collector.playwright_pages import PlaywrightCapture, _route_get, _safe_request
+from courses_collector.captures import MAX_CAPTURE_BYTES, CaptureMissing, FileCapture
+from courses_collector.model import Course, NeedsUI, ReadError
+from courses_collector.pages import FolderTitle, PageCapture, PageLink, PageRow, RenderedPageReader, landing_url
 
 ORIGIN = 'https://learn.example.test'
 COURSE = Course('demo', 'demo-course', 42)
@@ -72,38 +75,6 @@ class RenderedListTests(unittest.TestCase):
         self.assertEqual((topic.id, topic.kind, topic.url, topic.text), (
             'demo-course-discussion-topic-100', 'discussion', ORIGIN + '/d2l/le/42/discussions/topics/100/View', None))
 
-    def test_announcement_requires_proven_index_permalink_and_body(self):
-        root = '/d2l/le/news/42/701/view'
-        index = capture_for('announcements', [PageRow('Notice', (), (PageLink('Notice', root + '?ou=42&session=demo'),))])
-        detail_url = ORIGIN + root + '?ou=42'
-        detail = PageCapture(detail_url, headings=('Announcements', 'Notice'), body='First paragraph.\n\nSecond paragraph.',
-                             body_links=(PageLink('Resource', 'https://articles.example.test/source#section'),
-                                         PageLink('Signed', '/resource?credential=demo')),
-                             announced_at='2040-02-02T15:00:00-05:00')
-        calls = []
-
-        def capture(url, area):
-            calls.append((url, area))
-            return index if area == 'announcements' else detail
-
-        result = RenderedPageReader(ORIGIN, capture)('announcements', COURSE, AT)
-        self.assertEqual(calls, [(index.url, 'announcements'), (detail_url, 'announcement_detail')])
-        notice, = result.records
-        self.assertEqual((notice.id, notice.url, notice.text), ('demo-course-announcement-701', detail_url, detail.body))
-        self.assertEqual(notice.metadata['links'], ['https://articles.example.test/source'])
-        self.assertEqual(notice.metadata['posted_at'], detail.announced_at)
-        for invalid in (replace(detail, url=detail_url.replace('701', '702')), replace(detail, body=''),
-                        replace(detail, headings=('Unrelated',)), replace(detail, main=False)):
-            with self.subTest(invalid=invalid), self.assertRaises(ReadError):
-                RenderedPageReader(ORIGIN, lambda url, area: index if area == 'announcements' else invalid)(
-                    'announcements', COURSE, AT)
-        for bad in (replace(index, paginated=True), replace(index, rows=(
-                    PageRow('Notice', (), (PageLink('Notice', root.replace('/42/', '/43/')),)),))):
-            calls.clear()
-            with self.assertRaises(ReadError):
-                RenderedPageReader(ORIGIN, lambda url, area: (calls.append(area), bad)[1])('announcements', COURSE, AT)
-            self.assertEqual(calls, ['announcements'])
-
     def test_content_and_materials_attempt_fixed_index_and_fail_closed(self):
         for area in ('content', 'materials'):
             calls = []
@@ -151,9 +122,23 @@ class RenderedListTests(unittest.TestCase):
             PageLink('Lab', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=42&db=15'),))
         closed = PageRow('', ('Lab final\nDue on Feb 2, 2040 8:00 PM', '1 Submission, 2 Files', ''))
         doubled = PageRow('', ('Repeated', '1 Submission', ''))
-        reader = reader_for(capture_for('assignments', [header, linked, closed, doubled, doubled]))
-        self.assertEqual(reader.assignment_statuses(COURSE, ['Lab', 'Lab final', 'Repeated', 'Missing']), {
-            'Lab': 'not_submitted', 'Lab final': 'submitted', 'Repeated': 'unknown', 'Missing': 'unknown'})
+        group = PageRow('', ('Group 4: Essay\nDue on Feb 2, 2040 8:00 PM', '1 Submission', ''), (
+            PageLink('Group 4: Essay', '/d2l/lms/dropbox/user/folder_submit_files.d2l?ou=42&db=20'),))
+        closed_group = PageRow('', ('Team A13: Team form\nDue on Feb 2, 2040 8:00 PM', '1 Submission', ''))
+        spaced = PageRow('', ('Design  principles', 'Not Submitted', ''))
+        rows = [header, linked, closed, doubled, doubled, group, closed_group, spaced]
+        reader = reader_for(capture_for('assignments', rows))
+        folders = {'15': FolderTitle('Lab'), '16': FolderTitle('Lab final'), '17': FolderTitle('Repeated'),
+                   '18': FolderTitle('Missing'), '19': FolderTitle(None), '20': FolderTitle('Essay', True),
+                   '21': FolderTitle('Team form', True), '22': FolderTitle('Design principles ')}
+        self.assertEqual(reader.assignment_statuses(COURSE, folders), {
+            '15': 'not_submitted', '16': 'submitted', '17': 'unknown', '18': 'unknown', '19': 'unknown',
+            '20': 'submitted', '21': 'submitted', '22': 'not_submitted'})
+        # A group prefix is never accepted for an individual folder, nor when another folder claims the row.
+        individual = dict(folders, **{'21': FolderTitle('Team form')})
+        self.assertEqual(reader.assignment_statuses(COURSE, individual)['21'], 'unknown')
+        claimed = dict(folders, **{'23': FolderTitle('Team A13: Team form')})
+        self.assertEqual(reader.assignment_statuses(COURSE, claimed)['21'], 'unknown')
         with self.assertRaises(ReadError):
             reader.assignment_task_rows(COURSE)
         with self.assertRaises(ReadError):
@@ -161,7 +146,7 @@ class RenderedListTests(unittest.TestCase):
         single = reader_for(capture_for('assignments', [header, closed]))
         self.assertIn('Lab final\nDue on Feb 2, 2040 8:00 PM\n1 Submission, 2 Files', single.assignment_page(COURSE))
         externally_submitted = replace(COURSE, assignment_submissions=False)
-        self.assertEqual(single.assignment_statuses(externally_submitted, ['Lab final']), {'Lab final': 'unknown'})
+        self.assertEqual(single.assignment_statuses(externally_submitted, {'16': FolderTitle('Lab final')}), {'16': 'unknown'})
 
     def test_assignment_list_only_uses_proven_ids_and_real_dates(self):
         header = PageRow('', ('Assignment', 'Submission Status'), header=True)
@@ -181,54 +166,71 @@ class RenderedListTests(unittest.TestCase):
                 reader_for(capture_for('assignments', [header, unsafe])).assignment_task_rows(COURSE)
 
 
-class BrowserGuardTests(unittest.TestCase):
-    def test_network_allowlist(self):
-        expected = landing_url(ORIGIN, 'quizzes', 42)
-        self.assertTrue(_safe_request(expected, expected, 'GET', 'document', True))
-        self.assertTrue(_safe_request(expected, ORIGIN + '/d2l/common/example.js', 'GET', 'script', False))
-        for url, method, kind, main in (
-            (expected, 'POST', 'document', True), (expected, 'GET', 'document', False),
-            (expected + '&x=1', 'GET', 'document', True),
-            (ORIGIN + '/d2l/lms/quizzing/user/quiz_start_frame_auto.d2l?ou=42&qi=9', 'GET', 'document', True),
-            (ORIGIN + '/d2l/common/example.js', 'GET', 'xhr', False),
-            (ORIGIN + '/d2l/common/../example.js', 'GET', 'script', False),
-            ('https://unexpected.example.test/d2l/common/example.js', 'GET', 'script', False),
-            ('https://learn.example.test:444/d2l/common/example.js', 'GET', 'script', False),
+class FileCaptureTests(unittest.TestCase):
+    NOW = datetime(2040, 2, 2, 20, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.dir = Path(self.folder.name)
+        self.url = landing_url(ORIGIN, 'assignments', 42)
+        self.capture = FileCapture(ORIGIN, self.dir, read_at=self.NOW, max_age=timedelta(minutes=120))
+
+    def write(self, **overrides):
+        envelope = {'schema_version': 1, 'area': 'assignments', 'url': self.url, 'final_url': self.url, 'status': 200,
+                    'captured_at': '2040-02-02T19:30:00Z',
+                    'capture': {'url': self.url, 'main': True, 'auth_required': False, 'busy': False, 'paginated': False,
+                                'notices': ['Assignments'], 'rows': [
+                                    {'text': 'Assignment Completion Status', 'cells': ['Assignment', 'Completion Status'],
+                                     'header': True, 'links': []}]}}
+        envelope.update(overrides)
+        (self.dir / 'assignments-42.json').write_text(json.dumps(envelope), encoding='utf-8')
+
+    def test_missing_capture_is_needs_ui_and_lists_the_page_once(self):
+        for _ in range(2):
+            with self.assertRaises(CaptureMissing):
+                self.capture(self.url, 'assignments')
+        self.assertEqual(self.capture.needed, [{'area': 'assignments', 'url': self.url}])
+
+    def test_written_capture_becomes_a_page_capture(self):
+        self.write()
+        page = self.capture(self.url, 'assignments')
+        self.assertEqual((page.url, page.status, page.rows[0].cells), (self.url, 200, ('Assignment', 'Completion Status')))
+        self.assertEqual(self.capture.needed, [])
+
+    def test_stale_capture_is_requested_again_but_a_future_one_is_rejected(self):
+        self.write(captured_at='2040-02-02T17:59:00Z')
+        with self.assertRaises(CaptureMissing):
+            self.capture(self.url, 'assignments')
+        self.assertEqual(len(self.capture.needed), 1)
+        self.write(captured_at='2040-02-02T20:06:00+00:00')
+        with self.assertRaisesRegex(ReadError, 'invalid capture time') as caught:
+            self.capture(self.url, 'assignments')
+        self.assertNotIsInstance(caught.exception, NeedsUI)
+
+    def test_mismatched_redirected_or_malformed_captures_are_hard_failures(self):
+        for overrides, reason in (
+            ({'schema_version': 2}, 'does not match'), ({'area': 'quizzes'}, 'does not match'),
+            ({'url': self.url + '&x=1'}, 'does not match'),
+            ({'final_url': ORIGIN + '/d2l/login'}, 'did not stay'), ({'status': None}, 'no HTTP status'),
+            ({'captured_at': 'yesterday'}, 'invalid capture time'), ({'capture': {'rows': []}}, 'malformed fields'),
         ):
-            with self.subTest(url=url, method=method, kind=kind):
-                self.assertFalse(_safe_request(expected, url, method, kind, main))
+            with self.subTest(reason=reason):
+                self.write(**overrides)
+                with self.assertRaisesRegex(ReadError, reason) as caught:
+                    self.capture(self.url, 'assignments')
+                self.assertNotIsInstance(caught.exception, NeedsUI)
+        (self.dir / 'assignments-42.json').write_bytes(b' ' * (MAX_CAPTURE_BYTES + 1))
+        with self.assertRaisesRegex(ReadError, 'byte limit'):
+            self.capture(self.url, 'assignments')
 
-    def test_network_redirects_blocked_and_only_html_documents_admitted(self):
-        expected = landing_url(ORIGIN, 'grades', 42)
-        frame = object()
-        request = SimpleNamespace(resource_type='document', is_navigation_request=lambda: True,
-                                  frame=frame, url=expected, method='GET')
-        for status, headers, outcome in (
-            (302, {'location': 'https://login.example.test'}, ('abort', 'blockedbyclient')),
-            (200, {'content-type': 'application/json'}, ('abort', 'blockedbyclient')),
-            (200, {'content-type': 'text/html', 'content-disposition': 'attachment'}, ('abort', 'blockedbyclient')),
-            (200, {'content-type': 'text/html; charset=utf-8'}, ('fulfill', 200)),
-            (403, {}, ('fulfill', 403)),
-        ):
-            actions = []
-            response = SimpleNamespace(url=expected, status=status, headers=headers,
-                                       dispose=lambda: actions.append(('dispose',)))
-
-            def fake_fetch(**kwargs):
-                actions.append(('fetch', kwargs))
-                return response
-
-            route = SimpleNamespace(fetch=fake_fetch, abort=lambda reason: actions.append(('abort', reason)),
-                                    fulfill=lambda response: actions.append(('fulfill', response.status)))
-            _route_get(route, request, expected, SimpleNamespace(main_frame=frame), 5000)
-            self.assertEqual(actions, [('fetch', {'max_redirects': 0, 'timeout': 5000}), outcome, ('dispose',)])
-
-    def test_production_capture_rejects_wrong_route_and_no_session_before_launch(self):
-        with PlaywrightCapture(ORIGIN, cookie_header='') as capture:
-            with self.assertRaisesRegex(ReadError, 'approved rendered list route'):
-                capture(ORIGIN + '/d2l/lms/quizzing/user/quiz_start_frame_auto.d2l?ou=42', 'quizzes')
-            with self.assertRaisesRegex(ReadError, 'authorized Brightspace session'):
-                capture(landing_url(ORIGIN, 'quizzes', 42), 'quizzes')
+    def test_unapproved_routes_and_announcements_are_never_requested(self):
+        for url, area in ((ORIGIN + '/d2l/lms/quizzing/user/quiz_start_frame_auto.d2l?ou=42', 'quizzes'),
+                          (ORIGIN + '/d2l/lms/news/main.d2l?ou=42', 'announcements'),
+                          (ORIGIN + '/d2l/le/news/42/8/view?ou=42', 'announcement_detail')):
+            with self.subTest(area=area), self.assertRaisesRegex(ReadError, 'approved rendered list route'):
+                self.capture(url, area)
+        self.assertEqual(self.capture.needed, [])
 
 
 if __name__ == '__main__':

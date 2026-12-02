@@ -18,7 +18,7 @@ kind: "package-reference"
 - [延伸阅读](#further-exploration)
 - [模型体验](#model-experience)
 - [已知限制与延后事项](#known-limitations-and-deferred-work)
-- [开发笔记](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -104,7 +104,7 @@ agent loop 把这个 `stop` 当作普通结束：assistant 消息记录推理块
 - **只管 loop 请求** — 不是 agent loop 构建的一次性调用，无论输出什么都不会被截断。
 
 <a id="dev-note"></a>
-### 开发笔记
+### 开发备注
 
 <details>
 <summary>维护者的工作背景 — 点击展开</summary>

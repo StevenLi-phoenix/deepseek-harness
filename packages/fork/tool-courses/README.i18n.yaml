@@ -3,26 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/tool-courses/README.md
 /:
-  en: 325bc792a8cfa52e
-  zh: ea8d7733149403c1
+  en: 2243ac2cc606cff5
+  zh: 6c3bedbe160389ed
 /deepseek-ai-dsh-tool-courses:
   en: e730a3313f409a02
   zh: 2335578f0917a3d2
 /deepseek-ai-dsh-tool-courses/summary:
-  en: 77e7e7f422d4bf4b
-  zh: c44c8139f57d4e61
+  en: 13b5ba2cff49a65e
+  zh: 7ff010ac36a75155
 /deepseek-ai-dsh-tool-courses/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
 /deepseek-ai-dsh-tool-courses/use-this-package:
-  en: ab5f007bd68bb6aa
-  zh: 1fe303c5b640ef55
+  en: 37cd8432144fe9a3
+  zh: aefc3a388b2131eb
 /deepseek-ai-dsh-tool-courses/understand-the-implementation:
-  en: 44a66fbefb25d57f
-  zh: 9adad5933f2968e1
+  en: a6cb8e6da23cfd6d
+  zh: e48ea8cb5b2fe56a
 /deepseek-ai-dsh-tool-courses/further-exploration:
-  en: f5de09a3b256aa0c
-  zh: d397d20f17ccf7e7
+  en: 759457a42d21c25b
+  zh: 614841d6a15ad365
 /deepseek-ai-dsh-tool-courses/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -30,8 +30,8 @@
   en: 41c39ec13eaad826
   zh: 10e439ed644a8d55
 /deepseek-ai-dsh-tool-courses/model-experience/course-tools/what-the-model-sees:
-  en: 272e0f6c62b538c8
-  zh: ec4949f3d676229a
+  en: 1403098741677f05
+  zh: f7ad4a2d8b005df4
 /deepseek-ai-dsh-tool-courses/model-experience/course-tools/token-effect:
   en: 9b6fea54ebf84b5a
   zh: 0cfa524a6c076636
@@ -42,11 +42,11 @@
   en: 401229b6ecfa3d4d
   zh: 663f922cb44517fc
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/what-the-model-sees:
-  en: 7f0c45388509287d
-  zh: 8b6c9d60ba384ba6
+  en: adc2c30a45a34471
+  zh: 601f06c24eabe047
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/token-effect:
-  en: f748da4f87577fea
-  zh: bc010f9b82ae2fbc
+  en: a539fb6f43d12ecd
+  zh: 0ca57a16d492292d
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/kv-cache-effect:
   en: 2fbf2175168e8244
   zh: 37ee13b733de02cd

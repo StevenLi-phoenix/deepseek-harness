@@ -9,6 +9,7 @@
     "dry_run",
     "source_url",
     "areas",
+    "pages_needed",
     "ok"
   ],
   "properties": {
@@ -55,6 +56,70 @@
         },
         "gradescope": {
           "$ref": "#/$defs/area"
+        }
+      }
+    },
+    "pages_needed": {
+      "description": "Rendered list pages with no usable capture; pass them to DSH's courses_capture_pages, then rerun with --merge-report.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "area",
+          "course",
+          "url"
+        ],
+        "properties": {
+          "area": {
+            "enum": [
+              "assignments",
+              "content",
+              "materials",
+              "grades",
+              "discussions",
+              "quizzes"
+            ]
+          },
+          "course": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          }
+        }
+      }
+    },
+    "merged": {
+      "description": "Reruns folded into this report by --merge-report, oldest first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "read_at",
+          "areas",
+          "courses"
+        ],
+        "properties": {
+          "read_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "areas": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "courses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       }
     },

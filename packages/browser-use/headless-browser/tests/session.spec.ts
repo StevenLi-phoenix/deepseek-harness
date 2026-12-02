@@ -1397,6 +1397,19 @@ describe('keepalive pages', () => {
     await kept.close()
     await session.close()
   })
+
+  it('evaluates source text in the offscreen page and returns its value', async () => {
+    const { session, contexts } = await withTab({}, 'https://mail.example.com/')
+    const kept = await session.keepalivePage()
+    const fake = contexts[0]?.created.at(-1)
+    if (fake === undefined) throw new Error('no offscreen page was created')
+    const evaluate = vi.fn(async () => ({ rows: 2 }))
+    stub(fake.page, 'evaluate', evaluate as never)
+    expect(await kept.evaluate('(area => ({ rows: 2 }))("grades")')).toEqual({ rows: 2 })
+    expect(evaluate).toHaveBeenCalledWith('(area => ({ rows: 2 }))("grades")')
+    await kept.close()
+    await session.close()
+  })
 })
 
 describe('reading embedded pages', () => {
