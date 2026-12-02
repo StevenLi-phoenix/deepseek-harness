@@ -248,6 +248,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
+| [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | 每个标签页的 ref 表和计数器、对页面及其嵌入页面的遍历，以及操作解析 ref 用的查找 |
@@ -392,6 +393,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 #### Token 影响
 
 挂载本包的作用域里，每次请求多两个工具定义，开启 `javascript` 时多三个。每个标签页最多保存 1000 条消息和 1000 个请求，每条消息截到 4000 个字符，一次读取到约 20000 个字符为止，约 5000 token。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 批量工具
+
+#### 模型看到什么
+
+`headless_browser_batch`（`actions`：最多 20 个 `{ "name", "input" }` 步骤）在一次调用里按顺序运行其他 `headless_browser_*` 工具，和 Claude in Chrome 的 browser_batch 一样：每一步用那个工具单独调用时的输入，也经过它自己的控制权检查和守卫。它回答 `{ "results": [{ "name": "headless_browser_open", "result": { … } }, …] }`；遇到第一个结果为 `error` 或 `blocked` 的步骤、或者输入被工具拒绝的步骤就停下，并带上 `stoppedAt`（那一步的序号）和 `skipped`（之后没有运行的步骤数）；每一步的页面数据保持它的工具原本的包装。批量里出现未知工具或嵌套批量时一步也不运行，回答错误。它和一步里发多个调用的区别在于会停：点击失败之后的输入不会落进错误的字段。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义；结果里带着每一步自己的结果。
 
 #### KV Cache 影响
 

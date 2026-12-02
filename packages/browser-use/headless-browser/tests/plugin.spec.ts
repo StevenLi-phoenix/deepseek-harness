@@ -55,6 +55,7 @@ const TOOL_NAMES = [
   'headless_browser_javascript',
   'headless_browser_upload',
   'headless_browser_credential',
+  'headless_browser_batch',
 ]
 
 /**
@@ -355,6 +356,28 @@ describe('headless-browser plugin', () => {
     expect(await app.call('headless_browser_resume', { tab: 'old-id' }))
       .toEqual({ error: 'that tab is no longer open; list tabs with headless_browser_tabs, or reopen the page and refill the form' })
     expect(JSON.stringify(await app.call('headless_browser_tabs', {}))).not.toContain('old-id')
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('runs a batch of browser steps through the registered tools and stops at a refused one', async () => {
+    const app = await mount({ web: false })
+    const page = 'data:text/html,<title>batch</title><input id="q" aria-label="Search"><button id="go" type="button">Delete account</button>'
+    const result = await app.call('headless_browser_batch', { actions: [
+      { name: 'headless_browser_open', input: { url: page } },
+      { name: 'headless_browser_type', input: { selector: '#q', text: 'shoes' } },
+      { name: 'headless_browser_key', input: { text: 'End' } },
+      { name: 'headless_browser_click', input: { selector: '#go' } },
+      { name: 'headless_browser_read', input: { selector: '#q' } },
+    ] })
+    expect(result).toMatchObject({
+      results: [
+        { name: 'headless_browser_open', result: { title: { content: 'batch' } } },
+        { name: 'headless_browser_type', result: { typed: '#q' } },
+        { name: 'headless_browser_key', result: { pressed: 'End' } },
+        { name: 'headless_browser_click', result: { blocked: { rule: 'sensitive' } } },
+      ],
+      stoppedAt: 3,
+      skipped: 1,
+    })
   }, 120_000)
 
   it.skipIf(!AVAILABLE)('installs the exit hook with the first launch, publishes guard decisions, and removes the hook on dispose', async () => {

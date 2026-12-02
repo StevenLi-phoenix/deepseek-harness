@@ -248,6 +248,7 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/javascript.ts`](src/javascript.ts) | A script run's page pin, its `return` retry, and the screening of what it returns, as Claude in Chrome does them |
 | [`src/page-log.ts`](src/page-log.ts) | Each tab's console messages and requests, kept per site from the page's load |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome's credential redaction for URLs and log text |
+| [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | Each tab's ref maps and counter, the walks over the page and its embedded pages, and the ref lookup actions resolve |
@@ -392,6 +393,20 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 #### Token effect
 
 Two more definitions on every request whose scope mounts the package, three with `javascript` on. A tab keeps at most 1000 messages and 1000 requests, each message cut at 4000 characters, and one read stops at about 20000 characters, about 5000 tokens.
+
+#### KV Cache effect
+
+Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
+
+### Batch tool
+
+#### What the model sees
+
+`headless_browser_batch` (`actions`: up to 20 `{ "name", "input" }` steps) runs other `headless_browser_*` tools in order in one call, as Claude in Chrome's browser_batch does, each with the input it takes on its own and through its own control check and guard. It answers `{ "results": [{ "name": "headless_browser_open", "result": { … } }, …] }`, and stops at the first step whose result is an `error` or `blocked`, or whose input its tool refuses, adding `stoppedAt` (that step's index) and `skipped` (the steps after it that did not run); a step's page data stays wrapped as its tool wraps it. A batch that names an unknown tool or nests a batch runs nothing and answers an error. The difference from several calls in one step is the stop: a type after a failed click never lands in the wrong field.
+
+#### Token effect
+
+One more definition on every request whose scope mounts the package; a result carries each step's own result.
 
 #### KV Cache effect
 

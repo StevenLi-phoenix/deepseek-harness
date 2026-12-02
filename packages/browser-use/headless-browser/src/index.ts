@@ -12,9 +12,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { mkdir } from 'node:fs/promises'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
+import { registerBatchTool } from './batch-tool.ts'
 import { registerDebugTools } from './debug-tools.ts'
 import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
@@ -29,7 +31,7 @@ import { HeadlessBrowserSession } from './session.ts'
 import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
-import { registerBrowserTools } from './tools.ts'
+import { registerBrowserTools, registerTool } from './tools.ts'
 import { UploadPolicy } from './uploads.ts'
 
 export { Config } from './config.ts'
@@ -159,6 +161,13 @@ export function apply(ctx: Context, config: Config): void {
     }
   }, 'headless-browser: close the browser')
 
+  // Every browser tool a batch step may name, as registered here.
+  const offered = new Map<string, ToolDefinition>()
+  const offer = (scope: Context, definition: ToolDefinition): void => {
+    offered.set(definition.name, definition)
+    registerTool(scope, definition)
+  }
+
   registerBrowserTools(ctx, {
     browser,
     keepalives,
@@ -167,15 +176,17 @@ export function apply(ctx: Context, config: Config): void {
       const server = ctx.get('webServer')
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`
     },
-  })
+  }, offer)
 
-  registerElementTools(ctx, { browser, takeover })
+  registerElementTools(ctx, { browser, takeover }, offer)
 
-  registerInputTools(ctx, { browser, takeover })
+  registerInputTools(ctx, { browser, takeover }, offer)
 
-  registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false })
+  registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
-  registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger })
+  registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger }, offer)
+
+  registerBatchTool(ctx, { tools: offered })
 
   // A composition without a Web server still gives the agent a browser; it just
   // has no page to hand over to.
