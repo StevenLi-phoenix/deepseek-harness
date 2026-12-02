@@ -3,8 +3,9 @@
  * computer tool offers them: `headless_browser_key` presses keys and chords at
  * the focused element, `headless_browser_hover` moves the mouse over an
  * element or a point without pressing, `headless_browser_drag` drags from
- * one point to another, `headless_browser_wait` lets a page settle, and
- * `headless_browser_resize` sets a tab's viewport.
+ * one point to another, `headless_browser_wait` lets a page settle,
+ * `headless_browser_resize` sets a tab's viewport, and `headless_browser_focus_tab`
+ * brings a tab to the front as Claude in Chrome's set_tab_focus does.
  *
  * Each one acts on the page, so a page the user holds refuses it, and each
  * press the action guard would refuse as a click or a type comes back as a
@@ -44,6 +45,7 @@ export interface InputToolBrowser {
   hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome>
   drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin?: boolean): Promise<ActionOutcome>
   resize(size: ViewportSize, tabId?: string): Promise<ViewportSize & { readonly url: string }>
+  focusTab(tabId: string): Promise<{ readonly tab: string; readonly url: string }>
 }
 
 /** What the input tools act on. */
@@ -279,5 +281,32 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       return await acting(deps, 'resizing the tab', async () => await deps.browser.resize({ width: args.width, height: args.height }, args.tab))
     },
     presentCall: args => ({ card: 'generic', title: `Resize to ${String(args.width)}x${String(args.height)}`, kind: 'execute' }),
+  }))
+
+  register(ctx, defineTool({
+    name: 'headless_browser_focus_tab',
+    description: 'Bring a tab to the user\'s attention, as Claude in Chrome\'s set_tab_focus does: it becomes the active tab, the one the'
+      + ' take-over view shows and calls without tab act on. Automation never needs it, since every tool takes a tab; use it when'
+      + ' the user should look at that page: they asked to follow along, a decision or confirmation is due before something'
+      + ' consequential, a result they wait for is ready, or the page works only while it is in front. Routine progress does not'
+      + ' warrant it.',
+    parameters: {
+      tab: { type: 'string', required: true, description: 'Tab id to bring to the front; headless_browser_tabs lists them.' },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: { tab: { type: 'string', required: true }, url: { type: 'string', required: true } },
+          },
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    execute: async (args: { readonly tab: string }) => await acting(deps, 'focusing the tab', async () => await deps.browser.focusTab(args.tab)),
+    presentCall: args => ({ card: 'generic', title: `Bring ${args.tab} to the front`, kind: 'execute' }),
   }))
 }

@@ -50,6 +50,7 @@ const TOOL_NAMES = [
   'headless_browser_drag',
   'headless_browser_wait',
   'headless_browser_resize',
+  'headless_browser_focus_tab',
   'headless_browser_console',
   'headless_browser_network',
   'headless_browser_javascript',

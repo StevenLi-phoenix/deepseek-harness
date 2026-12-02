@@ -34,10 +34,11 @@ interface Calls {
   readonly hovers: [TargetRequest, string | undefined][]
   readonly drags: [ViewportPoint, ViewportPoint, string | undefined, boolean | undefined][]
   readonly resizes: [{ readonly width: number; readonly height: number }, string | undefined][]
+  readonly focuses: string[]
 }
 
 function setup(overrides: Partial<InputToolBrowser> = {}) {
-  const calls: Calls = { presses: [], hovers: [], drags: [], resizes: [] }
+  const calls: Calls = { presses: [], hovers: [], drags: [], resizes: [], focuses: [] }
   const browser: InputToolBrowser = {
     press: async (chords, repeat, tabId, allowOrigin) => { calls.presses.push([chords, repeat, tabId, allowOrigin]); return { url: URL } },
     hover: async (request, tabId) => {
@@ -45,6 +46,7 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
       return request.point === undefined ? { url: URL, target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Account', score: 1 } } : { url: URL }
     },
     resize: async (size, tabId) => { calls.resizes.push([size, tabId]); return { ...size, url: URL } },
+    focusTab: async (tabId) => { calls.focuses.push(tabId); return { tab: tabId, url: URL } },
     drag: async (from, to, tabId, allowOrigin) => { calls.drags.push([from, to, tabId, allowOrigin]); return { url: URL, point: { ...from, name: 'Handle', score: 1 } } },
     ...overrides,
   }
@@ -76,7 +78,7 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
 describe('input tool registration', () => {
   it('registers the key tool with output schemas the pipeline accepts, and removes it on dispose', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_wait', 'headless_browser_resize'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_wait', 'headless_browser_resize', 'headless_browser_focus_tab'])
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     expect(bench.definitions.get('headless_browser_key')?.presentCall?.({ text: 'ctrl+a' })).toEqual({ card: 'generic', title: 'Press ctrl+a', kind: 'execute' })
     const hover = bench.definitions.get('headless_browser_hover')
@@ -87,6 +89,7 @@ describe('input tool registration', () => {
     expect(bench.definitions.get('headless_browser_wait')?.presentCall?.({ seconds: 1.5 })).toEqual({ card: 'generic', title: 'Wait 1.5 s', kind: 'other' })
     const resize = bench.definitions.get('headless_browser_resize')
     expect(resize?.presentCall?.({ width: 390, height: 844 })).toEqual({ card: 'generic', title: 'Resize to 390x844', kind: 'execute' })
+    expect(bench.definitions.get('headless_browser_focus_tab')?.presentCall?.({ tab: 't2' })).toEqual({ card: 'generic', title: 'Bring t2 to the front', kind: 'execute' })
   })
 })
 
@@ -235,5 +238,15 @@ describe('headless_browser_resize', () => {
     const held = await bench.call('headless_browser_resize', { width: 390, height: 844 })
     expect(held).toMatchObject({ error: expect.stringContaining('sign in') as string })
     expect(bench.calls.resizes).toHaveLength(1)
+  })
+})
+
+describe('headless_browser_focus_tab', () => {
+  it('brings the tab it names to the front, and answers the user\'s hold with an error', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_focus_tab', { tab: 't2' })).toEqual({ tab: 't2', url: URL })
+    bench.takeover.take('reviewing the cart')
+    expect(await bench.call('headless_browser_focus_tab', { tab: 't1' })).toMatchObject({ error: expect.stringContaining('reviewing the cart') as string })
+    expect(bench.calls.focuses).toEqual(['t2'])
   })
 })

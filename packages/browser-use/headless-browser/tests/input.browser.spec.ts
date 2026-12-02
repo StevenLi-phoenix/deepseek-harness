@@ -194,6 +194,18 @@ describe.skipIf(!AVAILABLE)('the pointer in a real page', () => {
   }, 120_000)
 })
 
+describe.skipIf(!AVAILABLE)('tab focus in a real page', () => {
+  it('makes the tab it names the active one, and refuses a tab that is not open', async () => {
+    const app = await boot()
+    const first = await app.browser.open(`${app.base}/keys`)
+    const second = await app.browser.open(`${app.base}/menu`, true)
+    expect((await app.browser.listTabs()).find(tab => tab.active)?.id).toBe(second.tab)
+    expect(await app.browser.focusTab(first.tab)).toEqual({ tab: first.tab, url: `${app.base}/keys` })
+    expect((await app.browser.listTabs()).find(tab => tab.active)?.id).toBe(first.tab)
+    await expect(app.browser.focusTab('t99')).rejects.toThrow()
+  }, 120_000)
+})
+
 describe.skipIf(!AVAILABLE)('scrolling in a real page', () => {
   it('scrolls across, scrolls an element into view by selector or ref, and refuses a hidden one', async () => {
     const app = await boot()

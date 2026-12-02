@@ -262,7 +262,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
 | [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
-| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait` 和 `headless_browser_resize` |
+| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
 | [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console`、`headless_browser_network` 和 `headless_browser_javascript` |
 | [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
@@ -409,11 +409,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_wait`（`seconds`，0 到 10，和 Claude in Chrome 的等待一样）不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`；调用被取消时停止等待。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。
+`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_wait`（`seconds`，0 到 10，和 Claude in Chrome 的等待一样）不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`；调用被取消时停止等待。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；未打开的标签页回答错误。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多五个工具定义；结果是一个短对象。
+挂载本包的作用域里，每次请求多六个工具定义；结果是一个短对象。
 
 #### KV Cache 影响
 

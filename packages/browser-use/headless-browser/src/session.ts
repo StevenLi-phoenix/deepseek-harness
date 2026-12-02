@@ -1380,6 +1380,22 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Make one tab the active one and bring its page to the front, as Claude in Chrome's set_tab_focus selects a tab: the
+   * take-over view and the in-app page then show it, and later calls without a tab act on it.
+   * @param tabId - the tab.
+   * @returns the tab and its page URL.
+   * @throws TabNotFoundError - when no open tab has that id.
+   */
+  async focusTab(tabId: string): Promise<{ readonly tab: string; readonly url: string }> {
+    return await this.#guarded('focusing a tab', async () => {
+      const page = await this.page(tabId)
+      await this.tabs().activate(tabId)
+      this.#log.info('headless-browser: brought tab %s to the front', tabId)
+      return { tab: tabId, url: page.url() }
+    })
+  }
+
+  /**
    * Install a teach recording's capture in one tab, once per page: its current document from now on, and every later
    * one as it loads. The capture keeps sending after a recording stops; the recorder drops what arrives then.
    * @param tabId - the tab.
