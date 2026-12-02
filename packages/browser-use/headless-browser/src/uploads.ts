@@ -9,7 +9,7 @@
  * @module @deepseek-ai/dsh-headless-browser/uploads
  */
 
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 /** Most files one upload call attaches. */
@@ -43,6 +43,22 @@ export class UploadRefusedError extends Error {
 function inside(directory: string, path: string): boolean {
   const rel = relative(directory, path)
   return rel !== '' && !rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel)
+}
+
+/**
+ * Read one screenshot `headless_browser_snapshot` saved, for `headless_browser_upload_image`. Only a PNG inside the
+ * snapshot directory is read, links resolved first, so the tool can upload what the agent saw and no other file.
+ * @param dir - the snapshot directory.
+ * @param path - the path the snapshot tool returned.
+ * @returns the PNG's bytes.
+ * @throws UploadRefusedError - when the path is no PNG in the snapshot directory, or no longer exists.
+ */
+export async function readSnapshot(dir: string, path: string): Promise<Buffer> {
+  const [root, file] = await Promise.all([realpath(dir).catch(() => resolve(dir)), realpath(path).catch(() => undefined)])
+  if (file === undefined || !inside(root, file) || !file.endsWith('.png')) {
+    throw new UploadRefusedError(`${path} is not a screenshot headless_browser_snapshot saved; take one and pass the path it returns`)
+  }
+  return await readFile(file)
 }
 
 /** The upload directories and the size cap. */

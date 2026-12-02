@@ -61,6 +61,18 @@ const PAGES: Record<string, string> = {
   setTimeout(() => { throw new Error('late failure') }, 0)
 </script>`,
   '/api/items?page=2': '{"items":[]}',
+  '/drop': `<!doctype html><title>Drop</title><body style="margin:0">
+<div id="zone" style="width:300px;height:200px;background:#eee">Drop images here</div>
+<p id="plain" style="margin:0;height:40px">Plain text</p><p id="out"></p>
+<script>
+  const zone = document.getElementById('zone')
+  zone.addEventListener('dragover', (event) => { event.preventDefault() })
+  zone.addEventListener('drop', (event) => {
+    event.preventDefault()
+    const file = event.dataTransfer.files[0]
+    document.getElementById('out').textContent = file.name + ' ' + file.type + ' ' + file.size
+  })
+</script>`,
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -275,5 +287,16 @@ describe.skipIf(!AVAILABLE)('a script in a real page', () => {
     expect(await value('document.getElementById("where").textContent = "set"; 1')).toBe('value: 1')
     expect((await app.browser.read({ selector: '#where' })).text).toBe('set')
     await expect(app.browser.evaluate('location.href = "https://evil.example/"')).rejects.toThrow(ActionRefusedError)
+  }, 120_000)
+})
+
+describe.skipIf(!AVAILABLE)('dropping a file in a real page', () => {
+  it('drops a file on a drop zone at a point, and refuses a point where nothing accepts a drop', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/drop`)
+    const file = { name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('png-bytes') }
+    expect(await app.browser.dropFile({ x: 100, y: 100 }, file)).toMatchObject({ url: `${app.base}/drop`, point: { x: 100, y: 100 } })
+    expect((await app.browser.read({ selector: '#out' })).text).toBe('shot.png image/png 9')
+    await expect(app.browser.dropFile({ x: 100, y: 215 }, file)).rejects.toThrow('nothing at (100, 215) accepts a dropped file')
   }, 120_000)
 })

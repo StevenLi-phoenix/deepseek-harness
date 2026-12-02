@@ -58,6 +58,7 @@ import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
 import { isIllegalReturn, pinnedExpression, SCRIPT_TIMEOUT_MS, scriptOutcome, type EvaluateAnswer, type ScriptOutcome } from './javascript.ts'
 import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
+import { dropAt } from './drop.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
@@ -1943,6 +1944,32 @@ export class HeadlessBrowserSession {
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
       return { url: page.url(), outcome }
+    })
+  }
+
+  /**
+   * Drop one file on the page at a viewport point, as a person drags it onto a drop zone that has no file input. The
+   * guard judges the point like a click.
+   * @param at - the viewport point in CSS pixels.
+   * @param file - the file's name, type, and bytes.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the page URL and what the point hit.
+   * @throws ActionRefusedError - when the guard refuses the point.
+   * @throws Error - when no element there accepts a drop.
+   */
+  async dropFile(at: ViewportPoint, file: UploadPayload, tabId?: string): Promise<ActionOutcome> {
+    return await this.#guarded('dropping a file', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const point = await this.#decideAtPoint(page, at, 'click', false, tabId)
+      const taken = await page.evaluate(dropAt, { x: at.x, y: at.y, name: file.name, type: file.mimeType, data: file.buffer.toString('base64') })
+      if (!taken) {
+        throw new Error(`nothing at (${String(at.x)}, ${String(at.y)}) accepts a dropped file; drop on the page's drop zone, or attach to its file input`)
+      }
+      this.#log.info('headless-browser: dropped %d bytes at (%d, %d) on %s', file.buffer.length, at.x, at.y, pageOrigin(page.url()))
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), point }
     })
   }
 

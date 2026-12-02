@@ -54,6 +54,7 @@ const TOOL_NAMES = [
   'headless_browser_network',
   'headless_browser_javascript',
   'headless_browser_upload',
+  'headless_browser_upload_image',
   'headless_browser_credential',
   'headless_browser_batch',
 ]
@@ -378,6 +379,18 @@ describe('headless-browser plugin', () => {
       stoppedAt: 3,
       skipped: 1,
     })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('uploads a screenshot the snapshot tool saved to a file input, and no other file', async () => {
+    const app = await mount({ web: false })
+    const page = 'data:text/html,<title>avatar</title><input id="pic" type="file" onchange="document.title = this.files[0].name + \' \' + this.files[0].size">'
+    await app.call('headless_browser_open', { url: page })
+    const shot = await app.call('headless_browser_snapshot', {}) as { path: string }
+    expect(await app.call('headless_browser_upload_image', { snapshot: shot.path, selector: '#pic', filename: 'me.png' }))
+      .toMatchObject({ uploaded: { name: 'me.png' }, to: '#pic' })
+    expect(await app.call('headless_browser_tabs', {})).toMatchObject({ tabs: [{ title: { content: expect.stringMatching(/^me\.png \d+$/u) as string } }] })
+    expect(await app.call('headless_browser_upload_image', { snapshot: join(app.root, 'cookies.png'), selector: '#pic' }))
+      .toMatchObject({ error: expect.stringContaining('is not a screenshot headless_browser_snapshot saved') as string })
   }, 120_000)
 
   it.skipIf(!AVAILABLE)('installs the exit hook with the first launch, publishes guard decisions, and removes the hook on dispose', async () => {

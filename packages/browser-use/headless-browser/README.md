@@ -248,6 +248,7 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/javascript.ts`](src/javascript.ts) | A script run's page pin, its `return` retry, and the screening of what it returns, as Claude in Chrome does them |
 | [`src/page-log.ts`](src/page-log.ts) | Each tab's console messages and requests, kept per site from the page's load |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome's credential redaction for URLs and log text |
+| [`src/drop.ts`](src/drop.ts) | The page-side drop of a file at a viewport point, for `headless_browser_upload_image` |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
@@ -346,11 +347,11 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 
 #### What the model sees
 
-`headless_browser_upload` (`files`, and `selector` with `index` or `trigger`/`triggerAxId`) answers `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`, or `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`. `headless_browser_credential` takes an `action`: `create` and `fill` answer `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…" }`, `list` answers `{ "action": "list", "accounts": [ … ] }`, and no answer ever contains a password.
+`headless_browser_upload` (`files`, and `selector` with `index` or `trigger`/`triggerAxId`) answers `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`, or `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`. `headless_browser_credential` takes an `action`: `create` and `fill` answer `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…" }`, `list` answers `{ "action": "list", "accounts": [ … ] }`, and no answer ever contains a password. `headless_browser_upload_image` (`snapshot`, `selector`, `axId`, `x`, `y`, `filename`, `tab`) uploads a screenshot `headless_browser_snapshot` saved, as Claude in Chrome's upload_image does: attached to a file input named by selector or ref, or dropped at a viewport point onto a drop zone with no file input (an editor that takes a dragged image), the point judged like a click. It answers `{ "uploaded": { "name": "image.png", "bytes": 48213 }, "to": "#avatar", "url": "…" }`; a path that resolves to anything but a PNG in `snapshotDir` answers an error, so it uploads only what the agent saw, and a point where nothing accepts a drop answers an error too.
 
 #### Token effect
 
-Two more definitions on every request whose scope mounts the package; results are one short object, and the password never enters the context at all.
+Three more definitions on every request whose scope mounts the package; results are one short object, and the password never enters the context at all.
 
 #### KV Cache effect
 

@@ -248,6 +248,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
+| [`src/drop.ts`](src/drop.ts) | 在页面里把文件拖放到视口坐标处，供 `headless_browser_upload_image` 使用 |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
@@ -346,11 +347,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_upload`（`files`，加 `selector` 和 `index`，或 `trigger`/`triggerAxId`）交回 `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`，或 `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`。`headless_browser_credential` 接受一个 `action`：`create` 和 `fill` 交回 `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…" }`，`list` 交回 `{ "action": "list", "accounts": [ … ] }`，任何返回都不含密码。
+`headless_browser_upload`（`files`，加 `selector` 和 `index`，或 `trigger`/`triggerAxId`）交回 `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`，或 `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`。`headless_browser_credential` 接受一个 `action`：`create` 和 `fill` 交回 `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…" }`，`list` 交回 `{ "action": "list", "accounts": [ … ] }`，任何返回都不含密码。`headless_browser_upload_image`（`snapshot`、`selector`、`axId`、`x`、`y`、`filename`、`tab`）上传 `headless_browser_snapshot` 保存的截图，和 Claude in Chrome 的 upload_image 一样：传到 selector 或 ref 指定的文件输入框，或在视口坐标处拖放到没有文件输入框的放置区（接受拖入图片的编辑器），这个点按点击来判断。它交回 `{ "uploaded": { "name": "image.png", "bytes": 48213 }, "to": "#avatar", "url": "…" }`；路径解析后若不是 `snapshotDir` 里的 PNG 就交回错误，所以它只上传智能体看到过的截图；那个点上没有元素接受拖放时也交回错误。
 
 #### Token 影响
 
-挂载本包的作用域每次请求多两个定义；结果是一个短对象，密码根本不进上下文。
+挂载本包的作用域每次请求多三个定义；结果是一个短对象，密码根本不进上下文。
 
 #### KV Cache 影响
 

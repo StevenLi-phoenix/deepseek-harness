@@ -184,7 +184,7 @@ export function apply(ctx: Context, config: Config): void {
 
   registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
-  registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger }, offer)
+  registerFormTools(ctx, { browser, takeover, credentials, uploads, snapshotDir: config.snapshotDir, log: ctx.logger }, offer)
 
   registerBatchTool(ctx, { tools: offered })
 
