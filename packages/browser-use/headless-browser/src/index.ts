@@ -17,6 +17,8 @@ import { mkdir } from 'node:fs/promises'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
 import { registerBatchTool } from './batch-tool.ts'
+import { GifRecorder } from './gif.ts'
+import { recordedTool, registerGifTool } from './gif-tool.ts'
 import { registerDebugTools } from './debug-tools.ts'
 import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
@@ -161,11 +163,13 @@ export function apply(ctx: Context, config: Config): void {
     }
   }, 'headless-browser: close the browser')
 
-  // Every browser tool a batch step may name, as registered here.
+  // Every browser tool a batch step may name, as registered here, each adding its frame to a running GIF recording.
+  const recorder = new GifRecorder()
   const offered = new Map<string, ToolDefinition>()
   const offer = (scope: Context, definition: ToolDefinition): void => {
-    offered.set(definition.name, definition)
-    registerTool(scope, definition)
+    const recorded = recordedTool(definition, { browser, recorder, log: ctx.logger })
+    offered.set(recorded.name, recorded)
+    registerTool(scope, recorded)
   }
 
   registerBrowserTools(ctx, {
@@ -185,6 +189,8 @@ export function apply(ctx: Context, config: Config): void {
   registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
   registerFormTools(ctx, { browser, takeover, credentials, uploads, snapshotDir: config.snapshotDir, log: ctx.logger }, offer)
+
+  registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger })
 
   registerBatchTool(ctx, { tools: offered })
 

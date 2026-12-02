@@ -249,6 +249,8 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
 | [`src/drop.ts`](src/drop.ts) | 在页面里把文件拖放到视口坐标处，供 `headless_browser_upload_image` 使用 |
+| [`src/gif.ts`](src/gif.ts) | 整个浏览器唯一的 GIF 录制、每帧上画的标注，以及经 sharp 导出 |
+| [`src/gif-tool.ts`](src/gif-tool.ts) | `headless_browser_gif`，以及录制期间给每个浏览器动作添一帧的包装 |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
@@ -408,6 +410,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 #### Token 影响
 
 挂载本包的作用域里，每次请求多一个工具定义；结果里带着每一步自己的结果。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 录制工具
+
+#### 模型看到什么
+
+`headless_browser_gif`（`action`：`start`、`stop`、`export` 或 `clear`；`tab`、`filename`、`x`、`y`，以及 `clickIndicators`、`dragPaths`、`actionLabels`、`progressBar` 四个开关，省略时都开启）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义；结果是一个短对象，帧本身从不进入上下文。
 
 #### KV Cache 影响
 

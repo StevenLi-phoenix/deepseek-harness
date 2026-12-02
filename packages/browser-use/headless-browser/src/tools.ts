@@ -362,6 +362,15 @@ export function failure(action: string, error: unknown): { error: string } {
 }
 
 /**
+ * Whether a tool's result reports a failure: an `error` or a `blocked` refusal.
+ * @param result - what the tool returned.
+ * @returns true when the call failed.
+ */
+export function isFailure(result: unknown): boolean {
+  return typeof result === 'object' && result !== null && ('error' in result || 'blocked' in result)
+}
+
+/**
  * Run one tool body that reads the page without acting on it.
  * @param action - short description used in an unexpected failure message.
  * @param run - the browser operation.

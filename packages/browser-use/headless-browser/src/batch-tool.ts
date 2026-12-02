@@ -12,7 +12,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type InferValue, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { firstLine } from './error.ts'
-import { ERROR_SCHEMA, registerTool, renderJson, withoutBlankOptionals } from './tools.ts'
+import { ERROR_SCHEMA, isFailure, registerTool, renderJson, withoutBlankOptionals } from './tools.ts'
 
 /** The batch tool's own name, which no step may use. */
 export const BATCH_TOOL = 'headless_browser_batch'
@@ -53,15 +53,6 @@ interface StepResult {
  */
 function jsonOf(result: unknown): StepValue {
   return JSON.parse(JSON.stringify(result)) as StepValue
-}
-
-/**
- * Whether a step's result stops the batch: an `error` or a `blocked` refusal.
- * @param result - what the step's tool returned.
- * @returns true when the step failed.
- */
-function failed(result: unknown): boolean {
-  return typeof result === 'object' && result !== null && ('error' in result || 'blocked' in result)
 }
 
 /**
@@ -155,7 +146,7 @@ export function registerBatchTool(ctx: Context, deps: BatchToolDeps, register = 
           // A step's arguments that its schema refuses fail the step the way a call of its own would.
           return stop(index, tool.name, { error: firstLine(error) })
         }
-        if (failed(result)) return stop(index, tool.name, result)
+        if (isFailure(result)) return stop(index, tool.name, result)
         results.push({ name: tool.name, result: jsonOf(result) })
       }
       return { results }

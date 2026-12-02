@@ -249,6 +249,8 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/page-log.ts`](src/page-log.ts) | Each tab's console messages and requests, kept per site from the page's load |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome's credential redaction for URLs and log text |
 | [`src/drop.ts`](src/drop.ts) | The page-side drop of a file at a viewport point, for `headless_browser_upload_image` |
+| [`src/gif.ts`](src/gif.ts) | The browser's one GIF recording, the marks drawn over each frame, and the export through sharp |
+| [`src/gif-tool.ts`](src/gif-tool.ts) | `headless_browser_gif`, and the wrapper that adds each browser action's frame while a recording runs |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
@@ -408,6 +410,20 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 #### Token effect
 
 One more definition on every request whose scope mounts the package; a result carries each step's own result.
+
+#### KV Cache effect
+
+Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
+
+### Recording tool
+
+#### What the model sees
+
+`headless_browser_gif` (`action`: `start`, `stop`, `export`, or `clear`; `tab`, `filename`, `x`, `y`, and the `clickIndicators`, `dragPaths`, `actionLabels`, and `progressBar` switches, each on when omitted) records the browser's actions as an animated GIF, as Claude in Chrome's gif_creator does. `start` begins one recording for the whole browser with a frame of the page; every browser action that succeeds after it, a batch step included, adds a frame of the page it acted on, labelled with the action and its target and never with typed text; `stop` ends it with a last frame. `export` draws an orange ring at each clicked point, a red arrow along each drag, a label, and a progress bar, joins the frames (at most 800 pixels wide, each shown until the next action, between half a second and three, the last for two) into a looping GIF in `snapshotDir`, and answers `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`; with `x` and `y` it also drops the GIF onto the page there, judged like a click. A recording keeps 100 frames at most and reports the actions it left out in `dropped`; `clear` discards it. While the user holds control, it answers the hand-back error.
+
+#### Token effect
+
+One more definition on every request whose scope mounts the package; a result is one short object, and the frames never enter the context.
 
 #### KV Cache effect
 

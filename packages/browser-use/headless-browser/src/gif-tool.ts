@@ -1,0 +1,239 @@
+/**
+ * `headless_browser_gif` records the browser's actions as an animated GIF, as
+ * Claude in Chrome's gif_creator does ({@link GifRecorder}), and
+ * {@link recordedTool} makes each browser action add its frame while a
+ * recording runs: after the action succeeds, a frame of the page it acted on,
+ * labelled with what it did. The label names the action and its target, never
+ * the text typed, so a recording never shows a typed password.
+ *
+ * @module @deepseek-ai/dsh-headless-browser/gif-tool
+ */
+
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { firstLine } from './error.ts'
+import { renderGif, type FramePage, type GifAction, type GifRecorder } from './gif.ts'
+import type { ActionOutcome, UploadPayload, ViewportPoint } from './session.ts'
+import type { TakeoverState } from './takeover.ts'
+import { BLOCKED_SCHEMA, ERROR_SCHEMA, guarded, isFailure, outcomeFields, registerTool, renderJson } from './tools.ts'
+
+/** The browser operations the recording calls; the session class satisfies them. */
+export interface GifBrowser {
+  page(tabId?: string): Promise<FramePage>
+  dropFile(at: ViewportPoint, file: UploadPayload, tabId?: string): Promise<ActionOutcome>
+}
+
+/** What the recording tool and the recorded actions use. */
+export interface GifToolDeps {
+  readonly browser: GifBrowser
+  readonly takeover: TakeoverState
+  readonly recorder: GifRecorder
+  /** Where an export saves the GIF: the snapshot directory. */
+  readonly snapshotDir: string
+  readonly log: Pick<Context['logger'], 'info' | 'warn'>
+}
+
+/** Arguments of a recorded action, as its tool received them. */
+type ActionArgs = Readonly<Record<string, unknown>>
+
+/**
+ * Whether a call's arguments are an object, as every tool's are once its schema admitted them.
+ * @param args - the arguments.
+ * @returns true for an object.
+ */
+function isArgs(args: unknown): args is ActionArgs {
+  return typeof args === 'object' && args !== null
+}
+
+/**
+ * A string argument.
+ * @param args - the arguments.
+ * @param key - the argument's name.
+ * @returns its value when it is a string.
+ */
+function text(args: ActionArgs, key: string): string | undefined {
+  const value = args[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * A point the arguments name by two coordinates.
+ * @param args - the arguments.
+ * @param xKey - the name of the x coordinate.
+ * @param yKey - the name of the y coordinate.
+ * @returns the point when both are numbers.
+ */
+function pointOf(args: ActionArgs, xKey: string, yKey: string): ViewportPoint | undefined {
+  const x = args[xKey]
+  const y = args[yKey]
+  return typeof x === 'number' && typeof y === 'number' ? { x, y } : undefined
+}
+
+/**
+ * Name the target of an action that takes a selector, a ref, or a point.
+ * @param args - the arguments.
+ * @param verb - what the action does.
+ * @returns the action, with its point when it named one.
+ */
+function targeted(args: ActionArgs, verb: string): GifAction {
+  const point = pointOf(args, 'x', 'y')
+  const named = text(args, 'selector') ?? text(args, 'axId')
+  const target = named ?? (point === undefined ? 'the page' : `(${String(point.x)}, ${String(point.y)})`)
+  return { label: `${verb} ${target}`, ...point === undefined || named !== undefined ? {} : { point } }
+}
+
+/** The actions a recording frames, and how each frame names its action. */
+const RECORDED = new Map<string, (args: ActionArgs) => GifAction>([
+  // A recorded tool validated its arguments before it ran, so its required ones are there.
+  ['headless_browser_open', args => ({ label: `Open ${String(args['url'])}` })],
+  ['headless_browser_click', args => targeted(args, 'Click')],
+  ['headless_browser_type', args => targeted(args, 'Type into')],
+  ['headless_browser_key', args => ({ label: `Press ${String(args['text'])}` })],
+  ['headless_browser_hover', args => targeted(args, 'Hover over')],
+  ['headless_browser_drag', args => ({
+    label: 'Drag',
+    point: { x: Number(args['x']), y: Number(args['y']) },
+    to: { x: Number(args['toX']), y: Number(args['toY']) },
+  })],
+  ['headless_browser_scroll', args => ({ label: `Scroll ${text(args, 'selector') ?? text(args, 'axId') ?? text(args, 'to') ?? 'the page'}` })],
+  ['headless_browser_snapshot', () => ({ label: 'Screenshot' })],
+  ['headless_browser_upload', args => targeted(args, 'Upload to')],
+  ['headless_browser_upload_image', args => targeted(args, 'Upload a screenshot to')],
+  ['headless_browser_javascript', () => ({ label: 'Run JavaScript' })],
+  ['headless_browser_resize', args => ({ label: `Resize to ${String(args['width'])}x${String(args['height'])}` })],
+])
+
+/**
+ * Make one browser tool add a frame to a running recording after each call that succeeds.
+ * @param definition - the tool.
+ * @param deps - the recorder, the browser it takes frames from, and the log.
+ * @returns the tool, unchanged when its calls are never framed.
+ */
+export function recordedTool(definition: ToolDefinition, deps: Pick<GifToolDeps, 'browser' | 'recorder' | 'log'>): ToolDefinition {
+  const name = RECORDED.get(definition.name)
+  if (name === undefined) return definition
+  return {
+    ...definition,
+    execute: async (args, exec) => {
+      const result = await definition.execute(args, exec)
+      if (!deps.recorder.recording || isFailure(result) || !isArgs(args)) return result
+      const action = name(args)
+      const tab = text(args, 'tab')
+      try {
+        await deps.recorder.capture(await deps.browser.page(tab), action)
+      } catch (error: unknown) {
+        // A frame is a record of the action, never part of it: the action's own result stands.
+        deps.log.warn('headless-browser: recording a frame of %s failed: %s', definition.name, firstLine(error))
+      }
+      return result
+    },
+  }
+}
+
+/** Arguments of `headless_browser_gif`. */
+interface GifArgs {
+  readonly action: 'start' | 'stop' | 'export' | 'clear'
+  readonly tab?: string
+  readonly filename?: string
+  readonly x?: number
+  readonly y?: number
+  readonly clickIndicators?: boolean
+  readonly dragPaths?: boolean
+  readonly actionLabels?: boolean
+  readonly progressBar?: boolean
+}
+
+/**
+ * Register `headless_browser_gif`.
+ * @param ctx - the mounting scope's context.
+ * @param deps - the browser, control state, recorder, and snapshot directory.
+ * @param register - optional scoped registration decorator.
+ */
+export function registerGifTool(ctx: Context, deps: GifToolDeps, register = registerTool): void {
+  const recorder = deps.recorder
+  register(ctx, defineTool({
+    name: 'headless_browser_gif',
+    description: 'Record the browser\'s actions as an animated GIF, as Claude in Chrome\'s gif_creator does. start begins a recording with a frame of the page; every browser action that succeeds after it adds a frame of the page it acted on; stop ends it with a last frame; export draws the actions on the frames (rings at clicked points, arrows along drags, labels, a progress bar), saves the GIF, and returns its path, or drops it onto the page at x and y; clear discards the recording. Labels name each action\'s target, never typed text.',
+    parameters: {
+      action: { type: 'string', required: true, enum: ['start', 'stop', 'export', 'clear'], description: 'start, stop, export, or clear the recording.' },
+      tab: { type: 'string', description: 'Tab whose page start and stop frame; the active tab when omitted.' },
+      filename: { type: 'string', description: 'File name an export saves as, ending in .gif; recording-<time>.gif when omitted.' },
+      x: { type: 'number', description: 'Viewport x of a drop zone to drop an export onto; give with y.' },
+      y: { type: 'number', description: 'Viewport y of that drop zone; give with x.' },
+      clickIndicators: { type: 'boolean', description: 'Draw an orange ring where a point was clicked; true when omitted.' },
+      dragPaths: { type: 'boolean', description: 'Draw a red arrow along each drag; true when omitted.' },
+      actionLabels: { type: 'boolean', description: 'Label each frame with its action; true when omitted.' },
+      progressBar: { type: 'boolean', description: 'Draw an orange progress bar along the bottom; true when omitted.' },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              action: { type: 'string', required: true },
+              recording: { type: 'boolean', required: true },
+              frames: { type: 'integer', required: true },
+              dropped: { type: 'integer' },
+              path: { type: 'string' },
+              bytes: { type: 'integer' },
+              to: { type: 'string' },
+              url: { type: 'string' },
+              note: { type: 'string' },
+            },
+          },
+          BLOCKED_SCHEMA,
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    execute: async (args: GifArgs) => {
+      if ((args.x === undefined) !== (args.y === undefined)) return { error: 'give both x and y, or neither' }
+      const name = args.filename ?? `recording-${new Date().toISOString().replaceAll(':', '-')}.gif`
+      if (!/^[^/\\]{1,128}\.gif$/u.test(name)) return { error: 'filename must be a plain file name ending in .gif, without / or \\' }
+      return await guarded(deps, `${args.action === 'export' ? 'exporting' : 'recording'} the GIF`, async () => {
+        const state = (): { action: string; recording: boolean; frames: number; dropped?: number } => ({
+          action: args.action, recording: recorder.recording, frames: recorder.frames.length,
+          ...recorder.dropped === 0 ? {} : { dropped: recorder.dropped },
+        })
+        if (args.action === 'clear') {
+          recorder.clear()
+          return state()
+        }
+        if (args.action === 'start') {
+          recorder.start()
+          await recorder.capture(await deps.browser.page(args.tab))
+          deps.log.info('headless-browser: started a GIF recording')
+          return state()
+        }
+        if (args.action === 'stop') {
+          await recorder.capture(await deps.browser.page(args.tab))
+          recorder.stop()
+          return state()
+        }
+        const [first, ...rest] = recorder.frames
+        if (first === undefined) return { error: 'nothing is recorded; start a recording, act, and stop it first' }
+        const gif = await renderGif([first, ...rest], {
+          clickIndicators: args.clickIndicators !== false,
+          dragPaths: args.dragPaths !== false,
+          actionLabels: args.actionLabels !== false,
+          progressBar: args.progressBar !== false,
+        })
+        await mkdir(deps.snapshotDir, { recursive: true })
+        const path = join(deps.snapshotDir, name)
+        await writeFile(path, gif)
+        deps.log.info('headless-browser: exported a %d-frame GIF of %d bytes', recorder.frames.length, gif.length)
+        const saved = { ...state(), path, bytes: gif.length }
+        if (args.x === undefined || args.y === undefined) return saved
+        const point = { x: args.x, y: args.y }
+        const outcome = await deps.browser.dropFile(point, { name, mimeType: 'image/gif', buffer: gif }, args.tab)
+        return { ...saved, to: `point (${String(point.x)}, ${String(point.y)})`, url: outcome.url, ...outcomeFields(outcome.url, outcome) }
+      })
+    },
+    presentCall: args => ({ card: 'generic', title: `${args.action.charAt(0).toUpperCase()}${args.action.slice(1)} the GIF recording`, kind: 'execute' }),
+  }))
+}

@@ -56,6 +56,7 @@ const TOOL_NAMES = [
   'headless_browser_upload',
   'headless_browser_upload_image',
   'headless_browser_credential',
+  'headless_browser_gif',
   'headless_browser_batch',
 ]
 
@@ -391,6 +392,22 @@ describe('headless-browser plugin', () => {
     expect(await app.call('headless_browser_tabs', {})).toMatchObject({ tabs: [{ title: { content: expect.stringMatching(/^me\.png \d+$/u) as string } }] })
     expect(await app.call('headless_browser_upload_image', { snapshot: join(app.root, 'cookies.png'), selector: '#pic' }))
       .toMatchObject({ error: expect.stringContaining('is not a screenshot headless_browser_snapshot saved') as string })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('records the actions of a real page as a GIF, batch steps included, and exports it', async () => {
+    const app = await mount({ web: false })
+    await app.call('headless_browser_open', { url: 'data:text/html,<title>gif</title><body style="margin:0;height:100vh;background:#fff">' })
+    expect(await app.call('headless_browser_gif', { action: 'start' })).toEqual({ action: 'start', recording: true, frames: 1 })
+    await app.call('headless_browser_click', { x: 40, y: 40 })
+    await app.call('headless_browser_batch', { actions: [
+      { name: 'headless_browser_drag', input: { x: 10, y: 10, toX: 200, toY: 120 } },
+      { name: 'headless_browser_key', input: { text: 'Escape' } },
+    ] })
+    expect(await app.call('headless_browser_gif', { action: 'stop' })).toEqual({ action: 'stop', recording: false, frames: 5 })
+    const exported = await app.call('headless_browser_gif', { action: 'export', filename: 'run.gif' }) as { path: string; bytes: number }
+    expect(exported).toMatchObject({ action: 'export', frames: 5, path: join(app.root, 'snapshots', 'run.gif') })
+    const header = readFileSync(exported.path).subarray(0, 6).toString('latin1')
+    expect(header).toBe('GIF89a')
   }, 120_000)
 
   it.skipIf(!AVAILABLE)('installs the exit hook with the first launch, publishes guard decisions, and removes the hook on dispose', async () => {
