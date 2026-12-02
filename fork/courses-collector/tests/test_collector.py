@@ -15,7 +15,7 @@ from unittest.mock import patch
 from courses_collector.cli import main, write_report
 from courses_collector.collector import AREAS, collect, human_summary
 from courses_collector.config import BRIGHTSPACE_ORIGIN, COURSES_API_BASE, Config, load_config
-from courses_collector.model import Course, Material, ReadError
+from courses_collector.model import Course, Material, ReadError, RenderUnavailable
 from courses_collector.pages import PageCapture, PageLink, PageRow, RenderedPageReader
 from courses_collector.store import Courses
 from courses_collector.transport import MAX_FILE, Brightspace, Reply, ResponseTooLarge
@@ -240,12 +240,26 @@ class CollectorTests(unittest.TestCase):
                 row = self.course(report, 'discussions')
                 self.assertEqual((row['status'], row['http_status'], row['count']), (classification, status, 0))
 
-    def test_areas_selection_and_explicit_gradescope_failure(self):
+    def test_unavailable_renderer_is_a_hard_failure_not_needs_ui(self):
+        def capture(url, area):
+            raise RenderUnavailable('rendered fallback requires the optional browser dependency')
+        page = RenderedPageReader(ORIGIN, capture)
+        self.wire.add_assignment(submissions=Reply(403, b''))
+        self.wire.lms[f'{LE}/discussions/forums/'] = Reply(403, b'')
+        report = self.run_areas('assignments', 'discussions', dry=True, page=page)
+        for area in ('assignments', 'discussions'):
+            with self.subTest(area=area):
+                row = self.course(report, area)
+                self.assertEqual((report['areas'][area]['status'], row['status']), ('failed', 'failed'))
+                self.assertIn('optional browser dependency', row['reason'])
+
+    def test_areas_selection_and_course_without_gradescope_is_checked_from_config(self):
         report = self.run_areas('gradescope', dry=True)
         self.assertEqual(list(report['areas']), ['gradescope'])
-        self.assertFalse(report['ok'])
+        self.assertTrue(report['ok'])
         self.assertFalse(self.wire.requests)
-        self.assertEqual(self.course(report, 'gradescope')['reason'], 'not_implemented')
+        row = self.course(report, 'gradescope')
+        self.assertEqual((row['status'], row['source'], row['count']), ('checked', 'config', 0))
         self.assertEqual(len(AREAS), 8)
 
     def test_announcements_are_verbatim_incremental_and_never_in_reports(self):
@@ -460,6 +474,16 @@ class CollectorTests(unittest.TestCase):
                 COURSE.slug: {'id': COURSE.id, 'org_unit_id': COURSE.org_unit_id},
             }}), encoding='utf-8')
             self.assertEqual(load_config(str(config)), Config(BRIGHTSPACE_ORIGIN, COURSES_API_BASE, (COURSE,)))
+            for gradescope, accepted in ((4242, True), (0, False), ('4242', False), (True, False)):
+                with self.subTest(gradescope=gradescope):
+                    config.write_text(json.dumps({'courses_base_url': COURSES_API_BASE, 'brightspace_origin': BRIGHTSPACE_ORIGIN, 'courses': {
+                        COURSE.slug: {'id': COURSE.id, 'org_unit_id': COURSE.org_unit_id, 'gradescope_course_id': gradescope},
+                    }}), encoding='utf-8')
+                    if accepted:
+                        self.assertEqual(load_config(str(config)).courses[0].gradescope_course_id, gradescope)
+                    else:
+                        with self.assertRaisesRegex(ReadError, 'invalid private course entry'):
+                            load_config(str(config))
             report = Path(folder) / 'report.json'
             write_report(str(report), '{}\n')
             self.assertEqual(report.read_text(encoding='utf-8'), '{}\n')

@@ -9,7 +9,7 @@ from urllib.request import Request
 
 from .config import COURSES_API_BASE
 from .model import Course, Material, ReadError
-from .transport import Fetch, MAX_JSON, _check_header, fetch_https, json_body
+from .transport import Fetch, MAX_JSON, check_header, fetch_https, json_body
 
 SECRET_QUERY = {"token", "access_token", "code", "session", "key", "auth", "sig", "signature", "exp", "d2lsessionval"}
 STAMP = "courses-collector/v1 "
@@ -56,7 +56,7 @@ class Courses:
     def __init__(self, base_url: str, pat: str, fetch: Fetch = fetch_https, *, dry_run: bool = False):
         if fetch is fetch_https and base_url != COURSES_API_BASE:
             raise ReadError("courses base URL is not the approved API endpoint; no credentials sent")
-        _check_header(pat)
+        check_header(pat)
         self._base_url, self._fetch, self._dry_run = base_url, fetch, dry_run
         self._auth = {"Authorization": "Bearer " + pat, "X-Courses-Agent": "courses-collector"}
         self._inventories: dict[str, dict[str, dict]] = {}

@@ -61,7 +61,8 @@ def json_body(reply: Reply):
         raise ReadError("response was not JSON", reply.status) from None
 
 
-def _check_header(secret: str) -> None:
+def check_header(secret: str) -> None:
+    """Reject an empty credential or one with non-printable ASCII before any request."""
     if not secret or any(not 32 <= ord(char) <= 126 for char in secret):
         raise ReadError("missing or invalid runtime credential")
 
@@ -83,7 +84,7 @@ class Brightspace:
     def __init__(self, base_url: str, le_version: str, cookie: str, fetch: Fetch = fetch_https):
         if fetch is fetch_https and base_url != BRIGHTSPACE_ORIGIN:
             raise ReadError("Brightspace origin is not the approved NYU endpoint; no credentials sent")
-        _check_header(cookie)
+        check_header(cookie)
         self.base_url = base_url
         self.le_version = le_version
         self._cookie = cookie
