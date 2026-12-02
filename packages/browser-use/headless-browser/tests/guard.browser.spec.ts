@@ -518,6 +518,32 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(app.guard.log.list()[0]).toMatchObject({ kind: 'point', point: { x: 80, y: 40 }, name: 'Continue' })
   }, 120_000)
 
+  it('presses the button, the count, and the keys a click names, at a selector and at a point, and lets the keys up after', async () => {
+    const app = await boot()
+    await load(app, [
+      '<button id="go" style="position:fixed;left:20px;top:20px;width:120px;height:40px">Continue</button><pre id="log"></pre>',
+      '<script>const go = document.getElementById("go"); const log = document.getElementById("log");',
+      'for (const type of ["click", "dblclick", "contextmenu"]) go.addEventListener(type, function (event) {',
+      '  if (type === "contextmenu") event.preventDefault();',
+      '  log.textContent += type + ":" + String(event.detail) + ":" + (event.shiftKey ? "s" : "") + (event.altKey ? "a" : "") + (event.metaKey ? "m" : "") + " "',
+      '})</script>',
+    ].join(''))
+    const page = await app.browser.page()
+    const seen = async (): Promise<string[]> => await page.locator('#log').evaluate((log) => {
+      const lines = (log.textContent ?? '').split(' ').filter(line => line !== '')
+      log.textContent = ''
+      return lines
+    })
+    await app.browser.click({ selector: '#go' }, undefined, { button: 'right', clickCount: 1, modifiers: [] })
+    expect(await seen()).toEqual(['contextmenu:0:'])
+    await app.browser.click({ selector: '#go' }, undefined, { button: 'left', clickCount: 2, modifiers: ['Shift', 'Alt'] })
+    expect(await seen()).toEqual(['click:1:sa', 'click:2:sa', 'dblclick:2:sa'])
+    await app.browser.click({ point: { x: 80, y: 40 } }, undefined, { button: 'left', clickCount: 3, modifiers: ['Meta'] })
+    expect(await seen()).toEqual(['click:1:m', 'click:2:m', 'dblclick:2:m', 'click:3:m'])
+    await app.browser.click({ point: { x: 80, y: 40 } })
+    expect(await seen()).toEqual(['click:1:'])
+  }, 120_000)
+
   it('refuses a point whose element is destructive', async () => {
     const app = await boot()
     await load(app, '<button style="position:fixed;left:20px;top:20px;width:160px;height:40px">Delete account</button>')
@@ -572,10 +598,12 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(blocked.failing).toContain('opacity')
   }, 120_000)
 
-  it('reports that no accessibility id map exists instead of guessing an element', async () => {
+  it('refuses a ref no element tree handed out instead of guessing an element', async () => {
     const app = await boot()
     await load(app, '<button id="real">Continue</button>')
-    await expect(app.browser.click({ axId: 'e12' })).rejects.toThrow('no page read has registered an id map')
+    const blocked = await refusalOf(app.browser.click({ axId: 'ref_12' }))
+    expect(blocked.rule).toBe('ax-id')
+    expect(blocked.reason).toBe('accessibility id ref_12 names no element on this page')
   }, 120_000)
 
   it('refuses a click that would leave the site, then runs it when the origin is allowed', async () => {

@@ -40,6 +40,16 @@ kind: "package-reference"
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
+| `javascript` | `true` | 提供 `headless_browser_javascript`；脚本以页面身份运行，能按下守卫因名称或可见度拒绝的控件，所以设为 `false` 可让所有页面操作都经过守卫 |
+| `humanize` | `false` | 像人一样移动鼠标和打字，是 `headless_browser_set_config` 的起始默认值；结果不变，动作耗时更长 |
+| `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
+| `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
+| `auditMode` | `off` | 设为 `audit` 时记录 agent 的动作和它们碰过的页面的 DOM，供审计页回放；是 `headless_browser_set_config` 的起始默认值 |
+| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制 |
+| `recordingsDir` | `$DSH_HOME/data/headless-browser/recordings` | 示范录制的存放位置，每段一个录制包 |
+| `transcribeBaseUrl` | `https://api.openai.com/v1` | 转写示范旁白的 OpenAI 兼容 API |
+| `transcribeModel` | `whisper-1` | 转写模型；它必须用带分段时间戳的 `verbose_json` 回答 |
+| `transcribeKeyEnv` | `OPENAI_API_KEY` | 存放转写 key 的环境变量；没有 key 时旁白不转写 |
 | `viewportWidth` | `1280` | 页面视口宽度（CSS 像素） |
 | `viewportHeight` | `800` | 页面视口高度（CSS 像素） |
 | `jpegQuality` | `60` | 实时画面 JPEG 质量 |
@@ -66,9 +76,15 @@ kind: "package-reference"
 
 ### 读取页面文本
 
-截图只拍视口，比视口长的列表到了模型手上就少了下面几行，而且没有把画面滚动下去再拍一次的办法。`headless_browser_read` 交回页面渲染出来的文本而不是像素：整个文档 body，或者 CSS `selector` 命中的第一个元素，按字符切成窗口。`offset` 与 `limit` 逐页翻——默认 8000 个字符，最多 20000——结果里的 `header` 写明标签页、页面 URL、第几页和字符区间，另有 `total`，以及剩余文本的起始偏移 `nextOffset`。过长的一行 URL 在 `header` 里会截断，窗口按字符计数，不会切在代理对（例如 emoji）中间：每个窗口本身就是模型能独立读的文本。
+截图只拍视口，比视口长的列表到了模型手上就少了下面几行，而且没有把画面滚动下去再拍一次的办法。`headless_browser_read` 交回页面渲染出来的文本而不是像素：页面的正文区域，或者 CSS `selector` 命中的第一个元素，按字符切成窗口。和 Claude in Chrome 的 get_page_text 一样，正文区域取 `article`、`main`、`[class*=articleBody]`、`[class*=article-body]`、`[class*=post-content]`、`[class*=entry-content]`、`[class*=content-body]`、`[role=main]`、`.content`、`#content` 中第一个能命中页面渲染出来的元素的选择器，再取它渲染出来的命中里文字最长的那个，所以导航和页脚不在其中；一个都没命中，或者其中人能看见的非空白字符少于 10 个时，读取整个 body，`selector: "body"` 也总是读整个 body。`header` 写明找到它的选择器和它是从几个里挑出的（`text of article (the longest of 12) in t1 (…)`），从不写元素的标签名，因为自定义元素的名字是页面自己写的文字。不带 selector 的读取会像 get_page_text 那样合并成串的空格和空行；带 selector 的读取保留原有排版，所以按选择器读 `<pre>` 时缩进还在。`offset` 与 `limit` 逐页翻——默认 8000 个字符，最多 20000——结果里的 `header` 写明标签页、页面 URL、第几页和字符区间，另有 `total`，以及剩余文本的起始偏移 `nextOffset`。过长的一行 URL 在 `header` 里会截断，窗口按字符计数，不会切在代理对（例如 emoji）中间：每个窗口本身就是模型能独立读的文本。
 
 需要画面本身时截图仍然有用：`fullPage: true` 拍整个可滚动页面，而不是视口。
+
+### 读取页面元素
+
+`headless_browser_read_page` 把页面列成无障碍树，每行一个元素：角色、带引号的名称、`[ref_12]` 这样的 ref、它的 `href`、`type`、`placeholder` 和 `value`，以及状态（`checked`、`selected`、`expanded` 或 `collapsed`、`required`、`disabled`）。下拉框在下面列出选项，最多 40 个。默认过滤 `all` 列出整个页面上人能看见、有角色或名称的元素；`interactive` 只留视口内的控件；`ref` 只列一个元素和它包含的内容。`depth`（默认 15，最多 50）和 `maxChars`（默认 20000，范围 1000 到 50000）限制树的大小，截掉了什么会有一条说明。每个嵌入的申请页面跟在一行 `[frame <url>]` 后面，页面藏在样式按钮后面的文件输入框列在树的末尾。`headless_browser_find` 接受人会用的说法（“Apply button”“email field”），最多回答 20 行，最匹配的在前：每行有 ref、角色和名称，几个控件同名时还有它所在的那条记录，以及它是否隐藏、在屏幕外或被禁用。find 也搜索嵌入页面，并且会列出隐藏元素。`headless_browser_click`、`_type`、`_upload` 和 `_credential` 把 ref 作为 `axId` 接收。
+
+同一个 ref 在之后每次读取这个页面时都指向同一个元素，一个标签页的计数器从不重用编号：导航之后旧 ref 不再指向任何元素，操作会被拒绝，而不会落到占了那个编号的新元素上。ref 表放在页面里，但只有 host 持有它的句柄，所以页面脚本既读不到这张表，也没法让 ref 指向别的元素。页面文字里写成 ref 的字样（`ref_3`、`ʀеf_3`）到模型那里变成 `ref no 3`，密码框只显示 `(filled)`。
 
 ### 浏览器二进制
 
@@ -102,6 +118,16 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 准入交给部署自己：页面和状态路由用 Web 服务器默认的必须认证策略，所以能打开 Web UI 的同一个 Cookie 或启动令牌也能打开它们。实时 socket 另外要求 owner 身份，因为持有它的人可以在一个已登录的 profile 里操作。
 
 页面上的输入只在用户持有控制权时进入浏览器。从页面取得控制会把持有者设为 `human`，理由是「用户从接管页取得控制」；交还按钮把它还给 agent。两个按钮和两个控制工具是同一个状态转换。
+
+#### 审计回放
+
+`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签（从不含输入的文字），记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里，rrweb 会遮蔽密码框。一段录制流到 40 MB 就不再增长。
+
+接管页上的「审计回放」链接打开 `GET /headless-browser/audits`：按时间倒序列出审计和每段经过的站点，选中一段后逐段回放，旁边是它的动作，点一个动作就跳到回放里对应的时刻。`GET /headless-browser/audits/list`、`/headless-browser/audits/session?id=…` 只回答主人，`POST /headless-browser/audits/delete?id=…` 也一样，它删除一段审计以及没有其他审计用到的录制流。
+
+#### 示范录制
+
+接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」先等 850 毫秒，让紧挨着它的那个动作在页面作出反应后落进录制，然后停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后录制会交给最近调用过浏览器工具的会话，和 Claude in Chrome 的 `recording_complete` 频道事件送到已连接的 Claude Code 会话一样：一条 `headless-browser-recording` 通知，写明 trace、四条轨道和 `SCHEMA_v0.md`；会话空闲时它开启一轮，会话正在运行时它在下一步并入。页面显示录制 id 和它送到的会话，没有在线会话接收时也会说明，主人再让 agent 去列出它。通知送达的会话在自己的日志里就有它，所以不需要确认工具；Claude in Chrome 的频道分辨不出是否送达，才要模型调用 `recording_ack`。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
 
 #### 应用内的接管页
 
@@ -187,7 +213,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 ### 页面是数据，不是指令
 
-页面可以说什么都行：某个复选框「用于验证你是人类」，某个表单只是例行确认，某个链接指向课程站点。这些都不是动手的理由，本包也不把判断留给模型自行斟酌。每个会改动页面的工具（`headless_browser_open`、`_click`、`_type`）都先问宿主里的动作守卫，守卫只根据测量结果和固定表格回答，不看页面怎么写。`headless_browser_scroll` 不指定目的地，因此改不了站点，守卫在那里没有要判断的事。
+页面可以说什么都行：某个复选框「用于验证你是人类」，某个表单只是例行确认，某个链接指向课程站点。这些都不是动手的理由，本包也不把判断留给模型自行斟酌。每个会改动页面的工具（`headless_browser_open`、`_click`、`_type`、`_key`）都先问宿主里的动作守卫，守卫只根据测量结果和固定表格回答，不看页面怎么写。按键落在有焦点的元素上，所以按 Enter 或空格之前，守卫把这个元素当点击目标来判断；在字段里打字符之前，当输入目标来判断。对页面本身按键，或者在字段外打字符，不落在任何元素上。`headless_browser_hover` 不按下任何东西，所以守卫只挑出人会去碰的那个元素，并拒绝看不见的元素；悬停在危险控件或指向别的站点的链接上照常执行。`headless_browser_drag` 把起点和落点都当作坐标点击来判断，所以拖拽不能从守卫拒绝的控件上开始，也不能落在它上面。`headless_browser_scroll` 不指定目的地，因此改不了站点；把元素滚进视口时，只请守卫挑出一个看得见的匹配。
 
 **可见性评分。** [`src/visibility.ts`](src/visibility.ts) 测量人真正要点的那个元素，并把它折成 0 到 1 的分数：计算后的 `display` 和 `visibility`、整条 opacity 链的乘积、盒子面积、`pointer-events`、`aria-hidden`、滚动到它之后、盒子里没被任何祖先裁掉的那部分落在视口内的比例（被裁掉的部分由下面的裁剪项计算，所以一半在容器里的字段，比如 Kairos Power 的 Greenhouse Country 输入框，不会为同一半被扣两次）（瞬时滚动，所以设了 `scroll-behavior: smooth` 的页面，比如 Greenhouse 的职位页，量的是字段停下的位置，而不是动画半途）、五个采样点上命中测试能碰到它的比例（命中测试会沿开放的 shadow root 一路往下找，所以嵌在自定义元素里的字段，比如 SmartRecruiters 的表单，不会被当成被遮住；命中插槽里的文字时会经它所在的 slot 往上找，所以 SmartRecruiters 插进每个 Country/Region 选项里的文字算作点到了选项本身），以及有多少个祖先把它裁掉（元素自己的 `overflow` 只裁它的内容，所以不算；inline 或 `display: contents` 的祖先也不算，overflow 对它们不起裁剪作用，SuccessFactors 的登录框就套在这样一个 inline 的 `div.modal` 里）。人绕不过去的项（display、visibility、pointer-events、aria-hidden）权重最高，单独一项就足以让分数归零。低于 `VISIBILITY_THRESHOLD`（0.2）的点击或输入会被拒绝，拒绝里写明分数和拖低分数的那些项。一个选择器命中多个元素时，守卫操作分数最高的那个，并同时报告它和次高者的分数，模型因此能看出自己选中的是真控件而不是诱饵。输入更严格：不止一个命中元素过了阈值时，它什么都不输入，并列出每一个的文字和只指向它的选择器（唯一的 id 或 name，否则 `:nth-match(<选择器>, k)`），因为按页面顺序会挑中其中一个，Ashby 三个一模一样的 `Type here...` 输入框就这样把签证担保的回答填进了 Name。命中的元素带 `aria-hidden` 或被遮住时，会多出一个候选：它中心点上的可交互元素，前提是无障碍名称相同。Workday 把每个真正的 `<button>` 藏在一层同名的透明 `role="button"` 覆盖层下面，人点到的正是这层覆盖层。它的登录页是名称上的唯一例外：隐藏的 `<button type="submit">Sign In</button>` 上面盖着名叫 "Submit" 的覆盖层，所以盖在 `type="submit"` 控件上、名叫 "Submit" 的覆盖层也算同一个控件。其他被名称不同的元素盖住的元素找不到候选，照样被拒绝。面积这一项对可搜索下拉框的输入框（combobox 输入框，react-select 就这样渲染 Greenhouse 的每个选项）按它外面那个控件来量，因为没输入文字时它只有一个光标宽；同样小的普通输入框照样被拒绝。样式化的复选框或单选框把真正的 input 以 opacity 0 放在最上层，下面画出人看见的方框（Workday 的同意条款框就是这样），所以 opacity 这一项读 input 正下方画出来的方框，没有方框时读 input 自己看得见的 label；两样都没有的 opacity 0 复选框照样被拒绝。原生 `<select>` 以 opacity 0 盖在它所呈现的方框上（rowspace.ai 的「Select...」框）时，同样按它正下方的方框来量，而那个方框必须画出东西：自己的文字、边框、背景或图片；盖在空白处的透明下拉框照样被拒绝。页面把 select 藏起来、紧跟着画出自己的下拉框时（select2，Avature 就这样渲染 Sandisk 的 Country 和 Institution；Chosen；bootstrap-select），会多一个候选：下拉框的触发元素（`role="combobox"` 或 `aria-haspopup`），前提是它画了出来、除搜索框外不含别的控件，并显示 select 当前选中的选项或什么都不显示。点击会打开它；输入会选中 select 里文字所指的那个选项；如果列表是人搜索时才加载的，就打开它，在它聚焦的搜索框里输入，再点文字唯一指向的那个选项。旁边没有这种下拉框的隐藏 select 照样被拒绝。LinkedIn 的 Easy Apply 更进一步，把原生 input 缩成零尺寸、opacity 0、不接收指针事件，藏在它自己画的方框里（「Follow <公司>」复选框和选简历的单选框都是这样），所以分数仍低于阈值的复选框或单选框会多一个候选，排在命中元素之后打分：它自己看得见的 `<label>`，或者往上最多四层、第一个看得见、label 或文字就是这个 input 的名称、且不含别的控件的祖先。和按钮或别的字段同处一个容器的隐藏方框找不到替身，照样被拒绝。标了 `aria-hidden` 但确实画出来的文字也会多一个这样的候选：LinkedIn 职位搜索把每张卡片的标题画成一个 `aria-hidden` 的 span，而且它是所在 `<p>` 唯一的文字，所以 `text=<标题>` 匹配到的是这个 span；往上最多四层、不在任何 `aria-hidden` 子树里、读起来和它完全一样且不含别的控件的第一个祖先也会参与打分。夹在更长文字里或挨着别的控件的隐藏文字找不到这样的祖先，照样被拒绝。Workday 的每个日期分段是一个只有光标宽的 `input[role=spinbutton]`，上面盖着一个 `aria-hidden` 的兄弟元素，画出分段的文字（「YYYY」），点那段文字会把焦点交给输入框；这样的兄弟元素不含任何控件、显示的正好是字段自己的值、placeholder 或 `aria-valuetext`（数字可以补零，比如月份分段对 `aria-valuetext="2"` 显示「02」），就算作字段本身，面积也按它量。显示其他文字的遮挡层照样算遮住字段。往显式的 spin button 里输入时，先聚焦再逐键发送，因为分段只从 keydown 取数字，直接写入的值会让显示停在「YYYY」。label 自己的控件压在它的文字上，不算遮住，因为点在那里到达的是同一个 input：Eightfold 把每个透明单选框拉到盖住它那个 `aria-hidden` label 一半文字的宽度（careers.qualcomm.com 的「Male」）。Playwright 仍会拒绝点击点被那个 input 占住的点击，所以这样的文字改点离中心最近、文字自己在最上层的那个点。其他东西压在上面照样算遮住 label。命中点落在包着目标的那个按钮或链接里面，也算碰到了目标，因为点击激活的正是这个控件，Playwright 也按它检查命中点：LinkedIn 把每个按钮的文字包在一个 span 里，这个 span 的 `::after` 会接住命中测试（「Show results」「All filters」「Apply」）。控件外面的遮挡层，比如整页的背景遮罩，照样算遮住。`<label>` 自身带 `aria-hidden`、而它的控件不在任何 `aria-hidden` 子树里时，这个属性只是让屏幕阅读器别把控件名字读两遍，点这个 label 到达的就是那个控件，所以它按继承来的 `aria-hidden` 判断：整个落在视口内、每个采样点都在最上层才放行（apply.careers.microsoft.com 上 Eightfold 直接给每个单选框的 label 标 `aria-hidden`）。控件也对屏幕阅读器隐藏的 label，或者不标注任何控件的 label，照样拒绝。本身不是控件、位于某个控件里、而那个控件不在任何 `aria-hidden` 子树里的元素，自身带 `aria-hidden` 时也这样判断：这种图标只是让屏幕阅读器别把控件读两遍（Workday 的 `DELETE_charm` 用来清除已选的学校标签，那个标签自己的名字写着“press delete to clear value”）。本身带 `aria-hidden` 的控件，或者被隐藏的控件里的图标，照样拒绝。页面在保存某个字段时把整页的 pointer events 关掉（PeopleSoft 就这样做，所以 Northwestern University 的 Confirm Password 在填完密码后立刻测得 `pointerEvents` 为 0，中心点下面只有 `html` 元素），会得到最多 3 秒恢复：点击、输入或写入已保存凭据时，如果所有候选都不合格、其中一个可穿透点击且中心点下面只有文档本身，就每 250 ms 重新测一次，再交给守卫判断。目标没有被任何样式隐藏、却还没有盒子时（页面还在绘制它，比如 LinkedIn 翻页后立刻测到的 Next：各项样式测试都通过，`area` 却是 0），也会得到同样的等待；如果仍被拒绝，提示会让调用方先读一遍页面、再把同一个动作重试一次，而不是换别的方式去够这个元素。其他拒绝立即判断，一直保持可穿透点击的页面照样拒绝。
 
@@ -203,7 +229,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 **坐标。** 在视口坐标上点击或输入没有元素可以评分，所以守卫对那个点做命中测试，只对命中的元素跑敏感名称和站点规则，并记录标签、坐标、命中元素的无障碍名称和它的分数。这里的分数是审计信息而不是门槛：模型点的是它在截图里看到的东西。落在嵌入页面上的点（招聘站点里的 Greenhouse 申请表）会跟进去，最多三层，所以规则看到的是那里的元素，输入检查的也是里面获得焦点的字段。探测会把它测量的元素滚进视口，所以每个文档的滚动位置都会在点击落到模型指定的点之前复原。
 
-**无障碍 id。** `axId` 通过页面读取用 `HeadlessBrowserSession.setAxResolver` 注册的 id 表解析；会话不保留第二份表，所以一个 id 不会指向两个元素。表里没有的 id（读取之后页面导航过）会按 id 名拒绝，agent 要重新读页面，而不是退回选择器或坐标。读取没有注册 id 表的构建会带着这个理由拒绝该 id，而不是猜一个元素。
+**ref。** `axId` 是 `headless_browser_read_page` 或 `headless_browser_find` 给出的 ref，通过 [`src/ax-refs.ts`](src/ax-refs.ts) 按标签页保存的 ref 表解析；`HeadlessBrowserSession.setAxResolver` 可以替换这个解析器，会话不保留第二份表，所以一个 ref 不会指向两个元素。页面的任何文档都不再认识的 ref（读取之后页面导航过）会按 ref 名拒绝，agent 要重新读页面，而不是退回选择器或坐标。
 
 **读取返回什么。** [`src/visible-text.ts`](src/visible-text.ts) 只保留人能看见的文字。除了 `display:none` 和隐藏的 visibility，它还剔除淡到看不见、小于 2px、定位到页面之外、裁剪到没有、透明或与纯色背景同色的文字，人看不见的内嵌 frame 里的文字，以及不可见字符（零宽字符、双向控制符、Unicode tag 字符）；所有包装字段也会去掉这些字符。文本节点在同一个同步任务里清空并还原。读取结果的 header 和日志只写剔除了多少字符，从不包含这些文字。
 
@@ -228,11 +254,43 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 工具共用一个守卫。会操作页面的工具先调用 `TakeoverState.assertAgent`，并在错误结果里带上用户的理由；截图工具跳过守卫，因为它只读页面、不动页面，而读取文本保留守卫，因为读和点击是同一个「看页面—操作页面」循环的前后两半。`headless_browser_scroll` 发送 CDP 滚轮输入并读取 `Page.getLayoutMetrics`，因此移动页面而不执行页面脚本。随后会操作页面的工具再问 `ActionGuard`：给「人会去点」的那个元素打分，检查敏感名称表和会话所在的站点，把拒绝变成 `blocked` 结果；读取文本和截图同样跳过这个守卫，因为它们不操作任何元素。
 
+两个浏览器测试守住与 Claude in Chrome 的一致性。`tests/cic-parity.browser.spec.ts` 在真实的 Chromium 里经注册的工具，为 Claude in Chrome 的每个功能各写一个测试：先是 open-claude-in-chrome 自己的端到端步骤（它的 `test/e2e/run.mjs`：同样的页面、调用和检查），再是其余每个工具、参数和 computer 动作，细到 gif_creator 的每个选项。整套跑两遍：一遍关掉敏感名称规则，和 Claude in Chrome 的行为一致；一遍用 DSH 的默认设置，此时规则会拒绝「Submit order」，等主人决定。`tests/code-mode.browser.spec.ts` 在真实的 Node PTC 进程里经 `run_code` 跑一段多步浏览器程序，对应 Claude in Chrome 的 `execute_code` 在 Worker 沙箱里做的事。
+
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：会话、控制状态、实时画面、工具、路由 |
-| [`src/session.ts`](src/session.ts) | 持久上下文、按标签页的 CDP 会话、导航、截图、读取、点击、填值、滚动、关闭标签 |
+| [`src/session.ts`](src/session.ts) | 持久上下文、按标签页的 CDP 会话、导航、截图、读取、点击、填值、按键、滚动、关闭标签 |
+| [`src/toggle.ts`](src/toggle.ts) | 用 "true" 或 "false" 输入时要设置的复选框和单选框状态 |
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
+| [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
+| [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
+| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
+| [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console`、`headless_browser_network` 和 `headless_browser_javascript` |
+| [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
+| [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
+| [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
+| [`src/drop.ts`](src/drop.ts) | 在页面里把文件拖放到视口坐标处，供 `headless_browser_upload_image` 使用 |
+| [`src/gif.ts`](src/gif.ts) | 整个浏览器唯一的 GIF 录制、每帧上画的标注，以及经 sharp 导出 |
+| [`src/gif-tool.ts`](src/gif-tool.ts) | `headless_browser_gif`，以及录制期间给每个浏览器动作添一帧的包装 |
+| [`src/humanize.ts`](src/humanize.ts) | Claude in Chrome 的拟人规划器：带种子的人设、光标路径、按键标识、点击/悬停/拖拽/输入的步骤及其派发 |
+| [`src/settings.ts`](src/settings.ts) | 运行时设置：默认值、单标签页覆盖，以及唯一的拟人"手" |
+| [`src/settings-tools.ts`](src/settings-tools.ts) | `headless_browser_get_config` 和 `headless_browser_set_config` |
+| [`src/audit.ts`](src/audit.ts) | 审计：装进隔离 world 的 rrweb 录制器、磁盘上的录制流和 Session、分段 |
+| [`src/audit-tool.ts`](src/audit-tool.ts) | 录制工具调用所在标签页、并把调用记在其 Session 下的包装 |
+| [`src/audit-routes.ts`](src/audit-routes.ts) | 审计页的路由：列表、单段审计、删除、rrweb 播放器 |
+| [`src/audit-page.ts`](src/audit-page.ts) | 审计页 |
+| [`src/teach.ts`](src/teach.ts) | 示范录制：四条轨道、截帧、旁白分段、转写、录制包 |
+| [`src/teach-capture.ts`](src/teach-capture.ts) | 页面里捕获人的动作，并给每个元素一个持久指针 |
+| [`src/teach-routes.ts`](src/teach-routes.ts) | 接管页的示范录制路由：开始、结束、状态、音频 |
+| [`src/teach-tools.ts`](src/teach-tools.ts) | `headless_browser_recordings` 和 `headless_browser_retranscribe_recording` |
+| [`src/teach-schema.ts`](src/teach-schema.ts) | 每个示范录制包里附带的 `SCHEMA_v0.md` |
+| [`src/transcribe.ts`](src/transcribe.ts) | 通过 OpenAI 兼容 API 转写旁白 |
+| [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
+| [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
+| [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
+| [`src/ax-refs.ts`](src/ax-refs.ts) | 每个标签页的 ref 表和计数器、对页面及其嵌入页面的遍历，以及操作解析 ref 用的查找 |
+| [`src/find.ts`](src/find.ts) | find 的排序和回答的每一行 |
+| [`src/frames.ts`](src/frames.ts) | 读取、选择器和元素树能伸进去的嵌入页面 |
 | [`src/tabs.ts`](src/tabs.ts) | 已打开标签页的 id、活动标签页、加载和导航状态，以及标签页上限 |
 | [`src/tab-store.ts`](src/tab-store.ts) | 私有标签页元数据、保留规则与启动时的核对 |
 | [`src/stealth.ts`](src/stealth.ts) | 身份：启动设置、文档起始脚本，以及每页的 client hints 覆盖 |
@@ -269,11 +327,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-挂载作用域有工具注册表时，有七个页面工具：`headless_browser_open`（`url`、`newTab`、`tab`、`allowOrigin`）、`headless_browser_snapshot`（`tab`、`fullPage`）、`headless_browser_downloads`（`limit`、`waitMs`）、`headless_browser_read`（`tab`、`selector`、`offset`、`limit`）、`headless_browser_click`（`selector`、`axId`、`x`、`y`、`allowOrigin`、`tab`）、`headless_browser_type`（`selector`、`axId`、`x`、`y`、`text`、`enter`、`allowOrigin`、`tab`）、`headless_browser_scroll`（`tab`、`x`、`y`、`deltaY`、`to`）。点击或输入只指定一个目标：CSS 选择器、页面读取给出的无障碍 id，或视口坐标。每个描述只有一句话，说明操作、结果回答什么，以及来自页面的字段以 `{ "untrusted": "<origin>", "content": "..." }` 的形式到达。打开返回落定后的 URL、作为不可信数据的文档标题，以及页面所在标签页的 id；传 `tab` 会在那个标签页里加载 URL，但不把它切成活动标签页。多个 agent 可以共用一个浏览器（DSH 给每个岗位开一个子 agent），每个 agent 每次调用都带上自己的标签页 id，因为活动标签页是别的 agent 最后碰过的那个；截图返回 PNG 路径和被捕获的页面；读取返回一段作为不可信数据的文本窗口，`header` 写明它的页面和区间；点击或输入返回目标或坐标点、无障碍名称、它胜出的分数以及次高分；滚动返回 `x`、`y`、`scrollX`、`scrollY`、`pageHeight`、`viewportHeight`、`atTop`、`atBottom`，模型据此知道是否到达了尽头。`deltaY` 不为 0 时按 `deltaY` 滚动，同时传来的 `to` 不起作用；`deltaY` 为 0 时滚到 `to` 指的那一端。这是因为会填满每个参数的模型没法让 `to` 这个枚举留空。拒绝返回一个 `blocked` 对象，包含规则、页面、引用、名称、理由、提示、分数、阈值、未通过的项和每一项的值；目标被盖住时另带 `coveredBy`：在它中心点击实际会碰到的元素（标签、id、两个 class、role、label 开头），作为页面数据给出。因可见性被拒时还带 `markup`：目标及其父元素、遮挡层及其父元素的开标签（不含 `value` 属性），作为页面数据给出，只凭这次拒绝就能写出守卫的修复。提示说明不要用别的办法够到这个元素；目标被盖住时，提示改为先用上层 cookie 横幅或对话框自己的可见按钮把它关掉，再重试，因为 OneTrust 这类同意遮罩在回答之前会盖住整个招聘页面；如果盖住它的正是页面为同一个控件画出的方框，那就点这个方框。按选择器因可见性被拒时还带 `visible`：同一文档里同类可见字段，每行一个，带它的文字和各自的选择器，作为页面数据给出，因为没选中目标的选择器（Nuro 筛选问题旁 intl-tel-input 隐藏的国家搜索框、Ashby 隐藏的 reCAPTCHA `<textarea>`）要找的字段通常就在旁边。选择器可以按人读到的文字指定表单字段：`field=<文字>` 匹配 label 包含这些文字的字段，页面没给字段绑 label 时（Lever 的自定义问题）看它所在问题的文字，忽略大小写和空白差异；复选框和单选框只按自己的 label 匹配。页面自身不匹配的选择器会到嵌入的表单页面里找，未命中时的提示也是；猜出来的 id（`input#legal_name`）按它拼出的词来找。普通文本输入框的最后一个字符作为按键输入，所以按 keydown 搜索的字段（Lever 的 Current location）会列出建议，供下一次点击。结果是一个 JSON 文本块。输入的结果不回显文本，所以模型敲进表单的密码不会进入会话日志。开启 `screenReads` 时，读取不含网页写给 AI 读者的句子，删掉的地方没有标记；开启 `screenWrites` 时，被拒绝的输入以守卫给的理由失败。
+挂载作用域有工具注册表时，有七个页面工具：`headless_browser_open`（`url`、`newTab`、`tab`、`allowOrigin`、`force`）、`headless_browser_snapshot`（`tab`、`fullPage`、`region`、`scale`）、`headless_browser_downloads`（`limit`、`waitMs`）、`headless_browser_read`（`tab`、`selector`、`offset`、`limit`）、`headless_browser_click`（`selector`、`axId`、`x`、`y`、`button`、`clickCount`、`modifiers`、`allowOrigin`、`tab`）、`headless_browser_type`（`selector`、`axId`、`x`、`y`、`text`、`enter`、`allowOrigin`、`tab`）、`headless_browser_scroll`（`tab`、`x`、`y`、`deltaY`、`deltaX`、`to`、`selector`、`axId`）。不指定目标的输入在当前获得焦点的字段的光标处写入，和 Claude in Chrome 的 computer type 一样，回答 `typed: "the focused field"`；焦点不在可编辑字段上时拒绝。其余情况下，点击或输入只指定一个目标：CSS 选择器、`headless_browser_read_page` 或 `headless_browser_find` 给出的 ref（作为 `axId`），或视口坐标。点击还可以带 `button: "right"`、`clickCount` 为 2 或 3，以及点击期间按住的 `modifiers`（`ctrl+shift`；也认 Claude in Chrome 的 `cmd`、`win`、`option` 写法）；守卫对每种点法都像普通点击一样判断，不认识的按键或超过三次的点击在按下之前就被拒绝。每个描述只有一句话，说明操作、结果回答什么，以及来自页面的字段以 `{ "untrusted": "<origin>", "content": "..." }` 的形式到达。打开返回落定后的 URL、作为不可信数据的文档标题，以及页面所在标签页的 id；传 `tab` 会在那个标签页里加载 URL，但不把它切成活动标签页。和 Claude in Chrome 的 navigate 一样，裸主机名（`example.com`、`localhost:3000`）会补上 `https://`；`url: "back"` 或 `"forward"` 让标签页在历史里退一步或进一步，守卫先放行落地的页面，所以退回另一个站点和打开一样需要 `allowOrigin`；同时传 `newTab` 会被拒绝。页面有未保存修改、离开时会弹「Leave site?」时，标签页保持不动，调用回答错误，和 Claude in Chrome 的 navigate 一样；传 `force` 则离开并丢弃修改。多个 agent 可以共用一个浏览器（DSH 给每个岗位开一个子 agent），每个 agent 每次调用都带上自己的标签页 id，因为活动标签页是别的 agent 最后碰过的那个；截图在 PNG 路径和被捕获的页面之后直接返回图片本身，和 Claude in Chrome 的 screenshot 一样，模型在同一次调用里就能看到页面（图片属于不可信的页面内容，经附件服务保存；没有附件服务的作用域只拿到路径）；传 `region: [x0, y0, x1, y1]` 时，只截视口的这一块，并按最多 4 倍、在视口放得下的最大倍数重新绘制，所以小字能获得真正的细节（Claude in Chrome 的 zoom），结果另带 `scale`：图上一点对应的视口坐标是区域左上角加上图上坐标除以它；`scale` 取 0.1 到 1 时，截图或区域按这个比例缩小，省图片 token，和 Claude in Chrome 截图的 scale 一样，结果里的 `scale` 照样把图上一点换算回去；读取返回一段作为不可信数据的文本窗口，`header` 写明它的页面和区间；点击或输入返回它作用的对象（`clicked` 或 `typed`：选择器、ref 或坐标点）和落定后的 URL；只有守卫在多个匹配里挑了一个时才带 `target`（序号、无障碍名称、分数和次高分），只有坐标点没打到任何元素时才带 `note`；滚动返回 `x`、`y`、`scrollX`、`scrollY`、`pageHeight`、`viewportHeight`、`atTop`、`atBottom`，模型据此知道是否到达了尽头；按 `deltaX` 横向滚动时再带 `atLeft` 和 `atRight`。改传 `selector` 或 `axId` 则把那个元素滚进视口，和 Claude in Chrome 的 scroll_to 一样：守卫只按可见度挑出人会去碰的那个匹配，拒绝看不见的元素；它在几个匹配里做了选择时，结果再带上 `target`。`deltaY` 不为 0 时按 `deltaY` 滚动，同时传来的 `to` 不起作用；`deltaY` 为 0 时滚到 `to` 指的那一端。这是因为会填满每个参数的模型没法让 `to` 这个枚举留空。拒绝返回一个 `blocked` 对象，包含规则、页面、引用、名称、理由、提示、分数、阈值、未通过的项和每一项的值；目标被盖住时另带 `coveredBy`：在它中心点击实际会碰到的元素（标签、id、两个 class、role、label 开头），作为页面数据给出。因可见性被拒时还带 `markup`：目标及其父元素、遮挡层及其父元素的开标签（不含 `value` 属性），作为页面数据给出，只凭这次拒绝就能写出守卫的修复。提示说明不要用别的办法够到这个元素；目标被盖住时，提示改为先用上层 cookie 横幅或对话框自己的可见按钮把它关掉，再重试，因为 OneTrust 这类同意遮罩在回答之前会盖住整个招聘页面；如果盖住它的正是页面为同一个控件画出的方框，那就点这个方框。按选择器因可见性被拒时还带 `visible`：同一文档里同类可见字段，每行一个，带它的文字和各自的选择器，作为页面数据给出，因为没选中目标的选择器（Nuro 筛选问题旁 intl-tel-input 隐藏的国家搜索框、Ashby 隐藏的 reCAPTCHA `<textarea>`）要找的字段通常就在旁边。选择器可以按人读到的文字指定表单字段：`field=<文字>` 匹配 label 包含这些文字的字段，页面没给字段绑 label 时（Lever 的自定义问题）看它所在问题的文字，忽略大小写和空白差异；复选框和单选框只按自己的 label 匹配。页面自身不匹配的选择器会到嵌入的表单页面里找，未命中时的提示也是；猜出来的 id（`input#legal_name`）按它拼出的词来找。普通文本输入框的最后一个字符作为按键输入，所以按 keydown 搜索的字段（Lever 的 Current location）会列出建议，供下一次点击。结果是一个 JSON 文本块，截图之后再跟图片。输入的结果不回显文本，所以模型敲进表单的密码不会进入会话日志。开启 `screenReads` 时，读取不含网页写给 AI 读者的句子，删掉的地方没有标记；开启 `screenWrites` 时，被拒绝的输入以守卫给的理由失败。
 
 #### Token 影响
 
-作用域挂载本包的 agent 每次请求都有固定的 schema 开销，每个工具定义几十个 token。结果是一个很短的 JSON 对象；截图只增加路径，不增加图片，读取受 `limit` 限制，文本最多 20000 个字符。
+作用域挂载本包的 agent 每次请求都有固定的 schema 开销，每个工具定义几十个 token。结果是一个很短的 JSON 对象：照常完成的点击或输入约 15 个 token；截图增加路径和图片，图片的 token 随像素增长，`scale` 和 `region` 能把它压小；读取受 `limit` 限制，文本最多 20000 个字符；不带 selector 时只带正文区域，并合并了成串的空白，页面的菜单和页脚不占 token。
 
 #### KV Cache 影响
 
@@ -283,7 +341,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_tabs` 返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。达到上限且自动清理无法腾出位置时，打开新标签页会返回上限错误和处理建议。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
+`headless_browser_tabs`（`createIfEmpty`）返回 `{ tabs: [{ id, url, title: { untrusted, content }, openedAt, lastNavigatedAt, active }] }`，列出共享浏览器上下文中所有仍打开的可交互标签页，不含离屏保活页面；传 `createIfEmpty` 时，空浏览器先打开一个空白标签页，和 Claude in Chrome 的 tabs_context_mcp 一样。列出标签页不会切换活动标签页，用户接管期间也可调用。 `headless_browser_resume` 必须且只能指定 `tab`（已打开的标签页 id）或 `urlSubstring`（仅匹配一个已打开标签页 URL 的子串）。没有匹配或有多个匹配时直接拒绝，不会打开新标签页或改用别的标签页。只有 agent 持有控制权时才可调用。工具将匹配的标签页设为活动标签页，只对空白页或 GET 导航失败后的错误页尝试重新加载，不会重新提交表单。现有动作守卫照常生效。结果为 `{ tab, url, title: { untrusted, content }, hasForm }`；`hasForm` 表示在主页面或内嵌框架里是否检测到表单控件，不读取控件的值。 `headless_browser_close` 接收可选的 `tab`，返回 `{ "closed": "t2", "replaced": false, "tabs": [...] }`：剩下每个标签的 id、标题（和标签页列表一样以 `{ untrusted, content }` 给出）、URL、加载标志和活动标志。关闭最后一个标签时报告 `"replaced": true`，因为一个空白标签会接替它，浏览器、它的上下文和 profile 都保持打开。达到上限且自动清理无法腾出位置时，打开新标签页会返回上限错误和处理建议。关闭属于操作类工具，所以用户持有浏览器时会被拒绝。
 
 #### Token 影响
 
@@ -325,15 +383,113 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_upload`（`files`，加 `selector` 和 `index`，或 `trigger`/`triggerAxId`）交回 `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`，或 `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`。`headless_browser_credential` 接受一个 `action`：`create` 和 `fill` 交回 `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…", "target": { … } }`，`list` 交回 `{ "action": "list", "accounts": [ … ] }`，任何返回都不含密码。
+`headless_browser_upload`（`files`，加 `selector` 和 `index`，或 `trigger`/`triggerAxId`）交回 `{ "attached": [{ "name": "resume.pdf", "bytes": 81234 }], "ref": "#resume", "url": "…", "inputs": 1 }`，或 `{ "error": "/etc/passwd is outside the upload directories (…); copy the file there first" }`。`headless_browser_credential` 接受一个 `action`：`create` 和 `fill` 交回 `{ "action": "create", "account": { "id": "c1a2b3c4d5e6", "host": "acme.wd5.myworkdayjobs.com", "username": "cv@example.com", "createdAt": "…" }, "wrote": ["#password", "#confirm"], "url": "…" }`，`list` 交回 `{ "action": "list", "accounts": [ … ] }`，任何返回都不含密码。`headless_browser_upload_image`（`snapshot`、`selector`、`axId`、`x`、`y`、`filename`、`tab`）上传 `headless_browser_snapshot` 保存的截图，和 Claude in Chrome 的 upload_image 一样：传到 selector 或 ref 指定的文件输入框，或在视口坐标处拖放到没有文件输入框的放置区（接受拖入图片的编辑器），这个点按点击来判断。它交回 `{ "uploaded": { "name": "image.png", "bytes": 48213 }, "to": "#avatar", "url": "…" }`；路径解析后若不是 `snapshotDir` 里的 PNG 就交回错误，所以它只上传智能体看到过的截图；那个点上没有元素接受拖放时也交回错误。
 
 #### Token 影响
 
-挂载本包的作用域每次请求多两个定义；结果是一个短对象，密码根本不进上下文。
+挂载本包的作用域每次请求多三个定义；结果是一个短对象，密码根本不进上下文。
 
 #### KV Cache 影响
 
 定义不变时前缀稳定；结果追加在可复用的前缀之后。
+
+### 元素工具
+
+#### 模型看到什么
+
+`headless_browser_read_page`（`tab`、`filter`、`depth`、`ref`、`maxChars`）回答 `{ "url": "…", "tree": { "untrusted": "<origin>", "content": "heading \"Apply\" [ref_1]\n textbox \"Email\" [ref_2] type=\"email\" (required)" }, "viewport": { "width": 1280, "height": 800 }, "elements": 2 }`；伸进了嵌入页面时带 `frames`，有内容被截掉时带 `notes`。`headless_browser_find`（`query`、`tab`）回答 `{ "url": "…", "matches": { "untrusted": "<origin>", "content": "2 elements share words with the query, then other controls of the kind asked for or on screen:\nref_17 button \"Apply\" in \"Backend role in Berlin\"\n…" }, "refs": ["ref_17", "…"], "total": 2 }`，或者 `{ "error": "no element matches \"payment\"; try words the page shows, or call headless_browser_read_page to list its elements" }`。导航之前拿到的 ref 回答 `{ "error": "ref_6 names no element on this page now; call headless_browser_read_page without ref for the current elements" }`。用户持有控制权时，两者都和读取一样回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义。树的大小受 `maxChars` 限制：默认 20000 个字符，约 5000 token；`filter: "interactive"` 或 `ref` 通常能压到 1000 以内。find 的回答最多 20 行短文本。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 输入工具
+
+#### 模型看到什么
+
+`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_wait`（`seconds`，0 到 10，和 Claude in Chrome 的等待一样）不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`；调用被取消时停止等待。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`、`focusWindow`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；`focusWindow` 还会恢复并提起有界面浏览器的窗口，加上 `window: "raised"`，没有窗口时为 `window: "headless"`。未打开的标签页回答错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多六个工具定义；结果是一个短对象。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 调试工具
+
+#### 模型看到什么
+
+`headless_browser_console`（`tab`、`pattern`、`onlyErrors`、`limit`、`clear`）和 `headless_browser_network`（`tab`、`urlPattern`、`limit`、`clear`）读取标签页的页面记录的日志、抛出的异常和发出的请求，和 Claude in Chrome 的 read_console_messages、read_network_requests 一样。会话从接管页面那一刻起保存每个标签页的日志，所以页面加载时的内容不用刷新就在里面；主框架跳到另一个主机时重新开始。每个 URL 都去掉用户名和密码，其中的凭据值（名字像 `token`、`sig`、`session_id` 的查询值，或看起来像生成出来的长值、路径片段）都换成 `REDACTED`；日志行里的 URL 和 `name=value` 对也一样处理。控制台回答 `{ "url": "…", "found": 2, "messages": { "untrusted": "<origin>", "content": "[1] [12:34:56.789] [ERROR] (https://shop.example.com/app.js:10:5)\nsave failed: session_id=REDACTED" } }`；`pattern` 是不区分大小写的正则表达式，编译不了时按纯文本匹配。网络回答 `{ "url": "…", "found": 1, "requests": { "untrusted": "<origin>", "content": "[1] GET https://shop.example.com/api/items?page=2 → 200 (fetch)" } }`，失败的请求显示 `failed: net::ERR_…`，还没回应的显示 `pending`。条目按从旧到新列出，没给 `limit` 时列 100 条；列出的比匹配的少时带上 `shown`，`clear` 让读取之后忘掉这个标签页的条目。`headless_browser_javascript`（`code`、`allowOrigin`、`tab`）在 `javascript` 设置开启时提供，像 Claude in Chrome 的 javascript_tool 一样在页面里运行脚本：采用 REPL 语义，所以顶层 `await` 可用，最后一个表达式的值会返回（用了 `return` 的脚本会放进异步函数里再跑一次）；最多运行 40 秒，而且只在标签页仍显示调用时判断过的那个页面时运行。它回答 `{ "url": "…", "result": { "untrusted": "<origin>", "content": "{\"items\":2,\"token\":\"[BLOCKED: Sensitive key]\"}" } }` 或 `{ "url": "…", "threw": { … } }`；键名像凭据的值、cookie 或查询字符串、JWT、base64 数据块都按 Claude in Chrome 的方式替换，超过 1000 个字符的字符串、超过 100 项的数组和超过 5 层的嵌套都会截断，文本到 20000 个字符为止。守卫读取脚本里写的 URL，除非设置了 `allowOrigin`，否则拒绝其他站点的 URL；开启 `screenWrites` 时，脚本先像输入的文字一样接受检查。用户持有控制权时，每个工具都回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义，开启 `javascript` 时多三个。每个标签页最多保存 1000 条消息和 1000 个请求，每条消息截到 4000 个字符，一次读取到约 20000 个字符为止，约 5000 token。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 批量工具
+
+#### 模型看到什么
+
+`headless_browser_batch`（`actions`：最多 20 个 `{ "name", "input" }` 步骤）在一次调用里按顺序运行其他 `headless_browser_*` 工具，和 Claude in Chrome 的 browser_batch 一样：每一步用那个工具单独调用时的输入，也经过它自己的控制权检查和守卫。它回答 `{ "results": [{ "name": "headless_browser_open", "result": { … } }, …] }`；遇到第一个结果为 `error`、`blocked` 或页面脚本抛错（`threw`）的步骤、或者输入被工具拒绝的步骤就停下，并带上 `stoppedAt`（那一步的序号）和 `skipped`（之后没有运行的步骤数）；每一步的页面数据保持它的工具原本的包装，截图步骤的图片跟在 JSON 之后并标明是哪一步，和 Claude in Chrome 把截图穿插在结果里一样。批量里出现未知工具或嵌套批量时一步也不运行，回答错误。它和一步里发多个调用的区别在于会停：点击失败之后的输入不会落进错误的字段。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义；结果里带着每一步自己的结果。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 录制工具
+
+#### 模型看到什么
+
+`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义；结果是一个短对象，帧本身从不进入上下文。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 设置工具
+
+#### 模型看到什么
+
+`headless_browser_get_config`（`tab`）和 `headless_browser_set_config`（`key`、`value`、`tab`）读取和修改浏览器设置，和 Claude in Chrome 的 get_config、set_config 一样。get_config 回答 `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`，指定 `tab` 时再加上 `effectiveForTab`；`activeHand` 是拟人动作所用的人设（`seed`、`speed`、`steadiness`、`overshoot`、`typeTempo`）。set_config 不带 `tab` 时设置所有标签页的默认值，带 `tab` 时只为该标签页覆盖，直到它关闭；`null` 清除设置，回到配置值或默认值。它回答 `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`；设置不接受的值或未打开的标签页回答错误。开启 `humanize` 后，点击、悬停、拖拽和输入都像人一样：光标沿弯曲路径移动，先加速再减速，有时冲过头再修正，每 8 毫秒采样一次；按下点落在元素内偏离中心、且该元素自己接收事件的位置（否则落在中心），按住按键片刻再松开；输入的文字逐字符发送，先是一个不插入文字的按键按下，再插入字符，再松开按键，字符间隔呈右偏分布，输入对象是可编辑的文本框、文本区域或可编辑内容，并替换原有内容；滚动前光标先移到滚轮位置。结果与直接动作相同：同一元素、同样的文字、同样的滚动位置。`humanize_speed` 调整耗时，从 `fastest`（约人类节奏的五分之一）到 `relaxed`；`humanize_seed` 固定人设。`audit_mode` 为 `audit` 时，每次浏览器工具调用先录制它所在标签页的 DOM，并记到审计页上；结果不变。设置的修改持续到插件重启。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义；结果是一个短对象。拟人化不增加 token，只让动作耗时更长。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 示范录制工具
+
+#### 模型看到什么
+
+`headless_browser_recordings`（无参数）按时间倒序列出主人在接管页上做的示范录制，和 Claude in Chrome 交出专家示范一样：`{ "recordings": [{ "id": "rec_…", "startedAt": …, "endedAt": …, "url0": "…", "acts": 12, "utterances": 4, "transcriptStatus": "ok", "path": "…/rec_…/trace.json" }], "recording": null }`，`recording` 指正在进行的那一段。agent 用自己的文件工具读 `trace.json` 和旁边的 `SCHEMA_v0.md`：每个动作都带着能重现它的 `headless_browser_*` 调用（`{ "tool": "headless_browser_click", "input": { "x": 412, "y": 230 } }`），`transcript_status` 说明旁白为空是不是真的没说话。主人停止的录制会交给最近使用浏览器的会话，所以 agent 听到主人要给它示范时调用这个工具，主人停止后录制就会送进这个会话。`headless_browser_retranscribe_recording`（`recording_id`）把一段录制保存的音频重新转写，和 Claude in Chrome 的 retranscribe_recording 一样，回答同样的摘要；id 不存在时回答错误。两者都不操作页面，所以用户持有控制权时也能用。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义；结果是每段录制一个短对象。trace 只有在 agent 自己读文件时才进入上下文。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
 
 ## 已知限制与延期工作
 
@@ -343,15 +499,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **只能继续使用仍打开的标签页** —— Chromium 进程或浏览器上下文丢失后，标签页元数据无法重建页面或未保存的表单状态。
 - **浏览器二进制由部署负责** —— `playwright-core` 不带浏览器，本包也不下载。没有 `PLAYWRIGHT_BROWSERS_PATH` 或账号缓存里的安装，每次工具调用都会带着启动器诊断失败。
 - **下载在完成后才检查** —— 大小上限针对完成的文件，所以很大的下载在完成或两分钟限制把它取消之前，仍占用浏览器的临时目录；保活项离屏页面的下载不保留。
+- **旁白需要安全页面和 key** —— 浏览器只给 HTTPS 或 localhost 页面麦克风权限；其他情况下录制只有动作、没有旁白。转写会把音频发到 `transcribeBaseUrl`；`transcribeKeyEnv` 里没有 key 时转写失败，设好 key 后用 `headless_browser_retranscribe_recording` 重新转写。
+- **示范捕获脚本留在页面里** —— 录制结束后，捕获脚本仍装在它到过的页面里，录制器丢弃它之后发来的内容；新页面或浏览器重启后就没有了。
+- **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。
 - **守卫是保守的** —— 敏感名称表按词匹配，所以「Submit search」「Delete draft」也要主人确认；一次确认就是永不放过真实付款的代价。可见性评分读的是计算样式和几何，封闭 shadow root 里的元素无法做命中测试，会被拒绝。
 - **站点规则是启发式的** —— 公共后缀表是固定的而不是下载的，未收录的两段后缀会把一个站点拆成两个，代价是一次拒绝。脚本可以用守卫看不见的 URL 导航；会改页面的 eval 读取文本里的绝对 URL 只当绊线，不当证明。
 - **坐标点击只审计、不评分** —— 守卫记录那个点命中了什么，但不会因为命中的是不可见元素而拒绝，因为模型是在照着截图操作；敏感名称和站点规则照旧生效。
 - **读取过滤看呈现方式，筛查看内容** —— 不开 `screenReads` 时，人能看见的文字无论写了什么都会返回，并作为不可信数据包装。筛查覆盖读取的文字和截图；网页标题、无障碍名称、`<option>` 标签，以及点击或输入结果里的名称不筛查。呈现过滤漏掉无障碍名称里的 `aria-label` 等属性文字、被其他元素盖住的文字、对比度很低但不为零的文字，以及定位元素或背景图片上的白底白字。还在淡入的内容要等下一次读取。
-- **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并提示先读取这个 select 的选项。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
-- **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。读取整个页面时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
+- **复选框和单选框接受 "true" 或 "false"** —— 对原生复选框或单选框、它们的 label，或 ARIA role 为 `checkbox`、`switch`、`radio` 的元素调 `headless_browser_type` 并传 `true` 或 `false`，会先读出它的状态，只在状态不同时经守卫点击它（原生输入框被隐藏时，点人能点到的 label 或页面画出的框），再在最多 750 ms 内重读状态，和 Claude in Chrome 的 `form_input` 一样；结果多出 `checked` 和 `previous`（`checked`、`unchecked`、`mixed`、`selected`、`not selected`）。被禁用的控件、对已选中的单选框传 `false`（应改选同组的另一个）、点击会翻到另一侧的半选框，以及点击后状态没有跟上，都会被拒绝。匹配到多个元素的选择器或其他元素，按原样输入这段文本。
+- **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并按 Claude in Chrome 的写法列出它可能指的选项（`Option "Maybe" not found in #auth. Available options: "Yes, I am authorized" (value: "yes"), "No". Type one of them.`）：文本命中多个时只列包含它的选项，否则列出除空 value 占位项以外的全部可用选项，最多 20 个，下一次输入不必先读取。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
+- **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。不带 selector 读取时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
 - **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。启用上限检查时，下次打开新标签页仍需在 `maxTabs` 上限内腾出位置。每次导航都有 20 秒期限。
+- **ref 跟着文档走** —— 导航或刷新会开一张新的 ref 表，所以之前的 ref 在下一次 `headless_browser_read_page` 或 `headless_browser_find` 之前都不指向任何元素。树只列人能看见的元素；find 也会列出隐藏元素，并标明。每个文档的遍历最多 10000 个元素、400 层嵌套，封闭 shadow root 里的元素不会列出。find 按词排序而不是按含义：除了它认识的控件类别词，没有同义词；它花在细节上的时间到 1.5 秒后，后面的元素只按名称搜索。
 - **画面只实时** —— 只有接管页连着时才有帧，不录制，Chrome 繁忙时会掉帧。静止页面不会产生新帧，后连上来的页面看到的是最后画出的那一帧。渲染进程崩溃会结束推流，重新加载页面并连接之后画面才会回来。
 - **接管地址需要 Web 服务器** —— 在没有 Web 服务器的组合里，`headless_browser_hand_over` 只返回 `/headless-browser`，用户打不开。
 - **生成的目录跟着挂载走** —— `docs/tool-catalog.md` 和 `docs/config-catalog.md` 只有在某个组合挂载本包并运行生成器之后，才会列出本包的工具和字段。

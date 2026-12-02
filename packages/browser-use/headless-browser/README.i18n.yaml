@@ -15,14 +15,17 @@
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-headless-browser/use-this-package:
-  en: 5dd16633bbecc1e7
-  zh: 4c4dc688e43ae0e7
+  en: ad98e5f6520f16dd
+  zh: 0cdec50835962621
 /deepseek-ai-dsh-headless-browser/use-this-package/continuing-in-an-open-tab:
   en: 5918cabe100969f7
   zh: 6f5c5a56057b0878
 /deepseek-ai-dsh-headless-browser/use-this-package/reading-a-page-s-text:
-  en: c4f5f700333e1b39
-  zh: 2f00de34b9699514
+  en: f35c73adc024610c
+  zh: 191b943adc6df1dc
+/deepseek-ai-dsh-headless-browser/use-this-package/reading-a-page-s-elements:
+  en: 055904ade21f3c0d
+  zh: aa26b5132b9d99f7
 /deepseek-ai-dsh-headless-browser/use-this-package/the-browser-binary:
   en: b07272e39341a9c0
   zh: 138c3d4825cff89e
@@ -32,6 +35,12 @@
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page:
   en: 133de82ef409c401
   zh: 134e8f8c2fa224bc
+/deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/audits:
+  en: 9c614a67b2d315ea
+  zh: cf239491ae18cc5f
+/deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/teach-recordings:
+  en: 5e88e08b06b16ae6
+  zh: b653c4aaa635a2b6
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/the-in-app-page:
   en: b21317179e46b6e0
   zh: 875d89b47c74b5a4
@@ -51,11 +60,11 @@
   en: a5ad42f47f52dc07
   zh: eef40af23aba0a9e
 /deepseek-ai-dsh-headless-browser/use-this-package/the-page-is-data-never-instructions:
-  en: a7a15c1cac645a4c
-  zh: 9fac01cfa14bf90c
+  en: bb520d50e9ccf6c4
+  zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: 34bdb0c4e1636a9b
-  zh: b25e1abf64a79b10
+  en: ffa42321248af4a6
+  zh: acf0c74c27ebe2da
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -66,11 +75,11 @@
   en: d5daed83e51c630e
   zh: a39623fa93fe6f7c
 /deepseek-ai-dsh-headless-browser/model-experience/page-tools/what-the-model-sees:
-  en: dba2c7a3f9284936
-  zh: c32405fb9d162b2d
+  en: 6b8be19cfa9cf0d2
+  zh: 51e3936329be0d8b
 /deepseek-ai-dsh-headless-browser/model-experience/page-tools/token-effect:
-  en: 93f23a5b9cb47a8b
-  zh: accd50007cefbd07
+  en: 1082df3835cd107b
+  zh: 828ffa49193f71b2
 /deepseek-ai-dsh-headless-browser/model-experience/page-tools/kv-cache-effect:
   en: 94b53e443759f56a
   zh: 2c3ad9bb928be808
@@ -78,8 +87,8 @@
   en: dfaafba50d714d7f
   zh: 4c1114afb735092d
 /deepseek-ai-dsh-headless-browser/model-experience/tab-tools/what-the-model-sees:
-  en: 7f87939dabbf8306
-  zh: d9b5a226b3bdf76a
+  en: 97b1a1083e82f8da
+  zh: 71983a491bdd3a72
 /deepseek-ai-dsh-headless-browser/model-experience/tab-tools/token-effect:
   en: 500cc8d5ca5cd79e
   zh: 88ae333c9613bc7a
@@ -114,17 +123,101 @@
   en: 5eeb1f78bee6ce5c
   zh: 0889e8a68b64ad47
 /deepseek-ai-dsh-headless-browser/model-experience/form-tools/what-the-model-sees:
-  en: 33379cf5f963b739
-  zh: 6b2c2f599dff6004
+  en: 66372632f8d8d95f
+  zh: 09adc4a2855489ee
 /deepseek-ai-dsh-headless-browser/model-experience/form-tools/token-effect:
-  en: d556839c04efdd15
-  zh: d61e76317f9298a1
+  en: 824c0710099bedc5
+  zh: 47bc01cb636538d7
 /deepseek-ai-dsh-headless-browser/model-experience/form-tools/kv-cache-effect:
   en: 7d4914dd8961ea36
   zh: e1b3d4cb71cde35d
+/deepseek-ai-dsh-headless-browser/model-experience/element-tools:
+  en: 4b710b688eb1618d
+  zh: 191e60eb1040e50b
+/deepseek-ai-dsh-headless-browser/model-experience/element-tools/what-the-model-sees:
+  en: 4286ca62a6bd1529
+  zh: ec80a82182ffeebf
+/deepseek-ai-dsh-headless-browser/model-experience/element-tools/token-effect:
+  en: 4c2dc4b6b036d0c8
+  zh: e0a0a5b6066ae4ba
+/deepseek-ai-dsh-headless-browser/model-experience/element-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools:
+  en: 4331c72f044923af
+  zh: ecca58c3f4e35ce2
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/what-the-model-sees:
+  en: 87ed7d69cf403484
+  zh: 08d5041bace2ee4d
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/token-effect:
+  en: eebe84759fbedb92
+  zh: fbdfa7267ef8ed82
+/deepseek-ai-dsh-headless-browser/model-experience/input-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools:
+  en: cb9a95083fc5d41d
+  zh: efbe8dac857f96a4
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/what-the-model-sees:
+  en: e22fdd5c36890e06
+  zh: 4dc3771cfa00b983
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/token-effect:
+  en: ea3c6cfdbb73d420
+  zh: 12bae4d3f0fb0b21
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/batch-tool:
+  en: b69e3ce75d61d733
+  zh: ec8dcad6c088d1cf
+/deepseek-ai-dsh-headless-browser/model-experience/batch-tool/what-the-model-sees:
+  en: b70f61803d8fd4b7
+  zh: aad3f568d2777940
+/deepseek-ai-dsh-headless-browser/model-experience/batch-tool/token-effect:
+  en: 31506d5d999d87bb
+  zh: afdca67d6a7351d7
+/deepseek-ai-dsh-headless-browser/model-experience/batch-tool/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/recording-tool:
+  en: c97f20227ea050e1
+  zh: 78ffd7a96e2ff54a
+/deepseek-ai-dsh-headless-browser/model-experience/recording-tool/what-the-model-sees:
+  en: 1947161493772ac1
+  zh: 3dafb9e912a5fd00
+/deepseek-ai-dsh-headless-browser/model-experience/recording-tool/token-effect:
+  en: 298bf3adf94e62e3
+  zh: 8b881079d3d4d9a9
+/deepseek-ai-dsh-headless-browser/model-experience/recording-tool/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/settings-tools:
+  en: c97af685e0db6fbc
+  zh: 46059a95c7487056
+/deepseek-ai-dsh-headless-browser/model-experience/settings-tools/what-the-model-sees:
+  en: f430a897258a5414
+  zh: 8779cddf76373a56
+/deepseek-ai-dsh-headless-browser/model-experience/settings-tools/token-effect:
+  en: 93c6f3ddeb7e62c9
+  zh: 488dfc0f65832831
+/deepseek-ai-dsh-headless-browser/model-experience/settings-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools:
+  en: fbd838167662a9fd
+  zh: a04fcb52cced2344
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/what-the-model-sees:
+  en: 13fc94d99a0863d2
+  zh: 77f0a67a37d46d07
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/token-effect:
+  en: d5965f9585128a97
+  zh: 71f4c7cdb7f54a3c
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: 1ca61b7111b16208
-  zh: ce1e2134bbdf92ca
+  en: b18907d9434fb0a1
+  zh: 951f5adddd22bd1d
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

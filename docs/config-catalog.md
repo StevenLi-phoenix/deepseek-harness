@@ -2764,7 +2764,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:37`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:39`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2870,6 +2870,44 @@ export interface Config {
   maxTabs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
+  /**
+   * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
+   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
+   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
+   * action behind the guard. The job-application browser never offers it.
+   * @default true
+   */
+  javascript?: boolean
+  /**
+   * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
+   * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
+   * same; actions take longer. This is the default `headless_browser_set_config` starts from and may change while the
+   * plugin runs, for every tab or one. @default false
+   */
+  humanize?: boolean
+  /** How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed`. @default 'fast' */
+  humanizeSpeed?: HumanSpeed
+  /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
+  humanizeSeed?: number
+  /**
+   * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * @default 'off'
+   */
+  auditMode?: AuditMode
+  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  auditDir?: string
+  /** Where teach recordings are kept, one bundle per recording. */
+  recordingsDir?: string
+  /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */
+  transcribeBaseUrl?: string
+  /** Transcription model; it must answer `verbose_json` with segment timestamps. @default 'whisper-1' */
+  transcribeModel?: string
+  /**
+   * Name of the environment variable that holds the transcription API key; without it narration stays untranscribed.
+   * @default 'OPENAI_API_KEY'
+   */
+  transcribeKeyEnv?: string
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -2891,6 +2929,12 @@ export interface KeepaliveExpectation extends Record<string, unknown> {
   /** Milliseconds to wait after load for required text; when omitted, check once. */
   readonly waitForTextMs?: number
 }
+
+/** One speed tier. */
+export type HumanSpeed = typeof HUMAN_SPEEDS[number]
+
+/** One audit mode. */
+export type AuditMode = typeof AUDIT_MODES[number]
 
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
@@ -4958,6 +5002,25 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-read-aloud -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
+<a id="deepseek-aidsh-reasoning-loop-guard"></a>
+
+## `@deepseek-ai/dsh-reasoning-loop-guard`
+
+- `inject`: `llm`
+- `source`: [`packages/fork/reasoning-loop-guard/src/index.ts:26`](../packages/fork/reasoning-loop-guard/src/index.ts)
+
+```ts config-catalog
+/** Thresholds, counted per response. */
+export interface Config {
+  /** Finished reasoning blocks with no visible text that end a response still showing only reasoning. */
+  maxEmptyReasoningBlocks: number
+  /** Finished reasoning blocks, empty or not, that end a response still showing only reasoning. */
+  maxReasoningBlocks: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>

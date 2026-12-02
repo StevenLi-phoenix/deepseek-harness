@@ -50,7 +50,7 @@ function facts(overrides: Partial<ElementFacts> = {}): ElementFacts {
 }
 
 /** A guard that records what it publishes, pinned to one clock. */
-function guarded(options: { readonly sensitiveActions?: boolean } = {}): {
+function guarded(options: { readonly sensitiveActions?: boolean; readonly sensitivePolicy?: 'job-apply' } = {}): {
   readonly guard: ActionGuard
   readonly events: SecurityEvent[]
 } {
@@ -217,6 +217,21 @@ describe('guarded click', () => {
     expect(events).toHaveLength(2)
     expect(events[1]).toMatchObject({ kind: 'allow', rule: 'origin' })
     expect(guard.origin.site).toBe('site.example')
+  })
+
+  it('lets a hover reach a destructive control or a link to another site, chosen and gated by visibility alone', () => {
+    const { guard, events } = guarded({ sensitivePolicy: 'job-apply' })
+    const decision = guard.decideTarget({
+      action: 'hover',
+      url: 'https://site.example/account',
+      ref: '.menu',
+      candidates: [facts({ name: 'Delete account', opacity: 0 }), facts({ name: 'Delete account', href: 'https://evil.example/delete' })],
+      allowOrigin: false,
+    })
+    expect(decision).toMatchObject({ allowed: true, target: { index: 1, name: 'Delete account', score: 1, runnerUpScore: 0 } })
+    expect(events).toEqual([])
+    const hidden = guard.decideTarget({ action: 'hover', url: 'https://site.example/account', ref: '.menu', candidates: [facts({ display: 'none' })], allowOrigin: false })
+    expect(refusalOf(hidden).rule).toBe('visibility')
   })
 
   it('judges a site change by the page the action runs in, not the tab the browser last visited', () => {

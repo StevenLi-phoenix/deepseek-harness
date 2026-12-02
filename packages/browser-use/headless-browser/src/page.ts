@@ -32,6 +32,8 @@ export const PAGE_HTML = `<!doctype html>
     background: #0b0d12; outline: none; overflow: hidden; }
   #frame { max-width: 100%; max-height: 100%; width: auto; height: auto; box-shadow: 0 0 0 1px #2a2f3a; }
   #empty { position: absolute; color: #6f7686; }
+  #audits { color: #8ecdf7; }
+  #teach-state { color: #ff8a8a; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #insert-text { margin-left: auto; width: 24ch; font: inherit; color: inherit; background: #111318;
     border: 1px solid #2a2f3a; border-radius: 6px; padding: 4px 8px; }
 </style>
@@ -44,6 +46,9 @@ export const PAGE_HTML = `<!doctype html>
   <span id="page-url">浏览器还没打开页面</span>
   <button id="take" hidden>取得控制</button>
   <button id="release" hidden>交还给 agent</button>
+  <button id="teach" title="自己做一遍任务并口述，agent 之后照着学">开始示范</button>
+  <span id="teach-state"></span>
+  <a id="audits" href="/headless-browser/audits" target="_blank" rel="noopener">审计回放</a>
   <input id="insert-text" placeholder="输入文本后回车插入" autocomplete="off">
 </header>
 <main id="stage" tabindex="0">
@@ -210,6 +215,105 @@ export const PAGE_HTML = `<!doctype html>
       // The next poll retries; a status request is not worth a visible error.
     })
   }
+
+  // Teach recording: the server captures what the owner does in the page; this page records the narration in
+  // ten-minute segments, each a whole WebM, and uploads each one as it closes.
+  var TEACH_PATH = '/headless-browser/teach'
+  var SEGMENT_MS = 10 * 60 * 1000
+  var teachButton = document.getElementById('teach')
+  var teachState = document.getElementById('teach-state')
+  var teaching = null
+
+  function teachPost(path, body) {
+    return fetch(TEACH_PATH + '/' + path, { method: 'POST', body: body }).then(function (response) {
+      return response.json().then(function (json) {
+        if (!response.ok) throw new Error(json.error || String(response.status))
+        return json
+      })
+    })
+  }
+
+  function recordSegment() {
+    if (teaching === null || teaching.stream === null) return
+    var current = teaching
+    var recorder = new MediaRecorder(current.stream)
+    var index = current.index++
+    var startedAt = Date.now()
+    var chunks = []
+    recorder.ondataavailable = function (event) { if (event.data && event.data.size > 0) chunks.push(event.data) }
+    var closed = new Promise(function (resolve) {
+      recorder.onstop = function () {
+        current.uploads.push(fetch(TEACH_PATH + '/audio?index=' + index + '&t=' + startedAt, { method: 'POST', body: new Blob(chunks, { type: 'audio/webm' }) }))
+        resolve()
+      }
+    })
+    recorder.start()
+    current.segment = { recorder: recorder, closed: closed }
+    current.timer = window.setTimeout(function () {
+      recorder.stop()
+      recordSegment()
+    }, SEGMENT_MS)
+  }
+
+  function showTeaching(id) {
+    teaching = { id: id, index: 0, uploads: [], stream: null, segment: null, timer: null }
+    teachButton.textContent = '结束示范'
+    teachState.textContent = '● 示范录制中'
+  }
+
+  function startTeaching() {
+    teachButton.disabled = true
+    teachPost('start').then(function (started) {
+      showTeaching(started.id)
+      return navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+        teaching.stream = stream
+        recordSegment()
+      }, function () {
+        teachState.textContent = '● 示范录制中（没有麦克风权限，旁白不录）'
+      })
+    }).catch(function (error) {
+      teachState.textContent = '开始示范失败：' + error.message
+    }).finally(function () { teachButton.disabled = false })
+  }
+
+  function stopTeaching() {
+    var current = teaching
+    teaching = null
+    teachButton.disabled = true
+    window.clearTimeout(current.timer)
+    var closed = Promise.resolve()
+    if (current.segment !== null) {
+      current.segment.recorder.stop()
+      closed = current.segment.closed
+    }
+    teachState.textContent = '正在保存示范并转写旁白…'
+    closed.then(function () { return Promise.all(current.uploads) }).then(function () {
+      if (current.stream !== null) current.stream.getTracks().forEach(function (track) { track.stop() })
+      return teachPost('stop')
+    }).then(function (saved) {
+      var reached = saved.deliveredTo ? '已交给最近用浏览器的会话 ' + saved.deliveredTo + '。' : '没有正在使用浏览器的会话，在对话里让 agent 用 headless_browser_recordings 读取它。'
+      teachState.textContent = '示范已保存：' + saved.id + '（' + saved.acts + ' 个动作，转写：' + saved.transcriptStatus + '）。' + reached
+    }).catch(function (error) {
+      teachState.textContent = '保存示范失败：' + error.message
+    }).finally(function () {
+      teachButton.textContent = '开始示范'
+      teachButton.disabled = false
+    })
+  }
+
+  teachButton.addEventListener('click', function () {
+    if (teaching === null) startTeaching()
+    else stopTeaching()
+  })
+
+  fetch(TEACH_PATH + '/status', { cache: 'no-store' }).then(function (response) {
+    return response.ok ? response.json() : null
+  }).then(function (status) {
+    // A recording that outlived a reload can still be stopped here; its narration from before the reload is kept.
+    if (status !== null && status.recording) showTeaching(status.recording.id)
+  }).catch(function () {
+    // Without the status the button starts a recording, and the server answers if one is already running.
+  })
 
   connect()
   refresh()

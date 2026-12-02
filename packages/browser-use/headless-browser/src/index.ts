@@ -12,11 +12,27 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { mkdir } from 'node:fs/promises'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
+import { registerBatchTool } from './batch-tool.ts'
+import { GifRecorder } from './gif.ts'
+import { recordedTool, registerGifTool } from './gif-tool.ts'
+import { registerDebugTools } from './debug-tools.ts'
+import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
+import { registerInputTools } from './input-tools.ts'
+import { BrowserSettings } from './settings.ts'
+import { AuditLog } from './audit.ts'
+import { mountAuditRoutes } from './audit-routes.ts'
+import { auditedTool } from './audit-tool.ts'
+import { TeachRecorder } from './teach.ts'
+import { mountTeachRoutes } from './teach-routes.ts'
+import { heardTool, recordingHandoff, registerTeachTools } from './teach-tools.ts'
+import { transcriptionFrom } from './transcribe.ts'
+import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
 import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
@@ -26,7 +42,7 @@ import { HeadlessBrowserSession } from './session.ts'
 import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
-import { registerBrowserTools } from './tools.ts'
+import { attachmentImages, registerBrowserTools, registerTool } from './tools.ts'
 import { UploadPolicy } from './uploads.ts'
 
 export { Config } from './config.ts'
@@ -92,10 +108,31 @@ export function apply(ctx: Context, config: Config): void {
     onEvent: (event) => { ctx.emit('headless-browser/security', event) },
     sensitiveActions: config.sensitiveActions,
   })
+  // The runtime settings start from the configuration; the settings tools change them while the plugin runs.
+  const settings = new BrowserSettings({
+    humanize: config.humanize === true,
+    humanize_speed: config.humanizeSpeed ?? 'fast',
+    humanize_seed: config.humanizeSeed ?? null,
+    audit_mode: config.auditMode ?? 'off',
+  })
+  const audit = new AuditLog({ dir: config.auditDir ?? dshPath('data', 'headless-browser', 'audits'), log: ctx.logger })
+  const transcription = {
+    baseUrl: config.transcribeBaseUrl ?? 'https://api.openai.com/v1',
+    model: config.transcribeModel ?? 'whisper-1',
+    keyEnv: config.transcribeKeyEnv ?? 'OPENAI_API_KEY',
+  }
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
+    settings,
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
     isSessionRunning: id => ctx.get('agents')?.list().some(agent => agent.session.id === id && agent.status === 'running') === true,
     ...guardDeps(ctx, config),
+  })
+  const teach = new TeachRecorder({
+    dir: config.recordingsDir ?? dshPath('data', 'headless-browser', 'recordings'),
+    browser,
+    log: ctx.logger,
+    transcription: () => transcriptionFrom(transcription, process.env),
+    handoff: recordingHandoff(ctx),
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))
@@ -152,21 +189,48 @@ export function apply(ctx: Context, config: Config): void {
       detachRelaunch()
       await keepalives.close()
       await view.close()
+      await teach.close()
       await browser.close()
+      await audit.flush()
     }
   }, 'headless-browser: close the browser')
+
+  // Every browser tool a batch step may name, as registered here, each adding its frame to a running GIF recording.
+  const recorder = new GifRecorder()
+  const offered = new Map<string, ToolDefinition>()
+  const offer = (scope: Context, definition: ToolDefinition): void => {
+    const audited = auditedTool(heardTool(definition, teach), { audit, browser, settings, log: ctx.logger })
+    const recorded = recordedTool(audited, { browser, recorder, log: ctx.logger })
+    offered.set(recorded.name, recorded)
+    registerTool(scope, recorded)
+  }
 
   registerBrowserTools(ctx, {
     browser,
     keepalives,
     takeover,
+    images: attachmentImages(ctx),
     pageUrl: () => {
       const server = ctx.get('webServer')
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`
     },
-  })
+  }, offer)
 
-  registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger })
+  registerElementTools(ctx, { browser, takeover }, offer)
+
+  registerInputTools(ctx, { browser, takeover }, offer)
+
+  registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
+
+  registerFormTools(ctx, { browser, takeover, credentials, uploads, snapshotDir: config.snapshotDir, log: ctx.logger }, offer)
+
+  registerSettingsTools(ctx, { browser, settings, log: ctx.logger }, offer)
+
+  registerTeachTools(ctx, { recorder: teach }, offer)
+
+  registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger })
+
+  registerBatchTool(ctx, { tools: offered })
 
   // A composition without a Web server still gives the agent a browser; it just
   // has no page to hand over to.
@@ -183,5 +247,7 @@ export function apply(ctx: Context, config: Config): void {
       }),
       'headless-browser: take-over routes',
     )
+    web.effect(() => mountAuditRoutes(web.webServer, { audit }), 'headless-browser: audit routes')
+    web.effect(() => mountTeachRoutes(web.webServer, { recorder: teach }), 'headless-browser: teach routes')
   })
 }

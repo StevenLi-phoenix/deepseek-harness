@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 import re
+from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 from . import assignments as legacy
 from .areas import AreaReader
 from .config import Config
-from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
+from .gradescope import GRADESCOPE_ORIGIN, Gradescope, read_gradescope
+from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence, permission_gap
 from .store import Courses, stable_url
 from .transport import MAX_FILE, Brightspace, ResponseTooLarge
 
@@ -45,7 +47,8 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
                 tasks = [TaskEvidence(t.platform_id, t.title, t.url, t.due_at, due_known=t.due_known) for t in tasks]
             return Reading(tasks=tasks, source="page", fallback_http=403, count=len(tasks))
         except ReadError as error:
-            return Reading(source="page", fallback_http=403, failure=NeedsUI(f"listing API HTTP 403; {error}", 403))
+            return Reading(source="page", fallback_http=403,
+                           failure=permission_gap(f"listing API HTTP 403; {error}", 403, error))
     needs_page = [row for row in folders if row.get("needs_ui")]
     if needs_page:
         fallback = 403 if any(not row["group"] for row in needs_page) else None
@@ -57,7 +60,7 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
                 names = [row["name"] for row in needs_page if title_counts[row["name"]] == 1]
                 page_status = page_reader.assignment_statuses(course, names) if names else {}
             except ReadError as error:
-                needs_ui = NeedsUI(f"{page_label}; {error}", fallback)
+                needs_ui = permission_gap(f"{page_label}; {error}", fallback, error)
         unresolved = sum(page_status.get(row["name"]) not in ("submitted", "not_submitted") for row in needs_page)
         if unresolved:
             needs_ui = needs_ui or NeedsUI(f"{page_label}: {unresolved} submission rows not verified on rendered page", fallback)
@@ -76,10 +79,6 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
     return Reading(tasks=tasks, source=source, fallback_http=fallback, count=len(tasks), failure=failure or needs_ui)
 
 
-def read_gradescope() -> Reading:
-    return Reading(source="page", failure=ReadError("not_implemented"))
-
-
 def _normalize_instant(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -92,16 +91,71 @@ def _normalize_instant(value: str | None) -> datetime | None:
     raise ReadError("invalid saved or observed deadline")
 
 
-def _matching_saved(rows: dict[str, dict], course: Course, evidence: TaskEvidence, origin: str):
+@dataclass(frozen=True)
+class TaskSource:
+    """Identity rules for matching one platform's task evidence to saved tasks."""
+
+    label: str
+    platforms: tuple[str, ...]
+    course_keys: tuple[str, ...]
+    id_infix: str
+    # Returns the platform task ID a saved source link names in this course, or None.
+    link_task_id: Callable[[str], str | None]
+
+
+def brightspace_source(course: Course, origin: str) -> TaskSource:
+    """Match Brightspace dropbox folders by explicit identity, then by a same-course folder link.
+
+    @param course: Configured course.
+    @param origin: Brightspace origin.
+    @returns: Matching rules for Brightspace assignment evidence.
+    """
+    def link_task_id(url: str):
+        try:
+            parts = urlsplit(url)
+            q = parse_qs(parts.query, max_num_fields=64)
+        except ValueError:
+            return None
+        if (f"{parts.scheme}://{parts.netloc}" == origin and
+                parts.path in ("/d2l/lms/dropbox/user/folder_submit_files.d2l",
+                               "/d2l/lms/dropbox/user/folder_user_view_feedback.d2l") and
+                q.get("ou") == [str(course.org_unit_id)] and len(q.get("db", ())) == 1):
+            return q["db"][0]
+        return None
+    return TaskSource("Brightspace", ("brightspace", "d2l"), (str(course.org_unit_id), course.id),
+                      "-assignment-", link_task_id)
+
+
+def gradescope_source(course: Course) -> TaskSource:
+    """Match Gradescope assignments by explicit identity, then by a same-course assignment link.
+
+    @param course: Configured course with a Gradescope course ID.
+    @returns: Matching rules for Gradescope assignment evidence.
+    """
+    prefix = f"/courses/{course.gradescope_course_id}/assignments/"
+
+    def link_task_id(url: str):
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            return None
+        if f"{parts.scheme}://{parts.netloc}" != GRADESCOPE_ORIGIN or not parts.path.startswith(prefix):
+            return None
+        return parts.path[len(prefix):].split("/")[0] or None
+    return TaskSource("Gradescope", ("gradescope",), (str(course.gradescope_course_id), course.id),
+                      "-gradescope-", link_task_id)
+
+
+def _matching_saved(rows: dict[str, dict], course: Course, evidence: TaskEvidence, source: TaskSource):
     explicit, exact_links = [], []
     for row in rows.values():
         identity = row.get("platform_identity")
         platform = identity.get("platform") if isinstance(identity, dict) else None
-        if isinstance(platform, str) and platform.casefold() in ("brightspace", "d2l"):
-            if (identity.get("course_id") in (str(course.org_unit_id), course.id)
+        if isinstance(platform, str) and platform.casefold() in source.platforms:
+            if (identity.get("course_id") in source.course_keys
                     and identity.get("task_id") == evidence.platform_id):
                 explicit.append(row)
-            # A different explicit Brightspace identity is never overridden by a link.
+            # A different explicit identity on the same platform is never overridden by a link.
             continue
         links = row.get("source_links") or []
         if not isinstance(links, list):
@@ -110,15 +164,7 @@ def _matching_saved(rows: dict[str, dict], course: Course, evidence: TaskEvidenc
             if (not isinstance(link, dict) or not isinstance(link.get("url"), str)
                     or link.get("kind") not in ("requirements", "submission", "evidence")):
                 continue
-            try:
-                parts = urlsplit(link["url"])
-                q = parse_qs(parts.query, max_num_fields=64)
-            except ValueError:
-                continue
-            if (f"{parts.scheme}://{parts.netloc}" == origin and
-                    parts.path in ("/d2l/lms/dropbox/user/folder_submit_files.d2l",
-                                   "/d2l/lms/dropbox/user/folder_user_view_feedback.d2l") and
-                    q.get("ou") == [str(course.org_unit_id)] and q.get("db") == [evidence.platform_id]):
+            if source.link_task_id(link["url"]) == evidence.platform_id:
                 exact_links.append(row)
                 break
     candidates = explicit or exact_links
@@ -133,18 +179,18 @@ def _matching_saved(rows: dict[str, dict], course: Course, evidence: TaskEvidenc
     return None, False
 
 
-def _task_diffs(rows: dict[str, dict], course: Course, readings: list[TaskEvidence], origin: str):
+def _task_diffs(rows: dict[str, dict], course: Course, readings: list[TaskEvidence], source: TaskSource):
     changes, unchanged, unmatched, ambiguous = [], [], [], []
     seen = set()
     for task in readings:
         if task.platform_id in seen or not re.fullmatch(r"[1-9][0-9]{0,19}", task.platform_id):
             raise ReadError("repeated or invalid assignment platform id")
         seen.add(task.platform_id)
-        row, tied = _matching_saved(rows, course, task, origin)
-        platform_id = course.id + "-assignment-" + task.platform_id
+        row, tied = _matching_saved(rows, course, task, source)
+        platform_id = course.id + source.id_infix + task.platform_id
         if tied:
             ambiguous.append({"id": platform_id, "url": stable_url(task.url),
-                              "reason": "multiple saved tasks share this Brightspace identity"})
+                              "reason": f"multiple saved tasks share this {source.label} identity"})
             continue
         if row is None:
             # Kept out of the summary. Operator can reconcile by actual source, not guess from the slug.
@@ -204,7 +250,7 @@ def _save_item(brightspace: Brightspace, courses: Courses, course: Course,
 
 
 def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace, courses: Courses,
-            page_reader=None, *, read_at: str | None = None) -> dict:
+            page_reader=None, *, gradescope: Gradescope | None = None, read_at: str | None = None) -> dict:
     if not selected or len(set(selected)) != len(selected) or set(selected) - set(AREAS):
         raise ValueError("invalid selected areas")
     when = read_at or datetime.now(timezone.utc).isoformat()
@@ -220,7 +266,7 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                 if area == "assignments":
                     reading = read_assignments(brightspace, course, page_reader)
                 elif area == "gradescope":
-                    reading = read_gradescope()
+                    reading = read_gradescope(gradescope, course)
                 else:
                     reading = readers.read(area, course, when)
             except ReadError as error:
@@ -270,7 +316,9 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
             if reading.tasks:
                 try:
                     rows = courses.inventory(course, "task")
-                    diffs, checked, unmatched, ambiguous = _task_diffs(rows, course, reading.tasks, brightspace.base_url)
+                    source = (gradescope_source(course) if area == "gradescope"
+                              else brightspace_source(course, brightspace.base_url))
+                    diffs, checked, unmatched, ambiguous = _task_diffs(rows, course, reading.tasks, source)
                     summary.update(task_changes=diffs, checked_ids=checked, unmatched_tasks=unmatched,
                                    ambiguous_tasks=ambiguous)
                 except ReadError as error:

@@ -124,7 +124,8 @@
           "enum": [
             "api",
             "page",
-            "api+page"
+            "api+page",
+            "config"
           ]
         },
         "count": {

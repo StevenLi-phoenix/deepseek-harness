@@ -26,6 +26,7 @@ const FORM = `<!doctype html><title>signup</title><style>html { scroll-behavior:
 <input id="many" type="file" multiple style="opacity:0;position:absolute;width:1px;height:1px">
 <button id="chooser" type="button">Attach transcript</button>
 <span class="attachmentLabel" style="position:relative;display:inline-block"><span id="sfLabel">Upload from Device</span><input id="sf" type="file" aria-labelledby="sfLabel" style="opacity:0;position:absolute;left:0;top:0;width:100%;height:100%"></span>
+<span style="position:relative;display:inline-block"><button id="cnhUpload" type="button">Attach a resume</button><input id="289:_file" type="file" style="opacity:0;position:absolute;left:0;top:0;width:100%;height:100%"></span>
 <button id="google" type="button" onclick="window.open('/popup', 'signin', 'width=480,height=600')">Continue with Google</button>
 <div style="position:relative;width:180px;height:40px"><button id="reset" type="button" aria-hidden="true" tabindex="-1" style="width:180px;height:40px">Reset Password</button><div id="cover" role="button" tabindex="0" aria-label="Reset Password" style="position:absolute;inset:0" onclick="document.getElementById('shown').textContent = 'reset sent'"></div></div>
 <div style="position:relative;width:180px;height:40px"><button id="decoy" type="button" aria-hidden="true" tabindex="-1" style="width:180px;height:40px" onclick="document.getElementById('shown').textContent = 'decoy'">Show details</button><div role="button" tabindex="0" aria-label="Continue" style="position:absolute;inset:0"></div></div>
@@ -98,6 +99,14 @@ const SPL = `<!doctype html><title>Location</title><body>
 const INNER = '<!doctype html><title>Enter your information</title><body><label>Email <input id="inner-email" type="email"></label><label>Password <input id="inner-password" type="password"></label>'
 
 // A Workday prompt: the search box lists matches only after Enter, never on keystrokes.
+const STORY = `<!doctype html><title>Story</title><body><nav>Site menu</nav><main>
+<article><h1>Brief</h1></article>
+<article><h1>Long story</h1><pre>a   b</pre><p>The whole story, told at length.</p></article>
+<article style="display: none">A far longer copy of the story that nobody can see on this page</article>
+</main><footer>Footer links</footer></body>`
+
+const HOLLOW = '<!doctype html><title>Hollow</title><body><nav>Site menu</nav><main> ok </main><p>The text lives outside main.</p></body>'
+
 const WORKDAY = `<!doctype html><title>My Experience</title><body>
 <label for="school">School or University</label><input id="school" role="combobox" aria-controls="school-list" aria-expanded="false" placeholder="Search" style="width:240px;height:28px"><div id="school-list" role="listbox"></div><input id="school-value" type="hidden">
 <label for="field">Field of Study</label><input id="field" placeholder="Search" style="width:240px;height:28px"><div id="field-list" role="listbox"></div><p id="field-value"></p>
@@ -158,7 +167,8 @@ async function boot(options: { readonly sensitiveActions?: boolean } = {}): Prom
   const files = join(root, 'uploads')
   const server: Server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL : FORM)
+    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL
+      : request.url === '/story' ? STORY : request.url === '/hollow' ? HOLLOW : FORM)
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const port = (server.address() as { port: number }).port
@@ -227,13 +237,17 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     const resume = join(app.files, 'resume.pdf')
     const transcript = join(app.files, 'transcript.pdf')
     expect(await app.browser.attachFiles({ selector: '#resume' }, [resume])).toMatchObject({ ref: '#resume', inputs: 1 })
-    expect(await app.browser.attachFiles({ selector: 'input[type=file]', index: 1 }, [resume, transcript])).toMatchObject({ inputs: 3 })
+    expect(await app.browser.attachFiles({ selector: 'input[type=file]', index: 1 }, [resume, transcript])).toMatchObject({ inputs: 4 })
     const viaChooser = await app.browser.attachFiles({ trigger: { selector: '#chooser' } }, [transcript])
     expect(viaChooser.target?.name).toBe('Attach transcript')
     // SAP SuccessFactors labels its transparent file input "Upload from Device", so the trigger names the input itself.
     expect(await app.browser.attachFiles({ trigger: { selector: 'role=button[name="Upload from Device"]' } }, [resume])).toMatchObject({ inputs: 1 })
+    // CNH's SuccessFactors form lays an unnamed transparent file input over its upload button; the input takes the files.
+    await expect(app.browser.attachFiles({ trigger: { selector: '#cnhUpload' } }, [resume, transcript])).rejects.toThrow(/covered by a file input that takes one file/u)
+    expect(await app.browser.attachFiles({ trigger: { selector: '#cnhUpload' } }, [resume])).toMatchObject({ ref: '#cnhUpload', inputs: 1 })
     const page = await app.browser.page()
-    expect(await page.locator('#shown').textContent()).toBe('resume:resume.pdf/12 many:resume.pdf/12+transcript.pdf/10 sf:resume.pdf/12 picker:transcript.pdf/10')
+    expect(await page.locator('#shown').textContent())
+      .toBe('resume:resume.pdf/12 many:resume.pdf/12+transcript.pdf/10 sf:resume.pdf/12 289:_file:resume.pdf/12 picker:transcript.pdf/10')
     await expect(app.browser.attachFiles({ selector: '#email' }, [resume])).rejects.toThrow(/matches no input\[type=file\]/u)
     await expect(app.browser.attachFiles({ selector: '#resume' }, [resume, transcript])).rejects.toThrow(/takes one file/u)
   }, 120_000)
@@ -272,7 +286,8 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await value(app, '#auth')).toBe('yes')
     await app.browser.fill({ selector: '#auth' }, 'no')
     expect(await value(app, '#auth')).toBe('no')
-    await expect(app.browser.fill({ selector: '#auth' }, 'Maybe')).rejects.toThrow(/no single option of #auth/u)
+    await expect(app.browser.fill({ selector: '#auth' }, 'Maybe')).rejects
+      .toThrow('Option "Maybe" not found in #auth. Available options: "Yes, I am authorized" (value: "yes"), "No". Type one of them.')
     const typed = await app.browser.fill({ selector: '#country' }, 'United States')
     expect(typed.target?.score).toBeGreaterThan(0.2)
     expect(await value(app, '#country')).toBe('United States')
@@ -373,6 +388,75 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(await page.locator('#optin').isChecked()).toBe(false)
   }, 120_000)
 
+  it('sets checkboxes and radios by "true" and "false", through a label, an ARIA switch, and a ref, as Claude in Chrome\'s form_input', async () => {
+    const app = await boot()
+    await app.browser.open(`data:text/html,${encodeURIComponent([
+      '<!doctype html><body>',
+      '<label><input id="news" type="checkbox"> Newsletter</label>',
+      '<label id="sms-label" for="sms">Text me</label><input id="sms" type="checkbox">',
+      '<input id="locked" type="checkbox" disabled aria-label="Locked"><input id="closed" type="radio" name="plan" disabled aria-label="Closed plan">',
+      '<input id="mixed" type="checkbox" aria-label="Some of them">',
+      '<input id="stuck" type="checkbox" aria-label="Stuck" onclick="event.preventDefault()">',
+      '<label><input type="radio" name="size" id="small"> Small</label><label><input type="radio" name="size" id="large"> Large</label>',
+      '<div id="dark" role="switch" aria-checked="false" tabindex="0" style="width:120px;height:24px"',
+      ' onclick="this.setAttribute(\'aria-checked\', String(this.getAttribute(\'aria-checked\') !== \'true\'))">Dark mode</div>',
+      '<input id="name" aria-label="Name">',
+      '<input class="pair" type="checkbox" aria-label="First"><input class="pair" type="checkbox" aria-label="Second">',
+      '<script>document.getElementById("mixed").indeterminate = true</script>',
+    ].join(''))}`)
+    const page = await app.browser.page()
+    expect(await app.browser.fill({ selector: '#news' }, 'true')).toMatchObject({ checked: true, previous: 'unchecked' })
+    expect(await app.browser.fill({ selector: '#news' }, ' TRUE ')).toEqual({ url: page.url(), checked: true, previous: 'checked' })
+    expect(await app.browser.fill({ selector: '#news' }, 'false')).toMatchObject({ checked: false, previous: 'checked' })
+    expect(await page.locator('#news').isChecked()).toBe(false)
+    expect(await app.browser.fill({ selector: '#sms-label' }, 'true')).toMatchObject({ checked: true })
+    expect(await page.locator('#sms').isChecked()).toBe(true)
+    const tree = await app.browser.elementTree({ filter: 'interactive' })
+    const ref = /checkbox "Text me" \[(ref_\d+)\]/u.exec(tree.text)?.[1] ?? 'missing'
+    expect(await app.browser.fill({ axId: ref }, 'false')).toMatchObject({ checked: false, previous: 'checked' })
+    expect(await page.locator('#sms').isChecked()).toBe(false)
+    await expect(app.browser.fill({ selector: '#locked' }, 'true')).rejects.toThrow('the checkbox #locked is disabled, so it can\'t be changed')
+    await expect(app.browser.fill({ selector: '#closed' }, 'true')).rejects.toThrow('the radio button #closed is disabled, so it can\'t be changed')
+    await expect(app.browser.fill({ selector: '#mixed' }, 'false')).rejects
+      .toThrow('the checkbox #mixed is shown as mixed, and a click would make it checked; to make it unchecked, type true first, then false')
+    expect(await app.browser.fill({ selector: '#mixed' }, 'true')).toMatchObject({ checked: true, previous: 'mixed' })
+    await expect(app.browser.fill({ selector: '#stuck' }, 'true')).rejects.toThrow(/^after the click, #stuck is unchecked, not checked;/u)
+    expect(await app.browser.fill({ selector: '#small' }, 'true')).toMatchObject({ checked: true, previous: 'not selected' })
+    await expect(app.browser.fill({ selector: '#small' }, 'false')).rejects.toThrow(/#small is a selected radio button; clear it by typing true/u)
+    expect(await app.browser.fill({ selector: '#large' }, 'false')).toEqual({ url: page.url(), checked: false, previous: 'not selected' })
+    expect(await app.browser.fill({ selector: '#dark' }, 'true')).toMatchObject({ checked: true, previous: 'unchecked' })
+    expect(await page.locator('#dark').getAttribute('aria-checked')).toBe('true')
+    expect(await app.browser.fill({ selector: '#name' }, 'true')).not.toHaveProperty('checked')
+    expect(await value(app, '#name')).toBe('true')
+    await expect(app.browser.fill({ selector: '.pair' }, 'true')).rejects.toThrow()
+    await expect(app.browser.fill({ axId: 'ref_999' }, 'true')).rejects.toThrow(/ref_999/u)
+    expect(await page.locator('.pair').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).checked))).toEqual([false, false])
+  }, 120_000)
+
+  it('goes back and forward through a tab\'s history, guarding the page it lands on like an open', async () => {
+    const app = await boot()
+    const other = app.base.replace('127.0.0.1', 'localhost')
+    const first = await app.browser.open(`${app.base}/a`)
+    await app.browser.open(`${app.base}/b`, false, false, first.tab)
+    expect(await app.browser.history('back', false, first.tab)).toEqual({ url: `${app.base}/a`, title: 'signup', tab: first.tab })
+    expect(await app.browser.history('forward')).toMatchObject({ url: `${app.base}/b` })
+    await expect(app.browser.history('forward')).rejects.toThrow('the tab has no page to go forward to')
+    await app.browser.open(`${other}/c`, false, true)
+    const refused = await app.browser.history('back').then(() => undefined, (error: unknown) => error)
+    expect(refused).toBeInstanceOf(ActionRefusedError)
+    expect(refused instanceof ActionRefusedError ? refused.blocked.rule : undefined).toBe('origin')
+    expect((await app.browser.page()).url()).toBe(`${other}/c`)
+    expect(await app.browser.history('back', true)).toMatchObject({ url: `${app.base}/b` })
+  }, 120_000)
+
+  it('reports a checkbox that stops being one after the click', async () => {
+    const app = await boot()
+    await app.browser.open(`data:text/html,${encodeURIComponent(
+      '<!doctype html><body><input id="flip" type="checkbox" aria-label="Flip" onclick="event.preventDefault(); this.type = \'text\'">',
+    )}`)
+    await expect(app.browser.fill({ selector: '#flip' }, 'true')).rejects.toThrow('the checkbox stopped being a checkbox after the click; read the page before trying again')
+  }, 120_000)
+
   it('measures a field below the fold where it scrolls to, under smooth scrolling', async () => {
     const app = await boot()
     await app.browser.open(`${app.base}/apply`)
@@ -422,6 +506,21 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     // A CSS selector still names the page's own field first.
     await app.browser.fill({ selector: 'input[type=email]' }, 'page@example.com')
     expect(await page.locator('#email').inputValue()).toBe('page@example.com')
+  }, 120_000)
+
+  it('reads the longest article a person sees as the main content, the whole body by selector, and the body when the main content is nearly empty', async () => {
+    const app = await boot()
+    const { tab } = await app.browser.open(`${app.base}/story`)
+    const main = await app.browser.read({})
+    expect(main.text).toBe('Long story\na b\n\nThe whole story, told at length.')
+    expect(main.header).toBe(`text of article (the longest of 2) in ${tab} (${app.base}/story): page 1 of 1, characters 1-48 of 48`)
+    const body = await app.browser.read({ selector: 'body' })
+    expect(body.text).toContain('Site menu')
+    expect(body.text).toContain('a   b')
+    await app.browser.open(`${app.base}/hollow`)
+    const hollow = await app.browser.read({})
+    expect(hollow.header.startsWith(`text of ${tab} (`)).toBe(true)
+    expect(hollow.text).toBe('Site menu\nok\n\nThe text lives outside main.')
   }, 120_000)
 
   it('lists an embedded form page in a whole-page read', async () => {

@@ -11,6 +11,7 @@ from dataclasses import replace
 
 from .collector import AREAS, collect, human_summary
 from .config import load_config
+from .gradescope import Gradescope
 from .model import ReadError
 from .pages import RenderedPageReader
 from .playwright_pages import PlaywrightCapture
@@ -61,9 +62,12 @@ def main(argv=None) -> int:
             config = replace(config, courses=selected)
         client = Brightspace(config.brightspace_origin, config.le_version, cookie)
         courses = Courses(config.courses_base_url, pat, dry_run=args.dry_run)
+        # Optional: only a course with gradescope_course_id needs it, and its area fails without it.
+        gradescope_cookie = os.environ.get("GS_COOKIE", "").strip()
+        gradescope = Gradescope(gradescope_cookie) if gradescope_cookie else None
         with PlaywrightCapture(config.brightspace_origin, cookie_header=cookie) as capture:
             page_reader = RenderedPageReader(config.brightspace_origin, capture)
-            report = collect(config, areas, client, courses, page_reader)
+            report = collect(config, areas, client, courses, page_reader, gradescope=gradescope)
         text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.report:
             write_report(args.report, text)

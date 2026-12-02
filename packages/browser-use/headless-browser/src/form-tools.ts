@@ -23,9 +23,10 @@ import {
   type CredentialView,
   type SiteCredentialRecord,
 } from './credentials.ts'
-import type { ActionOutcome, AttachOutcome, AttachTarget, SecretField, TargetRequest, UploadPayload } from './session.ts'
+import type { ActionOutcome, AttachOutcome, AttachTarget, SecretField, TargetRequest, UploadPayload, ViewportPoint } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import {
+  AX_ID_ROUTE,
   BLOCKED_SCHEMA,
   ERROR_SCHEMA,
   TARGET_SCHEMA,
@@ -33,13 +34,27 @@ import {
   describeTarget,
   guarded,
   outcomeFields,
-  pageText,
   registerTool,
   renderJson,
   targetOf,
   type TargetArgs,
 } from './tools.ts'
-import { MAX_UPLOAD_FILES, type UploadFile } from './uploads.ts'
+import { MAX_UPLOAD_FILES, readSnapshot, type UploadFile } from './uploads.ts'
+
+/**
+ * The fields an attach answers with besides what it attached: the page, the inputs a selector matched, the one that
+ * took the files, and the guard's choice.
+ * @param outcome - the attach's outcome.
+ * @returns the fields.
+ */
+function attachedFields(outcome: AttachOutcome): ReturnType<typeof outcomeFields> & { url: string; inputs?: number; index?: number } {
+  return {
+    url: outcome.url,
+    ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
+    ...outcome.index === undefined ? {} : { index: outcome.index },
+    ...outcomeFields(outcome.url, outcome),
+  }
+}
 
 /** The browser operations the form tools call; the session class satisfies them. */
 export interface FormBrowser {
@@ -47,6 +62,7 @@ export interface FormBrowser {
   fieldUrl(request: TargetRequest, tabId?: string): Promise<string>
   fillSecret(request: TargetRequest, secret: string, field: SecretField, host: string, tabId?: string): Promise<ActionOutcome>
   attachFiles(target: AttachTarget, paths: string[] | UploadPayload[], tabId?: string): Promise<AttachOutcome>
+  dropFile(at: ViewportPoint, file: UploadPayload, tabId?: string): Promise<ActionOutcome>
 }
 
 /** The credential store operations the tool calls. */
@@ -79,6 +95,8 @@ export interface FormToolDeps {
   /** When true, list only credentials matching the owned tab's current host. */
   readonly listCurrentHostOnly?: boolean
   readonly uploads: FormUploads
+  /** Where `headless_browser_snapshot` saves PNGs; `headless_browser_upload_image` is offered only with it. */
+  readonly snapshotDir?: string
   readonly log: Pick<Context['logger'], 'info' | 'warn'>
 }
 
@@ -134,8 +152,19 @@ function attachTargetOf(args: UploadArgs): AttachTarget | undefined {
   return named.length === 1 ? named[0] : undefined
 }
 
+/** Arguments of `headless_browser_upload_image`. */
+interface UploadImageArgs extends Omit<TargetArgs, 'allowOrigin'> {
+  readonly snapshot: string
+  readonly filename?: string
+  readonly tab?: string
+}
+
+/** The file name a page sees for an uploaded screenshot when the call names none, as Claude in Chrome names it. */
+const DEFAULT_IMAGE_NAME = 'image.png'
+
 /**
- * Register `headless_browser_upload` and `headless_browser_credential`.
+ * Register `headless_browser_upload`, `headless_browser_credential`, and, with a snapshot directory,
+ * `headless_browser_upload_image`.
  * @param ctx - the mounting scope's context.
  * @param deps - the browser, control state, optional credential store, and upload policy.
  * @param register - optional scoped registration decorator.
@@ -149,7 +178,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
       selector: { type: 'string', description: 'CSS selector of the input[type=file]; e.g. input[type=file] or #resume-upload input[type=file].' },
       index: { type: 'integer', description: 'Which matching file input, counting from 0 in document order; when omitted, the first whose accept admits the files.' },
       trigger: { type: 'string', description: 'CSS selector of the visible button that opens the file chooser, instead of selector; a trigger that names the file input itself (by its label) attaches to that input.' },
-      triggerAxId: { type: 'string', description: 'Accessibility id of that button, instead of trigger.' },
+      triggerAxId: { type: 'string', description: 'Ref of that button from headless_browser_read_page or headless_browser_find, such as ref_12, instead of trigger.' },
       tab: { type: 'string', description: 'Tab id; the active tab when omitted.' },
     },
     output: {
@@ -188,21 +217,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
         const files = await deps.uploads.resolve(args.files)
         const payloads = files.flatMap(file => file.payload === undefined ? [] : [file.payload])
         const outcome = await deps.browser.attachFiles(target, payloads.length === 0 ? files.map(file => file.path) : payloads, args.tab)
-        return {
-          attached: files.map(file => ({ name: file.name, bytes: file.bytes })),
-          ref: outcome.ref,
-          url: outcome.url,
-          ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
-          ...outcome.index === undefined ? {} : { index: outcome.index },
-          ...outcome.target === undefined ? {} : {
-            target: {
-              ref: outcome.target.ref,
-              index: outcome.target.index,
-              name: pageText(outcome.url, outcome.target.name),
-              score: outcome.target.score,
-            },
-          },
-        }
+        return { attached: files.map(file => ({ name: file.name, bytes: file.bytes })), ref: outcome.ref, ...attachedFields(outcome) }
       })
     },
     presentCall: args => ({
@@ -211,6 +226,8 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
       kind: 'execute',
     }),
   }))
+
+  if (deps.snapshotDir !== undefined) registerUploadImage(ctx, deps, deps.snapshotDir, register)
 
   const credentials = deps.credentials
   if (credentials === undefined) return
@@ -226,7 +243,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
     parameters: {
       action: { type: 'string', required: true, enum: ['create', 'fill', 'list'], description: 'create a new account password, fill a saved one, or list the saved accounts.' },
       selector: { type: 'string', description: 'CSS selector of the field to write (create and fill).' },
-      axId: { type: 'string', description: 'Accessibility id of the field, instead of selector.' },
+      axId: { type: 'string', description: 'Ref of the field from headless_browser_read_page or headless_browser_find, such as ref_12, instead of selector.' },
       confirmSelector: { type: 'string', description: 'The "confirm password" field, which receives the same password (create, and fill with field password).' },
       field: { type: 'string', enum: ['password', 'username'], description: 'fill only: which half of the account to write; password when omitted.' },
       username: { type: 'string', description: 'create: the login name (usually the e-mail address) of the new account; fill: which account, when the host has several.' },
@@ -339,5 +356,77 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
       title: args.action === 'list' ? 'List saved accounts' : args.action === 'create' ? 'Create a saved password' : 'Fill a saved credential',
       kind: args.action === 'list' ? 'read' : 'execute',
     }),
+  }))
+
+}
+
+/**
+ * Register `headless_browser_upload_image`.
+ * @param ctx - the mounting scope's context.
+ * @param deps - the browser and the control state.
+ * @param snapshotDir - where the snapshot tool saves PNGs, the only files this tool uploads.
+ * @param register - the scoped registration decorator.
+ */
+function registerUploadImage(ctx: Context, deps: FormToolDeps, snapshotDir: string, register: typeof registerTool): void {
+  register(ctx, defineTool({
+    name: 'headless_browser_upload_image',
+    description: 'Upload a screenshot headless_browser_snapshot saved, as Claude in Chrome\'s upload_image does: to a file input named by selector or by a ref (hidden inputs are normal), or dropped onto a drop zone at a viewport point, such as an editor that takes an image dragged onto it. Only a PNG the snapshot tool saved can be uploaded; for other files use headless_browser_upload.',
+    parameters: {
+      snapshot: { type: 'string', required: true, description: 'The path headless_browser_snapshot returned.' },
+      selector: { type: 'string', description: 'CSS selector of the input[type=file] to attach to.' },
+      axId: { type: 'string', description: `${AX_ID_ROUTE} Names the file input, or the button that opens the file chooser.` },
+      x: { type: 'number', description: 'Viewport x in CSS pixels of a drop zone; give with y instead of selector or axId.' },
+      y: { type: 'number', description: 'Viewport y in CSS pixels of a drop zone; give with x.' },
+      filename: { type: 'string', description: `File name the page sees; ${DEFAULT_IMAGE_NAME} when omitted.` },
+      tab: { type: 'string', description: 'Tab id to upload in; the active tab when omitted.' },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              uploaded: {
+                type: 'object',
+                required: true,
+                additionalProperties: false,
+                properties: { name: { type: 'string', required: true }, bytes: { type: 'integer', required: true } },
+              },
+              to: { type: 'string', required: true },
+              url: { type: 'string', required: true },
+              inputs: { type: 'integer' },
+              index: { type: 'integer' },
+              target: TARGET_SCHEMA,
+              note: { type: 'string' },
+            },
+          },
+          BLOCKED_SCHEMA,
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    execute: async (args: UploadImageArgs) => {
+      const parsed = targetOf(args)
+      if (!parsed.ok) return { error: parsed.error }
+      const name = args.filename ?? DEFAULT_IMAGE_NAME
+      if (!/^[^/\\]{1,128}$/u.test(name)) return { error: 'filename must be a plain file name, without / or \\' }
+      const { point, selector } = parsed.request
+      return await guarded(deps, 'uploading the screenshot', async () => {
+        const buffer = await readSnapshot(snapshotDir, args.snapshot)
+        const file: UploadPayload = { name, mimeType: 'image/png', buffer }
+        const uploaded = { name, bytes: buffer.length }
+        if (point !== undefined) {
+          const outcome = await deps.browser.dropFile(point, file, args.tab)
+          return { uploaded, to: describeTarget(parsed.request), url: outcome.url, ...outcomeFields(outcome.url, outcome) }
+        }
+        // A ref names the file input itself or the button that opens the chooser, as a trigger does.
+        const target: AttachTarget = selector === undefined ? { trigger: parsed.request } : { selector }
+        const outcome = await deps.browser.attachFiles(target, [file], args.tab)
+        return { uploaded, to: outcome.ref, ...attachedFields(outcome) }
+      })
+    },
+    presentCall: args => ({ card: 'generic', title: `Upload a screenshot to ${args.selector ?? args.axId ?? 'a drop zone'}`, kind: 'execute' }),
   }))
 }

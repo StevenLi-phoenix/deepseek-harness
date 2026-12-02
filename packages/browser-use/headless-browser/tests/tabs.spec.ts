@@ -653,3 +653,68 @@ describe('popups', () => {
     expect(await waiting).toEqual([])
   })
 })
+
+describe('sweeping idle tabs', () => {
+  const evicted = vi.fn()
+  const sweeper = (options: { eviction?: boolean } = {}) => {
+    const context = new FakeContext()
+    const tabs = new BrowserTabs({
+      context: async () => context,
+      log: LOG,
+      now: () => 1_000,
+      ...options.eviction === false ? {} : { eviction: { isOwnerRunning: () => false, onEvict: evicted } },
+    })
+    return { context, tabs }
+  }
+
+  /** One tab opened by an ended Session that the caller's last call did not touch, so it may be reclaimed. */
+  const lonely = async (tabs: BrowserTabs<FakePage>) => {
+    const only = await tabs.create(dataPage('busy'), 'ended')
+    const other = await tabs.create(dataPage('other'), 'other')
+    await tabs.close(other.id)
+    return only
+  }
+
+  it('closes nothing when the manager was built without eviction', async () => {
+    const { tabs } = sweeper({ eviction: false })
+    await tabs.create(dataPage('idle'), 'ended')
+    await tabs.sweepIdle(0, () => false)
+    expect(tabs.state()).toHaveLength(1)
+  })
+
+  it('keeps the one unowned blank tab, and replaces a last tab that has been owned or navigated', async () => {
+    const { context, tabs } = sweeper()
+    const blank = await tabs.create()
+    await tabs.sweepIdle(-1, () => false)
+    expect(tabs.state().map(tab => tab.id)).toEqual([blank.id])
+
+    await tabs.navigate(dataPage('moved'), blank.id)
+    await tabs.sweepIdle(-1, () => false)
+    expect(tabs.state().map(tab => tab.id)).not.toContain(blank.id)
+    expect(context.open[0]!.closed).toBe(true)
+    expect(evicted).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves the tab open when it stops being idle while its replacement page opens', async () => {
+    const { context, tabs } = sweeper()
+    const only = await lonely(tabs)
+    const page = context.open[0]!
+    evicted.mockClear()
+    context.onPage = () => { page.closed = true }
+    await tabs.sweepIdle(-1, () => false)
+    expect(context.open.at(-1)!.closed).toBe(true)
+    expect(tabs.state().map(tab => tab.id)).toEqual([only.id])
+    expect(evicted).not.toHaveBeenCalled()
+  })
+
+  it('reports a close that failed and discards the replacement page even when that fails too', async () => {
+    const { context, tabs } = sweeper()
+    await lonely(tabs)
+    context.open[0]!.failNextClose = 'the page is gone'
+    context.onPage = (page) => { page.failNextClose = 'the replacement is gone' }
+    await expect(tabs.sweepIdle(-1, () => false)).rejects.toThrow('the page is gone')
+    expect(LOG.warn).toHaveBeenCalledWith('headless-browser: closing tab %s failed: %s', 't1', 'the page is gone')
+    expect(LOG.warn).toHaveBeenCalledWith('headless-browser: discarding a replacement tab failed: %s', 'the replacement is gone')
+    expect(tabs.state()).toHaveLength(1)
+  })
+})

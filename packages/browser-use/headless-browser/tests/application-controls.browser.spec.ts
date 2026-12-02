@@ -165,8 +165,29 @@ const LONG = `<!doctype html><title>Long</title><body style="margin:0"><div styl
 <button id="lower" type="button" style="display:block;width:200px;height:40px;margin-left:20px;margin-top:40px" onclick="document.getElementById('hit').textContent='lower'">Back</button>
 <p id="hit"></p><div style="height:2400px"></div>`
 
+// Ashby's yes/no question as jobs.ashbyhq.com draws it (OpenAI RSI, 2026-12-01): the label's `for` names no element, the
+// answer is two aria-pressed buttons, and the field itself is a hidden checkbox named after the question.
+const yesno = (id: string, question: string): string => `<div class="ashby-application-form-field-entry">
+<label class="ashby-application-form-question-title" for="${id}">${question}</label>
+<div class="ashby-application-form-input-yesno">
+<button type="button" class="ashby-application-form-input-yesno-option" aria-pressed="false" data-option="yes">Yes</button>
+<button type="button" class="ashby-application-form-input-yesno-option" aria-pressed="false" data-option="no">No</button>
+<input type="checkbox" tabindex="-1" name="${id}" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none"></div></div>`
+
+const ASHBY_YESNO = `<!doctype html><title>Application</title><body>
+${yesno('q-auth', 'Are you authorized to work in the country where the job is located?')}
+${yesno('q-sponsor', 'Will you now or in the future require visa sponsorship?')}
+${yesno('q-sms', 'Yes, I agree to receive text messages')}
+<script>
+  for (const button of document.querySelectorAll('button[data-option]')) button.addEventListener('click', () => {
+    const group = button.parentElement
+    for (const other of group.querySelectorAll('button')) other.setAttribute('aria-pressed', String(other === button))
+    group.querySelector('input').checked = button.dataset.option === 'yes'
+  })
+</script>`
+
 const PAGES: Readonly<Record<string, string>> = {
-  '/rowspace': ROWSPACE, '/avature': AVATURE, '/kairos': KAIROS, '/board': BOARD, '/ashby': ASHBY, '/lever': LEVER, '/long': LONG,
+  '/rowspace': ROWSPACE, '/avature': AVATURE, '/kairos': KAIROS, '/board': BOARD, '/ashby': ASHBY, '/ashby-yesno': ASHBY_YESNO, '/lever': LEVER, '/long': LONG,
 }
 
 let server: Server
@@ -306,12 +327,37 @@ describe.skipIf(!AVAILABLE)('application controls job-apply workers could not op
     await expect(alike).rejects.toThrow(AmbiguousTargetError)
     await expect(alike).rejects.toThrow(/matches 3 fields.*"Name" → #_systemfield_name.*"How did you hear about this role\?" → #hear/u)
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
-    // An engine selector has no :nth-match form, so a field without an id, a name or words is left out of the list.
-    await expect(job(async () => await browser.fill({ selector: 'role=textbox' }, 'LinkedIn', tab)))
-      .rejects.toThrow(/^role=textbox matches 4 fields .*"Linkedin URL" → #linkedin\. Type again/u)
+    // An engine selector names a field without an id or a name by ` >> nth=k`, so every alike field is listed and reachable.
+    const engine = job(async () => await browser.fill({ selector: 'role=textbox' }, 'LinkedIn', tab))
+    await expect(engine).rejects.toThrow(/^role=textbox matches 4 fields .*"Linkedin URL" → #linkedin; .*Type again/u)
+    await expect(engine).rejects.toThrow(/\(no label\) → role=textbox >> nth=3\./u)
+    const positional = /→ (role=textbox >> nth=\d)/u.exec(String(await engine.catch((error: unknown) => error)))?.[1]
+    expect(positional).toBeDefined()
+    await job(async () => await browser.fill({ selector: positional ?? '' }, 'Positional', tab))
+    expect(await page.locator('input').evaluateAll(inputs => inputs.some(input => (input as HTMLInputElement).value === 'Positional'))).toBe(true)
+    expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
     await job(async () => await browser.fill({ selector: 'field=How did you hear' }, 'LinkedIn', tab))
     expect(await page.locator('#hear').inputValue()).toBe('LinkedIn')
     expect(await page.locator('#_systemfield_name').inputValue()).toBe('')
+  }, 60_000)
+
+  it('answers Ashby yes/no questions by question through their buttons, and leaves the other groups alone', async () => {
+    const { tab, page } = await open('/ashby-yesno')
+    const pressed = async (id: string): Promise<string[]> => await page.locator(`div:has(> input[name="${id}"]) > button`)
+      .evaluateAll(buttons => buttons.map(button => `${button.textContent ?? ''}=${button.getAttribute('aria-pressed') ?? ''}`))
+    const auth = await job(async () => await browser.fill({ selector: 'field=Are you authorized to work' }, 'Yes', tab))
+    expect(auth.selected).toBe('Yes')
+    const sponsor = await job(async () => await browser.fill({ selector: 'field=require visa sponsorship' }, 'yes', tab))
+    expect(sponsor.selected).toBe('Yes')
+    await job(async () => await browser.fill({ selector: 'field=require visa sponsorship' }, 'No', tab))
+    expect(await pressed('q-auth')).toEqual(['Yes=true', 'No=false'])
+    expect(await pressed('q-sponsor')).toEqual(['Yes=false', 'No=true'])
+    expect(await pressed('q-sms')).toEqual(['Yes=false', 'No=false'])
+    expect(await page.locator('input[name="q-auth"]').isChecked()).toBe(true)
+    // An answer the group does not offer is not guessed: the hidden checkbox is refused as before.
+    await expect(job(async () => await browser.fill({ selector: 'field=Are you authorized to work' }, 'Maybe', tab))).rejects.toThrow()
+    expect(await pressed('q-auth')).toEqual(['Yes=true', 'No=false'])
+    await job(async () => await browser.closeTab(tab))
   }, 60_000)
 
   it('answers each of Lever\'s unlabelled question textareas by its question, and lists Current location\'s suggestions', async () => {

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Reasoning loop guard",
+    "description": "Ends a model response that streams reasoning blocks without ever writing text or calling a tool, so the turn can finish or take its next input."
+  }
+}

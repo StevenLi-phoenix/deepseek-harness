@@ -6,7 +6,7 @@
  * successful save.
  */
 
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { appPagesOf, parsesAsJson, redirectAccepted, redirectUriOf, type Translate } from './gmail.ts'
 import type { GmailKey } from './locales.ts'
 import { ActionError, Field, type PartProps } from './parts.tsx'
@@ -72,7 +72,7 @@ function ClientForm({ parts, onSaved }: { parts: PartProps; onSaved?: (() => voi
   const [invalid, setInvalid] = useState(false)
   const fieldId = useId()
   const hintId = useId()
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     const text = json.trim()
     if (!parsesAsJson(text)) {

@@ -41,7 +41,7 @@ export type GuardRule = 'visibility' | 'sensitive' | 'origin' | 'ax-id'
 export type SecurityRule = GuardRule | 'site-change' | 'sensitive-name'
 
 /** The action an event describes. */
-export type GuardAction = 'open' | 'click' | 'type' | 'scroll' | 'eval' | 'navigate'
+export type GuardAction = 'open' | 'click' | 'type' | 'hover' | 'scroll' | 'eval' | 'navigate'
 
 /** Whether an event is a refusal, an explicit allow (or a skipped rule), a page that moved itself, or a recorded coordinate click. */
 export type SecurityKind = 'refusal' | 'allow' | 'drift' | 'point'
@@ -370,10 +370,10 @@ export interface Decision {
   readonly refusal?: Refusal
 }
 
-/** One click or type, as the session resolved its target. */
+/** One click, type, or hover, as the session resolved its target. */
 export interface TargetDecisionInput {
-  /** Which mutating action this is. */
-  readonly action: 'click' | 'type'
+  /** Which action this is; a hover presses nothing, so only the visibility test gates it. */
+  readonly action: 'click' | 'type' | 'hover'
   /** URL of the page the action starts from. */
   readonly url: string
   /** Selector or accessibility id the agent named. */
@@ -543,8 +543,8 @@ export class ActionGuard {
   }
 
   /**
-   * Decide one click or type: choose the element a person would reach, then
-   * refuse it for a sensitive name or a site boundary.
+   * Decide one click, type, or hover: choose the element a person would reach, then
+   * refuse a click or type of it for a sensitive name or a site boundary, and any of them for its visibility.
    * @param input - the action, the page, and the facts of every candidate.
    * @returns the chosen element, or the refusal.
    */
@@ -561,7 +561,7 @@ export class ActionGuard {
     }
     const chosen = pickCandidate(input.candidates)
     const target = chosen.candidate
-    const sensitive = this.#matchRefusal(target)
+    const sensitive = input.action === 'hover' ? undefined : this.#matchRefusal(target)
     if (sensitive !== undefined) {
       if (!this.#jobApplyPolicy && !this.#sensitiveActions) {
         this.#recordSkip(input.action, input.url, input.ref, target.name, sensitive, chosen.score)
@@ -576,7 +576,7 @@ export class ActionGuard {
         })
       }
     }
-    const originTarget = input.action === 'click' ? target.href : target.formAction
+    const originTarget = input.action === 'click' ? target.href : input.action === 'type' ? target.formAction : null
     const originRefusal = this.#crossesSite(input.action, input.url, originTarget, input.allowOrigin, input.ref, target.name)
     if (originRefusal !== undefined) return originRefusal
     if (chosen.score < VISIBILITY_THRESHOLD) {
@@ -593,7 +593,7 @@ export class ActionGuard {
         ...target.markup === undefined ? {} : { markup: target.markup },
       })
     }
-    this.#recordJobAllowance(input.action, input.url, input.ref, target.name, chosen.score)
+    if (input.action !== 'hover') this.#recordJobAllowance(input.action, input.url, input.ref, target.name, chosen.score)
     return {
       allowed: true,
       target: {

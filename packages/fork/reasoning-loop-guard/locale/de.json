@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Schutz vor Denkschleifen",
+    "description": "Beendet eine Modellantwort, die nur Denkblöcke streamt, ohne je Text zu schreiben oder ein Werkzeug aufzurufen, damit der Zug enden oder die nächste Eingabe verarbeiten kann."
+  }
+}

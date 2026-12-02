@@ -5,7 +5,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from .model import ReadError
+from .model import ReadError, RenderUnavailable
 from .pages import (PageCapture, PageLink, PageRow, approved_capture_course, checked_origin,
                     exact_landing, ready_marker, url_parts)
 
@@ -233,13 +233,13 @@ class PlaywrightCapture:
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            raise ReadError('rendered fallback requires the optional browser dependency') from None
+            raise RenderUnavailable('rendered fallback requires the optional browser dependency') from None
         try:
             self._playwright = sync_playwright().start()
             self._browser = self._playwright.chromium.launch(headless=True, timeout=self.timeout_ms)
         except Exception:
             self.close()
-            raise ReadError('could not start the rendered fallback browser') from None
+            raise RenderUnavailable('could not start the rendered fallback browser') from None
 
     def __call__(self, url: str, area: str) -> PageCapture:
         ou = approved_capture_course(self.origin, area, url)

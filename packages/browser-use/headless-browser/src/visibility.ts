@@ -521,6 +521,24 @@ export function probeElement(element: Element): ElementFacts {
 }
 
 /**
+ * The transparent file input painted over an upload button, which takes the
+ * button's click: SAP SuccessFactors (CNH req 6562, 2026-12-01) lays
+ * `input#289:_file` at opacity 0 over its "Upload from Device" button without
+ * naming it after the button. Returns that input when it is what the point at
+ * the element's centre hits; nothing otherwise.
+ * Playwright serialises this function, so it must not reference anything
+ * outside itself.
+ * @param element - the covered upload control.
+ * @returns the covering file input, or `null`.
+ */
+export function findFileInputCover(element: Element): HTMLInputElement | null {
+  const rect = element.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const hit = element.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+  return hit !== element && hit instanceof HTMLInputElement && hit.type === 'file' ? hit : null
+}
+
+/**
  * The control a person actually hits when they aim at an element that is
  * covered: Workday, for one, hides each real `<button>` (`aria-hidden`) under a
  * transparent `role="button"` overlay with the same label, and the overlay takes

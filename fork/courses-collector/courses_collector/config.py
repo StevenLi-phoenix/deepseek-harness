@@ -54,15 +54,21 @@ def load_config(filename: str | None = None) -> Config:
         raise ReadError("configure at least one course")
     courses = []
     for slug, row in rows.items():
+        gradescope = row.get("gradescope_course_id") if isinstance(row, dict) else None
         if (not SAFE_ID.fullmatch(slug) or not isinstance(row, dict)
-                or set(row) - {"id", "org_unit_id", "assignment_submissions"}
+                or set(row) - {"id", "org_unit_id", "assignment_submissions", "gradescope_course_id"}
                 or not isinstance(row.get("id"), str) or not SAFE_ID.fullmatch(row["id"])
                 or type(row.get("org_unit_id")) is not int or row["org_unit_id"] < 1
-                or type(row.get("assignment_submissions", True)) is not bool):
+                or type(row.get("assignment_submissions", True)) is not bool
+                or gradescope is not None and (type(gradescope) is not int or gradescope < 1)):
             raise ReadError("invalid private course entry")
-        courses.append(Course(slug, row["id"], row["org_unit_id"], row.get("assignment_submissions", True)))
+        courses.append(Course(slug, row["id"], row["org_unit_id"], row.get("assignment_submissions", True),
+                              gradescope))
     if len({c.id for c in courses}) != len(courses) or len({c.org_unit_id for c in courses}) != len(courses):
         raise ReadError("duplicate course id or org unit")
+    gradescope_ids = [c.gradescope_course_id for c in courses if c.gradescope_course_id is not None]
+    if len(set(gradescope_ids)) != len(gradescope_ids):
+        raise ReadError("duplicate Gradescope course id")
     version = data.get("le_version", "1.67")
     if not isinstance(version, str) or not re.fullmatch(r"1\.[0-9]{1,3}", version):
         raise ReadError("invalid LE version")

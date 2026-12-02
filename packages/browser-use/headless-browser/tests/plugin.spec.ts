@@ -22,7 +22,7 @@ import type { Config } from '../src/config.ts'
 import type { SecurityEvent } from '../src/guard.ts'
 import * as headlessBrowser from '../src/index.ts'
 import { KeepaliveService, type KeepaliveEvent } from '../src/keepalive.ts'
-import { CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH } from '../src/paths.ts'
+import { AUDITS_PATH, CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH, TEACH_PATH } from '../src/paths.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
@@ -43,8 +43,26 @@ const TOOL_NAMES = [
   'headless_browser_hand_back',
   'headless_browser_cookies',
   'headless_browser_keepalive',
+  'headless_browser_read_page',
+  'headless_browser_find',
+  'headless_browser_key',
+  'headless_browser_hover',
+  'headless_browser_drag',
+  'headless_browser_wait',
+  'headless_browser_resize',
+  'headless_browser_focus_tab',
+  'headless_browser_console',
+  'headless_browser_network',
+  'headless_browser_javascript',
   'headless_browser_upload',
+  'headless_browser_upload_image',
   'headless_browser_credential',
+  'headless_browser_get_config',
+  'headless_browser_set_config',
+  'headless_browser_recordings',
+  'headless_browser_retranscribe_recording',
+  'headless_browser_gif',
+  'headless_browser_batch',
 ]
 
 /**
@@ -73,7 +91,7 @@ interface Mounted {
   /** Names of the tools the registry holds, in registration order. */
   toolNames(): string[]
   /** Run one registered tool body. */
-  call(name: string, args: object): Promise<unknown>
+  call(name: string, args: object, session?: string): Promise<unknown>
 }
 
 interface MountOptions {
@@ -83,6 +101,8 @@ interface MountOptions {
   readonly config?: (root: string) => Partial<Config>
   /** Hand `apply` the config as given instead of resolving it through the plugin's `Config` schema. */
   readonly resolved?: boolean
+  /** Agents the `agents` service reports, as session id and status. */
+  readonly agents?: readonly { readonly id: string; readonly status: string }[]
   /** Prepare the temporary directory before the plugin mounts. */
   readonly prepare?: (root: string) => void
 }
@@ -165,6 +185,10 @@ async function mount(options: MountOptions): Promise<Mounted> {
   }
   // The registry describes its tools to the system prompt; no prompt is built here.
   ctx.provide('systemPrompt', { tools: () => () => {} })
+  const agents = options.agents
+  if (agents !== undefined) {
+    ctx.provide('agents', { list: () => agents.map(agent => ({ session: { id: agent.id }, status: agent.status })) } as never)
+  }
   await ctx.plugin(Tools)
   ctx.tools.setRoot(new NativeToolRegistry())
   const config = configAt(root, options.config?.(root) ?? {})
@@ -189,10 +213,11 @@ async function mount(options: MountOptions): Promise<Mounted> {
     keepalive,
     ...origin === undefined ? {} : { origin },
     toolNames: () => ctx.tools.getAll().map(definition => definition.name),
-    async call(name, args) {
+    async call(name, args, session) {
       const definition = ctx.tools.get(name)
       if (definition === undefined) throw new Error(`no tool named ${name}`)
-      return await definition.execute(args, EXEC)
+      const exec = session === undefined ? EXEC : Object.assign({}, EXEC, { agent: { session: { id: session } } })
+      return await definition.execute(args, exec)
     },
   }
   mounted.push(app)
@@ -208,7 +233,7 @@ function originOf(app: Mounted): string {
 describe('headless-browser plugin', () => {
   it('registers the model tools and the take-over routes, and removes both when the plugin is disposed', async () => {
     const exitListeners = process.listenerCount('exit')
-    const app = await mount({ web: true, config: () => ({ keepaliveExpect: { k1: [{ expectText: 'Inbox' }] } }) })
+    const app = await mount({ web: true, config: root => ({ keepaliveExpect: { k1: [{ expectText: 'Inbox' }] }, recordingsDir: join(root, 'recordings') }) })
     const origin = originOf(app)
     expect(app.toolNames()).toEqual(TOOL_NAMES)
     await vi.waitFor(() => { expect(statSync(join(app.root, 'uploads')).mode & 0o777).toBe(0o700) }, { timeout: 10_000 })
@@ -219,6 +244,15 @@ describe('headless-browser plugin', () => {
     const status = await fetch(`${origin}${STATUS_PATH}`)
     await expect(status.json()).resolves.toEqual({ holder: 'agent', launched: false, evictedTabs: 0, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
     expect((await fetch(`${origin}${CREDENTIALS_PATH}`)).status).toBe(200)
+    expect((await fetch(`${origin}${AUDITS_PATH}`)).status).toBe(200)
+    expect(await (await fetch(`${origin}${AUDITS_PATH}/player.js`)).text()).toContain('rrwebPlayer')
+    await expect((await fetch(`${origin}${AUDITS_PATH}/list`)).json()).resolves.toEqual([])
+    // A teach recording made before the browser opened a tab holds no acts, and its narration had no key.
+    const started = await (await fetch(`${origin}${TEACH_PATH}/start`, { method: 'POST' })).json() as { id: string }
+    await expect((await fetch(`${origin}${TEACH_PATH}/status`)).json()).resolves.toMatchObject({ recording: { id: started.id, acts: 0 } })
+    await expect((await fetch(`${origin}${TEACH_PATH}/stop`, { method: 'POST' })).json()).resolves.toMatchObject({ id: started.id, acts: 0, transcriptStatus: 'failed: no audio was captured' })
+    expect(await app.call('headless_browser_recordings', {})).toMatchObject({ recordings: [{ id: started.id }], recording: null })
+    expect(await app.call('headless_browser_retranscribe_recording', { recording_id: started.id })).toMatchObject({ id: started.id })
     expect(await app.call('headless_browser_hand_over', { reason: 'sign in' }))
       .toEqual({ url: `${origin}${PAGE_PATH}`, holder: 'human', reason: 'sign in' })
 
@@ -244,13 +278,16 @@ describe('headless-browser plugin', () => {
   it('sweeps once per minute, never overlaps, and stops when disposed or disabled', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const pending = Promise.withResolvers<undefined>()
+    const holders: boolean[] = []
     const sweep = vi.spyOn(HeadlessBrowserSession.prototype, 'sweepIdleTabs')
-      .mockReturnValueOnce(pending.promise)
+      .mockImplementationOnce(async (keepActive) => { holders.push(keepActive?.() ?? true); await pending.promise })
       .mockRejectedValueOnce(new Error('cannot sweep'))
     try {
       const app = await mount({ web: false, config: () => ({ tabIdleMinutes: 1 }) })
       await vi.advanceTimersByTimeAsync(120_000)
       expect(sweep).toHaveBeenCalledTimes(1)
+      // Nobody holds the take-over view, so the sweep may close the tab the caller left active.
+      expect(holders).toEqual([false])
       pending.resolve(undefined)
       await vi.advanceTimersByTimeAsync(60_000)
       expect(sweep).toHaveBeenCalledTimes(2)
@@ -264,6 +301,27 @@ describe('headless-browser plugin', () => {
       pending.resolve(undefined)
       vi.useRealTimers()
     }
+  })
+
+  it('starts the audit from its configuration, and notes nothing before the browser has a tab', async () => {
+    const app = await mount({ web: false, config: root => ({ auditMode: 'audit', auditDir: join(root, 'audits') }) })
+    expect(await app.call('headless_browser_get_config', {})).toMatchObject({ default: { audit_mode: 'audit' } })
+    expect(await app.call('headless_browser_set_config', { key: 'audit_mode', value: 'off' })).not.toHaveProperty('activeHand')
+    await app.call('headless_browser_set_config', { key: 'audit_mode', value: 'audit' })
+    expect(await app.call('headless_browser_wait', { seconds: 0 })).toEqual({ waited: 0 })
+    expect(existsSync(join(app.root, 'audits'))).toBe(false)
+    await app.fiber.dispose()
+  })
+
+  it('starts the browser settings from the humanize configuration', async () => {
+    const app = await mount({ web: false, config: () => ({ humanize: true, humanizeSpeed: 'natural', humanizeSeed: 3 }) })
+    expect(await app.call('headless_browser_get_config', {})).toMatchObject({
+      default: { humanize: true, humanize_speed: 'natural', humanize_seed: 3 },
+      activeHand: null,
+    })
+    expect(await app.call('headless_browser_set_config', { key: 'humanize_speed', value: 'fastest' }))
+      .toMatchObject({ effective: { humanize_speed: 'fastest' }, activeHand: { seed: 3 } })
+    await app.fiber.dispose()
   })
 
   it('logs the startup and re-arm failures without breaking browser tools', async () => {
@@ -337,6 +395,56 @@ describe('headless-browser plugin', () => {
     expect(JSON.stringify(await app.call('headless_browser_tabs', {}))).not.toContain('old-id')
   }, 120_000)
 
+  it.skipIf(!AVAILABLE)('runs a batch of browser steps through the registered tools and stops at a refused one', async () => {
+    const app = await mount({ web: false })
+    const page = 'data:text/html,<title>batch</title><input id="q" aria-label="Search"><button id="go" type="button">Delete account</button>'
+    const result = await app.call('headless_browser_batch', { actions: [
+      { name: 'headless_browser_open', input: { url: page } },
+      { name: 'headless_browser_type', input: { selector: '#q', text: 'shoes' } },
+      { name: 'headless_browser_key', input: { text: 'End' } },
+      { name: 'headless_browser_click', input: { selector: '#go' } },
+      { name: 'headless_browser_read', input: { selector: '#q' } },
+    ] })
+    expect(result).toMatchObject({
+      results: [
+        { name: 'headless_browser_open', result: { title: { content: 'batch' } } },
+        { name: 'headless_browser_type', result: { typed: '#q' } },
+        { name: 'headless_browser_key', result: { pressed: 'End' } },
+        { name: 'headless_browser_click', result: { blocked: { rule: 'sensitive' } } },
+      ],
+      stoppedAt: 3,
+      skipped: 1,
+    })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('uploads a screenshot the snapshot tool saved to a file input, and no other file', async () => {
+    const app = await mount({ web: false })
+    const page = 'data:text/html,<title>avatar</title><input id="pic" type="file" onchange="document.title = this.files[0].name + \' \' + this.files[0].size">'
+    await app.call('headless_browser_open', { url: page })
+    const shot = await app.call('headless_browser_snapshot', {}) as { path: string }
+    expect(await app.call('headless_browser_upload_image', { snapshot: shot.path, selector: '#pic', filename: 'me.png' }))
+      .toMatchObject({ uploaded: { name: 'me.png' }, to: '#pic' })
+    expect(await app.call('headless_browser_tabs', {})).toMatchObject({ tabs: [{ title: { content: expect.stringMatching(/^me\.png \d+$/u) as string } }] })
+    expect(await app.call('headless_browser_upload_image', { snapshot: join(app.root, 'cookies.png'), selector: '#pic' }))
+      .toMatchObject({ error: expect.stringContaining('is not a screenshot headless_browser_snapshot saved') as string })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('records the actions of a real page as a GIF, batch steps included, and exports it', async () => {
+    const app = await mount({ web: false })
+    await app.call('headless_browser_open', { url: 'data:text/html,<title>gif</title><body style="margin:0;height:100vh;background:#fff">' })
+    expect(await app.call('headless_browser_gif', { action: 'start_recording' })).toEqual({ action: 'start_recording', recording: true, frames: 1 })
+    await app.call('headless_browser_click', { x: 40, y: 40 })
+    await app.call('headless_browser_batch', { actions: [
+      { name: 'headless_browser_drag', input: { x: 10, y: 10, toX: 200, toY: 120 } },
+      { name: 'headless_browser_key', input: { text: 'Escape' } },
+    ] })
+    expect(await app.call('headless_browser_gif', { action: 'stop_recording' })).toEqual({ action: 'stop_recording', recording: false, frames: 5 })
+    const exported = await app.call('headless_browser_gif', { action: 'export', filename: 'run.gif' }) as { path: string; bytes: number }
+    expect(exported).toMatchObject({ action: 'export', frames: 5, path: join(app.root, 'snapshots', 'run.gif') })
+    const header = readFileSync(exported.path).subarray(0, 6).toString('latin1')
+    expect(header).toBe('GIF89a')
+  }, 120_000)
+
   it.skipIf(!AVAILABLE)('installs the exit hook with the first launch, publishes guard decisions, and removes the hook on dispose', async () => {
     const before = process.listeners('exit')
     const once = vi.spyOn(process, 'once')
@@ -358,5 +466,18 @@ describe('headless-browser plugin', () => {
     for (const hook of hooks) expect(process.listeners('exit')).not.toContain(hook)
     // Playwright drops its own exit handler once the browser process has exited.
     await vi.waitFor(() => { expect(process.listeners('exit')).toEqual(before) }, { timeout: 10_000 })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('keeps a running agent\'s tab at the cap and frees it once that agent has ended', async () => {
+    const page = 'data:text/html,<title>owned</title>'
+    const agents = [{ id: 'other', status: 'running' }, { id: 'busy', status: 'running' }]
+    const app = await mount({ web: false, config: () => ({ maxTabs: 1 }), agents })
+    const first = await app.call('headless_browser_open', { url: page }, 'busy') as { tab: string }
+    expect(await app.call('headless_browser_open', { url: page, newTab: true }, 'next'))
+      .toMatchObject({ error: expect.stringContaining('at most 1 tabs') as string })
+    agents[1] = { id: 'busy', status: 'idle' }
+    const next = await app.call('headless_browser_open', { url: page, newTab: true }, 'next') as { tab: string }
+    expect(next.tab).not.toBe(first.tab)
+    expect(JSON.stringify(await app.call('headless_browser_tabs', {}))).not.toContain(first.tab)
   }, 120_000)
 })

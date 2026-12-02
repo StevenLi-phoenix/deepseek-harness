@@ -5,7 +5,7 @@
  * in this tab.
  */
 
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useId, useState, type SubmitEvent, type ReactNode } from 'react'
 import { ACCOUNT_ID_PATTERN, POLICIES, type AccountRow, type PolicyView } from '../view.ts'
 import { ADD_CONTROL, NEW_ACCOUNT_POLICY, ago, looksLikeAddress, type Translate } from './gmail.ts'
 import type { GmailKey } from './locales.ts'
@@ -140,7 +140,7 @@ function AddAccount({ parts }: { parts: PartProps }): ReactNode {
   const address = hint.trim()
   const idBad = (tried || id !== '') && !ACCOUNT_ID_PATTERN.test(id)
   const emailBad = tried && address !== '' && !looksLikeAddress(address)
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
+  const submit = (event: SubmitEvent<HTMLFormElement>): void => {
     event.preventDefault()
     setTried(true)
     if (!ACCOUNT_ID_PATTERN.test(id) || (address !== '' && !looksLikeAddress(address))) return

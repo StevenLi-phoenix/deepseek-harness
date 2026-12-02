@@ -13,7 +13,8 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
@@ -21,35 +22,49 @@ import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './chall
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
+import { AxRefs, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
 import { firstLine } from './error.ts'
+import { childFrames, formFrames } from './frames.ts'
 import {
   ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf, untrusted,
   type Decision, type PointChoice, type PointDecisionInput, type TargetChoice, type TargetDecisionInput,
 } from './guard.ts'
 import type { InputCommand, TabInfo, TabMessage } from './input.ts'
 import { browserProcesses, killBrowserSync, recoverStaleProfile, removeBrowserOwner, writeBrowserOwner, type ProfileProbe } from './profile.ts'
-import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, type FieldFacts } from './fields.ts'
+import { FIELD_SELECTOR, quoteFieldSelector, readField, readFieldFacts, registerFieldEngine, yesNoOption, type FieldFacts, type YesNoOption } from './fields.ts'
 import { findNearMisses, identifierKey, missAdvice, selectorKey } from './near-miss.ts'
 import { coverSentences, uncover } from './mask.ts'
 import {
-  MAX_READ_FRAMES, MIN_FRAME_AREA, readText, SelectorMissError,
-  type FrameRef, type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
+  readText, SelectorMissError,
+  type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
+import { isComboboxInput, matchOption, optionMiss, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots } from './job-snapshots.ts'
 import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
+import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
 import {
-  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn,
+  probeElement, readElementFacts,
   scoreVisibility, undrawn,
   VISIBILITY_THRESHOLD,
   type ElementFacts,
 } from './visibility.ts'
 import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
+import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
+import { isIllegalReturn, pinnedExpression, SCRIPT_TIMEOUT_MS, scriptOutcome, type EvaluateAnswer, type ScriptOutcome } from './javascript.ts'
+import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
+import { dropAt } from './drop.ts'
+import { LeaveRefusedError, wouldPromptOnLeave } from './leave.ts'
+import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
+import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
+import type { BrowserSettings } from './settings.ts'
+import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
+import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -146,6 +161,8 @@ export interface SessionDeps {
   readonly screen?: PageScreen
   /** Checks text before it is typed into a page; text is typed unchecked without it. */
   readonly checkWrite?: PageWriteCheck
+  /** The runtime settings, whose humanize setting makes the pointer and keys move as a person's; actions are direct without it. */
+  readonly settings?: BrowserSettings
 }
 
 /**
@@ -225,11 +242,87 @@ export interface ActionTarget {
   readonly point?: { readonly x: number; readonly y: number }
 }
 
+/** A part of the viewport, from its top-left corner (x0, y0) to its bottom-right corner (x1, y1), in CSS pixels. */
+export interface SnapshotRegion {
+  readonly x0: number
+  readonly y0: number
+  readonly x1: number
+  readonly y1: number
+}
+
+/** A saved screenshot. */
+export interface SnapshotResult {
+  /** The PNG's path, or the snapshot id a job-apply Session reads it by. */
+  readonly path: string
+  /** The page it captured. */
+  readonly url: string
+  /** Image pixels per CSS pixel, for a region; a point in the image is region corner plus image point divided by it. */
+  readonly scale?: number
+}
+
+/** Largest scale a snapshot draws a region at. */
+export const MAX_ZOOM_SCALE = 4
+
+/** A viewport's width and height, in CSS pixels. */
+export interface ViewportSize {
+  readonly width: number
+  readonly height: number
+}
+
+/** A point in the viewport, in CSS pixels. */
+export interface ViewportPoint {
+  readonly x: number
+  readonly y: number
+}
+
+/** Mouse moves a drag takes between its two points, as Claude in Chrome's drag does, so a page sees the pointer travel. */
+const DRAG_STEPS = 10
+
+/** The smaller side assumed for a point's target, in CSS pixels, when a humanized move has no element to measure. */
+const HUMAN_TARGET_SIZE = 24
+
+/** How long a humanized press waits for a drawn point inside its element to be pressable before aiming at the centre. */
+const HUMAN_AIM_TIMEOUT_MS = 1_000
+
+/** The CDP modifier bit for Shift. */
+const SHIFT_MODIFIER = 8
+
+/** What a trial of a direct action takes: a position inside the element and a time limit. */
+interface HumanTrial {
+  readonly position?: { readonly x: number; readonly y: number }
+  readonly timeout?: number
+}
+
+/** Where a humanized press or hover lands, and the element's smaller side, which sets how long the move takes. */
+interface HumanAim {
+  readonly point: ViewportPoint
+  readonly size: number
+}
+
 /** One click or type request, as the model asked for it. */
 export interface TargetRequest extends ActionTarget {
   /** Allow a move to another registrable domain, as the agent re-requested it after a refusal. */
   readonly allowOrigin?: boolean
 }
+
+/** A key held down through a click. */
+export type ClickModifier = 'Alt' | 'Control' | 'Meta' | 'Shift'
+
+/** How one click presses: the button, the presses in a row, and the keys held through them. */
+export interface ClickPress {
+  /** The mouse button; right fires the page's context menu handler. */
+  readonly button: 'left' | 'right'
+  /** Presses in a row: 2 is a double click, 3 a triple click. */
+  readonly clickCount: 1 | 2 | 3
+  /** Keys held down through every press, in the order they go down. */
+  readonly modifiers: readonly ClickModifier[]
+}
+
+/** One left press with no key held, the click a person makes most. */
+export const LEFT_CLICK: ClickPress = { button: 'left', clickCount: 1, modifiers: [] }
+
+/** The element a type of "true" or "false" names: a checkbox or radio by its accessibility id or a selector. */
+type ToggleTarget = { readonly axId: string } | { readonly selector: string }
 
 /** How a type finishes once the text is in. */
 export interface FillOptions {
@@ -251,7 +344,14 @@ export interface ActionOutcome {
   readonly popups?: readonly PopupTab[]
   /** The option a type chose, when the field was a native `<select>`. */
   readonly selected?: string
+  /** The state a type of "true" or "false" left a checkbox or radio in. */
+  readonly checked?: boolean
+  /** The state that checkbox or radio showed before: checked, unchecked, mixed, selected, or not selected. */
+  readonly previous?: string
 }
+
+/** What a key press reports: the page it left, and the files and windows it opened. */
+export type KeyOutcome = Pick<ActionOutcome, 'url' | 'downloads' | 'popups'>
 
 /** What opening a URL settled on. */
 export interface OpenResult {
@@ -428,6 +528,23 @@ async function focusedDescription(page: Page | Frame): Promise<string> {
   return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
 }
 
+/**
+ * Press at a viewport point with the keys of a click held down. The page mouse
+ * takes no modifiers, so the keys go down before the presses and come up after
+ * them, even when a press throws.
+ * @param page - the page the point is on.
+ * @param at - the viewport point in CSS pixels.
+ * @param press - the button, the presses in a row, and the keys held.
+ */
+async function clickAtPoint(page: Page, at: { readonly x: number; readonly y: number }, press: ClickPress): Promise<void> {
+  for (const key of press.modifiers) await page.keyboard.down(key)
+  try {
+    await page.mouse.click(at.x, at.y, { button: press.button, clickCount: press.clickCount })
+  } finally {
+    for (const key of [...press.modifiers].reverse()) await page.keyboard.up(key)
+  }
+}
+
 /** How many embedded pages deep a point is followed, as the mouse event that lands there is. */
 const MAX_POINT_FRAMES = 3
 
@@ -535,6 +652,16 @@ function isEditableField(element: Element): boolean {
 }
 
 /**
+ * Whether a focused element is the document itself, as it is when nothing on the page has the focus. Playwright
+ * serialises this function.
+ * @param element - the focused element.
+ * @returns true for the body or the root element.
+ */
+function isDocumentRoot(element: Element): boolean {
+  return element === element.ownerDocument.body || element === element.ownerDocument.documentElement
+}
+
+/**
  * Whether a field is a plain one-line text input, the kind a typeahead without ARIA roles is built on (Lever's Current
  * location searches on keydown). Playwright serialises this function.
  * @param element - the field a type wrote.
@@ -562,20 +689,38 @@ export class AmbiguousTargetError extends Error {
 /**
  * One listed field: its words and a selector that names only it.
  * @param field - what the page reported.
- * @param fallback - a selector for it when it has no unique id or name, such as `:nth-match(textarea, 2)`.
  * @returns e.g. `"How did you hear about us?" → #q1`, or nothing when the field has neither words nor a selector.
  */
-function fieldLine(field: FieldFacts, fallback?: string): string | undefined {
+function fieldLine(field: FieldFacts): string | undefined {
   const words = field.words[0]
-  const selector = field.selector ?? fallback ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
+  const selector = field.selector ?? (words === undefined ? undefined : `field=${JSON.stringify(words.slice(0, 60))}`)
   if (selector === undefined) return undefined
-  return `${words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))} → ${selector}`
+  return `${labelOf(words)} → ${selector}`
+}
+
+/**
+ * One of several alike fields a refused target matched: its words and its own selector, or its position in the match.
+ * @param field - what the page reported.
+ * @param positional - the match's position, such as `:nth-match(textarea, 2)` or `field="Title" >> nth=1`.
+ * @returns e.g. `"Title" → field="Title" >> nth=1`.
+ */
+function alikeFieldLine(field: FieldFacts, positional: string): string {
+  return `${labelOf(field.words[0])} → ${field.selector ?? positional}`
+}
+
+function labelOf(words: string | undefined): string {
+  return words === undefined ? '(no label)' : JSON.stringify(shortText(words, 80))
 }
 
 /**
  * @param resolution - the candidates a target resolved to.
  * @returns indices of the candidates that are `input[type=file]`, in document order.
  */
+/** The element handle behind a candidate, which a locator resolves to now. */
+async function pin(element: Actionable): Promise<ElementHandle<Element>> {
+  return 'elementHandle' in element ? await element.elementHandle() : element
+}
+
 async function fileInputsOf(resolution: Resolution): Promise<number[]> {
   const inputs: number[] = []
   for (let index = 0; index < resolution.facts.length; index += 1) {
@@ -722,7 +867,9 @@ export class HeadlessBrowserSession {
   /** The owner of each job-apply browser call in flight, once per call. */
   readonly #jobInFlight: string[] = []
   readonly #jobSnapshots = new JobSnapshots()
-  #axResolver: AxTargetResolver | undefined
+  /** The ref maps `headless_browser_read_page` and `_find` fill. */
+  readonly #refs: AxRefs
+  #axResolver: AxTargetResolver
   #context: BrowserContext | undefined
   #launching: Promise<BrowserContext> | undefined
   #recovering: Promise<void> | undefined
@@ -739,6 +886,14 @@ export class HeadlessBrowserSession {
   readonly #cdps = new WeakMap<Page, CDPSession>()
   readonly #httpErrors = new WeakMap<Page, string>()
   readonly #navigationMethods = new WeakMap<Page, string>()
+  /** What each adopted page logged and requested, for the console and network tools. */
+  readonly #pageLog = new PageLog()
+  /** Pages the audit records. */
+  readonly #audited = new WeakSet<Page>()
+  /** Pages a teach recording's capture runs in. */
+  readonly #taught = new WeakSet<Page>()
+  /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
+  readonly #cursor = new WeakMap<Page, ViewportPoint>()
   readonly #relaunchListeners = new Set<() => void>()
   /** Keeps what the pages download; see `downloads.ts`. */
   readonly #downloads: DownloadStore
@@ -765,6 +920,8 @@ export class HeadlessBrowserSession {
       retainMs: config.downloadRetainDays * 86_400_000,
       log,
     })
+    this.#refs = new AxRefs(log)
+    this.#axResolver = this.#refs
   }
 
   /**
@@ -778,11 +935,11 @@ export class HeadlessBrowserSession {
   }
 
   /**
-   * Register the accessibility id map a read tool owns, so click and type can
-   * name an element by the id the model read.
-   * @param resolver - the read tool's map, or nothing to stop resolving ids.
+   * Replace the ref map click, type, and upload resolve a ref through; the
+   * session's own map, which the element tree and find fill, by default.
+   * @param resolver - the map to resolve refs through.
    */
-  setAxResolver(resolver: AxTargetResolver | undefined): void {
+  setAxResolver(resolver: AxTargetResolver): void {
     this.#axResolver = resolver
   }
 
@@ -1149,6 +1306,7 @@ export class HeadlessBrowserSession {
 
   #observePage(page: Page, downloads: boolean): () => void {
     const detachDownloads = downloads ? this.#downloads.attach(page) : undefined
+    const detachLog = this.#pageLog.attach(page)
     const isMainNavigation = (request: Request): boolean => {
       if (!request.isNavigationRequest()) return false
       try {
@@ -1171,6 +1329,7 @@ export class HeadlessBrowserSession {
     return () => {
       page.off('request', requested)
       page.off('response', response)
+      detachLog()
       detachDownloads?.()
     }
   }
@@ -1206,6 +1365,96 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
     }
     return page
+  }
+
+  /**
+   * Record one tab for the audit, once per page: its current document from now on, and every later one as it loads.
+   * @param tabId - the tab.
+   * @param audit - the audit log the recording goes to.
+   */
+  async auditTab(tabId: string, audit: AuditLog): Promise<void> {
+    const page = await this.page(tabId)
+    if (this.#audited.has(page)) return
+    // Marked before the install, so a failed one is not installed twice over the listener it already added.
+    this.#audited.add(page)
+    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page)))
+  }
+
+  /**
+   * Make one tab the active one and bring its page to the front, as Claude in Chrome's set_tab_focus selects a tab: the
+   * take-over view and the in-app page then show it, and later calls without a tab act on it.
+   * @param tabId - the tab.
+   * @param focusWindow - also restore and raise the browser window, as set_tab_focus's focus_window does; a headless
+   *   browser has no window to raise, and says so.
+   * @returns the tab, its page URL, and with `focusWindow` whether a window was raised.
+   * @throws TabNotFoundError - when no open tab has that id.
+   */
+  async focusTab(tabId: string, focusWindow: boolean): Promise<{ readonly tab: string; readonly url: string; readonly window?: 'raised' | 'headless' }> {
+    return await this.#guarded('focusing a tab', async () => {
+      const page = await this.page(tabId)
+      await this.tabs().activate(tabId)
+      this.#log.info('headless-browser: brought tab %s to the front', tabId)
+      if (!focusWindow) return { tab: tabId, url: page.url() }
+      if (this.#config.headless) return { tab: tabId, url: page.url(), window: 'headless' }
+      // A minimized window comes back to its normal state; bringing the page to the front then raises it.
+      const cdp = await this.#cdpFor(page)
+      const { windowId } = await cdp.send('Browser.getWindowForTarget')
+      await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+      await page.bringToFront()
+      this.#log.info('headless-browser: raised the browser window of tab %s', tabId)
+      return { tab: tabId, url: page.url(), window: 'raised' }
+    })
+  }
+
+  /**
+   * Type into the field that has the focus, as Claude in Chrome's computer type does: the text goes in at the caret, after
+   * the write check reads it and the guard judges the focused field as a type target.
+   * @param text - the text.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param enter - press Enter after the text.
+   * @returns the page URL after typing.
+   * @throws Error - when no editable field has the focus; nothing is typed.
+   * @throws ActionRefusedError - when the guard refuses the focused field.
+   */
+  async typeFocused(text: string, tabId: string | undefined, enter: boolean): Promise<ActionOutcome> {
+    return await this.#guarded('typing', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      await this.#deps.checkWrite?.(text, page.url())
+      await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element, 'The focus is not on an editable field') })
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) await page.keyboard.insertText(text)
+      else await this.#runHuman(page, 'type', planType(hand, text), [])
+      if (enter) await page.keyboard.press('Enter')
+      this.#log.info('headless-browser: typed %d character(s) into the focused field%s', Array.from(text).length, enter ? ' and pressed Enter' : '')
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url() }
+    })
+  }
+
+  /**
+   * Install a teach recording's capture in one tab, once per page: its current document from now on, and every later
+   * one as it loads. The capture keeps sending after a recording stops; the recorder drops what arrives then.
+   * @param tabId - the tab.
+   * @param listener - hears each message the capture sends.
+   */
+  async teachTab(tabId: string, listener: (payload: string) => void): Promise<void> {
+    const page = await this.page(tabId)
+    if (this.#taught.has(page)) return
+    this.#taught.add(page)
+    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING)
+    channel.onBatch(listener)
+    await channel.install(teachSource())
+  }
+
+  /**
+   * A JPEG of one tab's viewport, for a teach recording's frames.
+   * @param tabId - the tab.
+   * @returns the image.
+   */
+  async frame(tabId: string): Promise<Buffer> {
+    return await (await this.page(tabId)).screenshot({ type: 'jpeg', quality: 70 })
   }
 
   /**
@@ -1274,11 +1523,15 @@ export class HeadlessBrowserSession {
    * @param allowOrigin - allow the move when the destination is another registrable domain.
    * @param tabId - tab to load the URL in; the active tab when omitted.
    * @param openedBySessionId - the DSH Session opening a new tab or using an unclaimed blank tab.
+   * @param force - leave a page that would ask before discarding unsaved changes, discarding them.
    * @returns the settled URL, the document title, and the tab it loaded in.
    * @throws ActionRefusedError - when the destination is another site and this call did not allow it.
    * @throws TabNotFoundError - when `tabId` names no open tab.
+   * @throws LeaveRefusedError - when the tab's page would ask before discarding unsaved changes and `force` is off.
    */
-  async open(url: string, newTab = false, allowOrigin = false, tabId?: string, openedBySessionId?: string): Promise<OpenResult> {
+  async open(
+    url: string, newTab = false, allowOrigin = false, tabId?: string, openedBySessionId?: string, force = false,
+  ): Promise<OpenResult> {
     const named = newTab ? undefined : tabId
     return await this.#guarded('opening the page', async () => {
       this.#assertJobUrl(url)
@@ -1287,6 +1540,7 @@ export class HeadlessBrowserSession {
         : await this.page(named)
       const decision = this.#activeGuard().decideNavigation({ action: 'open', url: current?.url() ?? 'about:blank', target: url, allowOrigin })
       if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      if (!newTab && current !== undefined) await this.#refuseUnsavedLeave(current, force)
       const mark = this.#downloads.mark()
       let opened: { url: string; title: string; tab: string }
       try {
@@ -1311,6 +1565,55 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: opened %s in tab %s%s', pageOrigin(opened.url), opened.tab, newTab ? ' (new)' : '')
       return opened
     })
+  }
+
+  /**
+   * Move a tab one step back or forward through its history after the guard clears the page it lands on, as Claude in
+   * Chrome's navigate takes "back" and "forward".
+   * @param direction - back or forward.
+   * @param allowOrigin - whether the agent allowed a move to another registrable domain.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param force - leave a page that would ask before discarding unsaved changes, discarding them.
+   * @returns the settled URL, the document title, and the tab's id.
+   * @throws ActionRefusedError - when the page it lands on is on another site and the agent did not allow it.
+   * @throws Error - when the tab's history has no page that way.
+   * @throws LeaveRefusedError - when the page would ask before discarding unsaved changes and `force` is off.
+   */
+  async history(direction: 'back' | 'forward', allowOrigin = false, tabId?: string, force = false): Promise<OpenResult> {
+    return await this.#guarded(`going ${direction}`, async () => {
+      const page = await this.page(tabId)
+      const { currentIndex, entries } = await (await this.#cdpFor(page)).send('Page.getNavigationHistory')
+      const destination = entries[currentIndex + (direction === 'back' ? -1 : 1)]
+      if (destination === undefined) throw new Error(`the tab has no page to go ${direction} to`)
+      this.#assertJobUrl(destination.url)
+      const decision = this.#activeGuard().decideNavigation({ action: 'open', url: page.url(), target: destination.url, allowOrigin })
+      if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      await this.#refuseUnsavedLeave(page, force)
+      const tab = tabId ?? (await this.tabs().active()).id
+      await (direction === 'back' ? this.tabs().back(tab) : this.tabs().forward(tab))
+      this.#assertJobUrl(page.url())
+      this.#activeGuard().anchor(page.url())
+      this.#log.info('headless-browser: went %s to %s in tab %s', direction, pageOrigin(page.url()), tab)
+      return { url: page.url(), title: await page.title(), tab }
+    })
+  }
+
+  /**
+   * Refuse to leave a page that would ask before discarding unsaved changes, as Claude in Chrome's navigate refuses a
+   * "Leave site?" dialog unless forced. A page that cannot be asked (one still loading) is left.
+   * @param page - the page about to be left.
+   * @param force - leave it anyway.
+   * @throws LeaveRefusedError - when the page would ask and `force` is off.
+   */
+  async #refuseUnsavedLeave(page: Page, force: boolean): Promise<void> {
+    if (force) return
+    const prompts = await page.evaluate(wouldPromptOnLeave).catch((error: unknown) => {
+      this.#log.debug('headless-browser: could not ask %s about unsaved changes: %s', pageOrigin(page.url()), firstLine(error))
+      return false
+    })
+    if (!prompts) return
+    this.#log.info('headless-browser: kept %s, which holds unsaved changes', pageOrigin(page.url()))
+    throw new LeaveRefusedError()
   }
 
   /**
@@ -1391,40 +1694,149 @@ export class HeadlessBrowserSession {
     return await this.#guarded('scrolling', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const cdp = await this.cdp(tabId)
-      const size = page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
-      return await scrollPage(cdpScrollChannel(cdp), request, size)
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) return await this.#scrollPage(page, request, tabId)
+      // The wheel itself is the same single event: a humanized scroll ends where a direct one does. The cursor's approach
+      // to the wheel point and the pause after it are what change.
+      const size = this.#viewportOf(page)
+      const at = { x: Math.round(request.x ?? size.width / 2), y: Math.round(request.y ?? size.height / 2) }
+      const from = this.#cursor.get(page)
+      if (from !== undefined && (from.x !== at.x || from.y !== at.y)) await this.#runHuman(page, 'scroll', planHover(hand, from, at, HUMAN_TARGET_SIZE), [])
+      const result = await this.#scrollPage(page, request, tabId)
+      await (this.#deps.sleep ?? sleepMs)(thinkDelay(hand, 0.5))
+      return result
     })
+  }
+
+  /**
+   * Scroll the element a person would reach among a selector's matches, or the one element an accessibility id names,
+   * into view, as Claude in Chrome's scroll_to does. The guard chooses among the matches by visibility and refuses a
+   * hidden one; scrolling presses nothing, so no name or site is refused.
+   * @param request - the selector or accessibility id.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the resulting scroll position, the page the element is on, and the element.
+   * @throws ActionRefusedError - when no match is visible enough to reach.
+   */
+  async scrollTo(request: ActionTarget, tabId?: string): Promise<ScrollResult & { readonly url: string; readonly target: TargetChoice }> {
+    return await this.#guarded('scrolling to an element', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const resolution = await this.#resolveSettled(page, request)
+      const target = await this.#decideVisible('hover', resolution, false)
+      await resolution.element(target.index).scrollIntoViewIfNeeded()
+      this.#log.info('headless-browser: scrolled %s into view', resolution.ref)
+      return { ...await this.#scrollPage(page, {}, tabId), url: page.url(), target }
+    })
+  }
+
+  /**
+   * Run one scroll request over a tab's CDP session and read where it left the page.
+   * @param page - the tab's page.
+   * @param request - distance or edge, or nothing to read the position alone.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the scroll position and page size.
+   */
+  async #scrollPage(page: Page, request: ScrollRequest, tabId: string | undefined): Promise<ScrollResult> {
+    const cdp = await this.cdp(tabId)
+    return await scrollPage(cdpScrollChannel(cdp), request, this.#viewportOf(page))
+  }
+
+  /**
+   * A page's viewport size.
+   * @param page - the page.
+   * @returns its size, or the configured one when the page reports none.
+   */
+  #viewportOf(page: Page): ViewportSize {
+    return page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
   }
 
   /**
    * Save a PNG of one tab for the model to read.
    * @param tabId - tab id, or nothing for the active tab.
    * @param fullPage - capture the whole scrollable page instead of the viewport.
-   * @returns the file path and the page it captured.
+   * @param region - a part of the viewport to capture alone, rendered larger, as Claude in Chrome's zoom does.
+   * @param shrink - a factor from 0.1 to 1 the image is drawn smaller by, as Claude in Chrome's screenshot scale does.
+   * @returns the file path, the page it captured, and for a region how many image pixels show one CSS pixel.
    */
-  async snapshot(tabId?: string, fullPage = false): Promise<{ path: string; url: string }> {
+  async snapshot(tabId?: string, fullPage = false, region?: SnapshotRegion, shrink?: number): Promise<SnapshotResult> {
     return await this.#guarded('taking a snapshot', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
       const covered = await this.#coverScreened(page)
       try {
+        const url = page.url()
+        const zoom = region === undefined
+          ? shrink === undefined ? undefined : await this.#shrunkShot(tabId, fullPage, shrink)
+          : await this.#zoomOf(page, tabId, region, shrink ?? 1)
+        const data = zoom === undefined ? await page.screenshot({ fullPage, type: 'png' }) : zoom.data
+        const scale = zoom === undefined ? {} : { scale: zoom.scale }
         const scoped = this.#job.getStore()
         if (scoped !== undefined) {
-          const url = page.url()
-          const data = await page.screenshot({ fullPage, type: 'png' })
           this.#assertJobUrl(page.url())
           if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-          return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale }
         }
         await mkdir(this.#config.snapshotDir, { recursive: true })
         const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
-        await page.screenshot({ path, fullPage })
-        return { path, url: page.url() }
+        await writeFile(path, data)
+        return { path, url, ...scale }
       } finally {
         if (covered) await uncoverFrames(page)
       }
     })
+  }
+
+  /**
+   * Capture one part of the viewport at a larger scale: the region is drawn again at that scale, so small text and
+   * icons gain real detail rather than bigger pixels.
+   * @param page - the tab's page.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param region - the part of the viewport, in CSS pixels.
+   * @param shrink - a factor from 0.1 to 1 the drawn region is made smaller by, to spend fewer image tokens.
+   * @returns the PNG and its scale: as large as fits the viewport, from 1 to {@link MAX_ZOOM_SCALE}, times `shrink`.
+   */
+  async #zoomOf(
+    page: Page,
+    tabId: string | undefined,
+    region: SnapshotRegion,
+    shrink: number,
+  ): Promise<{ readonly data: Buffer; readonly scale: number }> {
+    const cdp = await this.cdp(tabId)
+    const view = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport
+    const width = region.x1 - region.x0
+    const height = region.y1 - region.y0
+    const fit = Math.min(view.clientWidth / width, view.clientHeight / height)
+    const scale = Math.round(Math.min(MAX_ZOOM_SCALE, Math.max(1, fit)) * shrink * 100) / 100
+    const shot = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: view.pageX + region.x0, y: view.pageY + region.y0, width, height, scale },
+    })
+    this.#log.info('headless-browser: captured region %dx%d of %s at %sx', width, height, page.url().split('?')[0], String(scale))
+    return { data: Buffer.from(shot.data, 'base64'), scale }
+  }
+
+  /**
+   * Capture the viewport or the whole page smaller, as Claude in Chrome's screenshot scale does: the browser draws it at
+   * the factor, so the image costs fewer tokens while a point on it maps back as viewport x = image x / scale.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param fullPage - capture the whole scrollable page instead of the viewport.
+   * @param scale - the factor, from 0.1 to 1.
+   * @returns the PNG and its scale.
+   */
+  async #shrunkShot(
+    tabId: string | undefined,
+    fullPage: boolean,
+    scale: number,
+  ): Promise<{ readonly data: Buffer; readonly scale: number }> {
+    const cdp = await this.cdp(tabId)
+    const metrics = await cdp.send('Page.getLayoutMetrics')
+    const view = metrics.cssVisualViewport
+    const clip = fullPage
+      ? { x: 0, y: 0, width: metrics.cssContentSize.width, height: metrics.cssContentSize.height, scale }
+      : { x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight, scale }
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: fullPage })
+    this.#log.info('headless-browser: captured %s at %sx', fullPage ? 'the whole page' : 'the viewport', String(scale))
+    return { data: Buffer.from(shot.data, 'base64'), scale }
   }
 
   /**
@@ -1437,7 +1849,7 @@ export class HeadlessBrowserSession {
     const screen = this.#deps.screen
     if (screen === undefined) return false
     // Without a selector the read always answers text, the empty string for a page with none.
-    const { removed } = await screen(stripInvisible((await readable(page).innerText()) as string), page.url())
+    const { removed } = await screen(stripInvisible((await readable(page, 'body').innerText()) as string), page.url())
     if (removed.length === 0) return false
     const found = new Set<number>()
     for (const frame of page.frames()) {
@@ -1477,7 +1889,7 @@ export class HeadlessBrowserSession {
       const page = await this.page(tab)
       this.#assertJobUrl(page.url())
       const missAdvice = async (selector: string): Promise<string> => await this.#missAdvice(page, selector)
-      const result = await readText({ ...readable(page), missAdvice }, tab, request, this.#deps.screen)
+      const result = await readText({ ...readable(page, 'main'), missAdvice }, tab, request, this.#deps.screen)
       // Counts only: the withheld text must not reach a log either.
       if (result.withheld !== undefined) {
         const origin = pageOrigin(result.url)
@@ -1488,15 +1900,53 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * List one tab's elements as an accessibility tree whose refs click, type,
+   * and upload resolve. With `screenReads` the tree text is screened like a read.
+   * @param request - filter, depth, focus ref, and character budget.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the tree text, the viewport, and what the tree left out.
+   * @throws StaleRefError - when the request's ref names no element on the page now.
+   */
+  async elementTree(request: ElementTreeRequest, tabId?: string): Promise<ElementTree> {
+    return await this.#guarded('reading the elements', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const tree = await this.#refs.tree(page, request)
+      const screen = this.#deps.screen
+      return screen === undefined || tree.text === '' ? tree : { ...tree, text: (await screen(tree.text, tree.url)).text }
+    })
+  }
+
+  /**
+   * Rank one tab's elements against a query in plain words. With `screenReads`
+   * the answer is screened like a read.
+   * @param query - what the model called the element.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the best matches with their refs.
+   * @throws FindMissError - when nothing on the page matches.
+   */
+  async findElements(query: string, tabId?: string): Promise<FoundElements> {
+    return await this.#guarded('finding elements', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const found = await this.#refs.find(page, query)
+      const screen = this.#deps.screen
+      if (screen === undefined) return found
+      return { ...found, answer: { ...found.answer, text: (await screen(found.answer.text, found.url)).text } }
+    })
+  }
+
+  /**
    * Click the element a person would reach among a selector's matches, the one
    * element an accessibility id names, or a viewport point, after the action
    * guard clears it.
    * @param request - the selector, accessibility id, or point, and whether the agent allowed a site change.
    * @param tabId - tab id, or nothing for the active tab.
+   * @param press - the button, the presses in a row, and the keys held; the guard judges every variant alike.
    * @returns the page URL after the click and the element or point it acted on.
    * @throws ActionRefusedError - when visibility, a sensitive name, or origin refuses the click.
    */
-  async click(request: TargetRequest, tabId?: string): Promise<ActionOutcome> {
+  async click(request: TargetRequest, tabId?: string, press: ClickPress = LEFT_CLICK): Promise<ActionOutcome> {
     return await this.#guarded('clicking', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
@@ -1505,7 +1955,12 @@ export class HeadlessBrowserSession {
         const mark = this.#downloads.mark()
         const popupMark = this.tabs().popupMark()
         const at = request.point
-        await this.#clickOn(page, async () => { await page.mouse.click(at.x, at.y) })
+        const hand = await this.#handFor(tabId)
+        await this.#clickOn(page, async () => {
+          if (hand === undefined) await clickAtPoint(page, at, press)
+          else await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, at), at, { ...press, targetSize: HUMAN_TARGET_SIZE }), press.modifiers)
+        })
+        this.#cursor.set(page, at)
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
         return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
@@ -1516,11 +1971,237 @@ export class HeadlessBrowserSession {
       const mark = this.#downloads.mark()
       const popupMark = this.tabs().popupMark()
       const position = resolution.aim?.(target.index)
-      const options = position === undefined ? undefined : { position }
-      await this.#clickOn(page, async () => { await resolution.element(target.index).click(options) })
+      const options = {
+        ...position === undefined ? {} : { position },
+        button: press.button,
+        clickCount: press.clickCount,
+        modifiers: [...press.modifiers],
+      }
+      const hand = await this.#handFor(tabId)
+      const element = resolution.element(target.index)
+      await this.#clickOn(page, async () => {
+        if (hand === undefined) {
+          await element.click(options)
+          return
+        }
+        const trial = async (extra: HumanTrial): Promise<void> => { await element.click({ ...options, trial: true, ...extra }) }
+        const aimed = await this.#humanAim(element, position, hand, trial)
+        await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, aimed.point), aimed.point, { ...press, targetSize: aimed.size }), press.modifiers)
+      })
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
       return { url: page.url(), target, ...await this.#openedSince(mark, popupMark) }
+    })
+  }
+
+  /**
+   * Press keys in one tab as a person at the keyboard would: each chord goes to the element that has the focus. The
+   * write check reads every character the presses type before the first press; before each Enter or Space press the
+   * guard judges the focused element as a click target, and before each typed character as a type target.
+   * @param chords - the keys and chords, in order.
+   * @param repeat - times the whole sequence is pressed.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @returns the page URL after the presses, with the files they downloaded and the windows they opened.
+   * @throws ActionRefusedError - when the guard refuses the focused element; that key and every later one stay unpressed.
+   */
+  async press(chords: readonly KeyChord[], repeat: number, tabId?: string, allowOrigin = false): Promise<KeyOutcome> {
+    return await this.#guarded('pressing keys', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const typed = typedText(chords)
+      if (typed !== '') await this.#deps.checkWrite?.(typed.repeat(repeat), page.url())
+      const mark = this.#downloads.mark()
+      const popupMark = this.tabs().popupMark()
+      let pressed = 0
+      for (const chord of Array.from({ length: repeat }, () => chords).flat()) {
+        // A key that closed the page (Escape on a sign-in popup) leaves nothing for the rest to reach.
+        if (page.isClosed()) break
+        const role = keyRole(chord)
+        if (role !== 'move') await this.#guardKeyFocus(page, role, allowOrigin)
+        await this.#clickOn(page, async () => { await page.keyboard.press(chordName(chord)) })
+        pressed += 1
+      }
+      this.#log.info('headless-browser: pressed %d key(s) of %s', pressed, chords.map(chordName).join(' '))
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), ...await this.#openedSince(mark, popupMark) }
+    })
+  }
+
+  /**
+   * Move the mouse over the element a person would reach among a selector's matches, the one element an accessibility
+   * id names, or a viewport point, and press nothing: a menu or tooltip that opens on hover opens. The guard chooses
+   * among a selector's matches by visibility and refuses a hidden target; a hover presses nothing, so no name or site
+   * is refused.
+   * @param request - the selector, accessibility id, or point.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the page URL and the element the mouse is over, for a selector or an accessibility id.
+   * @throws ActionRefusedError - when no match is visible enough to reach.
+   */
+  async hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome> {
+    return await this.#guarded('hovering', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const hand = await this.#handFor(tabId)
+      if (request.point !== undefined) {
+        const at = request.point
+        if (hand === undefined) await page.mouse.move(at.x, at.y)
+        else await this.#runHuman(page, 'hover', planHover(hand, this.#cursorFrom(page, at), at, HUMAN_TARGET_SIZE), [])
+        this.#cursor.set(page, at)
+        return { url: page.url() }
+      }
+      const resolution = await this.#resolveSettled(page, request)
+      const target = await this.#decideVisible('hover', resolution, false)
+      const element = resolution.element(target.index)
+      if (hand === undefined) {
+        await element.hover()
+      } else {
+        const aimed = await this.#humanAim(element, undefined, hand, async (extra) => { await element.hover({ trial: true, ...extra }) })
+        await this.#runHuman(page, 'hover', planHover(hand, this.#cursorFrom(page, aimed.point), aimed.point, aimed.size), [])
+      }
+      this.#log.info('headless-browser: hovering over %s', resolution.ref)
+      return { url: page.url(), target }
+    })
+  }
+
+  /**
+   * Drag with the left button from one viewport point to another, as a person drags a slider, a card, or a file. The
+   * guard judges both points like a point click, so a drag cannot start on or drop onto a control it would refuse.
+   * @param from - where the button goes down, in CSS pixels.
+   * @param to - where it comes up.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @returns the page URL after the drop, and what the start point hit.
+   * @throws ActionRefusedError - when the guard refuses either point; the mouse does not move.
+   */
+  async drag(from: ViewportPoint, to: ViewportPoint, tabId?: string, allowOrigin = false): Promise<ActionOutcome> {
+    return await this.#guarded('dragging', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const point = await this.#decideAtPoint(page, from, 'click', allowOrigin, tabId)
+      await this.#decideAtPoint(page, to, 'click', allowOrigin, tabId)
+      const hand = await this.#handFor(tabId)
+      if (hand === undefined) {
+        await page.mouse.move(from.x, from.y)
+        await page.mouse.down()
+        try {
+          await page.mouse.move(to.x, to.y, { steps: DRAG_STEPS })
+        } finally {
+          await page.mouse.up()
+        }
+      } else {
+        await this.#runHuman(page, 'drag', planDrag(hand, this.#cursor.get(page) ?? from, from, to), [])
+      }
+      this.#cursor.set(page, to)
+      this.#log.info('headless-browser: dragged from (%d, %d) to (%d, %d)', from.x, from.y, to.x, to.y)
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), point }
+    })
+  }
+
+  /**
+   * Set one tab's viewport, as Claude in Chrome's resize_window sets the window: the page lays itself out again at the
+   * new size, as a responsive site does for a phone or a wide screen. Other tabs keep their size.
+   * @param size - the viewport width and height in CSS pixels.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the size the tab now has and its URL.
+   */
+  async resize(size: ViewportSize, tabId?: string): Promise<ViewportSize & { readonly url: string }> {
+    return await this.#guarded('resizing', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      await page.setViewportSize({ width: size.width, height: size.height })
+      this.#log.info('headless-browser: resized %s to %dx%d', page.url().split('?')[0], size.width, size.height)
+      return { width: size.width, height: size.height, url: page.url() }
+    })
+  }
+
+  /**
+   * List one tab's console messages since it opened, or since its last move to another site or the last clear.
+   * @param query - which messages, how many, and whether to forget them after.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the messages, redacted, oldest first.
+   */
+  async consoleMessages(query: ConsoleQuery, tabId?: string): Promise<LogView> {
+    return await this.#guarded('reading the console', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      return this.#pageLog.console(page, query)
+    })
+  }
+
+  /**
+   * List one tab's requests since it opened, or since its last move to another site or the last clear.
+   * @param query - which requests, how many, and whether to forget them after.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the requests, redacted, oldest first.
+   */
+  async networkRequests(query: NetworkQuery, tabId?: string): Promise<LogView> {
+    return await this.#guarded('reading the requests', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      return this.#pageLog.network(page, query)
+    })
+  }
+
+  /**
+   * Run a script in one tab's page, as Claude in Chrome's javascript_tool does. The guard reads the URLs the script
+   * names and refuses one on another site unless allowed, and the write check reads the script as text the agent puts
+   * into the page. The run is pinned to the page the call was judged on, so a navigation in between runs nothing.
+   * @param code - the script; its last expression's value comes back, and a top-level `return` works too.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a URL of another registrable domain in the script.
+   * @returns the page URL after the run and how the run ended.
+   * @throws ActionRefusedError - when the guard refuses a URL in the script; nothing runs.
+   */
+  async evaluate(code: string, tabId?: string, allowOrigin = false): Promise<{ readonly url: string; readonly outcome: ScriptOutcome }> {
+    return await this.#guarded('running a script', async () => {
+      const page = await this.page(tabId)
+      const url = page.url()
+      this.#assertJobUrl(url)
+      const decision = this.#activeGuard().decideEval({ url, script: code, allowOrigin })
+      if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      await this.#deps.checkWrite?.(code, url)
+      const cdp = await this.cdp(tabId)
+      const nonce = `_${randomUUID().replaceAll('-', '')}`
+      const run = async (body: string, replMode: boolean): Promise<EvaluateAnswer> => await cdp.send('Runtime.evaluate', {
+        expression: pinnedExpression(url, nonce, body), returnByValue: true, awaitPromise: true, replMode, timeout: SCRIPT_TIMEOUT_MS,
+      })
+      const first = await run(`{${code}\n}`, true)
+      const answer = isIllegalReturn(first) ? await run(`(async()=>{\n${code}\n})()`, false) : first
+      const outcome = scriptOutcome(answer, nonce)
+      this.#log.info('headless-browser: ran a %d-character script on %s: %s', code.length, pageOrigin(url), outcome.kind)
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), outcome }
+    })
+  }
+
+  /**
+   * Drop one file on the page at a viewport point, as a person drags it onto a drop zone that has no file input. The
+   * guard judges the point like a click.
+   * @param at - the viewport point in CSS pixels.
+   * @param file - the file's name, type, and bytes.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the page URL and what the point hit.
+   * @throws ActionRefusedError - when the guard refuses the point.
+   * @throws Error - when no element there accepts a drop.
+   */
+  async dropFile(at: ViewportPoint, file: UploadPayload, tabId?: string): Promise<ActionOutcome> {
+    return await this.#guarded('dropping a file', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const point = await this.#decideAtPoint(page, at, 'click', false, tabId)
+      const taken = await page.evaluate(dropAt, { x: at.x, y: at.y, name: file.name, type: file.mimeType, data: file.buffer.toString('base64') })
+      if (!taken) {
+        throw new Error(`nothing at (${String(at.x)}, ${String(at.y)}) accepts a dropped file; drop on the page's drop zone, or attach to its file input`)
+      }
+      this.#log.info('headless-browser: dropped %d bytes at (%d, %d) on %s', file.buffer.length, at.x, at.y, pageOrigin(page.url()))
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), point }
     })
   }
 
@@ -1532,6 +2213,132 @@ export class HeadlessBrowserSession {
    * @param page - the page the click lands on.
    * @param click - the click itself.
    */
+  /**
+   * The humanize hand for one tab, when its settings turn humanize on.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the hand, or nothing for a direct action.
+   */
+  async #handFor(tabId: string | undefined): Promise<HumanHand | undefined> {
+    const settings = this.#deps.settings
+    if (settings?.humanizing() !== true) return undefined
+    const values = settings.effective(tabId ?? (await this.tabs().active()).id)
+    return values.humanize ? settings.hand(values) : undefined
+  }
+
+  /**
+   * Where a humanized move to a point starts: where the page's cursor was left, or up and to the left of the point
+   * before the first move.
+   * @param page - the page.
+   * @param to - the point the move ends at.
+   * @returns the start.
+   */
+  #cursorFrom(page: Page, to: ViewportPoint): ViewportPoint {
+    return this.#cursor.get(page) ?? { x: Math.max(0, to.x - 220), y: Math.max(0, to.y - 160) }
+  }
+
+  /**
+   * Where a humanized press or hover lands on an element. A trial of the direct action first scrolls the element into
+   * view and waits until it is ready, as the direct action does, without acting. Then the point is the position the
+   * resolution aims at, or one drawn inside the element's box when the element itself receives it there; a drawn point
+   * something else covers gives way to the centre, where the direct action lands.
+   * @param element - the element.
+   * @param position - the position inside it the resolution aims at, if any.
+   * @param hand - the hand that draws the point.
+   * @param trial - the direct action as a trial, at a position and within a time limit when given.
+   * @returns the viewport point and the element's smaller side.
+   */
+  async #humanAim(
+    element: Actionable,
+    position: ClickPoint | undefined,
+    hand: HumanHand,
+    trial: (extra: HumanTrial) => Promise<void>,
+  ): Promise<HumanAim> {
+    await trial(position === undefined ? {} : { position })
+    let offset = position
+    if (offset === undefined) {
+      const size = await this.#boxOf(element)
+      const drawn = sampleInBox({ x: 0, y: 0, width: size.width, height: size.height }, hand.rng, hand.persona)
+      offset = drawn
+      try {
+        await trial({ position: drawn, timeout: HUMAN_AIM_TIMEOUT_MS })
+      } catch (error: unknown) {
+        this.#log.debug('headless-browser: the drawn point (%d, %d) is covered, so the humanized pointer aims at the centre: %s',
+          drawn.x, drawn.y, firstLine(error))
+        // A trial that failed may have scrolled the page to try other alignments, so the centre is tried where it is now.
+        offset = { x: size.width / 2, y: size.height / 2 }
+        await trial({})
+      }
+    }
+    // Read after every trial, since a trial may scroll the element.
+    const box = await this.#boxOf(element)
+    return { point: { x: Math.round(box.x + offset.x), y: Math.round(box.y + offset.y) }, size: Math.min(box.width, box.height) }
+  }
+
+  /**
+   * An element's box in the viewport, which a trial of an action just found visible.
+   * @param element - the element.
+   * @returns the box.
+   */
+  async #boxOf(element: Actionable): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+    const box = await element.boundingBox()
+    /* v8 ignore next -- the trial just found the element visible, so only a detach in between leaves it without a box. */
+    if (box === null) throw new Error('the element left the page before the humanized pointer reached it')
+    return box
+  }
+
+  /**
+   * Click into a field as a person does and type the text with a key down and up per character, replacing what the
+   * field held.
+   * @param page - the page.
+   * @param element - the field.
+   * @param ref - the selector or accessibility id, for the log.
+   * @param text - the text.
+   * @param hand - the hand.
+   */
+  async #humanTypeInto(page: Page, element: Actionable, ref: string, text: string, hand: HumanHand): Promise<void> {
+    const aimed = await this.#humanAim(element, undefined, hand, async (extra) => { await element.click({ trial: true, ...extra }) })
+    await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, aimed.point), aimed.point, { ...LEFT_CLICK, targetSize: aimed.size }), [])
+    // What the field held goes as a person removes it, so the typed text replaces it as a written value does.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.press('Backspace')
+    await this.#guardJobFocus(page)
+    await this.#runHuman(page, 'type', planType(hand, text), [])
+    this.#log.info('headless-browser: typed %d character(s) into %s as a person types', Array.from(text).length, ref)
+  }
+
+  /**
+   * Dispatch a humanize plan on a page, with keys held through it.
+   * @param page - the page.
+   * @param action - what the plan does, for the log.
+   * @param plan - the steps.
+   * @param modifiers - keys held down through the plan, in the order they go down.
+   */
+  async #runHuman(page: Page, action: string, plan: readonly HumanStep[], modifiers: readonly ClickModifier[]): Promise<void> {
+    const cdp = await this.#cdpFor(page)
+    const input: PlanInput = {
+      move: async (x, y) => {
+        await page.mouse.move(x, y)
+        this.#cursor.set(page, { x, y })
+      },
+      down: async (button, clickCount) => { await page.mouse.down({ button, clickCount }) },
+      up: async (button, clickCount) => { await page.mouse.up({ button, clickCount }) },
+      key: async (type, key) => {
+        await cdp.send('Input.dispatchKeyEvent', {
+          type, key: key.key, code: key.code, windowsVirtualKeyCode: key.keyCode, modifiers: key.shift ? SHIFT_MODIFIER : 0,
+        })
+      },
+      insertText: async (text) => { await cdp.send('Input.insertText', { text }) },
+    }
+    const started = Date.now()
+    for (const key of modifiers) await page.keyboard.down(key)
+    try {
+      await runPlan(plan, input, this.#deps.sleep ?? sleepMs, this.#cursor.get(page))
+    } finally {
+      for (const key of [...modifiers].reverse()) await page.keyboard.up(key)
+    }
+    this.#log.debug('headless-browser: humanized %s in %d steps over %d ms', action, plan.length, Date.now() - started)
+  }
+
   async #clickOn(page: Page, click: () => Promise<void>): Promise<void> {
     try {
       await click()
@@ -1586,15 +2393,37 @@ export class HeadlessBrowserSession {
    */
   async fill(request: TargetRequest, text: string, tabId?: string, options: FillOptions = {}): Promise<ActionOutcome> {
     const enter = options.enter === true
+    const wanted = toggleWanted(text)
+    const named = request.axId !== undefined ? { axId: request.axId }
+      : request.selector !== undefined ? { selector: request.selector } : undefined
+    if (wanted !== undefined && named !== undefined) {
+      const set = await this.#setToggle(request, named, wanted, tabId)
+      if (set !== undefined) return set
+    }
+    if (request.selector !== undefined) {
+      // Ashby's yes/no question is a hidden checkbox between two aria-pressed buttons: answer it with the button a
+      // person would press, through the click guard (OpenAI RSI, Clay and Handshake ML stalled on it, 2026-12-01).
+      const option = await this.#yesNoOption(request.selector, text, tabId)
+      if (option !== undefined) {
+        const outcome = await this.click({ ...request, selector: option.selector }, tabId)
+        this.#log.info('headless-browser: answered yes/no question %s with %s', request.selector, option.label)
+        return { ...outcome, selected: option.label }
+      }
+    }
     return await this.#guarded('typing', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
       await this.#deps.checkWrite?.(text, page.url())
       if (request.point !== undefined) {
         const point = await this.#decideAtPoint(page, request.point, 'type', request.allowOrigin === true, tabId)
-        await page.mouse.click(request.point.x, request.point.y)
+        const at = request.point
+        const hand = await this.#handFor(tabId)
+        if (hand === undefined) await page.mouse.click(at.x, at.y)
+        else await this.#runHuman(page, 'click', planClick(hand, this.#cursorFrom(page, at), at, { ...LEFT_CLICK, targetSize: HUMAN_TARGET_SIZE }), [])
+        this.#cursor.set(page, at)
         await this.#guardJobFocus(page)
-        await page.keyboard.insertText(text)
+        if (hand === undefined) await page.keyboard.insertText(text)
+        else await this.#runHuman(page, 'type', planType(hand, text), [])
         if (enter) {
           await this.#guardJobFocus(page)
           await page.keyboard.press('Enter')
@@ -1629,6 +2458,7 @@ export class HeadlessBrowserSession {
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
       }
       const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
+      const hand = await this.#handFor(tabId)
       if (slots.count > 1) {
         await this.#typeIntoCodeSlots(page, element, resolution.ref, text, slots.count)
       } else if (await element.evaluate(isSpinButton)) {
@@ -1640,6 +2470,8 @@ export class HeadlessBrowserSession {
         await page.keyboard.press('Backspace')
         await page.keyboard.type(text)
         this.#log.info('headless-browser: typed %d keystroke(s) into spin button %s', text.length, resolution.ref)
+      } else if (hand !== undefined && await element.evaluate(acceptsTyping)) {
+        await this.#humanTypeInto(page, element, resolution.ref, text, hand)
       } else {
         const characters = Array.from(text)
         const last = characters.at(-1)
@@ -1769,20 +2601,111 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Set the checkbox or radio a type names to the state "true" or "false" asks for, as Claude in Chrome's form_input
+   * does: click it through the guard when its state differs (its label or the box the page draws, when the native input
+   * is hidden), then read it again for up to {@link TOGGLE_SETTLE_MS} until the page shows that state.
+   * @param request - the target as the model named it, for the click.
+   * @param named - the selector or accessibility id.
+   * @param wanted - true to check or select, false to clear.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the click's outcome with `checked` and `previous`; nothing when the target is no single checkbox or radio,
+   *   so the type goes on as text.
+   * @throws Error - when the control is disabled, a radio is to be cleared, a mixed box would turn the other way, or the
+   *   state does not follow the click.
+   */
+  async #setToggle(request: TargetRequest, named: ToggleTarget, wanted: boolean, tabId?: string): Promise<ActionOutcome | undefined> {
+    const ref = 'axId' in named ? named.axId : named.selector
+    const found = await this.#guarded('reading a checkbox', async () => {
+      const page = await this.page(tabId)
+      const element = await this.#toggleElement(page, named)
+      return element === undefined ? undefined : { url: page.url(), element }
+    })
+    if (found === undefined) return undefined
+    // The element is held, as a person's eye stays on the box they clicked, so a box the page removes is still read.
+    const { element } = found
+    try {
+      const before = parseToggle(await element.evaluate(readToggle))
+      if (before === undefined) return undefined
+      const { kind } = before
+      const previous = shownState(before)
+      if (before.disabled) throw new Error(`the ${kind === 'radio' ? 'radio button' : 'checkbox'} ${ref} is disabled, so it can't be changed`)
+      if (before.checked === wanted && !before.mixed) return { url: found.url, checked: wanted, previous }
+      if (kind === 'radio' && !wanted) throw new Error(`${ref} is a selected radio button; clear it by typing true into another radio button of its group`)
+      if (before.checked === wanted) {
+        throw new Error(`the checkbox ${ref} is shown as mixed, and a click would make it ${stateWord(kind, !wanted)};`
+          + ` to make it ${stateWord(kind, wanted)}, type ${String(!wanted)} first, then ${String(wanted)}`)
+      }
+      const outcome = await this.click(request, tabId)
+      let after = await this.#readToggle(element)
+      for (let waited = 0; waited < TOGGLE_SETTLE_MS && (after.checked !== wanted || after.mixed); waited += TOGGLE_POLL_MS) {
+        await delay(TOGGLE_POLL_MS)
+        after = await this.#readToggle(element)
+      }
+      if (after.checked !== wanted || after.mixed) {
+        throw new Error(`after the click, ${ref} is ${shownState(after)}, not ${stateWord(kind, wanted)};`
+          + ' the page may have refused the change or may still be updating, so read the page before trying again')
+      }
+      this.#log.info('headless-browser: set %s %s to %s (was %s)', kind, ref, stateWord(kind, wanted), previous)
+      return { ...outcome, checked: wanted, previous }
+    } finally {
+      await element.dispose()
+    }
+  }
+
+  /**
+   * Read a checkbox or radio again after a click.
+   * @param element - the control read before the click.
+   * @returns its state.
+   * @throws Error - when the element is no longer a checkbox or radio.
+   */
+  async #readToggle(element: ElementHandle<Element>): Promise<ToggleState> {
+    const state = parseToggle(await element.evaluate(readToggle))
+    if (state === undefined) throw new Error('the checkbox stopped being a checkbox after the click; read the page before trying again')
+    return state
+  }
+
+  /**
+   * The one element a type of "true" or "false" names, for reading its checkbox state.
+   * @param page - the tab's page.
+   * @param named - the selector or accessibility id.
+   * @returns a handle the caller disposes; nothing when the id names nothing or the selector does not match exactly one element.
+   */
+  async #toggleElement(page: Page, named: ToggleTarget): Promise<ElementHandle<Element> | undefined> {
+    if ('axId' in named) return await this.#axResolver.resolve(page, named.axId)
+    const located = await locate(page, named.selector)
+    return located?.count === 1 ? await located.locator.elementHandle() : undefined
+  }
+
+  /**
+   * The button that answers a yes/no question a selector names, when it names exactly one such question.
+   * @param selector - the agent's selector.
+   * @param text - the answer, matched to a button's words without regard to case.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns a selector for that button and its words; nothing for any other field or an answer no button offers.
+   */
+  async #yesNoOption(selector: string, text: string, tabId?: string): Promise<YesNoOption | undefined> {
+    return await this.#guarded('reading a yes/no question', async () => {
+      const matches = (await this.page(tabId)).locator(quoteFieldSelector(selector))
+      if (await matches.count() !== 1) return undefined
+      return await matches.evaluate(yesNoOption, text) ?? undefined
+    })
+  }
+
+  /**
    * Choose the option of a native `<select>` that a typed text names, since a
    * select has no editable value to replace.
    * @param element - the select.
    * @param ref - the selector or id, for the error.
    * @param text - the option's label or value.
    * @returns the chosen option's label.
-   * @throws Error - when no option, or more than one, matches.
+   * @throws Error - when no option, or more than one, matches; the message lists the options the text could mean.
    */
   async #choose(element: Actionable, ref: string, text: string): Promise<string> {
     const options = readSelectOptions(await element.evaluate(readOptions))
     const index = matchOption(options, text)
     const option = index === undefined ? undefined : options[index]
     if (index === undefined || option === undefined) {
-      throw new Error(`no single option of ${ref} matches ${JSON.stringify(text)}; read the select with headless_browser_read and its selector to see the options, then type one of them`)
+      throw new Error(optionMiss(ref, options, text))
     }
     await element.selectOption({ index }, { timeout: SELECT_TIMEOUT_MS })
     this.#log.info('headless-browser: %s chose option %d of %d', ref, index + 1, options.length)
@@ -1893,13 +2816,15 @@ export class HeadlessBrowserSession {
       if (facts !== undefined && scoreVisibility(facts).score >= VISIBILITY_THRESHOLD) seen.push(index)
     }
     if (seen.length < 2) return
-    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) cannot.
+    // A CSS selector names its k-th match with Playwright's :nth-match; an engine selector (role=, text=, field=) with
+    // ` >> nth=k`. Without the second, SmartRecruiters' repeated Title/Company/City rows listed only `field="Title"`, the
+    // very selector that was refused, and the worker could not reach the second row (SF DT 1041).
     const css = !/^[a-z][\w-]*=/iu.test(resolution.ref.trim())
     const lines: string[] = []
     for (const index of seen.slice(0, MAX_LISTED_FIELDS)) {
       const field = readFieldFacts(await resolution.element(index).evaluate(readField, FIELD_SELECTOR))
-      const line = fieldLine(field, css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : undefined)
-      if (line !== undefined) lines.push(line)
+      const positional = css ? `:nth-match(${resolution.ref}, ${String(index + 1)})` : `${quoteFieldSelector(resolution.ref)} >> nth=${String(index)}`
+      lines.push(alikeFieldLine(field, positional))
     }
     this.#log.info('headless-browser: %s matches %d visible fields; refusing to type into one by page order', resolution.ref, seen.length)
     throw new AmbiguousTargetError(resolution.ref, seen.length, lines)
@@ -1961,7 +2886,7 @@ export class HeadlessBrowserSession {
       if (this.#job.getStore() === undefined) await element.fill(secret)
       else {
         this.#authorizeTarget(resolution.url, resolution.facts[target.index])
-        const pinned: ElementHandle<Element> = 'elementHandle' in element ? await element.elementHandle() : element
+        const pinned = await pin(element)
         try {
           const frame = await pinned.ownerFrame()
           if (frame === null || hostOf(frame.url()) !== host) throw new SecretFieldError('the credential target moved away from its saved host')
@@ -2013,6 +2938,22 @@ export class HeadlessBrowserSession {
           this.#log.info('headless-browser: trigger %s is a file input; attached %d file(s) to input %d of %d on %s',
             resolution.ref, paths.length, position, inputs.length, pageOrigin(page.url()))
           return { url: page.url(), ref: resolution.ref, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
+        }
+        if (resolution.facts.length === 1) {
+          const cover = (await (await pin(resolution.element(0))).evaluateHandle(findFileInputCover)).asElement()
+          if (cover !== null) {
+            // A transparent file input over the button takes its click (SuccessFactors), so it takes the files instead.
+            if (paths.length > 1 && !await cover.evaluate(node => node.multiple)) {
+              throw new Error(`${resolution.ref} is covered by a file input that takes one file; attach the files one call each`)
+            }
+            if (this.#job.getStore() !== undefined) {
+              this.#authorizeTarget(resolution.url, readElementFacts(await cover.evaluate(probeElement)))
+            }
+            await cover.setInputFiles(paths)
+            this.#log.info('headless-browser: trigger %s is covered by a file input; attached %d file(s) to it on %s',
+              resolution.ref, paths.length, pageOrigin(page.url()))
+            return { url: page.url(), ref: resolution.ref, inputs: 1 }
+          }
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
@@ -2149,11 +3090,7 @@ export class HeadlessBrowserSession {
    */
   async #resolve(page: Page, request: TargetRequest): Promise<Resolution> {
     if (request.axId !== undefined) {
-      const resolver = this.#axResolver
-      if (resolver === undefined) {
-        throw new Error(`accessibility id ${request.axId} cannot be resolved: no page read has registered an id map in this build; pass a selector instead`)
-      }
-      const handle = await resolver.resolve(page, request.axId)
+      const handle = await this.#axResolver.resolve(page, request.axId)
       if (handle === undefined) {
         return {
           ref: request.axId,
@@ -2365,7 +3302,16 @@ export class HeadlessBrowserSession {
   async #guardJobFocus(page: Page): Promise<void> {
     if (this.#job.getStore() === undefined) return
     this.#assertJobUrl(page.url())
-    // The click focused a field inside an embedded page when the page's own focus is that page's frame element.
+    await this.#onFocused(page, async (scope, element) => { await this.#guardFocused(scope, element, 'The viewport point did not focus an editable field') })
+  }
+
+  /**
+   * Run a check on the element that has the focus. The focus is inside an embedded page when the page's own focus is
+   * that page's frame element, so it is followed down as far as a point is.
+   * @param page - the page whose focus is followed.
+   * @param check - the check, given the document that holds the focus and the focused element, if any.
+   */
+  async #onFocused(page: Page, check: (scope: Page | Frame, element: ElementHandle<Element> | null) => Promise<void>): Promise<void> {
     let scope: Page | Frame = page
     for (let depth = 0; ; depth += 1) {
       const handle: JSHandle = await scope.evaluateHandle(focusedElement)
@@ -2374,7 +3320,7 @@ export class HeadlessBrowserSession {
       const inner: Frame | null = embedded ? await element.contentFrame() : null
       if (inner === null) {
         try {
-          await this.#guardFocused(scope, element)
+          await check(scope, element)
         } finally { await handle.dispose() }
         return
       }
@@ -2384,15 +3330,36 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Refuse a key press the guard would refuse as a click or a type on the element that has the focus. Keys pressed at
+   * the page itself reach no element, and a character typed outside an editable field is a page shortcut, not text.
+   * @param page - the page the key goes to.
+   * @param role - `activate` for an Enter or Space press, judged as a click; `type` for a typed character.
+   * @param allowOrigin - whether the caller allowed a move to another registrable domain.
+   * @throws ActionRefusedError - when the guard refuses the focused element.
+   */
+  async #guardKeyFocus(page: Page, role: 'activate' | 'type', allowOrigin: boolean): Promise<void> {
+    await this.#onFocused(page, async (scope, element) => {
+      if (element === null || await element.evaluate(isDocumentRoot)) return
+      if (role === 'type' && !await element.evaluate(isEditableField)) return
+      const url = scope.url()
+      this.#assertJobUrl(url)
+      const hit = readElementFacts(await element.evaluate(probeElement))
+      this.#authorizeTarget(url, hit)
+      const action = role === 'activate' ? 'click' : 'type'
+      this.#accept(this.#activeGuard().decideTarget({ action, url, ref: 'focused element', candidates: [hit], allowOrigin }))
+    })
+  }
+
+  /**
    * Refuse to type unless the element a point focused is an editable field the guard clears in its own document.
    * @param scope - the page or embedded page that holds the focus.
    * @param element - the focused element, if any.
    */
-  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null): Promise<void> {
+  async #guardFocused(scope: Page | Frame, element: ElementHandle<Element> | null, lead: string): Promise<void> {
     const url = scope.url()
     this.#assertJobUrl(url)
     if (element === null || !await element.evaluate(isEditableField)) {
-      throw new Error(`The viewport point did not focus an editable field; it focused ${await focusedDescription(scope)}.`
+      throw new Error(`${lead}; it focused ${await focusedDescription(scope)}.`
         + ' Type by the field\'s selector, or name it with field=<words of its label or question>; a select or combobox takes its option text that way too.')
     }
     const hit = readElementFacts(await element.evaluate(probeElement))
@@ -2750,13 +3717,6 @@ async function sleepMs(ms: number): Promise<void> {
 
 
 /**
- * A read over one Playwright page: the body, or the first match of a selector.
- * {@link visibleText} keeps only what a person can see, and a selector that
- * matches nothing reports nothing rather than waiting out the locator timeout.
- * @param page - the tab's page.
- * @returns the page operations one read needs.
- */
-/**
  * Remove the boxes {@link coverSentences} added, from every frame of a page.
  * @param page - the captured page.
  */
@@ -2765,13 +3725,26 @@ async function uncoverFrames(page: Page): Promise<void> {
   await Promise.all(page.frames().map(async frame => await frame.evaluate(uncover).catch(() => 0)))
 }
 
-function readable(page: Page): ReadPage {
+/**
+ * A read over one Playwright page: the whole page, or the first match of a selector.
+ * {@link visibleText} keeps only what a person can see, and a selector that
+ * matches nothing reports nothing rather than waiting out the locator timeout.
+ * @param page - the tab's page.
+ * @param whole - what a read without a selector takes: the page's main content
+ * element when a person can read one, as the read tool answers, or the body,
+ * which a screenshot's cover needs because it shows the whole page.
+ * @returns the page operations one read needs.
+ */
+function readable(page: Page, whole: 'main' | 'body'): ReadPage {
   let withheld = 0
+  let source: MainFacts | undefined
   return {
     url: () => page.url(),
     withheld: () => withheld,
+    source: () => source,
     innerText: async (selector) => {
       withheld = 0
+      source = undefined
       const seen = async (target: Locator, timeout?: number): Promise<SeenText> => {
         const result = await target.evaluate(visibleText, undefined, timeout === undefined ? undefined : { timeout })
         withheld += result.withheld
@@ -2782,8 +3755,16 @@ function readable(page: Page): ReadPage {
         if (found !== undefined || !await settle(page, selector)) return found
         return await selectedText(page, selector, seen)
       }
-      const target = page.locator('body').first()
-      const own = await target.count() === 0 ? undefined : (await seen(target)).text
+      const main = whole === 'main' ? await mainText(page) : undefined
+      let own: string | undefined
+      if (main === undefined) {
+        const target = page.locator('body').first()
+        own = await target.count() === 0 ? undefined : (await seen(target)).text
+      } else {
+        withheld += main.withheld
+        source = main.facts
+        own = main.text
+      }
       const frames = await formFrames(page)
       // A person reads an embedded form as part of the page, so its text follows the page's own.
       const parts = [own ?? '']
@@ -2813,35 +3794,28 @@ function readable(page: Page): ReadPage {
 /** How long reading one embedded page's text may take before the read goes on without it. */
 const FRAME_READ_TIMEOUT_MS = 5000
 
-/**
- * The http(s) pages embedded in a page's main frame, with their box on screen;
- * a frame that detached while it was listed is left out.
- * @param page - the tab's page.
- * @returns each child frame with an address and a box, in document order.
- */
-async function childFrames(page: Page): Promise<{ readonly frame: Frame; readonly ref: FrameRef }[]> {
-  const found: { frame: Frame; ref: FrameRef }[] = []
-  for (const frame of page.mainFrame().childFrames()) {
-    const url = frame.url()
-    if (!/^https?:/iu.test(url)) continue
-    try {
-      const box = await (await frame.frameElement()).boundingBox()
-      if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
-    } catch (error: unknown) {
-      void firstLine(error)
-    }
-  }
-  return found
+/** The visible text of a page's main content element, and what names it. */
+interface MainText extends SeenText {
+  readonly facts: MainFacts
 }
 
 /**
- * The embedded pages big enough to hold a form, the ones a whole-page read lists:
- * at least {@link MIN_FRAME_AREA}, at most {@link MAX_READ_FRAMES}.
+ * Read the page's main content element, as {@link mainContent} picks it.
  * @param page - the tab's page.
- * @returns those frames, in document order.
+ * @returns its visible text and facts; nothing when the page has none, or when a
+ * person sees fewer than {@link MIN_MAIN_TEXT} non-blank characters in it.
  */
-async function formFrames(page: Page): Promise<{ readonly frame: Frame; readonly ref: FrameRef }[]> {
-  return (await childFrames(page)).filter(entry => entry.ref.width * entry.ref.height >= MIN_FRAME_AREA).slice(0, MAX_READ_FRAMES)
+async function mainText(page: Page): Promise<MainText | undefined> {
+  const handle = await page.evaluateHandle(mainContent, MAIN_CONTENT_SELECTORS)
+  try {
+    const element = handle.asElement()
+    if (element === null) return undefined
+    const seen = await element.evaluate(visibleText)
+    if (seen.text.replace(/\s+/gu, '').length < MIN_MAIN_TEXT) return undefined
+    return { ...seen, facts: parseMainFacts(await element.evaluate(mainPlace, MAIN_CONTENT_SELECTORS)) }
+  } finally {
+    await handle.dispose()
+  }
 }
 
 /** A selector's matches, and the embedded page they are in when the page itself had none. */

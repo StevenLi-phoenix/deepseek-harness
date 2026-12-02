@@ -17,6 +17,22 @@ class NeedsUI(ReadError):
     """A verified learner-API permission gap requiring rendered evidence."""
 
 
+class RenderUnavailable(ReadError):
+    """The rendered fallback cannot run on this host; a setup fault, never a learner permission gap."""
+
+
+def permission_gap(message: str, http_status: int | None, cause: ReadError) -> ReadError:
+    """Classify a failed rendered fallback for a learner permission gap.
+
+    @param message: Report reason naming both the API status and the fallback error.
+    @param http_status: Originating API status.
+    @param cause: Error raised by the rendered fallback.
+    @returns: A hard `ReadError` when the renderer itself is unavailable, otherwise `NeedsUI`.
+    """
+    kind = ReadError if isinstance(cause, RenderUnavailable) else NeedsUI
+    return kind(message, http_status)
+
+
 @dataclass(frozen=True)
 class Course:
     slug: str
@@ -24,6 +40,8 @@ class Course:
     org_unit_id: int
     # When a different platform owns submissions, the Brightspace status is not evidence.
     assignment_submissions: bool = True
+    # None means the private configuration declares no Gradescope course.
+    gradescope_course_id: int | None = None
 
 
 @dataclass(frozen=True)

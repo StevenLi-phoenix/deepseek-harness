@@ -12,7 +12,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn, probeElement, readElementFacts,
+  findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleAim, findToggleStandIn,
+  probeElement, readElementFacts,
   scoreVisibility,
 } from '../src/visibility.ts'
 
@@ -894,6 +895,21 @@ describe('the box that stands in for a checkbox or radio the page hides', () => 
     document.body.append(banner)
     layout.place(banner, { left: 0, top: 0, width: 400, height: 40 }).paint(banner, find('#text'), find('#confirm'))
     expect(findToggleAim(find('#confirm'))).toBeNull()
+  })
+})
+
+describe('the file input over an upload button', () => {
+  it('finds the transparent file input a SuccessFactors upload button sits under, and nothing else', () => {
+    mount('<button id="upload">Upload from Device</button><input id="file" type="file"><button id="plain">Next</button><input id="text">'
+      + '<button id="empty"></button>')
+    const box: Box = { left: 0, top: 0, width: 160, height: 32 }
+    layout.place(find('#upload'), box).place(find('#file'), box).paint(find('#file'), find('#upload'))
+    expect(findFileInputCover(find('#upload'))).toBe(find('#file'))
+    expect(findFileInputCover(find('#file'))).toBeNull()
+    const other: Box = { left: 0, top: 100, width: 160, height: 32 }
+    layout.place(find('#plain'), other).place(find('#text'), other).paint(find('#text'), find('#plain'))
+    expect(findFileInputCover(find('#plain'))).toBeNull()
+    expect(findFileInputCover(find('#empty'))).toBeNull()
   })
 })
 

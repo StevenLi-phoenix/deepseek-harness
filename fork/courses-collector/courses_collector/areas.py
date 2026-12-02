@@ -12,7 +12,7 @@ import re
 from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit, urlunsplit
 
-from .model import Course, Material, NeedsUI, ReadError, Reading
+from .model import Course, Material, NeedsUI, ReadError, Reading, permission_gap
 
 
 class ReadClient(Protocol):
@@ -314,8 +314,10 @@ class AreaReader:
                     raise result.failure
                 _unique(result.records)
             except ReadError as page_error:
-                error_type = NeedsUI if needs_ui else ReadError
-                raise error_type(f'{error}; page fallback: {page_error}', status) from None
+                message = f'{error}; page fallback: {page_error}'
+                if needs_ui:
+                    raise permission_gap(message, status, page_error) from None
+                raise ReadError(message, status) from None
             return replace(result, source='page', fallback_http=status)
         _unique(records)
         missing = self._missing_ids.get((area, course.org_unit_id, checked_at))

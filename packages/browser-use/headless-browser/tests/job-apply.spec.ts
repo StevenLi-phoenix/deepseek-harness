@@ -659,13 +659,15 @@ describe('the job-apply browser scope', () => {
     const { definitions, restrict, tool } = await mount()
     expect(restrict).toHaveBeenCalledWith({ deny: ['headless_browser_cookies', 'headless_browser_open'], preserveLocal: true })
     expect([...definitions.keys()].sort()).toEqual([
-      'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_open', 'headless_browser_read',
-      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'headless_browser_type',
-      'headless_browser_upload', 'read_image',
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
+      'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
+      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'read_image',
     ])
     expect(Object.keys(tool('headless_browser_open').parameters['properties'] as object)).toEqual(['url'])
     expect(tool('headless_browser_open').parameters['required']).toEqual(['url'])
     expect(tool('headless_browser_tabs').parameters['required']).toEqual([])
+    // A job tab is always new, so it never leaves a page, and the scope never opens a tab it does not protect.
+    expect(Object.keys(tool('headless_browser_tabs').parameters['properties'] as object)).toEqual([])
     expect(tool('headless_browser_click').parameters['required']).toEqual(['tab'])
     expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({ files: { description: 'Only Resume.pdf or a cover_letters/<name>.pdf/.docx path.' } })
   })
@@ -673,10 +675,11 @@ describe('the job-apply browser scope', () => {
   it('mounts only the tools that look and navigate when read-only, for an inbox triage worker', async () => {
     const { definitions, infos } = await mount({ readOnly: true })
     expect([...definitions.keys()].sort()).toEqual([
-      'headless_browser_click', 'headless_browser_close', 'headless_browser_open', 'headless_browser_read',
-      'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs', 'read_image',
+      'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
+      'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
+      'read_image',
     ])
-    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 8')
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 10')
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {
@@ -765,7 +768,7 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_open', { url })).toEqual({
       owner: 'worker', result: expect.objectContaining({ url: 'https://jobs.example.test/1', tab: 't1' }) as object,
     })
-    expect(opened).toEqual([[url, true, false, undefined, 'worker']])
+    expect(opened).toEqual([[url, true, false, undefined, 'worker', false]])
     expect(events.map(event => [event.kind, event.rule])).toEqual([['allow', 'sensitive-name'], ['refusal', 'sensitive']])
     expect(infos).toEqual(['headless-browser: authorized application action %s on %s click jobs.example.test'])
     expect(await call('headless_browser_tabs', {})).toEqual({ owner: 'worker', result: { tabs: [] } })
@@ -812,3 +815,33 @@ function tabsLike(): ToolDefinition {
     execute: async () => ({ tabs: [] }),
   }
 }
+
+it.skipIf(!existsSync(chromium.executablePath()))('ranks a job tab no call has used yet below the one that has, by the Session\'s own use', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-job-unused-'))
+  const server = createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(`<title>Posting ${req.url}</title>`) })
+  let browser: HeadlessBrowserSession | undefined
+  try {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const bound = server.address()
+    if (bound === null || typeof bound === 'string') throw new Error('test server did not bind')
+    const base = `http://jobs.example.test:${bound.port}`
+    browser = new HeadlessBrowserSession(Config({ profileDir: join(root, 'profile'), downloadDir: join(root, 'downloads'), stealth: false } as Config), {
+      debug: () => {}, info: () => {}, warn: () => {},
+    }, new ActionGuard(), {
+      launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+      }),
+      probe: { listProcesses: async () => [] },
+    })
+    const active = browser
+    // The launch page is claimed by the first navigation; only a job call's own open records that the Session used a tab.
+    await active.open(`${base}/claimed`, false, false, undefined, 'job-apply:w')
+    await active.runJob('w', new ActionGuard({ sensitivePolicy: 'job-apply' }), async () => await active.open(`${base}/used`, true))
+    expect(await active.currentJobHost('w')).toBe('jobs.example.test')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    rmSync(root, { force: true, recursive: true })
+  }
+}, 120_000)

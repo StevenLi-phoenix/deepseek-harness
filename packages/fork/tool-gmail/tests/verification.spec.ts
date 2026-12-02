@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { AccountView, VerificationProof, VerificationLookup } from '@deepseek-ai/dsh-gmail'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -38,6 +39,7 @@ async function mount(host: string | null = 'Careers.Example.Co.Uk.', provideBrow
   ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(String(entry.args[0])) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.plugin(ToolRuntime)
+  await ctx.plugin(NativeToolRegistry)
   ctx.provide('gmail', gmail as never)
   if (provideBrowser) ctx.provide('jobApplyBrowser', { currentHost, linkedHosts, frameHosts, registrableDomain })
   await ctx.plugin(ToolGmail, { timeZone: 'UTC', mode })

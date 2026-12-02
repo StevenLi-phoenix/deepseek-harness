@@ -23,6 +23,7 @@ import { createFieldEngine, FIELD_SELECTOR, readField } from '../src/fields.ts'
 import { ActionGuard, ActionRefusedError, type Decision, type TargetDecisionInput } from '../src/guard.ts'
 import { OWNER_FILE, type ProfileProbe, type ProfileProcess } from '../src/profile.ts'
 import { DEFAULT_MISS_ADVICE } from '../src/near-miss.ts'
+import { parseKeys, type KeyChord } from '../src/keys.ts'
 import { SelectorMissError } from '../src/read.ts'
 import {
   BrowserUnavailableError,
@@ -35,7 +36,7 @@ import {
   type SessionDeps,
 } from '../src/session.ts'
 import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
-import { findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
+import { findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 import { visibleText } from '../src/visible-text.ts'
 
 /** The fake's selector engine: CSS through the DOM, and `field=` through the real field engine, as Playwright runs it. */
@@ -153,6 +154,17 @@ interface FakeChooser {
   files?: readonly string[]
 }
 
+/** The value a main-frame handle stands for, which an argument carrying the handle receives in its place, as Playwright does. */
+const HELD = Symbol('held page value')
+
+/** An argument with every main-frame handle among its fields replaced by the value it holds. */
+function unheld(arg: unknown): unknown {
+  if (typeof arg !== 'object' || arg === null) return arg
+  const fields: [string, unknown][] = Object.entries(arg)
+  if (!fields.some(([, value]) => typeof value === 'object' && value !== null && HELD in value)) return arg
+  return Object.fromEntries(fields.map(([key, value]) => [key, typeof value === 'object' && value !== null && HELD in value ? value[HELD] : value]))
+}
+
 /** One tab's page, backed by the jsdom document. */
 class FakePage {
   closed = false
@@ -167,6 +179,7 @@ class FakePage {
   readonly facts = new Map<Element, Partial<ElementFacts>>()
   /** The same-name control drawn over an element, per element. */
   readonly covers = new Map<Element, Element>()
+  readonly fileCovers = new Map<Element, Element>()
   /** The label or box a person clicks for a checkbox or radio the page hides, per element. */
   readonly standIns = new Map<Element, Element>()
   readonly holders = new Map<Element, Element>()
@@ -253,6 +266,7 @@ class FakePage {
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => { this.focused.push(node) },
+      setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(node, files) },
       // jsdom has no embedded page to enter: one the test registers runs page functions in this document with inFrame set,
       // and any other iframe reports none, as one Playwright cannot reach does.
       contentFrame: async (): Promise<Frame | null> => {
@@ -319,7 +333,13 @@ class FakePage {
       // The main frame's document is the page's: run the function there, as the page's own evaluate does.
       evaluate: async (fn: InPage, arg?: unknown): Promise<unknown> => {
         if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
-        return await fn(arg)
+        return await fn(unheld(arg))
+      },
+      // The element tree keeps its ref map in the page and passes the handle back in a later call's argument.
+      evaluateHandle: async (fn: InPage, arg?: unknown): Promise<JSHandle> => {
+        if (typeof fn === 'string') throw new Error('the fake page runs functions, not source text')
+        const value = await fn(unheld(arg))
+        return Object.assign(this.#jsHandle(value instanceof Element ? value : null), { [HELD]: value })
       },
       childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec)),
       isDetached: (): boolean => this.countFailure === 'detached',
@@ -344,6 +364,7 @@ class FakePage {
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
     if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
+    if (fn === findFileInputCover) return this.#jsHandle(this.fileCovers.get(node) ?? null)
     if (fn !== findSameNameCover) throw new Error('the fake page only hands out cover, stand-in and holder handles')
     return this.#jsHandle(this.covers.get(node) ?? null)
   }
@@ -612,7 +633,8 @@ function harness(options: HarnessOptions = {}): Harness {
       onExit: () => () => {},
     },
   }
-  return { dir, session: new HeadlessBrowserSession({ ...configFor(dir), ...options.config }, LOG, options.guard, deps), contexts, kills }
+  const config: Config = Object.assign(configFor(dir), options.config)
+  return { dir, session: new HeadlessBrowserSession(config, LOG, options.guard, deps), contexts, kills }
 }
 
 /** Replace one member of an object for the rest of the test. */
@@ -675,6 +697,30 @@ async function withTab(options: HarnessOptions = {}, url?: string): Promise<Harn
   return Object.assign(state, { page: context.first() })
 }
 
+describe('bringing a tab to the front', () => {
+  it('restores and raises the window of a headed browser when asked', async () => {
+    const { session, contexts } = await withTab({ config: { headless: false } }, 'https://example.com/form')
+    const [tab] = session.tabsState()
+    if (tab === undefined) throw new Error('no tab opened')
+    expect(await session.focusTab(tab.id, true)).toEqual({ tab: tab.id, url: 'https://example.com/form', window: 'raised' })
+    const sent = contexts[0]?.sent.map(([method]) => method)
+    expect(sent).toEqual(expect.arrayContaining(['Browser.getWindowForTarget', 'Browser.setWindowBounds']))
+    await session.close()
+  })
+})
+
+describe('leaving a page with unsaved changes', () => {
+  it('leaves a page that cannot be asked, as one still loading', async () => {
+    const { session, page } = await withTab({}, 'https://example.com/form')
+    const original = page.page.evaluate.bind(page.page) as (fn: unknown, arg?: unknown) => Promise<unknown>
+    stub(page.page, 'evaluate', (async (fn: unknown, arg?: unknown) => String(fn).includes('userActivation')
+      ? await Promise.reject(new Error('Execution context was destroyed'))
+      : await original(fn, arg)) as never)
+    await expect(session.open('https://example.com/next')).resolves.toMatchObject({ url: 'https://example.com/next' })
+    await session.close()
+  })
+})
+
 describe('lost-context errors', () => {
   it('reads a thrown string the same way as an error', () => {
     expect(isLostContextError('Target closed')).toBe(true)
@@ -688,7 +734,7 @@ describe('tab eviction', () => {
   it('defaults to thirty minutes and rejects a negative idle threshold', () => {
     const config = configFor('relative-test-profile')
     expect(Config(config).tabIdleMinutes).toBe(30)
-    expect(() => Config({ ...config, tabIdleMinutes: -1 })).toThrow()
+    expect(() => Config(Object.assign(config, { tabIdleMinutes: -1 }))).toThrow()
   })
 
   it('reuses the replacement after evicting the last tab at a cap of one', async () => {
@@ -739,6 +785,26 @@ describe('tab eviction', () => {
       await session.sweepIdleTabs()
       expect(session.tabsState().map(tab => tab.id)).toEqual([a.tab, b.tab])
       expect(session.status().evictedTabs).toBe(0)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('sweeps by the default threshold, and a tab a person switched to is not held when nobody has the take-over view', async () => {
+    let now = 0
+    const { session } = harness({ now: () => now, config: {} })
+    try {
+      const first = await session.open(url, false, false, undefined, 'ended')
+      const second = await session.open(url, true, false, undefined, 'other')
+      await session.tabs().activate(first.tab)
+      now = 29 * 60_000
+      await session.sweepIdleTabs()
+      expect(session.tabsState()).toHaveLength(2)
+      now = 31 * 60_000
+      await session.sweepIdleTabs()
+      // The caller's own last tab stays; the one a person switched to is reclaimed.
+      expect(session.tabsState().map(tab => tab.id)).toEqual([second.tab])
+      expect(session.status().evictedTabs).toBe(1)
     } finally {
       await session.close()
     }
@@ -1298,6 +1364,23 @@ describe('attaching files', () => {
     expect(several.files).toEqual(files)
     await session.close()
   })
+
+  it('attaches to the transparent file input over an upload button, one file unless it takes several', async () => {
+    document.body.innerHTML = '<button id="device">Upload from Device</button><input type="file" id="behind"><button id="other">Choose</button>'
+    const { session, page } = await withTab()
+    page.fileCovers.set(element('#device'), element('#behind'))
+    const files = ['/tmp/a.pdf', '/tmp/b.pdf']
+    await expect(session.attachFiles({ trigger: { selector: '#device' } }, files))
+      .rejects.toThrow('#device is covered by a file input that takes one file; attach the files one call each')
+    expect(await session.attachFiles({ trigger: { selector: '#device' } }, files.slice(0, 1))).toMatchObject({ ref: '#device', inputs: 1 })
+    expect(page.attached.get(element('#behind'))).toEqual(['/tmp/a.pdf'])
+    element('#behind').setAttribute('multiple', '')
+    expect(await session.attachFiles({ trigger: { selector: '#device' } }, files)).toMatchObject({ inputs: 1 })
+    // Two matching triggers go through the click guard's choice, even when one sits under a file input.
+    page.chooser = { multiple: true }
+    expect(await session.attachFiles({ trigger: { selector: 'button' } }, files)).toMatchObject({ ref: 'button', target: { name: 'Upload from Device' } })
+    await session.close()
+  })
 })
 
 describe('keepalive pages', () => {
@@ -1492,12 +1575,12 @@ describe('a selector that matches late', () => {
 describe('resuming a tab', () => {
   /** A main-frame request the page reports, as Playwright's `request` event carries it. */
   function navigation(page: FakePage, method: string, frame: () => Frame = () => page.page.mainFrame()) {
-    return { isNavigationRequest: () => true, frame, method: () => method }
+    return { isNavigationRequest: () => true, frame, method: () => method, url: () => 'https://jobs.example.com/apply', resourceType: () => 'document' }
   }
 
   it('reloads a Chromium error page only after a GET navigation of the main frame', async () => {
     const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
-    page.fire('request', { isNavigationRequest: () => false, method: () => 'GET' })
+    page.fire('request', { isNavigationRequest: () => false, method: () => 'GET', url: () => 'https://jobs.example.com/app.js', resourceType: () => 'script' })
     page.fire('request', navigation(page, 'GET', () => { throw new Error('the request has no frame yet') }))
     page.address = 'chrome-error://chromewebdata/'
     expect(await session.resumeTab({ tab: 't1' })).toMatchObject({ tab: 't1', hasForm: false })
@@ -1649,6 +1732,26 @@ describe('job-apply calls over the fake page', () => {
     await session.close()
   })
 
+  it('screens the element tree and a find like a read, and leaves an empty tree unscreened', async () => {
+    const screened: string[] = []
+    const screen: SessionDeps['screen'] = async (text) => {
+      screened.push(text)
+      return { text: text.replace('Planted.', 'withheld'), removed: [] }
+    }
+    const { session, tab } = await withJobTab('https://jobs.example.com/apply', { screen })
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 20))
+    document.body.innerHTML = '<button>Apply</button><p>Duties. Planted.</p>'
+    const tree = await asJob(session, async () => await session.elementTree({}, tab))
+    expect(tree.text).toBe('button "Apply" [ref_1]\ngeneric "Duties. withheld" [ref_2]')
+    const found = await asJob(session, async () => await session.findElements('duties', tab))
+    expect(found.answer.text.split('\n')[1]).toBe('ref_2 generic "Duties. withheld"')
+    expect(found.answer.refs[0]).toBe('ref_2')
+    document.body.innerHTML = ''
+    expect((await asJob(session, async () => await session.elementTree({}, tab))).text).toBe('')
+    expect(screened).toHaveLength(2)
+    await session.close()
+  })
+
   it('screens reads and snapshots, and refuses a snapshot whose screened sentence it cannot cover', async () => {
     const screened: string[] = []
     let removed: string[] = []
@@ -1765,6 +1868,9 @@ describe('job-apply calls over the fake page', () => {
     expect(await attach({ trigger: { selector: '#resume' } })).toMatchObject({ ref: '#resume', inputs: 1 })
     page.chooser = { multiple: false, input: element('#behind') }
     expect(await attach({ trigger: { selector: '#pick' } })).toMatchObject({ ref: '#pick' })
+    page.fileCovers.set(element('#pick'), element('#behind'))
+    expect(await attach({ trigger: { selector: '#pick' } })).toMatchObject({ ref: '#pick', inputs: 1 })
+    page.fileCovers.clear()
     page.ownerFrameUrl = null
     await expect(attach({ trigger: { selector: '#pick' } })).rejects.toThrow('navigation_refused: [invalid URL]')
     page.ownerFrameUrl = undefined
@@ -1909,6 +2015,22 @@ describe('job-apply calls over the fake page', () => {
     await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
     ;(shadow.querySelector('#go') as HTMLElement).blur()
     await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
+    await session.close()
+  })
+
+  it('presses a key at the page itself without judging an element, and judges the focused field it types into', async () => {
+    document.body.innerHTML = '<input id="email" aria-label="Email">'
+    const { session, page, tab } = await withJobTab()
+    const chords = (text: string): readonly KeyChord[] => {
+      const parsed = parseKeys(text)
+      if (!parsed.ok) throw new Error(parsed.error)
+      return parsed.chords
+    }
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await asJob(session, async () => await session.press(chords('a'), 1, tab))
+    ;(element('#email') as HTMLElement).focus()
+    await asJob(session, async () => await session.press(chords('b'), 1, tab))
+    expect(page.pressed).toEqual(['keyboard:a', 'keyboard:b'])
     await session.close()
   })
 

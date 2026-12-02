@@ -8,7 +8,9 @@
 
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
+import { HUMAN_SPEEDS, type HumanSpeed } from './humanize.ts'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
+import { AUDIT_MODES, type AuditMode } from './settings.ts'
 
 /** Minutes a tab can go untouched before an idle sweep may close it. */
 export const DEFAULT_TAB_IDLE_MINUTES = 30
@@ -136,6 +138,44 @@ export interface Config {
   maxTabs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
+  /**
+   * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
+   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
+   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
+   * action behind the guard. The job-application browser never offers it.
+   * @default true
+   */
+  javascript?: boolean
+  /**
+   * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
+   * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
+   * same; actions take longer. This is the default `headless_browser_set_config` starts from and may change while the
+   * plugin runs, for every tab or one. @default false
+   */
+  humanize?: boolean
+  /** How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed`. @default 'fast' */
+  humanizeSpeed?: HumanSpeed
+  /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
+  humanizeSeed?: number
+  /**
+   * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * @default 'off'
+   */
+  auditMode?: AuditMode
+  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  auditDir?: string
+  /** Where teach recordings are kept, one bundle per recording. */
+  recordingsDir?: string
+  /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */
+  transcribeBaseUrl?: string
+  /** Transcription model; it must answer `verbose_json` with segment timestamps. @default 'whisper-1' */
+  transcribeModel?: string
+  /**
+   * Name of the environment variable that holds the transcription API key; without it narration stays untranscribed.
+   * @default 'OPENAI_API_KEY'
+   */
+  transcribeKeyEnv?: string
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -164,5 +204,15 @@ export const Config: z<Config> = z.object({
   maxUploadMB: z.natural().min(1).default(25),
   maxTabs: z.natural().min(1).max(32).default(8),
   tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
+  javascript: z.boolean().default(true),
+  humanize: z.boolean().default(false),
+  humanizeSpeed: z.union(HUMAN_SPEEDS).default('fast'),
+  humanizeSeed: z.natural().max(0xffff_ffff),
+  auditMode: z.union(AUDIT_MODES).default('off'),
+  auditDir: z.string().default(dshPath('data', 'headless-browser', 'audits')),
+  recordingsDir: z.string().default(dshPath('data', 'headless-browser', 'recordings')),
+  transcribeBaseUrl: z.string().default('https://api.openai.com/v1'),
+  transcribeModel: z.string().default('whisper-1'),
+  transcribeKeyEnv: z.string().default('OPENAI_API_KEY'),
   jobApply: z.union([jobApplyConfig]),
 })

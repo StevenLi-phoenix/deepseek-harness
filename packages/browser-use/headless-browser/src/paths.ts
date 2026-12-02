@@ -19,3 +19,7 @@ export const LIVE_PATH = '/headless-browser/live'
 export const CREDENTIALS_PATH = '/headless-browser/credentials'
 /** Owner-only CSV of the saved site accounts with passwords, in the layout Chrome's password manager imports. */
 export const CREDENTIALS_CSV_PATH = '/headless-browser/credentials.csv'
+/** The audits page; its list, audit, delete, and player routes sit under it. */
+export const AUDITS_PATH = '/headless-browser/audits'
+/** The teach recording routes (start, stop, status, audio) sit under it. */
+export const TEACH_PATH = '/headless-browser/teach'

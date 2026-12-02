@@ -4,7 +4,7 @@
  * refusals a call gets back.
  */
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -43,6 +43,7 @@ interface Written { readonly request: TargetRequest; readonly secret: string; re
 interface BenchOptions {
   readonly withoutCredentials?: boolean
   readonly listCurrentHostOnly?: boolean
+  readonly snapshotDir?: string
 }
 
 function setup(overrides: Partial<FormBrowser> = {}, uploads?: FormUploads, options: BenchOptions = {}) {
@@ -56,6 +57,7 @@ function setup(overrides: Partial<FormBrowser> = {}, uploads?: FormUploads, opti
     fieldUrl: async () => page.url,
     fillSecret: async (request, secret, field, host) => { written.push({ request, secret, field, host }); return HIT },
     attachFiles: async () => ({ url: 'https://jobs.example.com/apply', ref: 'input[type=file]', inputs: 1 }),
+    dropFile: async at => ({ url: 'https://docs.example.com/d/1', point: { ...at, name: 'Drop images here', score: 1 } }),
     ...overrides,
   }
   const definitions = new Map<string, ToolDefinition>()
@@ -73,6 +75,7 @@ function setup(overrides: Partial<FormBrowser> = {}, uploads?: FormUploads, opti
     takeover,
     ...options.withoutCredentials === true ? {} : { credentials: vault },
     ...options.listCurrentHostOnly === undefined ? {} : { listCurrentHostOnly: options.listCurrentHostOnly },
+    ...options.snapshotDir === undefined ? {} : { snapshotDir: options.snapshotDir },
     uploads: uploads ?? { dirs: ['/up'], resolve: async files => files.map(name => ({ path: `/up/${name}`, name, bytes: 10 })) },
     log,
   })
@@ -297,11 +300,11 @@ describe('headless_browser_upload', () => {
 
   it('passes a trigger through as a guarded click target', async () => {
     const attachFiles = vi.fn<FormBrowser['attachFiles']>(async () => ({
-      url: 'https://jobs.example.com/apply', ref: 'button.upload', target: { ref: 'button.upload', index: 0, name: 'Upload résumé', score: 0.9 },
+      url: 'https://jobs.example.com/apply', ref: 'button.upload', target: { ref: 'button.upload', index: 1, name: 'Upload résumé', score: 0.9, runnerUpScore: 0.3 },
     }))
     const bench = setup({ attachFiles })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'], trigger: 'button.upload', tab: 't2' })).toMatchObject({
-      ref: 'button.upload', target: { name: { untrusted: 'https://jobs.example.com', content: 'Upload résumé' } },
+      ref: 'button.upload', target: { index: 1, name: { untrusted: 'https://jobs.example.com', content: 'Upload résumé' }, runnerUpScore: 0.3 },
     })
     expect(attachFiles).toHaveBeenCalledWith({ trigger: { selector: 'button.upload' } }, ['/up/resume.pdf'], 't2')
   })
@@ -329,5 +332,73 @@ describe('headless_browser_upload', () => {
     })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'] })).toMatchObject({ error: expect.stringContaining('exactly one') as string })
     expect(await bench.call('headless_browser_upload', { files: ['resume.pdf'], selector: 'a', trigger: 'b' })).toMatchObject({ error: expect.stringContaining('exactly one') as string })
+  })
+})
+
+describe('uploading a screenshot', () => {
+  /** A snapshot directory holding one PNG, and a PNG and a text file outside the PNG rule or the directory. */
+  function snapshots(): { readonly dir: string; readonly shot: string; readonly elsewhere: string; readonly text: string } {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-upload-image-'))
+    roots.push(root)
+    const dir = join(root, 'snapshots')
+    mkdirSync(dir)
+    const shot = join(dir, 'page-1.png')
+    writeFileSync(shot, 'png-bytes')
+    const text = join(dir, 'notes.txt')
+    writeFileSync(text, 'notes')
+    const elsewhere = join(root, 'secret.png')
+    writeFileSync(elsewhere, 'secret')
+    return { dir, shot, elsewhere, text }
+  }
+
+  it('is offered only with a snapshot directory, password manager or not, and titled by its target', () => {
+    const { dir } = snapshots()
+    expect([...setup({}, undefined, { snapshotDir: dir }).definitions.keys()])
+      .toEqual(['headless_browser_upload', 'headless_browser_upload_image', 'headless_browser_credential'])
+    const bench = setup({}, undefined, { snapshotDir: dir, withoutCredentials: true })
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_upload', 'headless_browser_upload_image'])
+    const tool = bench.definitions.get('headless_browser_upload_image')
+    expect([{ selector: '#avatar' }, { axId: 'ref_4' }, { x: 1, y: 2 }].map(args => tool?.presentCall?.({ snapshot: 'x', ...args })?.title))
+      .toEqual(['Upload a screenshot to #avatar', 'Upload a screenshot to ref_4', 'Upload a screenshot to a drop zone'])
+  })
+
+  it('attaches the screenshot to a file input by selector or ref, named image.png unless the call names it', async () => {
+    const { dir, shot } = snapshots()
+    const attachFiles = vi.fn(async (_target: unknown, _files: unknown) => ({ url: 'https://jobs.example.com/apply', ref: '#avatar', inputs: 2, index: 1 }))
+    const bench = setup({ attachFiles }, undefined, { snapshotDir: dir })
+    expect(await bench.call('headless_browser_upload_image', { snapshot: shot, selector: '#avatar' })).toEqual({
+      uploaded: { name: 'image.png', bytes: 9 }, to: '#avatar', url: 'https://jobs.example.com/apply', inputs: 2, index: 1,
+    })
+    expect(attachFiles).toHaveBeenLastCalledWith({ selector: '#avatar' }, [{ name: 'image.png', mimeType: 'image/png', buffer: Buffer.from('png-bytes') }], undefined)
+    const plain = setup({ attachFiles: async () => ({ url: 'https://jobs.example.com/apply', ref: 'ref_4' }) }, undefined, { snapshotDir: dir })
+    expect(await plain.call('headless_browser_upload_image', { snapshot: shot, axId: 'ref_4', filename: 'proof.png', tab: 't2' })).toEqual({
+      uploaded: { name: 'proof.png', bytes: 9 }, to: 'ref_4', url: 'https://jobs.example.com/apply',
+    })
+  })
+
+  it('drops the screenshot at a point, noting a point that hit nothing', async () => {
+    const { dir, shot } = snapshots()
+    const dropFile = vi.fn(async (at: { x: number; y: number }) => ({ url: 'https://docs.example.com/d/1', point: { ...at, name: '', note: 'the point hit no element; the click reaches the page itself' } }))
+    const bench = setup({ dropFile }, undefined, { snapshotDir: dir })
+    expect(await bench.call('headless_browser_upload_image', { snapshot: shot, x: 300, y: 200, tab: 't3' })).toEqual({
+      uploaded: { name: 'image.png', bytes: 9 }, to: 'point (300, 200)', url: 'https://docs.example.com/d/1',
+      note: 'the point hit no element; the click reaches the page itself',
+    })
+    expect(dropFile).toHaveBeenLastCalledWith({ x: 300, y: 200 }, { name: 'image.png', mimeType: 'image/png', buffer: Buffer.from('png-bytes') }, 't3')
+  })
+
+  it('refuses a file the snapshot tool did not save, a file name with a path, and a call without one target', async () => {
+    const { dir, shot, elsewhere, text } = snapshots()
+    const bench = setup({}, undefined, { snapshotDir: dir })
+    for (const snapshot of [elsewhere, text, join(dir, 'gone.png'), join(dir, '..', 'secret.png')]) {
+      expect(await bench.call('headless_browser_upload_image', { snapshot, selector: '#avatar' })).toEqual({
+        error: `${snapshot} is not a screenshot headless_browser_snapshot saved; take one and pass the path it returns`,
+      })
+    }
+    expect(await bench.call('headless_browser_upload_image', { snapshot: shot, selector: '#avatar', filename: '../x.png' }))
+      .toEqual({ error: 'filename must be a plain file name, without / or \\' })
+    expect(await bench.call('headless_browser_upload_image', { snapshot: shot })).toEqual({ error: 'give a target: selector, axId, or x with y' })
+    const missingDir = setup({}, undefined, { snapshotDir: join(dir, 'never-made') })
+    expect(await missingDir.call('headless_browser_upload_image', { snapshot: shot, selector: '#avatar' })).toMatchObject({ error: expect.stringContaining('is not a screenshot') as string })
   })
 })
