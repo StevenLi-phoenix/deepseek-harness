@@ -53,6 +53,13 @@ export const TEACH_CAPTURE: TeachCaptureOptions = {
   effectMs: 700,
 }
 
+/**
+ * How long a stop waits before it closes the recording: the capture sends an act
+ * once the page's reaction to it has settled, and cursor samples in batches, so
+ * the owner's last act before the stop lands this long after its input at most.
+ */
+export const STOP_SETTLE_MS = Math.max(TEACH_CAPTURE.effectMs, TEACH_CAPTURE.cursorFlushMs, TEACH_CAPTURE.wheelSettleMs) + 150
+
 /** Height of a recorded frame, in pixels. */
 export const FRAME_HEIGHT = 240
 
@@ -237,6 +244,8 @@ interface Live {
   readonly urls: Map<string, string>
   lastFrame: number
   frames: Promise<void>
+  /** Set once a stop began, so a second stop does not close it twice. */
+  stopping: boolean
 }
 
 /** The teach recordings on disk and the one being made. */
@@ -308,6 +317,7 @@ export class TeachRecorder {
       urls: new Map(tabs.map(tab => [tab.id, tab.url])),
       lastFrame: 0,
       frames: Promise.resolve(),
+      stopping: false,
       stopTabs: this.#browser.onTabsChange(() => { void this.#tabsChanged(live) }),
     }
     this.#live = live
@@ -347,6 +357,10 @@ export class TeachRecorder {
   async stop(): Promise<StoppedRecording | string> {
     const live = this.#live
     if (live === undefined) return 'no recording is running'
+    if (live.stopping) return `recording ${live.trace.recording_id} is already stopping`
+    live.stopping = true
+    // Acts still waiting for the page's reaction keep arriving until then.
+    await this.#deps.sleep(STOP_SETTLE_MS)
     this.#live = undefined
     live.stopTabs()
     await live.frames

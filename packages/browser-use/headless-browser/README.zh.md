@@ -127,7 +127,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 #### 示范录制
 
-接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后录制会交给最近调用过浏览器工具的会话，和 Claude in Chrome 的 `recording_complete` 频道事件送到已连接的 Claude Code 会话一样：一条 `headless-browser-recording` 通知，写明 trace、四条轨道和 `SCHEMA_v0.md`；会话空闲时它开启一轮，会话正在运行时它在下一步并入。页面显示录制 id 和它送到的会话，没有在线会话接收时也会说明，主人再让 agent 去列出它。通知送达的会话在自己的日志里就有它，所以不需要确认工具；Claude in Chrome 的频道分辨不出是否送达，才要模型调用 `recording_ack`。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
+接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」先等 850 毫秒，让紧挨着它的那个动作在页面作出反应后落进录制，然后停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后录制会交给最近调用过浏览器工具的会话，和 Claude in Chrome 的 `recording_complete` 频道事件送到已连接的 Claude Code 会话一样：一条 `headless-browser-recording` 通知，写明 trace、四条轨道和 `SCHEMA_v0.md`；会话空闲时它开启一轮，会话正在运行时它在下一步并入。页面显示录制 id 和它送到的会话，没有在线会话接收时也会说明，主人再让 agent 去列出它。通知送达的会话在自己的日志里就有它，所以不需要确认工具；Claude in Chrome 的频道分辨不出是否送达，才要模型调用 `recording_ack`。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
 
 #### 应用内的接管页
 
@@ -253,6 +253,8 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 一个 `KeepaliveService` 拥有保活项、它们的定时器和离屏页面池。一次检查借一个页面，访问 URL，跑页面侧的探针，然后结算条目；每个条目在途的 promise 让定时器和强制的 `check` 共用同一次尝试，两格的信号量限制并发访问，每次尝试都先写文件再重新挂定时器。事件经 `ctx.emit` 发出，和动作守卫是同一条总线，所以宿主用一套订阅方式就能看住两者。
 
 工具共用一个守卫。会操作页面的工具先调用 `TakeoverState.assertAgent`，并在错误结果里带上用户的理由；截图工具跳过守卫，因为它只读页面、不动页面，而读取文本保留守卫，因为读和点击是同一个「看页面—操作页面」循环的前后两半。`headless_browser_scroll` 发送 CDP 滚轮输入并读取 `Page.getLayoutMetrics`，因此移动页面而不执行页面脚本。随后会操作页面的工具再问 `ActionGuard`：给「人会去点」的那个元素打分，检查敏感名称表和会话所在的站点，把拒绝变成 `blocked` 结果；读取文本和截图同样跳过这个守卫，因为它们不操作任何元素。
+
+两个浏览器测试守住与 Claude in Chrome 的一致性。`tests/cic-parity.browser.spec.ts` 在真实的 Chromium 里经注册的工具跑一遍 open-claude-in-chrome 自己的端到端步骤（它的 `test/e2e/run.mjs`：同样的页面、调用和检查），再覆盖那份测试没走到的功能。`tests/code-mode.browser.spec.ts` 在真实的 Node PTC 进程里经 `run_code` 跑一段多步浏览器程序，对应 Claude in Chrome 的 `execute_code` 在 Worker 沙箱里做的事。
 
 | 文件 | 作用 |
 |---|---|

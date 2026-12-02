@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { TabInfo } from '../src/input.ts'
-import { commandOf, TEACH_BINDING, TeachRecorder, teachSource, type RecordingSummary, type StoppedRecording, type TeachBrowser, type TeachTrace } from '../src/teach.ts'
+import { commandOf, STOP_SETTLE_MS, TEACH_BINDING, TEACH_CAPTURE, TeachRecorder, teachSource, type RecordingSummary, type StoppedRecording, type TeachBrowser, type TeachTrace } from '../src/teach.ts'
 import type { CapturedAct } from '../src/teach-capture.ts'
 import type { TranscribeDeps } from '../src/transcribe.ts'
 
@@ -53,8 +53,15 @@ function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second'
       if (options.transcription === 'fail-second' && calls === 2) return new Response('{"error":"bad key"}', { status: 401 })
       return Response.json({ segments: [{ start: 0.2, end: 1.5, text: ` utterance ${String(calls)}` }, { start: 0.2, end: 1, text: `aside ${String(calls)}` }] })
     },
-    sleep: async () => {},
+    sleep: async (ms) => {
+      sleeps.push(ms)
+      const hook = onSleep
+      onSleep = undefined
+      await hook?.()
+    },
   }
+  const sleeps: number[] = []
+  let onSleep: (() => Promise<void> | void) | undefined
   const make = (): TeachRecorder => new TeachRecorder({
     dir,
     browser,
@@ -78,6 +85,9 @@ function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second'
     setTabs: (next: TabInfo[]) => { tabs = next; onChange?.() },
     failTab: (id: string) => { failing.add(id) },
     failFrames: () => { frameFails = true },
+    sleeps,
+    /** Run once inside the next sleep, as the page would act while a stop waits. */
+    duringSleep: (hook: () => Promise<void> | void) => { onSleep = hook },
     listening: () => onChange !== undefined,
   }
 }
@@ -171,6 +181,23 @@ describe('recording', () => {
     expect(bench.recorder.recording).toBeUndefined()
     bench.send('t1', { kind: 'act', t: 1_002_000, action: 'left_click', url: '', vw: 1, vh: 1 })
     expect(await bench.recorder.stop()).toBe('no recording is running')
+  })
+
+  it('keeps the act the page sends while a stop waits for its reaction to settle, and refuses a second stop meanwhile', async () => {
+    const bench = setup()
+    const started = await bench.recorder.start()
+    if (typeof started === 'string') throw new Error(started)
+    let second: Promise<unknown> | undefined
+    bench.duringSleep(() => {
+      second = bench.recorder.stop()
+      bench.send('t1', { kind: 'act', t: 1_000_100, action: 'left_click', url: 'https://shop.example.com/', vw: 1280, vh: 800, x: 9, y: 9 })
+    })
+    const saved = await bench.recorder.stop()
+    if (typeof saved === 'string') throw new Error(saved)
+    expect(saved.acts).toBe(1)
+    expect(bench.sleeps[0]).toBe(STOP_SETTLE_MS)
+    expect(STOP_SETTLE_MS).toBeGreaterThan(TEACH_CAPTURE.effectMs)
+    expect(await second).toBe(`recording ${started.id} is already stopping`)
   })
 
   it('hands a stopped recording to the session that called a browser tool last, and names it only when that session took it', async () => {
