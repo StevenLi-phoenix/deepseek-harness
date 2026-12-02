@@ -1550,12 +1550,12 @@ describe('a selector that matches late', () => {
 describe('resuming a tab', () => {
   /** A main-frame request the page reports, as Playwright's `request` event carries it. */
   function navigation(page: FakePage, method: string, frame: () => Frame = () => page.page.mainFrame()) {
-    return { isNavigationRequest: () => true, frame, method: () => method }
+    return { isNavigationRequest: () => true, frame, method: () => method, url: () => 'https://jobs.example.com/apply', resourceType: () => 'document' }
   }
 
   it('reloads a Chromium error page only after a GET navigation of the main frame', async () => {
     const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
-    page.fire('request', { isNavigationRequest: () => false, method: () => 'GET' })
+    page.fire('request', { isNavigationRequest: () => false, method: () => 'GET', url: () => 'https://jobs.example.com/app.js', resourceType: () => 'script' })
     page.fire('request', navigation(page, 'GET', () => { throw new Error('the request has no frame yet') }))
     page.address = 'chrome-error://chromewebdata/'
     expect(await session.resumeTab({ tab: 't1' })).toMatchObject({ tab: 't1', hasForm: false })
