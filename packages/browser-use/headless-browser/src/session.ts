@@ -57,6 +57,7 @@ import {
 import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
 import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
+import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -855,6 +856,8 @@ export class HeadlessBrowserSession {
   readonly #cdps = new WeakMap<Page, CDPSession>()
   readonly #httpErrors = new WeakMap<Page, string>()
   readonly #navigationMethods = new WeakMap<Page, string>()
+  /** What each adopted page logged and requested, for the console and network tools. */
+  readonly #pageLog = new PageLog()
   readonly #relaunchListeners = new Set<() => void>()
   /** Keeps what the pages download; see `downloads.ts`. */
   readonly #downloads: DownloadStore
@@ -1267,6 +1270,7 @@ export class HeadlessBrowserSession {
 
   #observePage(page: Page, downloads: boolean): () => void {
     const detachDownloads = downloads ? this.#downloads.attach(page) : undefined
+    const detachLog = this.#pageLog.attach(page)
     const isMainNavigation = (request: Request): boolean => {
       if (!request.isNavigationRequest()) return false
       try {
@@ -1289,6 +1293,7 @@ export class HeadlessBrowserSession {
     return () => {
       page.off('request', requested)
       page.off('response', response)
+      detachLog()
       detachDownloads?.()
     }
   }
@@ -1876,6 +1881,34 @@ export class HeadlessBrowserSession {
       await page.setViewportSize({ width: size.width, height: size.height })
       this.#log.info('headless-browser: resized %s to %dx%d', page.url().split('?')[0], size.width, size.height)
       return { width: size.width, height: size.height, url: page.url() }
+    })
+  }
+
+  /**
+   * List one tab's console messages since it opened, or since its last move to another site or the last clear.
+   * @param query - which messages, how many, and whether to forget them after.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the messages, redacted, oldest first.
+   */
+  async consoleMessages(query: ConsoleQuery, tabId?: string): Promise<LogView> {
+    return await this.#guarded('reading the console', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      return this.#pageLog.console(page, query)
+    })
+  }
+
+  /**
+   * List one tab's requests since it opened, or since its last move to another site or the last clear.
+   * @param query - which requests, how many, and whether to forget them after.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the requests, redacted, oldest first.
+   */
+  async networkRequests(query: NetworkQuery, tabId?: string): Promise<LogView> {
+    return await this.#guarded('reading the requests', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      return this.#pageLog.network(page, query)
     })
   }
 

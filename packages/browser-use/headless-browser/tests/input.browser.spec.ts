@@ -53,6 +53,14 @@ const PAGES: Record<string, string> = {
   '/wide': `<!doctype html><title>Wide</title><body style="margin:0"><div style="position:relative;width:3000px;height:3000px">
 <button id="far" type="button" style="position:absolute;left:1800px;top:2200px">Far corner</button>
 <button id="ghost" type="button" style="display:none">Ghost</button></div>`,
+  '/noisy': `<!doctype html><title>Noisy</title><body><p>Logging</p>
+<script>
+  console.log('ready', 'https://api.example.com/v1?token=abcd1234')
+  console.error('save failed: session_id=abc123')
+  fetch('/api/items?page=2').catch(() => {})
+  setTimeout(() => { throw new Error('late failure') }, 0)
+</script>`,
+  '/api/items?page=2': '{"items":[]}',
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -224,5 +232,25 @@ describe.skipIf(!AVAILABLE)('resizing a real tab', () => {
     expect(await app.browser.resize({ width: 390, height: 844 }, second.tab)).toEqual({ width: 390, height: 844, url: `${app.base}/menu` })
     expect(pngSize((await app.browser.snapshot(second.tab)).path)).toEqual({ width: 390, height: 844 })
     expect(pngSize((await app.browser.snapshot(first.tab)).path)).toEqual({ width: 1280, height: 800 })
+  }, 120_000)
+})
+
+describe.skipIf(!AVAILABLE)('a real page\'s console and requests', () => {
+  it('keeps what the page logged, threw, and requested from its load, redacted, and starts again on another site', async () => {
+    const app = await boot()
+    const opened = await app.browser.open(`${app.base}/noisy`)
+    await expect.poll(async () => (await app.browser.consoleMessages({ limit: 100 })).found).toBe(3)
+    const logged = await app.browser.consoleMessages({ limit: 100 })
+    expect(logged.text).toContain('[LOG]')
+    expect(logged.text).toContain('ready https://api.example.com/v1?token=REDACTED')
+    expect(logged.text).toContain('save failed: session_id=REDACTED')
+    expect(logged.text).toContain('Error: late failure')
+    expect((await app.browser.consoleMessages({ onlyErrors: true, limit: 100 })).found).toBe(2)
+    await expect.poll(async () => (await app.browser.networkRequests({ urlPattern: '/api/', limit: 100 })).text)
+      .toBe(`[1] GET ${app.base}/api/items?page=2 → 200 (fetch)`)
+    expect((await app.browser.networkRequests({ limit: 1 })).text).toBe(`[1] GET ${app.base}/noisy → 200 (document)`)
+    await app.browser.open(`http://localhost:${new URL(app.base).port}/menu`, false, true, opened.tab)
+    expect((await app.browser.consoleMessages({ limit: 100 })).found).toBe(0)
+    expect((await app.browser.networkRequests({ limit: 100 })).text).toBe(`[1] GET http://localhost:${new URL(app.base).port}/menu → 200 (document)`)
   }, 120_000)
 })

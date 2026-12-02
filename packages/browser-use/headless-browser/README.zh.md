@@ -243,6 +243,9 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
 | [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait` 和 `headless_browser_resize` |
+| [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console` 和 `headless_browser_network` |
+| [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
+| [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | 每个标签页的 ref 表和计数器、对页面及其嵌入页面的遍历，以及操作解析 ref 用的查找 |
@@ -373,6 +376,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 #### Token 影响
 
 挂载本包的作用域里，每次请求多五个工具定义；结果是一个短对象。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 调试工具
+
+#### 模型看到什么
+
+`headless_browser_console`（`tab`、`pattern`、`onlyErrors`、`limit`、`clear`）和 `headless_browser_network`（`tab`、`urlPattern`、`limit`、`clear`）读取标签页的页面记录的日志、抛出的异常和发出的请求，和 Claude in Chrome 的 read_console_messages、read_network_requests 一样。会话从接管页面那一刻起保存每个标签页的日志，所以页面加载时的内容不用刷新就在里面；主框架跳到另一个主机时重新开始。每个 URL 都去掉用户名和密码，其中的凭据值（名字像 `token`、`sig`、`session_id` 的查询值，或看起来像生成出来的长值、路径片段）都换成 `REDACTED`；日志行里的 URL 和 `name=value` 对也一样处理。控制台回答 `{ "url": "…", "found": 2, "messages": { "untrusted": "<origin>", "content": "[1] [12:34:56.789] [ERROR] (https://shop.example.com/app.js:10:5)\nsave failed: session_id=REDACTED" } }`；`pattern` 是不区分大小写的正则表达式，编译不了时按纯文本匹配。网络回答 `{ "url": "…", "found": 1, "requests": { "untrusted": "<origin>", "content": "[1] GET https://shop.example.com/api/items?page=2 → 200 (fetch)" } }`，失败的请求显示 `failed: net::ERR_…`，还没回应的显示 `pending`。条目按从旧到新列出，没给 `limit` 时列 100 条；列出的比匹配的少时带上 `shown`，`clear` 让读取之后忘掉这个标签页的条目。用户持有控制权时，两者都回答交还控制的错误。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义。每个标签页最多保存 1000 条消息和 1000 个请求，每条消息截到 4000 个字符，一次读取到约 20000 个字符为止，约 5000 token。
 
 #### KV Cache 影响
 

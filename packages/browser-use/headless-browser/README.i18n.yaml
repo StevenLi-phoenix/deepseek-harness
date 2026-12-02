@@ -57,8 +57,8 @@
   en: bb520d50e9ccf6c4
   zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: 656c48ef5c70a8fc
-  zh: 40bd65ed1d6c5900
+  en: dfdd9129fa5e7e19
+  zh: c0dbbcb0c34f1a22
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -147,6 +147,18 @@
   en: f0767593adb9391b
   zh: b394a4abe112027a
 /deepseek-ai-dsh-headless-browser/model-experience/input-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools:
+  en: cb9a95083fc5d41d
+  zh: efbe8dac857f96a4
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/what-the-model-sees:
+  en: e65e549519506e00
+  zh: 75e930cf1eef6577
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/token-effect:
+  en: 285871e84c026e48
+  zh: 155a6cf8099ec120
+/deepseek-ai-dsh-headless-browser/model-experience/debugging-tools/kv-cache-effect:
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:

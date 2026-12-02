@@ -243,6 +243,9 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/main-content.ts`](src/main-content.ts) | The main content element a read without a selector takes, as Claude in Chrome picks it |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` and `headless_browser_find` |
 | [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`, `headless_browser_hover`, `headless_browser_drag`, `headless_browser_wait`, and `headless_browser_resize` |
+| [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console` and `headless_browser_network` |
+| [`src/page-log.ts`](src/page-log.ts) | Each tab's console messages and requests, kept per site from the page's load |
+| [`src/redact.ts`](src/redact.ts) | Claude in Chrome's credential redaction for URLs and log text |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | Each tab's ref maps and counter, the walks over the page and its embedded pages, and the ref lookup actions resolve |
@@ -373,6 +376,20 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 #### Token effect
 
 Five more definitions on every request whose scope mounts the package; a result is one short object.
+
+#### KV Cache effect
+
+Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
+
+### Debugging tools
+
+#### What the model sees
+
+`headless_browser_console` (`tab`, `pattern`, `onlyErrors`, `limit`, `clear`) and `headless_browser_network` (`tab`, `urlPattern`, `limit`, `clear`) read what a tab's page logged, threw, and requested, as Claude in Chrome's read_console_messages and read_network_requests do. The session keeps each tab's log from the moment it adopts the page, so a page's load is in it without a reload, and starts it again when the main frame moves to another host. Every URL loses its user and password and every credential value in it (a query value named like `token`, `sig`, or `session_id`, or a long generated-looking value or path segment) becomes `REDACTED`; a log line gets the same treatment for its URLs and its `name=value` pairs. The console answers `{ "url": "…", "found": 2, "messages": { "untrusted": "<origin>", "content": "[1] [12:34:56.789] [ERROR] (https://shop.example.com/app.js:10:5)\nsave failed: session_id=REDACTED" } }`; `pattern` is a case-insensitive regular expression, read as plain text when it does not compile. The network answers `{ "url": "…", "found": 1, "requests": { "untrusted": "<origin>", "content": "[1] GET https://shop.example.com/api/items?page=2 → 200 (fetch)" } }`, a failed request showing `failed: net::ERR_…` and an unanswered one `pending`. Entries list oldest first, 100 when `limit` is omitted; `shown` appears when fewer were listed than matched, and `clear` forgets the tab's entries after the read. While the user holds control, both answer the hand-back error.
+
+#### Token effect
+
+Two more definitions on every request whose scope mounts the package. A tab keeps at most 1000 messages and 1000 requests, each message cut at 4000 characters, and one read stops at about 20000 characters, about 5000 tokens.
 
 #### KV Cache effect
 
