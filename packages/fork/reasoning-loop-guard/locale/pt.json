@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Proteção contra laços de raciocínio",
+    "description": "Interrompe uma resposta do modelo que emite blocos de raciocínio sem nunca escrever texto nem chamar uma ferramenta, para que o turno termine ou siga para a próxima entrada."
+  }
+}

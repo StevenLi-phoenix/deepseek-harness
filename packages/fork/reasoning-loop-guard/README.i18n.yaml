@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/fork/reasoning-loop-guard/README.md
+/:
+  en: 5a71a90bfc382e30
+  zh: 9f486c27d2cccc1a
+/deepseek-ai-dsh-reasoning-loop-guard:
+  en: 437c60e49959fbe2
+  zh: b540739cc6f2297f
+/deepseek-ai-dsh-reasoning-loop-guard/summary:
+  en: a62d047689d434fe
+  zh: 05700058998fc19b
+/deepseek-ai-dsh-reasoning-loop-guard/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 412104a3cb6a961a
+/deepseek-ai-dsh-reasoning-loop-guard/use-this-package:
+  en: e8314fad230e01ed
+  zh: 3aebff42c299f392
+/deepseek-ai-dsh-reasoning-loop-guard/understand-the-implementation:
+  en: faf71bc15096339e
+  zh: 14d4c83ffc962da0
+/deepseek-ai-dsh-reasoning-loop-guard/further-exploration:
+  en: 158ad21987ea110b
+  zh: 538bc11c43494e13
+/deepseek-ai-dsh-reasoning-loop-guard/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-reasoning-loop-guard/model-experience/cut-response-in-the-history:
+  en: 9bd44568dda2aa22
+  zh: 5ea3c329a17f44e8
+/deepseek-ai-dsh-reasoning-loop-guard/model-experience/cut-response-in-the-history/what-the-model-sees:
+  en: c39a7ec4e417bc7c
+  zh: 5a2c2d06ac5a1ad9
+/deepseek-ai-dsh-reasoning-loop-guard/model-experience/cut-response-in-the-history/token-effect:
+  en: e0547927b30f054f
+  zh: c5b77cc6d0888eca
+/deepseek-ai-dsh-reasoning-loop-guard/model-experience/cut-response-in-the-history/kv-cache-effect:
+  en: 7943cc6d2e4205b3
+  zh: e9c5fd11d2d8964b
+/deepseek-ai-dsh-reasoning-loop-guard/known-limitations-and-deferred-work:
+  en: 5682b050e6fee2b7
+  zh: 6a0021565ee993f6
+/deepseek-ai-dsh-reasoning-loop-guard/known-limitations-and-deferred-work/dev-note:
+  en: 945123def0dcd7cf
+  zh: c49a817d7e68134b

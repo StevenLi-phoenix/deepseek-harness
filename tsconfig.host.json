@@ -679,6 +679,7 @@
     { "path": "./packages/fork/tool-qq" },
     { "path": "./packages/fork/turn-taint" },
     { "path": "./packages/fork/integrity-watch" },
+    { "path": "./packages/fork/reasoning-loop-guard" },
     { "path": "./packages/fork/time-gap" },
     { "path": "./packages/fork/courses" },
     { "path": "./packages/fork/tool-courses" },

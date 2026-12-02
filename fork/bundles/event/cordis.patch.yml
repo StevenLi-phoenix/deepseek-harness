@@ -110,6 +110,13 @@
     - id: time-gap
       name: '@deepseek-ai/dsh-time-gap'
 
+    # Reasoning loop guard for every Session: a model response that streams 16 empty (or 48 any) reasoning blocks
+    # and no text or tool call is cut with a plain stop, so the turn ends or takes its next input. Incident: Codex
+    # gpt-6-luna waiting on subagents streamed 619 empty-heavy reasoning blocks in 15 minutes until the transport
+    # cut it, and the retry replayed the same loop. Root row; no config needed.
+    - id: reasoning-loop-guard
+      name: '@deepseek-ai/dsh-reasoning-loop-guard'
+
     # Notification rules learned from the owner's reactions (ctx.notifyLearning). Each answer the WeChat chat Session
     # sends in a turn the owner did not start (a reminder, a watch, a monitor, a note from the notification desk) is kept
     # with the owner's next turns for 12 hours; at 05:00 New York one model call reads them, and code learns a rule

@@ -43,6 +43,7 @@ kind: "package-bundle"
 | `web-search-searxng` | `@deepseek-ai/dsh-web-search-searxng` | `web` 行选用的 `searxng` 搜索提供方：`web_search` 查询这台 Mac 上 AMS 运行的 SearXNG 服务（`127.0.0.1:8888`），免费、不限次数 |
 | `owner-relay` | `@deepseek-ai/dsh-owner-relay` | 每轮结束时一套规则，把答案交给认领了该 Session 的频道 |
 | `time-gap` | `@deepseek-ai/dsh-time-gap` | 静默五分钟以上再开口时，排在前面那条时间提示 |
+| `reasoning-loop-guard` | `@deepseek-ai/dsh-reasoning-loop-guard` | 模型回复只输出推理块（空块 16 个或总共 48 个）时用一次普通 stop 截断，让回合结束或接着处理下一条输入 |
 | `notify-learning` | `@deepseek-ai/dsh-notify-learning` | 从 owner 在微信上对主动消息的回复里学到的通知规则，交给 `unattended` 和 `notify` preset；它的工具行在 `preset-unattended` 里 |
 | `event-bus` | `@deepseek-ai/dsh-event-bus` | 路由：每条订阅、它的合并窗口、上限，以及它启动的 Session |
 | `event-ingest` | `@deepseek-ai/dsh-event-ingest` | 推送路由 `POST /hooks/events`，每个 source 一个 token |

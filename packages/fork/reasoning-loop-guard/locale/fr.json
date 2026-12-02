@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Garde contre les boucles de raisonnement",
+    "description": "Interrompt une réponse du modèle qui diffuse des blocs de raisonnement sans jamais écrire de texte ni appeler d'outil, afin que le tour se termine ou passe à l'entrée suivante."
+  }
+}

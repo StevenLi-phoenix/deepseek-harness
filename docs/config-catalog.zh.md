@@ -5005,6 +5005,25 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-read-aloud -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
+<a id="deepseek-aidsh-reasoning-loop-guard"></a>
+
+## `@deepseek-ai/dsh-reasoning-loop-guard`
+
+- `inject`: `llm`
+- `source`: [`packages/fork/reasoning-loop-guard/src/index.ts:26`](../packages/fork/reasoning-loop-guard/src/index.ts)
+
+```ts config-catalog
+/** Thresholds, counted per response. */
+export interface Config {
+  /** Finished reasoning blocks with no visible text that end a response still showing only reasoning. */
+  maxEmptyReasoningBlocks: number
+  /** Finished reasoning blocks, empty or not, that end a response still showing only reasoning. */
+  maxReasoningBlocks: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
 <a id="deepseek-aidsh-repeat-tool-reminder"></a>
 

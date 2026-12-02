@@ -32,6 +32,7 @@ export const FORK_PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackage
   'packages/fork/tool-gmail': { category: 'optional', reason: 'Fork-local Gmail tools mounted by the event profile preset.' },
   'packages/fork/tool-job-apply': { category: 'optional', reason: 'Narrow repository, tracker and issue operations mounted by the job workflow presets.' },
   'packages/fork/time-gap': { category: 'optional', reason: 'Fork-local time check before an input that ends a quiet spell in a Session; mounted by the event profile bundle.' },
+  'packages/fork/reasoning-loop-guard': { category: 'optional', reason: 'Fork-local guard that ends a model response streaming only reasoning blocks; mounted by the event profile bundle.' },
   'packages/fork/wechat': { category: 'optional', reason: 'Fork-local WeChat channel; requires a QR-bound iLink bot account.' },
   'packages/fork/tool-wechat': { category: 'optional', reason: 'Fork-local WeChat file tool mounted by the event profile preset.' },
   'packages/fork/notify-learning': { category: 'optional', reason: 'Fork-local notification rules learned from the owner\'s reactions to proactive messages, mounted by the event profile bundle and preset.' },

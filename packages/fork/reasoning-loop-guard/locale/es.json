@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Protección contra bucles de razonamiento",
+    "description": "Corta una respuesta del modelo que emite bloques de razonamiento sin escribir texto ni llamar a una herramienta, para que el turno termine o pase a la siguiente entrada."
+  }
+}

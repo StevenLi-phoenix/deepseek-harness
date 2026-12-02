@@ -399,6 +399,7 @@ flowchart TD
     pkg_qq["qq"]
     pkg_qq_login["qq-login"]
     pkg_qqbot["qqbot"]
+    pkg_reasoning_loop_guard["reasoning-loop-guard"]
     pkg_service_kit["service-kit"]
     pkg_settings_kit["settings-kit"]
     pkg_speaking_style["speaking-style"]
@@ -637,6 +638,7 @@ flowchart TD
   pkg_experimental_webworker_runtime --> pkg_client_modules
   pkg_experimental_webworker_runtime --> pkg_host_webserver
   pkg_llm_mock --> pkg_llm
+  pkg_reasoning_loop_guard --> pkg_llm
   pkg_service_kit --> pkg_llm
   pkg_voice --> pkg_credentials
   pkg_voice --> pkg_home_paths
@@ -2162,6 +2164,7 @@ flowchart TD
 | [`environment`](../packages/experimental/environment) | `experimental` | [`llm`](../packages/llm/llm) |
 | [`experimental-webworker-runtime`](../packages/experimental/webworker-runtime) | `experimental` | [`client-connection`](../packages/client/connection), [`client-modules`](../packages/client/modules), [`host-webserver`](../packages/host/webserver) |
 | [`llm-mock`](../packages/experimental/llm-mock) | `experimental` | [`llm`](../packages/llm/llm) |
+| [`reasoning-loop-guard`](../packages/fork/reasoning-loop-guard) | `fork` | [`llm`](../packages/llm/llm) |
 | [`service-kit`](../packages/fork/service-kit) | `fork` | [`llm`](../packages/llm/llm) |
 | [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths) |
 | [`web-search-searxng`](../packages/fork/web-search-searxng) | `fork` | [`timeout`](../packages/util/timeout), [`web`](../packages/web/web) |
