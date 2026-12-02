@@ -9971,7 +9971,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GuardAction',
-    declaration: 'export type GuardAction = \'open\' | \'click\' | \'type\' | \'scroll\' | \'eval\' | \'navigate\';',
+    declaration: 'export type GuardAction = \'open\' | \'click\' | \'type\' | \'hover\' | \'scroll\' | \'eval\' | \'navigate\';',
   },
   {
     name: 'GuardHealth',

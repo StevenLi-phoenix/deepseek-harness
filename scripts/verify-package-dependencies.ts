@@ -307,8 +307,14 @@ export function collectRuntimeSourceExportUses(path: string, source: string): Ru
           && ts.isIdentifier(node.expression.expression)
           && lazyRequireNamespaces.has(node.expression.expression.text)
           && node.expression.name.text === 'createLazyRequire'
+      // `require.resolve` finds an installed package's files at run time, so the package must ship with the Host.
+      const requireResolve = ts.isPropertyAccessExpression(node.expression)
+        && ts.isIdentifier(node.expression.expression)
+        && node.expression.expression.text === 'require'
+        && node.expression.name.text === 'resolve'
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword
         || ts.isIdentifier(node.expression) && node.expression.text === 'require'
+        || requireResolve
         || lazyRequire) add(node.arguments[0], NAMESPACE_RUNTIME_EXPORT)
     } else if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {
       record('react/jsx-runtime', NAMESPACE_RUNTIME_EXPORT, node)
