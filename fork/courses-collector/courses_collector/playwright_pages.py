@@ -9,8 +9,9 @@ from .model import ReadError, RenderUnavailable
 from .pages import (PageCapture, PageLink, PageRow, approved_capture_course, checked_origin,
                     exact_landing, ready_marker, url_parts)
 
-# All other resources, including images, arbitrary GET actions, cross-origin CDN assets,
-# API calls, downloads and embedded pages, are intentionally not fetched by the renderer.
+# The renderer fetches only the landing document, these same-origin static assets and the D2L
+# static CDN below. Images, other GET actions, other origins, API calls (xhr/fetch), downloads
+# and embedded pages are not fetched.
 _STATIC = re.compile(r'/(?:d2l/(?:common|shared|ui|le/content|lp/(?:web|styles)|lms/(?:dropbox|quizzing|discussions|grades|news))|shared)/[A-Za-z0-9_./-]+\.(?:m?js|css|woff2?|ttf)\Z')
 # D2L serves the page's own scripts, styles and fonts from this static CDN; without them the main
 # landmark never renders. Session cookies are host-only for the LMS origin and never reach it.

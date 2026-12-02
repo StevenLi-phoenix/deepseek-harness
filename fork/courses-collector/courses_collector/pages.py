@@ -312,18 +312,26 @@ class RenderedPageReader:
             raise ReadError('rendered assignment list has conflicting evidence')
         return entries
 
-    def assignment_statuses(self, course: Course, names: list[str]) -> dict[str, str]:
-        """Resolve each known API title with exactly one matching rendered status cell.
+    def assignment_statuses(self, course: Course, folders: dict[str, str | None]) -> dict[str, str]:
+        """Resolve each wanted folder from exactly one rendered status cell.
 
-        The API list bounds the titles, so a paginated page resolves its visible rows and leaves
-        the others `unknown` for the caller to report as unverified.
+        A row with a same-course folder link answers only for that folder ID, so a group row whose
+        title carries the group name still matches. A row without one answers for the folder whose
+        unique API title equals the row title. The API list bounds the folders, so a paginated page
+        resolves its visible rows and leaves the others `unknown` for the caller to report.
+
+        @param course: Configured course.
+        @param folders: Folder ID to its API title when that title is unique in the course, else None.
+        @returns: Folder ID to `submitted`, `not_submitted`, or `unknown`.
         """
         entries = self._assignment_rows(course, partial=True)
-        by_name = {}
-        for title, _, _, _, status_cell in entries:
+        by_id, by_name = {}, {}
+        for title, item_id, _, _, status_cell in entries:
             status = parse_status_cell(status_cell) if course.assignment_submissions else 'unknown'
-            by_name[title] = status if title not in by_name else 'unknown'
-        return {name: by_name.get(name, 'unknown') for name in names}
+            found, key = (by_id, item_id) if item_id else (by_name, title)
+            found[key] = status if key not in found else 'unknown'
+        return {folder: by_id[folder] if folder in by_id else by_name.get(name, 'unknown') if name else 'unknown'
+                for folder, name in folders.items()}
 
     def assignment_page(self, course: Course) -> str:
         """Legacy plain-text representation; prefer assignment_statuses for attribution."""

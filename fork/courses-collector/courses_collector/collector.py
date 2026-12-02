@@ -57,11 +57,13 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
             source = "api+page"
             try:
                 title_counts = Counter(row["name"] for row in folders)
-                names = [row["name"] for row in needs_page if title_counts[row["name"]] == 1]
-                page_status = page_reader.assignment_statuses(course, names) if names else {}
+                wanted = {str(row["folder_id"]): row["name"] if title_counts[row["name"]] == 1 else None
+                          for row in needs_page}
+                page_status = page_reader.assignment_statuses(course, wanted)
             except ReadError as error:
                 needs_ui = permission_gap(f"{page_label}; {error}", fallback, error)
-        unresolved = sum(page_status.get(row["name"]) not in ("submitted", "not_submitted") for row in needs_page)
+        unresolved = sum(page_status.get(str(row["folder_id"])) not in ("submitted", "not_submitted")
+                         for row in needs_page)
         if unresolved:
             needs_ui = needs_ui or NeedsUI(f"{page_label}: {unresolved} submission rows not verified on rendered page", fallback)
     tasks = []
@@ -69,7 +71,7 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
         platform_id = str(row["folder_id"])
         status = row["status"]
         if row.get("needs_ui"):
-            status = page_status.get(row["name"], "unknown")
+            status = page_status.get(platform_id, "unknown")
         due_at = row["due_at"]
         due_known = row["due_known"]
         if not due_known:
