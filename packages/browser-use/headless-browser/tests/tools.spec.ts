@@ -119,6 +119,7 @@ function fakeBrowser(overrides: Partial<ToolBrowser> = {}): ToolBrowser {
     click: async () => HIT,
     fill: async () => HIT,
     scroll: async () => SCROLLED,
+    scrollTo: async request => ({ ...SCROLLED, url: 'https://example.com/', target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Pricing', score: 1 } }),
     closeTab: async (tabId?: string): Promise<ClosedTab> => ({
       closed: tabId ?? 't2',
       replaced: false,
@@ -452,11 +453,51 @@ describe('scrolling through the tool', () => {
     expect(scroll).toHaveBeenCalledWith({ deltaY: 0 }, undefined)
   })
 
-  it('refuses a scroll request that names neither a distance nor an edge', async () => {
+  it('refuses a scroll request that names neither a distance, an edge, nor an element', async () => {
     const tools = bench(fakeBrowser())
     expect(await tools.call('headless_browser_scroll', {})).toEqual({
-      error: 'give either deltaY (pixels to scroll) or to ("top" or "bottom")',
+      error: 'give deltaY or deltaX (pixels to scroll), to ("top" or "bottom"), or a selector or axId to scroll into view',
     })
+  })
+
+  it('scrolls across by deltaX, alone, beside deltaY, or beside the edge a model must fill in', async () => {
+    const scroll = vi.fn(async (_request: ScrollRequest, _tab?: string) => ({ ...SCROLLED, atLeft: false, atRight: true }))
+    const tools = bench(fakeBrowser({ scroll }))
+    expect(await tools.call('headless_browser_scroll', { deltaX: 300, deltaY: 0, to: 'top' })).toEqual({ ...SCROLLED, atLeft: false, atRight: true })
+    expect(scroll).toHaveBeenLastCalledWith({ deltaX: 300 }, undefined)
+    await tools.call('headless_browser_scroll', { deltaX: -300, deltaY: 200 })
+    expect(scroll).toHaveBeenLastCalledWith({ deltaX: -300, deltaY: 200 }, undefined)
+    await tools.call('headless_browser_scroll', { deltaX: 0, deltaY: 0 })
+    expect(scroll).toHaveBeenLastCalledWith({ deltaX: 0, deltaY: 0 }, undefined)
+    expect(await tools.call('headless_browser_scroll', { deltaX: -100_001 })).toEqual({ error: 'deltaX must be within ±100000 pixels' })
+  })
+
+  it('scrolls the element a selector or ref names into view, past the filler a model sends beside it', async () => {
+    const scrollTo = vi.fn(async (_request: unknown, _tab?: string) => ({
+      ...SCROLLED, url: 'https://example.com/', target: { ref: '.plan', index: 1, name: 'Pricing', score: 1, runnerUpScore: 0 },
+    }))
+    const tools = bench(fakeBrowser({ scrollTo }))
+    expect(await tools.call('headless_browser_scroll', { selector: '.plan', to: 'top', deltaY: 0, deltaX: 0, x: 0, y: 0, tab: 't2' })).toEqual({
+      ...SCROLLED, target: { index: 1, name: { untrusted: 'https://example.com', content: 'Pricing' }, score: 1, runnerUpScore: 0 },
+    })
+    expect(scrollTo).toHaveBeenLastCalledWith({ selector: '.plan' }, 't2')
+    const plain = bench(fakeBrowser())
+    expect(await plain.call('headless_browser_scroll', { axId: 'ref_7' })).toEqual(SCROLLED)
+    expect(await plain.call('headless_browser_scroll', { selector: '.plan', axId: 'ref_7' })).toEqual({ error: 'give one of selector and axId, not both' })
+    for (const args of [{ selector: '.plan', deltaY: 300 }, { axId: 'ref_7', x: 10, y: 10 }]) {
+      expect(await plain.call('headless_browser_scroll', args)).toEqual({
+        error: 'give selector or axId to scroll an element into view, or a distance or edge to scroll by, not both',
+      })
+    }
+    const refused = bench(fakeBrowser({
+      scrollTo: async () => {
+        throw new ActionRefusedError({
+          rule: 'visibility', url: 'https://example.com/', ref: '.ghost', name: { untrusted: 'https://example.com', content: 'Ghost' },
+          reason: 'the element scored 0.00', hint: 'read the page', failing: ['display'],
+        })
+      },
+    }))
+    expect(await refused.call('headless_browser_scroll', { selector: '.ghost' })).toMatchObject({ blocked: { rule: 'visibility' } })
   })
 
   it('scrolls by a nonzero deltaY that arrives beside the edge a model must fill in', async () => {
@@ -965,6 +1006,8 @@ describe('call titles', () => {
   it('titles a scroll by its edge and a close by its tab', () => {
     const tools = bench(fakeBrowser())
     expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ to: 'bottom' })).toMatchObject({ title: 'Scroll to bottom' })
+    expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ selector: '.plan' })).toMatchObject({ title: 'Scroll to .plan' })
+    expect(definitionOf(tools, 'headless_browser_scroll').presentCall?.({ axId: 'ref_7' })).toMatchObject({ title: 'Scroll to ref_7' })
     expect(definitionOf(tools, 'headless_browser_close').presentCall?.({ tab: 't2' })).toMatchObject({ title: 'Close tab t2' })
   })
 })

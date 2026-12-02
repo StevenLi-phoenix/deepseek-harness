@@ -16,9 +16,11 @@ const SIZE: ScrollViewportSize = { width: 800, height: 600 }
 class FakeScrollPage implements ScrollChannel {
   scrollX = 0
   scrollY = 0
+  pageWidth = 800
   pageHeight = 3_000
+  viewportWidth = 800
   viewportHeight = 600
-  readonly wheels: Array<{ x: number; y: number; deltaY: number }> = []
+  readonly wheels: Array<{ x: number; y: number; deltaX?: number; deltaY: number }> = []
   /** Set false to model an element that keeps the wheel to itself. */
   movable = true
 
@@ -26,16 +28,18 @@ class FakeScrollPage implements ScrollChannel {
     return {
       scrollX: this.scrollX,
       scrollY: this.scrollY,
+      pageWidth: this.pageWidth,
       pageHeight: this.pageHeight,
+      viewportWidth: this.viewportWidth,
       viewportHeight: this.viewportHeight,
     }
   }
 
-  async wheel(x: number, y: number, deltaY: number): Promise<void> {
-    this.wheels.push({ x, y, deltaY })
+  async wheel(x: number, y: number, deltaX: number, deltaY: number): Promise<void> {
+    this.wheels.push({ x, y, ...deltaX === 0 ? {} : { deltaX }, deltaY })
     if (!this.movable) return
-    const maxScroll = Math.max(0, this.pageHeight - this.viewportHeight)
-    this.scrollY = Math.max(0, Math.min(this.scrollY + deltaY, maxScroll))
+    this.scrollX = Math.max(0, Math.min(this.scrollX + deltaX, Math.max(0, this.pageWidth - this.viewportWidth)))
+    this.scrollY = Math.max(0, Math.min(this.scrollY + deltaY, Math.max(0, this.pageHeight - this.viewportHeight)))
   }
 }
 
@@ -98,6 +102,20 @@ describe('scrollPage', () => {
     expect(page.wheels).toEqual([])
   })
 
+  it('scrolls across by deltaX, alone or with deltaY, and says whether it reached the left or right edge', async () => {
+    const page = new FakeScrollPage()
+    page.pageWidth = 2_000
+    const across = await scrollPage(page, { deltaX: 500 }, SIZE)
+    expect(page.wheels).toEqual([{ x: 400, y: 300, deltaX: 500, deltaY: 0 }])
+    expect(across).toMatchObject({ scrollX: 500, scrollY: 0, atLeft: false, atRight: false })
+    const both = await scrollPage(page, { deltaX: 5_000, deltaY: 200 }, SIZE)
+    expect(both).toMatchObject({ scrollX: 1_200, scrollY: 200, atLeft: false, atRight: true })
+    expect(await scrollPage(page, { deltaX: -5_000 }, SIZE)).toMatchObject({ scrollX: 0, atLeft: true, atRight: false })
+    page.pageWidth = 600
+    expect(await scrollPage(page, { deltaX: 100 }, SIZE)).toMatchObject({ scrollX: 0, atLeft: true, atRight: true })
+    expect(await scrollPage(page, { deltaY: 100 }, SIZE)).not.toHaveProperty('atLeft')
+  })
+
   it('treats a page shorter than the viewport as both edges at once', async () => {
     const page = new FakeScrollPage()
     page.pageHeight = 400
@@ -120,7 +138,7 @@ describe('scrollPage', () => {
     const page: ScrollChannel = {
       async position() {
         reads += 1
-        return { scrollX: 0, scrollY: reads, pageHeight: 3_000, viewportHeight: 600 }
+        return { scrollX: 0, scrollY: reads, pageWidth: 800, pageHeight: 3_000, viewportWidth: 800, viewportHeight: 600 }
       },
       async wheel() {},
     }
@@ -138,11 +156,13 @@ describe('cdpScrollChannel', () => {
     }).mockResolvedValueOnce({})
     const cdp: Partial<CDPSession> = { send }
     const channel = cdpScrollChannel(cdp as CDPSession)
-    expect(await channel.position()).toEqual({ scrollX: 12, scrollY: 640, pageHeight: 4_200, viewportHeight: 800 })
-    await channel.wheel(640, 400, -360)
+    expect(await channel.position()).toEqual({
+      scrollX: 12, scrollY: 640, pageWidth: 1280, pageHeight: 4_200, viewportWidth: 1280, viewportHeight: 800,
+    })
+    await channel.wheel(640, 400, 90, -360)
     expect(send.mock.calls).toEqual([
       ['Page.getLayoutMetrics'],
-      ['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 400, deltaX: 0, deltaY: -360, button: 'none', modifiers: 0 }],
+      ['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 640, y: 400, deltaX: 90, deltaY: -360, button: 'none', modifiers: 0 }],
     ])
   })
 })

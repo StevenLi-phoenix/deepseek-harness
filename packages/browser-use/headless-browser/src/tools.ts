@@ -19,14 +19,14 @@ import type { CookieResult } from './cookies.ts'
 import { CredentialError } from './credentials.ts'
 import { MAX_DOWNLOAD_WAIT_MS, type DownloadRecord } from './downloads.ts'
 import { firstLine } from './error.ts'
-import { ActionRefusedError, pageOrigin, type BlockedAction } from './guard.ts'
+import { ActionRefusedError, pageOrigin, type BlockedAction, type TargetChoice } from './guard.ts'
 import { DEFAULT_READ_LIMIT, MAX_READ_LIMIT, SelectorMissError, type ReadRequest, type ReadResult } from './read.ts'
 import { stripInvisible } from './visible-text.ts'
 import type { KeepaliveExpectation } from './keepalive-expect.ts'
 import { MODIFIER_NAMES } from './keys.ts'
 import { KeepaliveError, MAX_EVERY_MINUTES, MIN_EVERY_MINUTES, type KeepaliveTools } from './keepalive.ts'
 import { MAX_SCROLL_DELTA, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { BrowserUnavailableError, NoOpenTabError, SecretFieldError, type ActionOutcome, type ClickModifier, type ClickPress, type FillOptions, type OpenResult, type TargetRequest } from './session.ts'
+import { BrowserUnavailableError, NoOpenTabError, SecretFieldError, type ActionOutcome, type ActionTarget, type ClickModifier, type ClickPress, type FillOptions, type OpenResult, type TargetRequest } from './session.ts'
 import { ResumeTabError, TabNotFoundError, type ClosedTab, type ListedTab, type ResumedTab, type ResumeTarget } from './tabs.ts'
 import { UserHoldsBrowserError, type TakeoverState } from './takeover.ts'
 import { UploadRefusedError } from './uploads.ts'
@@ -79,6 +79,7 @@ export interface ToolBrowser {
   click(request: TargetRequest, tabId?: string, press?: ClickPress): Promise<ActionOutcome>
   fill(request: TargetRequest, text: string, tabId?: string, options?: FillOptions): Promise<ActionOutcome>
   scroll(request: ScrollRequest, tabId?: string): Promise<ScrollResult>
+  scrollTo(request: ActionTarget, tabId?: string): Promise<ScrollResult & { readonly url: string; readonly target: TargetChoice }>
   closeTab(tabId?: string): Promise<ClosedTab>
 }
 
@@ -419,23 +420,30 @@ interface ScrollArgs {
   readonly tab?: string
   readonly x?: number
   readonly y?: number
+  readonly deltaX?: number
   readonly deltaY?: number
   readonly to?: 'top' | 'bottom'
+  readonly selector?: string
+  readonly axId?: string
 }
 
 /**
  * Drop the filler a model that fills every argument sends. `to` has no empty value, so such
- * a model always names an edge: `deltaY: 0` beside it means the edge, and a nonzero `deltaY`
- * beside it means the distance. A point of 0 or -1 coordinates points nowhere.
+ * a model always names an edge: a zero distance beside it means the edge, and a nonzero
+ * `deltaX` or `deltaY` beside it, or an element to scroll to, means that instead. A point of
+ * 0 or -1 coordinates points nowhere.
  * @param args - the validated tool arguments.
  * @returns the arguments the call meant.
  */
 function withoutFillerScroll(args: ScrollArgs): ScrollArgs {
-  const { deltaY, x, y, to, ...rest } = args
+  const { deltaX, deltaY, x, y, to, ...rest } = args
   const filler = x !== undefined && y !== undefined && x <= 0 && y <= 0
   const point = filler ? {} : { ...x === undefined ? {} : { x }, ...y === undefined ? {} : { y } }
-  if (deltaY !== undefined && deltaY !== 0) return { ...rest, ...point, deltaY }
-  return { ...rest, ...point, ...to === undefined ? deltaY === undefined ? {} : { deltaY } : { to } }
+  const moving = { ...deltaX === undefined || deltaX === 0 ? {} : { deltaX }, ...deltaY === undefined || deltaY === 0 ? {} : { deltaY } }
+  if (Object.keys(moving).length > 0) return { ...rest, ...point, ...moving }
+  if (rest.selector !== undefined || rest.axId !== undefined) return { ...rest, ...point }
+  const still = { ...deltaX === undefined ? {} : { deltaX }, ...deltaY === undefined ? {} : { deltaY } }
+  return { ...rest, ...point, ...to === undefined ? still : { to } }
 }
 
 /**
@@ -444,17 +452,33 @@ function withoutFillerScroll(args: ScrollArgs): ScrollArgs {
  * @returns the problem to report, or `undefined` for a usable request.
  */
 function scrollArgumentError(args: ScrollArgs): string | undefined {
-  if ((args.deltaY === undefined) === (args.to === undefined)) {
-    return 'give either deltaY (pixels to scroll) or to ("top" or "bottom")'
+  if (args.selector !== undefined || args.axId !== undefined) {
+    if (args.selector !== undefined && args.axId !== undefined) return 'give one of selector and axId, not both'
+    const moving = args.deltaX !== undefined || args.deltaY !== undefined || args.x !== undefined || args.y !== undefined
+    return moving ? 'give selector or axId to scroll an element into view, or a distance or edge to scroll by, not both' : undefined
   }
-  if (args.deltaY !== undefined && Math.abs(args.deltaY) > MAX_SCROLL_DELTA) {
-    return `deltaY must be within ±${String(MAX_SCROLL_DELTA)} pixels`
+  if (args.deltaX === undefined && args.deltaY === undefined && args.to === undefined) {
+    return 'give deltaY or deltaX (pixels to scroll), to ("top" or "bottom"), or a selector or axId to scroll into view'
+  }
+  for (const [name, delta] of [['deltaX', args.deltaX], ['deltaY', args.deltaY]] as const) {
+    if (delta !== undefined && Math.abs(delta) > MAX_SCROLL_DELTA) return `${name} must be within ±${String(MAX_SCROLL_DELTA)} pixels`
   }
   if ((args.x === undefined) !== (args.y === undefined)) return 'give both x and y, or neither'
   if (args.x !== undefined && args.y !== undefined && (args.x < 0 || args.y < 0)) {
     return 'x and y must not be negative'
   }
   return undefined
+}
+
+/**
+ * Name a scroll for its card.
+ * @param args - the tool arguments.
+ * @returns `Scroll to` the element or edge it names, or `Scroll the page`.
+ */
+function scrollTitle(args: ScrollArgs): string {
+  const named = args.selector ?? args.axId
+  if (named !== undefined) return `Scroll to ${named}`
+  return args.to === undefined ? 'Scroll the page' : `Scroll to ${args.to}`
 }
 
 /** Arguments accepted by `headless_browser_keepalive`. */
@@ -1014,13 +1038,16 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
 
   register(ctx, defineTool({
     name: 'headless_browser_scroll',
-    description: 'Scroll the page, or the scrollable element at x and y, by deltaY pixels or to an edge, and return the resulting scroll position and page height.',
+    description: 'Scroll the page, or the scrollable element at x and y, by deltaY pixels down and deltaX across or to the top or bottom edge, or scroll the element a selector or axId names into view; return the resulting scroll position and page height.',
     parameters: {
       tab: { type: 'string', description: 'Tab id to scroll; the active tab when omitted.' },
       x: { type: 'number', description: 'Horizontal point in CSS pixels whose element receives the wheel; give both x and y, or neither for the viewport centre.' },
       y: { type: 'number', description: 'Vertical point in CSS pixels whose element receives the wheel; give both x and y, or neither for the viewport centre.' },
       deltaY: { type: 'number', description: `Pixels to scroll vertically: positive scrolls down, at most ${String(MAX_SCROLL_DELTA)}. A nonzero deltaY wins over to; 0 means scroll to the edge in to.` },
-      to: { type: 'string', enum: ['top', 'bottom'], description: 'Scroll to the page\'s top or bottom edge; ignored when deltaY is nonzero.' },
+      deltaX: { type: 'number', description: `Pixels to scroll horizontally: positive scrolls right, at most ${String(MAX_SCROLL_DELTA)}; the result then says atLeft and atRight.` },
+      to: { type: 'string', enum: ['top', 'bottom'], description: 'Scroll to the page\'s top or bottom edge; ignored when deltaY or deltaX is nonzero.' },
+      selector: { type: 'string', description: 'CSS selector of an element to scroll into view instead of a distance; the match a person would reach wins.' },
+      axId: { type: 'string', description: `${AX_ID_ROUTE} Scrolls that element into view instead of a distance.` },
     },
     output: {
       schema: {
@@ -1037,8 +1064,12 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
               viewportHeight: { type: 'number', required: true },
               atTop: { type: 'boolean', required: true },
               atBottom: { type: 'boolean', required: true },
+              atLeft: { type: 'boolean' },
+              atRight: { type: 'boolean' },
+              target: TARGET_SCHEMA,
             },
           },
+          BLOCKED_SCHEMA,
           ERROR_SCHEMA,
         ],
       },
@@ -1048,13 +1079,22 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
       const args = withoutFillerScroll(sent)
       const message = scrollArgumentError(args)
       if (message !== undefined) return { error: message }
+      const named = args.selector ?? args.axId
+      if (named !== undefined) {
+        const target = args.selector === undefined ? { axId: named } : { selector: named }
+        return await guarded(deps, `scrolling to ${named}`, async () => {
+          const { url, target: chosen, ...position } = await deps.browser.scrollTo(target, args.tab)
+          return { ...position, ...outcomeFields(url, { target: chosen }) }
+        })
+      }
       return await acting(deps, 'scrolling the page', () => deps.browser.scroll({
         ...args.x === undefined || args.y === undefined ? {} : { x: args.x, y: args.y },
+        ...args.deltaX === undefined ? {} : { deltaX: args.deltaX },
         ...args.deltaY === undefined ? {} : { deltaY: args.deltaY },
         ...args.to === undefined ? {} : { to: args.to },
       }, args.tab))
     },
-    presentCall: args => ({ card: 'generic', title: args.to === undefined ? 'Scroll the page' : `Scroll to ${args.to}`, kind: 'execute' }),
+    presentCall: args => ({ card: 'generic', title: scrollTitle(args), kind: 'execute' }),
   }))
 
   register(ctx, defineTool({

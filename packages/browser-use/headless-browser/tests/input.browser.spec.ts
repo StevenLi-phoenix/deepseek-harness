@@ -50,6 +50,9 @@ const PAGES: Record<string, string> = {
   document.addEventListener('mousemove', () => { if (down !== null) moves += 1 })
   document.addEventListener('mouseup', (event) => { log.textContent = down + ' to ' + event.clientX + ',' + event.clientY + ' in ' + moves; down = null })
 </script>`,
+  '/wide': `<!doctype html><title>Wide</title><body style="margin:0"><div style="position:relative;width:3000px;height:3000px">
+<button id="far" type="button" style="position:absolute;left:1800px;top:2200px">Far corner</button>
+<button id="ghost" type="button" style="display:none">Ghost</button></div>`,
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -168,5 +171,24 @@ describe.skipIf(!AVAILABLE)('the pointer in a real page', () => {
     expect((await app.browser.read({ selector: '#log' })).text).toBe('10,20 to 310,20 in 10')
     await expect(app.browser.drag({ x: 10, y: 20 }, { x: 540, y: 20 })).rejects.toThrow(ActionRefusedError)
     expect((await app.browser.read({ selector: '#log' })).text).toBe('10,20 to 310,20 in 10')
+  }, 120_000)
+})
+
+describe.skipIf(!AVAILABLE)('scrolling in a real page', () => {
+  it('scrolls across, scrolls an element into view by selector or ref, and refuses a hidden one', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/wide`)
+    const across = await app.browser.scroll({ deltaX: 400 })
+    expect(across.scrollX).toBeGreaterThan(0)
+    expect(across).toMatchObject({ scrollY: 0, atLeft: false, atRight: false })
+    const shown = await app.browser.scrollTo({ selector: '#far' })
+    expect(shown.scrollY).toBeGreaterThan(1_000)
+    expect(shown).toMatchObject({ url: `${app.base}/wide`, target: { ref: '#far', name: 'Far corner' } })
+    expect(shown).not.toHaveProperty('atLeft')
+    await app.browser.scroll({ to: 'top' })
+    const ref = (await app.browser.findElements('Far corner')).answer.refs[0]
+    if (ref === undefined) throw new Error('find listed no ref for the far button')
+    expect((await app.browser.scrollTo({ axId: ref })).scrollY).toBeGreaterThan(1_000)
+    await expect(app.browser.scrollTo({ selector: '#ghost' })).rejects.toThrow(ActionRefusedError)
   }, 120_000)
 })

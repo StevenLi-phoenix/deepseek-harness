@@ -1510,10 +1510,42 @@ export class HeadlessBrowserSession {
     return await this.#guarded('scrolling', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const cdp = await this.cdp(tabId)
-      const size = page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
-      return await scrollPage(cdpScrollChannel(cdp), request, size)
+      return await this.#scrollPage(page, request, tabId)
     })
+  }
+
+  /**
+   * Scroll the element a person would reach among a selector's matches, or the one element an accessibility id names,
+   * into view, as Claude in Chrome's scroll_to does. The guard chooses among the matches by visibility and refuses a
+   * hidden one; scrolling presses nothing, so no name or site is refused.
+   * @param request - the selector or accessibility id.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the resulting scroll position, the page the element is on, and the element.
+   * @throws ActionRefusedError - when no match is visible enough to reach.
+   */
+  async scrollTo(request: ActionTarget, tabId?: string): Promise<ScrollResult & { readonly url: string; readonly target: TargetChoice }> {
+    return await this.#guarded('scrolling to an element', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      const resolution = await this.#resolveSettled(page, request)
+      const target = await this.#decideVisible('hover', resolution, false)
+      await resolution.element(target.index).scrollIntoViewIfNeeded()
+      this.#log.info('headless-browser: scrolled %s into view', resolution.ref)
+      return { ...await this.#scrollPage(page, {}, tabId), url: page.url(), target }
+    })
+  }
+
+  /**
+   * Run one scroll request over a tab's CDP session and read where it left the page.
+   * @param page - the tab's page.
+   * @param request - distance or edge, or nothing to read the position alone.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the scroll position and page size.
+   */
+  async #scrollPage(page: Page, request: ScrollRequest, tabId: string | undefined): Promise<ScrollResult> {
+    const cdp = await this.cdp(tabId)
+    const size = page.viewportSize() ?? { width: this.#config.viewportWidth, height: this.#config.viewportHeight }
+    return await scrollPage(cdpScrollChannel(cdp), request, size)
   }
 
   /**
