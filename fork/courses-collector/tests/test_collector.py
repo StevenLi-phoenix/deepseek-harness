@@ -230,6 +230,22 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual((row['source'], row['fallback_http']), ('api+page', 403))
         self.assertEqual(row['task_changes'][0]['fields']['submission_status']['after'], 'submitted')
 
+    def test_paginated_status_page_resolves_visible_rows_and_leaves_the_rest_unverified(self):
+        self.wire.add_assignment(due=None, submissions=Reply(403, b''))
+        self.wire.lms[f'{LE}/dropbox/folders/'].append(
+            {'Id': 22, 'Name': 'Essay', 'DueDate': None, 'IsHidden': False, 'GroupTypeId': 0})
+        self.wire.lms[f'{LE}/dropbox/folders/22/submissions/'] = Reply(403, b'')
+        self.wire.add_task()
+        page = RenderedPageReader(ORIGIN, lambda url, area: PageCapture(url, paginated=True, rows=(
+            PageRow('', ('Assignments', 'Completion Status'), header=True),
+            PageRow('', ('Lab', '1 Submission, 1 File'), (PageLink('Lab', ASSIGNMENT),)),
+        )))
+        report = self.run_areas('assignments', page=page)
+        row = self.course(report, 'assignments')
+        self.assertEqual(row['status'], 'needs_ui')
+        self.assertIn('1 submission rows not verified', row['reason'])
+        self.assertEqual(row['task_changes'][0]['fields']['submission_status']['after'], 'submitted')
+
     def test_discussion_403_needs_ui_but_400_is_a_hard_failure(self):
         for status, classification in ((403, 'needs_ui'), (400, 'failed')):
             with self.subTest(status=status):

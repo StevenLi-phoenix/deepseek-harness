@@ -287,7 +287,8 @@ class RenderedPageReader:
         self.capture = capture
         self.timezone = ZoneInfo(timezone_id)
 
-    def _capture(self, area: str, course: Course, *, expected: str | None = None) -> PageCapture:
+    def _capture(self, area: str, course: Course, *, expected: str | None = None,
+                 partial: bool = False) -> PageCapture:
         if expected is None:
             expected = landing_url(self.origin, area, course.org_unit_id)
         page = self.capture(expected, area)
@@ -297,22 +298,27 @@ class RenderedPageReader:
             raise ReadError('rendered list returned non-200 status', page.status)
         if page.auth_required:
             raise ReadError('rendered list requires sign-in')
-        if page.paginated:
+        # A partial page is accepted only where the caller already holds the complete list.
+        if page.paginated and not partial:
             raise ReadError('rendered list pagination or an active filter prevents full coverage')
         if not ready_marker(area, page, str(course.org_unit_id)):
             raise ReadError('rendered page lacks complete list content markers')
         return page
 
-    def _assignment_rows(self, course: Course):
-        page = self._capture('assignments', course)
+    def _assignment_rows(self, course: Course, *, partial: bool = False):
+        page = self._capture('assignments', course, partial=partial)
         entries = _assignment_entries(page, str(course.org_unit_id))
         if bool(entries) == _empty('assignments', page):
             raise ReadError('rendered assignment list has conflicting evidence')
         return entries
 
     def assignment_statuses(self, course: Course, names: list[str]) -> dict[str, str]:
-        """Resolve each known API title with exactly one matching rendered status cell."""
-        entries = self._assignment_rows(course)
+        """Resolve each known API title with exactly one matching rendered status cell.
+
+        The API list bounds the titles, so a paginated page resolves its visible rows and leaves
+        the others `unknown` for the caller to report as unverified.
+        """
+        entries = self._assignment_rows(course, partial=True)
         by_name = {}
         for title, _, _, _, status_cell in entries:
             status = parse_status_cell(status_cell) if course.assignment_submissions else 'unknown'

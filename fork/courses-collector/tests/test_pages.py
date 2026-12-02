@@ -186,7 +186,17 @@ class BrowserGuardTests(unittest.TestCase):
         expected = landing_url(ORIGIN, 'quizzes', 42)
         self.assertTrue(_safe_request(expected, expected, 'GET', 'document', True))
         self.assertTrue(_safe_request(expected, ORIGIN + '/d2l/common/example.js', 'GET', 'script', False))
+        for kind, path in (('script', '/lib/bsi/2026.11.1/unbundled/core.js'), ('stylesheet', '/lib/fonts/fonts.css'),
+                           ('font', '/lib/fonts/example.woff2')):
+            with self.subTest(cdn=path):
+                self.assertTrue(_safe_request(expected, 'https://s.brightspace.com' + path + '?v=1', 'GET', kind, False))
         for url, method, kind, main in (
+            ('https://s.brightspace.com/lib/bsi/core.js', 'GET', 'fetch', False),
+            ('https://s.brightspace.com/lib/bsi/core.js', 'POST', 'script', False),
+            ('https://s.brightspace.com/lib/bsi/../core.js', 'GET', 'script', False),
+            ('https://s.brightspace.com/lib/data.json', 'GET', 'script', False),
+            ('https://s.brightspace.com/d2l/lms/dropbox/user/folders_list.d2l', 'GET', 'document', True),
+            ('https://cdn.example.test/lib/bsi/core.js', 'GET', 'script', False),
             (expected, 'POST', 'document', True), (expected, 'GET', 'document', False),
             (expected + '&x=1', 'GET', 'document', True),
             (ORIGIN + '/d2l/lms/quizzing/user/quiz_start_frame_auto.d2l?ou=42&qi=9', 'GET', 'document', True),

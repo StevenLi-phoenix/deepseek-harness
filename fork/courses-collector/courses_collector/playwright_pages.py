@@ -12,6 +12,10 @@ from .pages import (PageCapture, PageLink, PageRow, approved_capture_course, che
 # All other resources, including images, arbitrary GET actions, cross-origin CDN assets,
 # API calls, downloads and embedded pages, are intentionally not fetched by the renderer.
 _STATIC = re.compile(r'/(?:d2l/(?:common|shared|ui|le/content|lp/(?:web|styles)|lms/(?:dropbox|quizzing|discussions|grades|news))|shared)/[A-Za-z0-9_./-]+\.(?:m?js|css|woff2?|ttf)\Z')
+# D2L serves the page's own scripts, styles and fonts from this static CDN; without them the main
+# landmark never renders. Session cookies are host-only for the LMS origin and never reach it.
+_CDN_HOST = 's.brightspace.com'
+_CDN_PATH = re.compile(r'/[A-Za-z0-9_./@~+-]+\.(?:m?js|css|woff2?|ttf)\Z')
 _COOKIE_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
 _COOKIE_VALUE = re.compile(r'[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*\Z')
 
@@ -139,9 +143,13 @@ def _safe_request(expected: str, url: str, method: str, resource_type: str, is_m
     if resource_type == 'document':
         return is_main_document and exact_landing(url, expected)
     target, source = url_parts(url), url_parts(expected)
-    return bool(target and source and target.hostname == source.hostname and not target.fragment and
-                resource_type in {'script', 'stylesheet', 'font'} and _STATIC.fullmatch(target.path) and
-                not any(piece in ('', '.', '..') for piece in target.path.split('/')[1:]))
+    if not target or not source or target.fragment or resource_type not in {'script', 'stylesheet', 'font'}:
+        return False
+    if any(piece in ('', '.', '..') for piece in target.path.split('/')[1:]):
+        return False
+    if target.hostname == _CDN_HOST:
+        return bool(_CDN_PATH.fullmatch(target.path))
+    return target.hostname == source.hostname and bool(_STATIC.fullmatch(target.path))
 
 
 def _route_get(route, request, expected: str, page, timeout_ms: int):
