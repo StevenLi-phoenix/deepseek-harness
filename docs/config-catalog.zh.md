@@ -2899,6 +2899,17 @@ export interface Config {
   auditMode?: AuditMode
   /** Where audits are kept: each Session's actions and each page's DOM recording. */
   auditDir?: string
+  /** Where teach recordings are kept, one bundle per recording. */
+  recordingsDir?: string
+  /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */
+  transcribeBaseUrl?: string
+  /** Transcription model; it must answer `verbose_json` with segment timestamps. @default 'whisper-1' */
+  transcribeModel?: string
+  /**
+   * Name of the environment variable that holds the transcription API key; without it narration stays untranscribed.
+   * @default 'OPENAI_API_KEY'
+   */
+  transcribeKeyEnv?: string
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }

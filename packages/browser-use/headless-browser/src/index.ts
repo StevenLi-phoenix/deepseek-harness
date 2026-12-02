@@ -28,6 +28,10 @@ import { BrowserSettings } from './settings.ts'
 import { AuditLog } from './audit.ts'
 import { mountAuditRoutes } from './audit-routes.ts'
 import { auditedTool } from './audit-tool.ts'
+import { TeachRecorder } from './teach.ts'
+import { mountTeachRoutes } from './teach-routes.ts'
+import { registerTeachTools } from './teach-tools.ts'
+import { transcriptionFrom } from './transcribe.ts'
 import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
@@ -112,11 +116,22 @@ export function apply(ctx: Context, config: Config): void {
     audit_mode: config.auditMode ?? 'off',
   })
   const audit = new AuditLog({ dir: config.auditDir ?? dshPath('data', 'headless-browser', 'audits'), log: ctx.logger })
+  const transcription = {
+    baseUrl: config.transcribeBaseUrl ?? 'https://api.openai.com/v1',
+    model: config.transcribeModel ?? 'whisper-1',
+    keyEnv: config.transcribeKeyEnv ?? 'OPENAI_API_KEY',
+  }
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
     settings,
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
     isSessionRunning: id => ctx.get('agents')?.list().some(agent => agent.session.id === id && agent.status === 'running') === true,
     ...guardDeps(ctx, config),
+  })
+  const teach = new TeachRecorder({
+    dir: config.recordingsDir ?? dshPath('data', 'headless-browser', 'recordings'),
+    browser,
+    log: ctx.logger,
+    transcription: () => transcriptionFrom(transcription, process.env),
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))
@@ -173,6 +188,7 @@ export function apply(ctx: Context, config: Config): void {
       detachRelaunch()
       await keepalives.close()
       await view.close()
+      await teach.close()
       await browser.close()
       await audit.flush()
     }
@@ -208,6 +224,8 @@ export function apply(ctx: Context, config: Config): void {
 
   registerSettingsTools(ctx, { browser, settings, log: ctx.logger }, offer)
 
+  registerTeachTools(ctx, { recorder: teach }, offer)
+
   registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger })
 
   registerBatchTool(ctx, { tools: offered })
@@ -228,5 +246,6 @@ export function apply(ctx: Context, config: Config): void {
       'headless-browser: take-over routes',
     )
     web.effect(() => mountAuditRoutes(web.webServer, { audit }), 'headless-browser: audit routes')
+    web.effect(() => mountTeachRoutes(web.webServer, { recorder: teach }), 'headless-browser: teach routes')
   })
 }

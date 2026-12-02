@@ -22,7 +22,7 @@ import type { Config } from '../src/config.ts'
 import type { SecurityEvent } from '../src/guard.ts'
 import * as headlessBrowser from '../src/index.ts'
 import { KeepaliveService, type KeepaliveEvent } from '../src/keepalive.ts'
-import { AUDITS_PATH, CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH } from '../src/paths.ts'
+import { AUDITS_PATH, CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH, TEACH_PATH } from '../src/paths.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
@@ -58,6 +58,8 @@ const TOOL_NAMES = [
   'headless_browser_credential',
   'headless_browser_get_config',
   'headless_browser_set_config',
+  'headless_browser_recordings',
+  'headless_browser_retranscribe_recording',
   'headless_browser_gif',
   'headless_browser_batch',
 ]
@@ -230,7 +232,7 @@ function originOf(app: Mounted): string {
 describe('headless-browser plugin', () => {
   it('registers the model tools and the take-over routes, and removes both when the plugin is disposed', async () => {
     const exitListeners = process.listenerCount('exit')
-    const app = await mount({ web: true, config: () => ({ keepaliveExpect: { k1: [{ expectText: 'Inbox' }] } }) })
+    const app = await mount({ web: true, config: root => ({ keepaliveExpect: { k1: [{ expectText: 'Inbox' }] }, recordingsDir: join(root, 'recordings') }) })
     const origin = originOf(app)
     expect(app.toolNames()).toEqual(TOOL_NAMES)
     await vi.waitFor(() => { expect(statSync(join(app.root, 'uploads')).mode & 0o777).toBe(0o700) }, { timeout: 10_000 })
@@ -244,6 +246,12 @@ describe('headless-browser plugin', () => {
     expect((await fetch(`${origin}${AUDITS_PATH}`)).status).toBe(200)
     expect(await (await fetch(`${origin}${AUDITS_PATH}/player.js`)).text()).toContain('rrwebPlayer')
     await expect((await fetch(`${origin}${AUDITS_PATH}/list`)).json()).resolves.toEqual([])
+    // A teach recording made before the browser opened a tab holds no acts, and its narration had no key.
+    const started = await (await fetch(`${origin}${TEACH_PATH}/start`, { method: 'POST' })).json() as { id: string }
+    await expect((await fetch(`${origin}${TEACH_PATH}/status`)).json()).resolves.toMatchObject({ recording: { id: started.id, acts: 0 } })
+    await expect((await fetch(`${origin}${TEACH_PATH}/stop`, { method: 'POST' })).json()).resolves.toMatchObject({ id: started.id, acts: 0, transcriptStatus: 'failed: no audio was captured' })
+    expect(await app.call('headless_browser_recordings', {})).toMatchObject({ recordings: [{ id: started.id }], recording: null })
+    expect(await app.call('headless_browser_retranscribe_recording', { recording_id: started.id })).toMatchObject({ id: started.id })
     expect(await app.call('headless_browser_hand_over', { reason: 'sign in' }))
       .toEqual({ url: `${origin}${PAGE_PATH}`, holder: 'human', reason: 'sign in' })
 

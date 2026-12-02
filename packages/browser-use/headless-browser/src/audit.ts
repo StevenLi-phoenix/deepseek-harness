@@ -61,23 +61,35 @@ export interface AuditChannel {
 }
 
 /**
- * The audit channel of one tab's CDP session. The Page domain is enabled, because Chromium applies a document-start
- * script to a new document only for a session that has it on.
+ * A channel into one isolated world of a tab: a script installed there for the current document and every later one,
+ * and a binding only that world sees. The Page domain is enabled, because Chromium applies a document-start script to
+ * a new document only for a session that has it on.
  * @param cdp - the tab's CDP session.
+ * @param world - the isolated world's name.
+ * @param binding - the binding's name.
  * @returns the channel.
  */
-export function cdpAuditChannel(cdp: CDPSession): AuditChannel {
+export function cdpWorldChannel(cdp: CDPSession, world: string, binding: string): AuditChannel {
   return {
     async install(source) {
       await cdp.send('Runtime.enable')
       await cdp.send('Page.enable')
-      await cdp.send('Runtime.addBinding', { name: AUDIT_BINDING, executionContextName: AUDIT_WORLD })
-      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: AUDIT_WORLD, runImmediately: true })
+      await cdp.send('Runtime.addBinding', { name: binding, executionContextName: world })
+      await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: world, runImmediately: true })
     },
     onBatch(listener) {
-      cdp.on('Runtime.bindingCalled', (event) => { if (event.name === AUDIT_BINDING) listener(event.payload) })
+      cdp.on('Runtime.bindingCalled', (event) => { if (event.name === binding) listener(event.payload) })
     },
   }
+}
+
+/**
+ * The audit channel of one tab's CDP session.
+ * @param cdp - the tab's CDP session.
+ * @returns the channel into {@link AUDIT_WORLD}.
+ */
+export function cdpAuditChannel(cdp: CDPSession): AuditChannel {
+  return cdpWorldChannel(cdp, AUDIT_WORLD, AUDIT_BINDING)
 }
 
 /** One batch as the recorder sends it. */

@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-headless-browser/use-this-package:
-  en: 5dfede52daadbd07
-  zh: 0b913205a554bc6f
+  en: ad98e5f6520f16dd
+  zh: 0cdec50835962621
 /deepseek-ai-dsh-headless-browser/use-this-package/continuing-in-an-open-tab:
   en: 5918cabe100969f7
   zh: 6f5c5a56057b0878
@@ -38,6 +38,9 @@
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/audits:
   en: 9c614a67b2d315ea
   zh: cf239491ae18cc5f
+/deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/teach-recordings:
+  en: 989d794ed3007ad8
+  zh: 19a32a87030b3f6b
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/the-in-app-page:
   en: b21317179e46b6e0
   zh: 875d89b47c74b5a4
@@ -60,8 +63,8 @@
   en: bb520d50e9ccf6c4
   zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: 2092292e78ba11ea
-  zh: 241d72fc16186311
+  en: 678a3462a3036958
+  zh: 9052e09004d84f54
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -200,9 +203,21 @@
 /deepseek-ai-dsh-headless-browser/model-experience/settings-tools/kv-cache-effect:
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools:
+  en: fbd838167662a9fd
+  zh: a04fcb52cced2344
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/what-the-model-sees:
+  en: de71ced0f38f71e8
+  zh: e68417286edc194a
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/token-effect:
+  en: d5965f9585128a97
+  zh: 71f4c7cdb7f54a3c
+/deepseek-ai-dsh-headless-browser/model-experience/teach-recording-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: e0d1f044d709b695
-  zh: 008893cb810feef2
+  en: b18907d9434fb0a1
+  zh: 951f5adddd22bd1d
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

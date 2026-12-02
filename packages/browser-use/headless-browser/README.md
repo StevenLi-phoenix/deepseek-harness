@@ -46,6 +46,10 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `humanizeSeed` | none | A 32-bit seed that pins the humanize persona so runs repeat; a fresh persona per start when omitted |
 | `auditMode` | `off` | `audit` records agents' actions and the DOM of the pages they touch for the audits page; the default `headless_browser_set_config` starts from |
 | `auditDir` | `$DSH_HOME/data/headless-browser/audits` | Where audits are kept: each Session's actions and each page's DOM recording |
+| `recordingsDir` | `$DSH_HOME/data/headless-browser/recordings` | Where teach recordings are kept, one bundle each |
+| `transcribeBaseUrl` | `https://api.openai.com/v1` | OpenAI-compatible API that transcribes a teach recording's narration |
+| `transcribeModel` | `whisper-1` | Transcription model; it must answer `verbose_json` with segment timestamps |
+| `transcribeKeyEnv` | `OPENAI_API_KEY` | Environment variable holding the transcription key; without it the narration stays untranscribed |
 | `viewportWidth` | `1280` | Page viewport width in CSS pixels |
 | `viewportHeight` | `800` | Page viewport height in CSS pixels |
 | `jpegQuality` | `60` | JPEG quality of live-view frames |
@@ -120,6 +124,10 @@ The page's input only reaches the browser while the user holds control. Taking c
 With the `audit_mode` setting at `audit` (from `auditMode`, or `headless_browser_set_config`), every browser tool call first starts recording its tab, as Claude in Chrome's audit mode does: rrweb records the page's DOM from then on, and each later document the tab loads as a stream of its own. The call is noted with its tool and a label that names its target, never typed text, under the DSH Session that made it; a Session idle for 30 minutes starts a new audit. The recorder runs in an isolated world, so the page's scripts can neither see nor change it; it records the DOM, not pixels, so canvas and video content are absent, and rrweb masks password fields. A stream stops growing at 40 MB.
 
 The take-over page's 审计回放 link opens `GET /headless-browser/audits`: the audits, newest first, with the sites each went through, and a replay of the one picked, segment by segment, beside its actions; clicking an action seeks the replay to it. `GET /headless-browser/audits/list` and `/headless-browser/audits/session?id=…` answer the owner alone, as does `POST /headless-browser/audits/delete?id=…`, which deletes an audit and the streams no other audit shows.
+
+#### Teach recordings
+
+The take-over page's 开始示范 button starts a teach recording, as Claude in Chrome's imitation-learning recorder does: the owner does a browser task once while narrating it, and an agent reads the recording to carry the task out and its sister tasks. While it runs, a capture in an isolated world of every tab sees what the owner's input did: clicks of one, two, or three presses, right clicks, drags, a pause over an element, committed text, Enter, Tab, Escape and shortcuts, and wheel bursts, each with a durable pointer to its element (selector, role, accessible name, text, attributes, ancestors) and what the page changed in the 700 ms after it. An Alt-click records the intent without clicking. A password field's text is never recorded; its act replays through `headless_browser_credential`. Tab openings, closings, switches, and navigations come from the tab model, the cursor is sampled every 50 ms, and a 240-pixel-high frame is taken at most once a second. The page records the microphone in ten-minute WebM segments and uploads each one; 结束示范 stops, transcribes each segment through `transcribeBaseUrl` with the key in `transcribeKeyEnv`, and writes `recordingsDir/<id>/` with `trace.json`, `SCHEMA_v0.md`, `images/`, and `audio/`. The page then shows the recording id to hand to the agent. `POST /headless-browser/teach/start`, `/stop`, `/audio?index=…&t=…`, and `GET /headless-browser/teach/status` answer the owner alone.
 
 #### The in-app page
 
@@ -269,6 +277,12 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/audit-tool.ts`](src/audit-tool.ts) | The wrapper that records a tool call's tab and notes the call under its Session |
 | [`src/audit-routes.ts`](src/audit-routes.ts) | The audits page's routes: list, one audit, delete, the rrweb player |
 | [`src/audit-page.ts`](src/audit-page.ts) | The audits page |
+| [`src/teach.ts`](src/teach.ts) | Teach recordings: the four tracks, frames, narration segments, transcripts, bundles |
+| [`src/teach-capture.ts`](src/teach-capture.ts) | The page-side capture of a person's acts, with a durable pointer to each element |
+| [`src/teach-routes.ts`](src/teach-routes.ts) | The take-over page's teach recording routes: start, stop, status, audio |
+| [`src/teach-tools.ts`](src/teach-tools.ts) | `headless_browser_recordings` and `headless_browser_retranscribe_recording` |
+| [`src/teach-schema.ts`](src/teach-schema.ts) | The `SCHEMA_v0.md` every teach recording bundle carries |
+| [`src/transcribe.ts`](src/transcribe.ts) | Narration transcription through an OpenAI-compatible API |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
@@ -461,6 +475,20 @@ Two more definitions on every request whose scope mounts the package; a result i
 
 Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
 
+### Teach recording tools
+
+#### What the model sees
+
+`headless_browser_recordings` (no arguments) lists the teach recordings the owner made on the take-over page, newest first, as Claude in Chrome hands an expert's rollout over: `{ "recordings": [{ "id": "rec_…", "startedAt": …, "endedAt": …, "url0": "…", "acts": 12, "utterances": 4, "transcriptStatus": "ok", "path": "…/rec_…/trace.json" }], "recording": null }`, `recording` naming one still running. The agent reads `trace.json` and the `SCHEMA_v0.md` beside it with its file tools: every act carries the `headless_browser_*` call that reproduces it (`{ "tool": "headless_browser_click", "input": { "x": 412, "y": 230 } }`), and `transcript_status` says whether an empty narration means silence. `headless_browser_retranscribe_recording` (`recording_id`) transcribes a recording's saved audio again, as Claude in Chrome's retranscribe_recording does, and answers the same summary, or an error for an unknown id. Neither acts on a page, so both run while the user holds control.
+
+#### Token effect
+
+Two more definitions on every request whose scope mounts the package; a result is one short object per recording. The trace enters the context only through the agent's own file reads.
+
+#### KV Cache effect
+
+Prefix-stable while the definitions are unchanged; results append after the reusable prefix.
+
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -469,6 +497,8 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 - **Resume requires a live tab** — after the Chromium process or browser context is lost, tab metadata cannot reconstruct the page or its unsaved form state.
 - **The browser binary is the deployment's** — `playwright-core` ships no browser, and this package does not download one. Without `PLAYWRIGHT_BROWSERS_PATH` or an install into the account's cache, every tool call fails with the launcher diagnostic.
 - **A download is checked after it finishes** — the size cap applies to the finished file, so a very large download still occupies the browser's temporary directory until it completes or the two-minute limit cancels it; downloads of a keepalive's offscreen page are not kept.
+- **Narration needs a secure page and a key** — the browser grants the microphone only to an HTTPS or localhost page; elsewhere a recording keeps its acts and has no narration. Transcription sends the audio to `transcribeBaseUrl`; without a key in `transcribeKeyEnv` the transcript fails and `headless_browser_retranscribe_recording` runs it once a key is set.
+- **A teach capture stays in its pages** — after a recording stops, the capture stays installed in the pages it reached and the recorder drops what it sends; a new page or a browser restart starts without it.
 - **Audits stay until deleted** — the audits page deletes one at a time; nothing expires on its own, so a long-running audit mode fills `auditDir` until the owner deletes audits there.
 - **Headless is the supported mode** — `headless: false` needs a logged-in desktop session; a service account cannot open a window.
 - **A refusal stays a refusal** — the identity fixes what the browser says about itself, not what the site decides: a site that scores the address, the profile, or the request can still refuse the page, and this package answers no challenge.

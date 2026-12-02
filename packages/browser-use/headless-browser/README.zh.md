@@ -46,6 +46,10 @@ kind: "package-reference"
 | `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
 | `auditMode` | `off` | 设为 `audit` 时记录 agent 的动作和它们碰过的页面的 DOM，供审计页回放；是 `headless_browser_set_config` 的起始默认值 |
 | `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制 |
+| `recordingsDir` | `$DSH_HOME/data/headless-browser/recordings` | 示范录制的存放位置，每段一个录制包 |
+| `transcribeBaseUrl` | `https://api.openai.com/v1` | 转写示范旁白的 OpenAI 兼容 API |
+| `transcribeModel` | `whisper-1` | 转写模型；它必须用带分段时间戳的 `verbose_json` 回答 |
+| `transcribeKeyEnv` | `OPENAI_API_KEY` | 存放转写 key 的环境变量；没有 key 时旁白不转写 |
 | `viewportWidth` | `1280` | 页面视口宽度（CSS 像素） |
 | `viewportHeight` | `800` | 页面视口高度（CSS 像素） |
 | `jpegQuality` | `60` | 实时画面 JPEG 质量 |
@@ -120,6 +124,10 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 `audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签（从不含输入的文字），记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里，rrweb 会遮蔽密码框。一段录制流到 40 MB 就不再增长。
 
 接管页上的「审计回放」链接打开 `GET /headless-browser/audits`：按时间倒序列出审计和每段经过的站点，选中一段后逐段回放，旁边是它的动作，点一个动作就跳到回放里对应的时刻。`GET /headless-browser/audits/list`、`/headless-browser/audits/session?id=…` 只回答主人，`POST /headless-browser/audits/delete?id=…` 也一样，它删除一段审计以及没有其他审计用到的录制流。
+
+#### 示范录制
+
+接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后页面会显示录制 id，交给 agent 即可。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
 
 #### 应用内的接管页
 
@@ -269,6 +277,12 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/audit-tool.ts`](src/audit-tool.ts) | 录制工具调用所在标签页、并把调用记在其 Session 下的包装 |
 | [`src/audit-routes.ts`](src/audit-routes.ts) | 审计页的路由：列表、单段审计、删除、rrweb 播放器 |
 | [`src/audit-page.ts`](src/audit-page.ts) | 审计页 |
+| [`src/teach.ts`](src/teach.ts) | 示范录制：四条轨道、截帧、旁白分段、转写、录制包 |
+| [`src/teach-capture.ts`](src/teach-capture.ts) | 页面里捕获人的动作，并给每个元素一个持久指针 |
+| [`src/teach-routes.ts`](src/teach-routes.ts) | 接管页的示范录制路由：开始、结束、状态、音频 |
+| [`src/teach-tools.ts`](src/teach-tools.ts) | `headless_browser_recordings` 和 `headless_browser_retranscribe_recording` |
+| [`src/teach-schema.ts`](src/teach-schema.ts) | 每个示范录制包里附带的 `SCHEMA_v0.md` |
+| [`src/transcribe.ts`](src/transcribe.ts) | 通过 OpenAI 兼容 API 转写旁白 |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
@@ -461,6 +475,20 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 工具定义不变时前缀稳定；结果追加在可复用前缀之后。
 
+### 示范录制工具
+
+#### 模型看到什么
+
+`headless_browser_recordings`（无参数）按时间倒序列出主人在接管页上做的示范录制，和 Claude in Chrome 交出专家示范一样：`{ "recordings": [{ "id": "rec_…", "startedAt": …, "endedAt": …, "url0": "…", "acts": 12, "utterances": 4, "transcriptStatus": "ok", "path": "…/rec_…/trace.json" }], "recording": null }`，`recording` 指正在进行的那一段。agent 用自己的文件工具读 `trace.json` 和旁边的 `SCHEMA_v0.md`：每个动作都带着能重现它的 `headless_browser_*` 调用（`{ "tool": "headless_browser_click", "input": { "x": 412, "y": 230 } }`），`transcript_status` 说明旁白为空是不是真的没说话。`headless_browser_retranscribe_recording`（`recording_id`）把一段录制保存的音频重新转写，和 Claude in Chrome 的 retranscribe_recording 一样，回答同样的摘要；id 不存在时回答错误。两者都不操作页面，所以用户持有控制权时也能用。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多两个工具定义；结果是每段录制一个短对象。trace 只有在 agent 自己读文件时才进入上下文。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -469,6 +497,8 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **只能继续使用仍打开的标签页** —— Chromium 进程或浏览器上下文丢失后，标签页元数据无法重建页面或未保存的表单状态。
 - **浏览器二进制由部署负责** —— `playwright-core` 不带浏览器，本包也不下载。没有 `PLAYWRIGHT_BROWSERS_PATH` 或账号缓存里的安装，每次工具调用都会带着启动器诊断失败。
 - **下载在完成后才检查** —— 大小上限针对完成的文件，所以很大的下载在完成或两分钟限制把它取消之前，仍占用浏览器的临时目录；保活项离屏页面的下载不保留。
+- **旁白需要安全页面和 key** —— 浏览器只给 HTTPS 或 localhost 页面麦克风权限；其他情况下录制只有动作、没有旁白。转写会把音频发到 `transcribeBaseUrl`；`transcribeKeyEnv` 里没有 key 时转写失败，设好 key 后用 `headless_browser_retranscribe_recording` 重新转写。
+- **示范捕获脚本留在页面里** —— 录制结束后，捕获脚本仍装在它到过的页面里，录制器丢弃它之后发来的内容；新页面或浏览器重启后就没有了。
 - **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。

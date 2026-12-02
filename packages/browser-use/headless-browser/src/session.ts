@@ -62,7 +62,8 @@ import { dropAt } from './drop.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
-import { cdpAuditChannel, type AuditLog } from './audit.ts'
+import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
+import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -888,6 +889,8 @@ export class HeadlessBrowserSession {
   readonly #pageLog = new PageLog()
   /** Pages the audit records. */
   readonly #audited = new WeakSet<Page>()
+  /** Pages a teach recording's capture runs in. */
+  readonly #taught = new WeakSet<Page>()
   /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
   readonly #cursor = new WeakMap<Page, ViewportPoint>()
   readonly #relaunchListeners = new Set<() => void>()
@@ -1374,6 +1377,30 @@ export class HeadlessBrowserSession {
     // Marked before the install, so a failed one is not installed twice over the listener it already added.
     this.#audited.add(page)
     await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page)))
+  }
+
+  /**
+   * Install a teach recording's capture in one tab, once per page: its current document from now on, and every later
+   * one as it loads. The capture keeps sending after a recording stops; the recorder drops what arrives then.
+   * @param tabId - the tab.
+   * @param listener - hears each message the capture sends.
+   */
+  async teachTab(tabId: string, listener: (payload: string) => void): Promise<void> {
+    const page = await this.page(tabId)
+    if (this.#taught.has(page)) return
+    this.#taught.add(page)
+    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING)
+    channel.onBatch(listener)
+    await channel.install(teachSource())
+  }
+
+  /**
+   * A JPEG of one tab's viewport, for a teach recording's frames.
+   * @param tabId - the tab.
+   * @returns the image.
+   */
+  async frame(tabId: string): Promise<Buffer> {
+    return await (await this.page(tabId)).screenshot({ type: 'jpeg', quality: 70 })
   }
 
   /**
