@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { ActionRefusedError } from '../src/guard.ts'
 import { registerInputTools, type InputToolBrowser } from '../src/input-tools.ts'
 import type { KeyChord } from '../src/keys.ts'
+import type { TargetRequest } from '../src/session.ts'
 import { TakeoverState } from '../src/takeover.ts'
 
 /**
@@ -30,12 +31,17 @@ const URL = 'https://shop.example.com/cart'
 
 interface Calls {
   readonly presses: [readonly KeyChord[], number, string | undefined, boolean | undefined][]
+  readonly hovers: [TargetRequest, string | undefined][]
 }
 
 function setup(overrides: Partial<InputToolBrowser> = {}) {
-  const calls: Calls = { presses: [] }
+  const calls: Calls = { presses: [], hovers: [] }
   const browser: InputToolBrowser = {
     press: async (chords, repeat, tabId, allowOrigin) => { calls.presses.push([chords, repeat, tabId, allowOrigin]); return { url: URL } },
+    hover: async (request, tabId) => {
+      calls.hovers.push([request, tabId])
+      return request.point === undefined ? { url: URL, target: { ref: request.selector ?? request.axId ?? '', index: 0, name: 'Account', score: 1 } } : { url: URL }
+    },
     ...overrides,
   }
   const definitions = new Map<string, ToolDefinition>()
@@ -66,9 +72,13 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
 describe('input tool registration', () => {
   it('registers the key tool with output schemas the pipeline accepts, and removes it on dispose', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover'])
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     expect(bench.definitions.get('headless_browser_key')?.presentCall?.({ text: 'ctrl+a' })).toEqual({ card: 'generic', title: 'Press ctrl+a', kind: 'execute' })
+    const hover = bench.definitions.get('headless_browser_hover')
+    expect([{ selector: '#menu' }, { axId: 'ref_3' }, { x: 10, y: 20 }, { x: 10 }, {}].map(args => hover?.presentCall?.(args))).toEqual([
+      'Hover over #menu', 'Hover over ref_3', 'Hover over (10, 20)', 'Hover over (10, 0)', 'Hover over a point',
+    ].map(title => ({ card: 'generic', title, kind: 'execute' })))
   })
 })
 
@@ -120,5 +130,36 @@ describe('headless_browser_key', () => {
     held.takeover.take('sign in')
     expect(await held.call('headless_browser_key', { text: 'Enter' })).toMatchObject({ error: expect.stringContaining('sign in') as string })
     expect(held.calls.presses).toEqual([])
+  })
+})
+
+describe('headless_browser_hover', () => {
+  it('hovers over the one target it names and reports what it reached', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_hover', { selector: '#account', tab: 't2' })).toEqual({ hovered: '#account', url: URL })
+    expect(await bench.call('headless_browser_hover', { x: 40, y: 12 })).toEqual({ hovered: 'point (40, 12)', url: URL })
+    expect(bench.calls.hovers).toEqual([[{ selector: '#account' }, 't2'], [{ point: { x: 40, y: 12 } }, undefined]])
+    const chose = setup({ hover: async () => ({ url: URL, target: { ref: '.menu', index: 1, name: 'Account', score: 1, runnerUpScore: 0 } }) })
+    expect(await chose.call('headless_browser_hover', { selector: '.menu' })).toEqual({
+      hovered: '.menu', url: URL, target: { index: 1, name: { untrusted: 'https://shop.example.com', content: 'Account' }, score: 1, runnerUpScore: 0 },
+    })
+  })
+
+  it('answers a call without one target with an error, a hidden target as blocked, and the user\'s hold as an error', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_hover', {})).toEqual({ error: 'give a target: selector, axId, or x with y' })
+    expect(bench.calls.hovers).toEqual([])
+    const hidden = setup({
+      hover: async () => {
+        throw new ActionRefusedError({
+          rule: 'visibility', url: URL, ref: '.menu', name: { untrusted: 'https://shop.example.com', content: 'Account' },
+          reason: 'the element scored 0.00', hint: 'read the page', failing: ['display'],
+        })
+      },
+    })
+    expect(await hidden.call('headless_browser_hover', { selector: '.menu' })).toMatchObject({ blocked: { rule: 'visibility', ref: '.menu' } })
+    const held = setup()
+    held.takeover.take('sign in')
+    expect(await held.call('headless_browser_hover', { selector: '.menu' })).toMatchObject({ error: expect.stringContaining('sign in') as string })
   })
 })

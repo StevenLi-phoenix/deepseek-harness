@@ -1713,6 +1713,32 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Move the mouse over the element a person would reach among a selector's matches, the one element an accessibility
+   * id names, or a viewport point, and press nothing: a menu or tooltip that opens on hover opens. The guard chooses
+   * among a selector's matches by visibility and refuses a hidden target; a hover presses nothing, so no name or site
+   * is refused.
+   * @param request - the selector, accessibility id, or point.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @returns the page URL and the element the mouse is over, for a selector or an accessibility id.
+   * @throws ActionRefusedError - when no match is visible enough to reach.
+   */
+  async hover(request: TargetRequest, tabId?: string): Promise<ActionOutcome> {
+    return await this.#guarded('hovering', async () => {
+      const page = await this.page(tabId)
+      this.#assertJobUrl(page.url())
+      if (request.point !== undefined) {
+        await page.mouse.move(request.point.x, request.point.y)
+        return { url: page.url() }
+      }
+      const resolution = await this.#resolveSettled(page, request)
+      const target = await this.#decideVisible('hover', resolution, false)
+      await resolution.element(target.index).hover()
+      this.#log.info('headless-browser: hovering over %s', resolution.ref)
+      return { url: page.url(), target }
+    })
+  }
+
+  /**
    * Run one click. A page that closes itself in answer, as a sign-in popup does
    * when it hands back to its opener, took the click: Playwright reports the
    * closed page as a lost target, but the browser and its other tabs are up, so

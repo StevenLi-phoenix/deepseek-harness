@@ -1,7 +1,7 @@
 /**
  * REAL browser coverage of the keyboard and pointer actions beyond click and
  * type: keys pressed at the focused element, judged like a click or a type
- * where they would act as one. Skips cleanly when Playwright has no Chromium
+ * where they would act as one, and a hover that presses nothing. Skips cleanly when Playwright has no Chromium
  * for this machine.
  */
 
@@ -33,6 +33,12 @@ const PAGES: Record<string, string> = {
     if (event.key === 'ArrowDown') say('down ' + String(++downs))
   })
 </script>`,
+  '/menu': `<!doctype html><title>Menu</title><body>
+<div id="account" style="display:inline-block;padding:8px" onmouseenter="document.getElementById('menu').hidden = false">Account</div>
+<ul id="menu" hidden><li><button id="delete" type="button">Delete account</button></li></ul>
+<button id="ghost" type="button" style="display:none">Hidden</button>
+<p id="where"></p>
+<script>document.addEventListener('mousemove', (event) => { document.getElementById('where').textContent = event.clientX + ',' + event.clientY })</script>`,
   '/closer': `<!doctype html><title>Sign in</title><body><p>Press Escape to cancel</p>
 <script>document.addEventListener('keydown', (event) => { if (event.key === 'Escape') window.close() })</script>`,
 }
@@ -128,5 +134,19 @@ describe.skipIf(!AVAILABLE)('keys in a real page', () => {
     expect(popup).toBeDefined()
     expect(await app.browser.press(keys('Escape Escape'), 2, popup)).toEqual({ url: `${app.base}/closer` })
     expect((await app.browser.listTabs()).map(tab => tab.url)).toEqual([`${app.base}/keys`])
+  }, 120_000)
+})
+
+describe.skipIf(!AVAILABLE)('the pointer in a real page', () => {
+  it('hovers over the element a person would reach, a destructive one included, or a point, and refuses a hidden one', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/menu`)
+    expect(await app.browser.hover({ selector: '#account' })).toMatchObject({ url: `${app.base}/menu`, target: { ref: '#account', index: 0 } })
+    expect((await app.browser.read({ selector: '#menu' })).text).toBe('Delete account')
+    expect(await app.browser.hover({ selector: '#delete' })).toMatchObject({ target: { name: 'Delete account' } })
+    expect((await app.browser.read({ selector: '#delete' })).text).toBe('Delete account')
+    expect(await app.browser.hover({ point: { x: 300, y: 300 } })).toEqual({ url: `${app.base}/menu` })
+    expect((await app.browser.read({ selector: '#where' })).text).toBe('300,300')
+    await expect(app.browser.hover({ selector: '#ghost' })).rejects.toThrow(ActionRefusedError)
   }, 120_000)
 })
