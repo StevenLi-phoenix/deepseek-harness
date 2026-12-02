@@ -2,8 +2,8 @@
  * The keyboard and pointer tools beyond click and type, as Claude in Chrome's
  * computer tool offers them: `headless_browser_key` presses keys and chords at
  * the focused element, `headless_browser_hover` moves the mouse over an
- * element or a point without pressing, and `headless_browser_drag` drags from
- * one point to another.
+ * element or a point without pressing, `headless_browser_drag` drags from
+ * one point to another, and `headless_browser_wait` lets a page settle.
  *
  * Each one acts on the page, so a page the user holds refuses it, and each
  * press the action guard would refuse as a click or a type comes back as a
@@ -12,12 +12,14 @@
  * @module @deepseek-ai/dsh-headless-browser/input-tools
  */
 
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { chordName, MAX_KEY_REPEAT, parseKeys, type KeyChord } from './keys.ts'
 import type { ActionOutcome, KeyOutcome, TargetRequest, ViewportPoint } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import {
+  attempt,
   AX_ID_ROUTE,
   BLOCKED_SCHEMA,
   describeTarget,
@@ -55,6 +57,9 @@ interface KeyArgs {
   readonly tab?: string
 }
 
+/** Longest wait one call takes, in seconds, as Claude in Chrome caps it. */
+export const MAX_WAIT_SECONDS = 10
+
 /** Arguments accepted by `headless_browser_drag`. */
 interface DragArgs {
   readonly x: number
@@ -66,7 +71,7 @@ interface DragArgs {
 }
 
 /**
- * Register `headless_browser_key`, `headless_browser_hover`, and `headless_browser_drag`.
+ * Register `headless_browser_key`, `headless_browser_hover`, `headless_browser_drag`, and `headless_browser_wait`.
  * @param ctx - the mounting scope's context.
  * @param deps - the browser and the control state.
  * @param register - optional scoped registration decorator.
@@ -207,5 +212,31 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       })
     },
     presentCall: args => ({ card: 'generic', title: `Drag (${String(args.x)}, ${String(args.y)}) to (${String(args.toX)}, ${String(args.toY)})`, kind: 'execute' }),
+  }))
+
+  register(ctx, defineTool({
+    name: 'headless_browser_wait',
+    description: `Wait up to ${String(MAX_WAIT_SECONDS)} seconds for a page to finish something it shows in progress (a spinner, a list that loads, an upload), then read or snapshot it again. It touches no page.`,
+    parameters: {
+      seconds: { type: 'number', required: true, description: `Seconds to wait, 0 to ${String(MAX_WAIT_SECONDS)}; fractions allowed.` },
+    },
+    output: {
+      schema: {
+        oneOf: [
+          { type: 'object', additionalProperties: false, properties: { waited: { type: 'number', required: true } } },
+          ERROR_SCHEMA,
+        ],
+      },
+      render: renderJson,
+    },
+    // Waiting touches no page, so it stays available while the user holds control.
+    execute: async (args: { seconds: number }, exec) => {
+      if (args.seconds < 0 || args.seconds > MAX_WAIT_SECONDS) return { error: `seconds must be 0 to ${String(MAX_WAIT_SECONDS)}` }
+      return await attempt('waiting', async () => {
+        await delay(args.seconds * 1000, undefined, { signal: exec.signal })
+        return { waited: args.seconds }
+      })
+    },
+    presentCall: args => ({ card: 'generic', title: `Wait ${String(args.seconds)} s`, kind: 'other' }),
   }))
 }

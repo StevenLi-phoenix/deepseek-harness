@@ -48,6 +48,7 @@ const TOOL_NAMES = [
   'headless_browser_key',
   'headless_browser_hover',
   'headless_browser_drag',
+  'headless_browser_wait',
   'headless_browser_upload',
   'headless_browser_credential',
 ]

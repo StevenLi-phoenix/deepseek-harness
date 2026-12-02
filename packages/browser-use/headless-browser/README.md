@@ -242,7 +242,7 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/read.ts`](src/read.ts) | Page text, cut into character windows with a header naming the page and range |
 | [`src/main-content.ts`](src/main-content.ts) | The main content element a read without a selector takes, as Claude in Chrome picks it |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` and `headless_browser_find` |
-| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`, `headless_browser_hover`, and `headless_browser_drag` |
+| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`, `headless_browser_hover`, `headless_browser_drag`, and `headless_browser_wait` |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
 | [`src/ax-refs.ts`](src/ax-refs.ts) | Each tab's ref maps and counter, the walks over the page and its embedded pages, and the ref lookup actions resolve |
@@ -368,11 +368,11 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 
 #### What the model sees
 
-`headless_browser_key` (`text`, `repeat`, `allowOrigin`, `tab`) takes Claude in Chrome's key names: space-separated keys or chords such as `"Return"`, `"Tab Tab Enter"`, `"BackSpace"`, `"Page_Down"` or `"ctrl+a"`, and `repeat` from 1 to 100. It answers `{ "pressed": "Enter Control+a", "url": "…" }`, with `repeat` when it was above 1 and `downloads` and `popups` as a click reports them. An unknown key or modifier, and a page zoom chord (`ctrl+=`, `cmd+-`, `ctrl+0`), answer an error before anything is pressed; a press the guard refuses answers `blocked` like a click, and the keys after it stay unpressed. `headless_browser_hover` (`selector`, `axId`, `x`, `y`, `tab`) moves the mouse over one target and presses nothing, so a menu or tooltip that opens on hover opens; it answers `{ "hovered": "#account", "url": "…" }`, plus `target` when the guard chose among several matches, and a hidden target answers `blocked`. `headless_browser_drag` (`x`, `y`, `toX`, `toY`, `allowOrigin`, `tab`) presses the left button at one point, moves to the other in 10 steps as Claude in Chrome's drag does, and lets go; it answers `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`, plus `note` when the start point hit no element, and a refused point answers `blocked`. While the user holds control, each answers the hand-back error.
+`headless_browser_key` (`text`, `repeat`, `allowOrigin`, `tab`) takes Claude in Chrome's key names: space-separated keys or chords such as `"Return"`, `"Tab Tab Enter"`, `"BackSpace"`, `"Page_Down"` or `"ctrl+a"`, and `repeat` from 1 to 100. It answers `{ "pressed": "Enter Control+a", "url": "…" }`, with `repeat` when it was above 1 and `downloads` and `popups` as a click reports them. An unknown key or modifier, and a page zoom chord (`ctrl+=`, `cmd+-`, `ctrl+0`), answer an error before anything is pressed; a press the guard refuses answers `blocked` like a click, and the keys after it stay unpressed. `headless_browser_hover` (`selector`, `axId`, `x`, `y`, `tab`) moves the mouse over one target and presses nothing, so a menu or tooltip that opens on hover opens; it answers `{ "hovered": "#account", "url": "…" }`, plus `target` when the guard chose among several matches, and a hidden target answers `blocked`. `headless_browser_drag` (`x`, `y`, `toX`, `toY`, `allowOrigin`, `tab`) presses the left button at one point, moves to the other in 10 steps as Claude in Chrome's drag does, and lets go; it answers `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`, plus `note` when the start point hit no element, and a refused point answers `blocked`. While the user holds control, each answers the hand-back error. `headless_browser_wait` (`seconds`, 0 to 10, as Claude in Chrome's wait) touches no page, so it also runs while the user holds control, and answers `{ "waited": 2 }`; a cancelled call stops waiting.
 
 #### Token effect
 
-Three more definitions on every request whose scope mounts the package; a result is one short object.
+Four more definitions on every request whose scope mounts the package; a result is one short object.
 
 #### KV Cache effect
 
