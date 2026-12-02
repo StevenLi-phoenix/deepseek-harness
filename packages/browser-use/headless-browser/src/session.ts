@@ -1755,6 +1755,7 @@ export class HeadlessBrowserSession {
    * @param tabId - tab id, or nothing for the active tab.
    * @param fullPage - capture the whole scrollable page instead of the viewport.
    * @param region - a part of the viewport to capture alone, rendered larger, as Claude in Chrome's zoom does.
+   * @param shrink - a factor from 0.1 to 1 the image is drawn smaller by, as Claude in Chrome's screenshot scale does.
    * @returns the file path, the page it captured, and for a region how many image pixels show one CSS pixel.
    */
   async snapshot(tabId?: string, fullPage = false, region?: SnapshotRegion, shrink?: number): Promise<SnapshotResult> {
