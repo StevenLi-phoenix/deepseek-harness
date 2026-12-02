@@ -30,7 +30,7 @@ import { mountAuditRoutes } from './audit-routes.ts'
 import { auditedTool } from './audit-tool.ts'
 import { TeachRecorder } from './teach.ts'
 import { mountTeachRoutes } from './teach-routes.ts'
-import { registerTeachTools } from './teach-tools.ts'
+import { heardTool, recordingHandoff, registerTeachTools } from './teach-tools.ts'
 import { transcriptionFrom } from './transcribe.ts'
 import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
@@ -132,6 +132,7 @@ export function apply(ctx: Context, config: Config): void {
     browser,
     log: ctx.logger,
     transcription: () => transcriptionFrom(transcription, process.env),
+    handoff: recordingHandoff(ctx),
   })
   void browser.reconcileTabsOnBoot().catch((error: unknown) => {
     ctx.logger.warn('headless-browser: reconciling tabs on browser startup failed: %s', firstLine(error))
@@ -198,7 +199,7 @@ export function apply(ctx: Context, config: Config): void {
   const recorder = new GifRecorder()
   const offered = new Map<string, ToolDefinition>()
   const offer = (scope: Context, definition: ToolDefinition): void => {
-    const audited = auditedTool(definition, { audit, browser, settings, log: ctx.logger })
+    const audited = auditedTool(heardTool(definition, teach), { audit, browser, settings, log: ctx.logger })
     const recorded = recordedTool(audited, { browser, recorder, log: ctx.logger })
     offered.set(recorded.name, recorded)
     registerTool(scope, recorded)

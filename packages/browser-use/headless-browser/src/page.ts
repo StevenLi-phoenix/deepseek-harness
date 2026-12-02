@@ -291,7 +291,8 @@ export const PAGE_HTML = `<!doctype html>
       if (current.stream !== null) current.stream.getTracks().forEach(function (track) { track.stop() })
       return teachPost('stop')
     }).then(function (saved) {
-      teachState.textContent = '示范已保存：' + saved.id + '（' + saved.acts + ' 个动作，转写：' + saved.transcriptStatus + '）。在对话里让 agent 用 headless_browser_recordings 读取它。'
+      var reached = saved.deliveredTo ? '已交给最近用浏览器的会话 ' + saved.deliveredTo + '。' : '没有正在使用浏览器的会话，在对话里让 agent 用 headless_browser_recordings 读取它。'
+      teachState.textContent = '示范已保存：' + saved.id + '（' + saved.acts + ' 个动作，转写：' + saved.transcriptStatus + '）。' + reached
     }).catch(function (error) {
       teachState.textContent = '保存示范失败：' + error.message
     }).finally(function () {

@@ -5,10 +5,11 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
-import { validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { describe, expect, it } from 'vitest'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { defineTool, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { describe, expect, it, vi } from 'vitest'
 import type { RecordingSummary } from '../src/teach.ts'
-import { registerTeachTools, type TeachToolDeps } from '../src/teach-tools.ts'
+import { heardTool, recordingHandoff, recordingNotice, registerTeachTools, type TeachToolDeps } from '../src/teach-tools.ts'
 
 const EXEC: ToolRunContext = {
   callId: 'teach-tools-call' as ToolRunContext['callId'],
@@ -70,5 +71,48 @@ describe('the teach recording tools', () => {
     expect(definitions.get('headless_browser_recordings')?.presentCall?.({})).toEqual({ card: 'generic', title: 'List teach recordings', kind: 'read' })
     expect(definitions.get('headless_browser_retranscribe_recording')?.presentCall?.({ recording_id: 'rec_1' }))
       .toEqual({ card: 'generic', title: 'Transcribe rec_1 again', kind: 'execute' })
+  })
+})
+
+describe('handing a stopped recording to a session', () => {
+  it('tells the session where the trace is, what it holds, and to wait when nothing was asked yet', () => {
+    const notice = recordingNotice(SAVED)
+    expect(notice).toContain('rec_1, starting at https://shop.example.com/, 4 acts and 2 narrated utterances (transcript: ok)')
+    expect(notice).toContain('Its trace is /data/rec_1/trace.json. Read SCHEMA_v0.md beside it first')
+    expect(notice).toContain('say you have the recording and wait')
+  })
+
+  it('starts a turn in an idle session, joins the next step of a running one, and reaches no session without a live agent', () => {
+    const ctx = new Context()
+    const handoff = recordingHandoff(ctx)
+    expect(handoff('s1', SAVED)).toBe(false)
+    const followup = vi.fn<(message: UserMessage) => void>()
+    const inject = vi.fn<(message: UserMessage) => void>()
+    const agents = new Map([['s1', { status: 'idle', followup, inject }], ['s2', { status: 'running', followup, inject }]])
+    ctx.provide('agents', { get: (id: string) => agents.get(id) } as never)
+    expect(handoff('s0', SAVED)).toBe(false)
+    expect(handoff('s1', SAVED)).toBe(true)
+    expect(followup).toHaveBeenCalledTimes(1)
+    expect(followup.mock.calls[0]?.[0]).toMatchObject({
+      source: { kind: 'headless-browser-recording', form: 'notice', summary: 'Teach recording rec_1' },
+      content: [{ type: 'text', text: recordingNotice(SAVED) }],
+    })
+    expect(handoff('s2', SAVED)).toBe(true)
+    expect(inject).toHaveBeenCalledTimes(1)
+    expect(followup).toHaveBeenCalledTimes(1)
+  })
+
+  it('notes the calling session before a browser tool runs, and no session for a call without one', async () => {
+    const heard: string[] = []
+    const tool = heardTool(defineTool({
+      name: 'headless_browser_probe',
+      description: 'Probe.',
+      parameters: {},
+      output: { schema: { type: 'object', additionalProperties: false, properties: { ran: { type: 'boolean', required: true } } }, render: () => [] },
+      execute: async () => ({ ran: heard.length > 0 }),
+    }), { heard: (session) => { heard.push(session) } })
+    expect(await tool.execute({}, EXEC)).toEqual({ ran: false })
+    expect(await tool.execute({}, { ...EXEC, agent: { session: { id: 's7' } } } as never)).toEqual({ ran: true })
+    expect(heard).toEqual(['s7'])
   })
 })

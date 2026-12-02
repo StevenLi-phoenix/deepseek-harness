@@ -127,7 +127,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 #### 示范录制
 
-接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后页面会显示录制 id，交给 agent 即可。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
+接管页上的「开始示范」按钮开始一段示范录制，和 Claude in Chrome 的模仿学习录制器一样：主人边口述边把一个浏览器任务做一遍，agent 之后读这段录制来完成这个任务及同类任务。录制期间，每个标签页的隔离 world 里都有一个捕获脚本，记录主人的输入在页面上产生了什么：单击、双击、三击、右键、拖拽、在元素上的停顿、提交的文字、Enter、Tab、Escape 和快捷键、滚轮，每个动作都带一个指向元素的持久指针（选择器、角色、可访问名称、文字、属性、祖先），以及动作之后 700 毫秒内页面的变化。按住 Alt 点击只记录意图，不真的点下去。密码框里的文字从不记录，回放时这一步改用 `headless_browser_credential` 填写。标签页的打开、关闭、切换和跳转来自标签页模型；光标每 50 毫秒采样一次；最多每秒截一帧 240 像素高的画面。页面把麦克风按十分钟一段录成 WebM 并逐段上传；「结束示范」停止录制，用 `transcribeKeyEnv` 里的 key 经 `transcribeBaseUrl` 转写每一段，写出 `recordingsDir/<id>/`，里面有 `trace.json`、`SCHEMA_v0.md`、`images/` 和 `audio/`。之后录制会交给最近调用过浏览器工具的会话，和 Claude in Chrome 的 `recording_complete` 频道事件送到已连接的 Claude Code 会话一样：一条 `headless-browser-recording` 通知，写明 trace、四条轨道和 `SCHEMA_v0.md`；会话空闲时它开启一轮，会话正在运行时它在下一步并入。页面显示录制 id 和它送到的会话，没有在线会话接收时也会说明，主人再让 agent 去列出它。通知送达的会话在自己的日志里就有它，所以不需要确认工具；Claude in Chrome 的频道分辨不出是否送达，才要模型调用 `recording_ack`。`POST /headless-browser/teach/start`、`/stop`、`/audio?index=…&t=…` 和 `GET /headless-browser/teach/status` 只回答主人。
 
 #### 应用内的接管页
 
@@ -479,7 +479,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_recordings`（无参数）按时间倒序列出主人在接管页上做的示范录制，和 Claude in Chrome 交出专家示范一样：`{ "recordings": [{ "id": "rec_…", "startedAt": …, "endedAt": …, "url0": "…", "acts": 12, "utterances": 4, "transcriptStatus": "ok", "path": "…/rec_…/trace.json" }], "recording": null }`，`recording` 指正在进行的那一段。agent 用自己的文件工具读 `trace.json` 和旁边的 `SCHEMA_v0.md`：每个动作都带着能重现它的 `headless_browser_*` 调用（`{ "tool": "headless_browser_click", "input": { "x": 412, "y": 230 } }`），`transcript_status` 说明旁白为空是不是真的没说话。`headless_browser_retranscribe_recording`（`recording_id`）把一段录制保存的音频重新转写，和 Claude in Chrome 的 retranscribe_recording 一样，回答同样的摘要；id 不存在时回答错误。两者都不操作页面，所以用户持有控制权时也能用。
+`headless_browser_recordings`（无参数）按时间倒序列出主人在接管页上做的示范录制，和 Claude in Chrome 交出专家示范一样：`{ "recordings": [{ "id": "rec_…", "startedAt": …, "endedAt": …, "url0": "…", "acts": 12, "utterances": 4, "transcriptStatus": "ok", "path": "…/rec_…/trace.json" }], "recording": null }`，`recording` 指正在进行的那一段。agent 用自己的文件工具读 `trace.json` 和旁边的 `SCHEMA_v0.md`：每个动作都带着能重现它的 `headless_browser_*` 调用（`{ "tool": "headless_browser_click", "input": { "x": 412, "y": 230 } }`），`transcript_status` 说明旁白为空是不是真的没说话。主人停止的录制会交给最近使用浏览器的会话，所以 agent 听到主人要给它示范时调用这个工具，主人停止后录制就会送进这个会话。`headless_browser_retranscribe_recording`（`recording_id`）把一段录制保存的音频重新转写，和 Claude in Chrome 的 retranscribe_recording 一样，回答同样的摘要；id 不存在时回答错误。两者都不操作页面，所以用户持有控制权时也能用。
 
 #### Token 影响
 

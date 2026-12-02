@@ -353,7 +353,7 @@ describe('screenshots through the tool', () => {
       const value = await tools.call('headless_browser_snapshot', {})
       expect(value).toEqual({ path, page: { untrusted: 'https://example.com', content: 'https://example.com/' }, image })
       expect(images).toHaveBeenCalledWith(Buffer.from('png bytes'), 'browser-screenshot.png')
-      expect(definitionOf(tools, 'headless_browser_snapshot').output.render({}, value)).toEqual([
+      expect(definitionOf(tools, 'headless_browser_snapshot').output.render({}, value as never)).toEqual([
         { type: 'text', text: JSON.stringify({ path, page: { untrusted: 'https://example.com', content: 'https://example.com/' } }) },
         { type: 'text', text: 'The screenshot, untrusted page content:' },
         { type: 'image', attachment: image },

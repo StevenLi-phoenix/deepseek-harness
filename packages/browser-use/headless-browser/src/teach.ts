@@ -12,6 +12,8 @@
  *
  * A bundle is `<dir>/<id>/`: `trace.json`, `SCHEMA_v0.md`, `images/`, and
  * `audio/`, whose segments are kept so a failed transcript can be run again.
+ * A stopped recording is handed to the session that called a browser tool
+ * last, when that session is live.
  *
  * @module @deepseek-ai/dsh-headless-browser/teach
  */
@@ -157,6 +159,17 @@ export interface TeachRecorderOptions {
   readonly transcription: () => TranscribeTarget | string
   readonly deps?: TranscribeDeps
   readonly now?: () => number
+  /**
+   * Hand a stopped recording to a session, as Claude in Chrome's channel hands
+   * it to the connected Claude Code session.
+   * @returns whether that session is live and received it.
+   */
+  readonly handoff?: (session: string, summary: RecordingSummary) => boolean
+}
+
+/** A stopped recording: its summary, and the session it was handed to, if one received it. */
+export interface StoppedRecording extends RecordingSummary {
+  readonly deliveredTo?: string
 }
 
 /**
@@ -234,7 +247,9 @@ export class TeachRecorder {
   readonly #transcription: () => TranscribeTarget | string
   readonly #deps: TranscribeDeps
   readonly #now: () => number
+  readonly #handoff: ((session: string, summary: RecordingSummary) => boolean) | undefined
   #live: Live | undefined
+  #heard: string | undefined
 
   /** @param options - the directory, browser, logger, transcription, and clock. */
   constructor(options: TeachRecorderOptions) {
@@ -244,6 +259,15 @@ export class TeachRecorder {
     this.#transcription = options.transcription
     this.#deps = options.deps ?? { fetch, sleep: delay }
     this.#now = options.now ?? Date.now
+    this.#handoff = options.handoff
+  }
+
+  /**
+   * Note the session that called a browser tool; the next recording that stops is handed to the latest one.
+   * @param session - the calling session's id.
+   */
+  heard(session: string): void {
+    this.#heard = session
   }
 
   /** The recording being made, if any. */
@@ -316,10 +340,11 @@ export class TeachRecorder {
   }
 
   /**
-   * Stop the recording, transcribe its narration, and write its bundle.
-   * @returns the recording's summary, or the reason there was none to stop.
+   * Stop the recording, transcribe its narration, write its bundle, and hand
+   * it to the session that called a browser tool last.
+   * @returns the recording's summary with the session it reached, or the reason there was none to stop.
    */
-  async stop(): Promise<RecordingSummary | string> {
+  async stop(): Promise<StoppedRecording | string> {
     const live = this.#live
     if (live === undefined) return 'no recording is running'
     this.#live = undefined
@@ -331,7 +356,14 @@ export class TeachRecorder {
     await this.#write(trace)
     this.#log.info('headless-browser: saved teach recording %s with %d acts and %d utterances (%s)',
       trace.recording_id, trace.behavior.length, trace.cognitive.length, trace.transcript_status)
-    return this.#summary(trace)
+    const summary = this.#summary(trace)
+    const to = this.#heard
+    if (to === undefined || this.#handoff?.(to, summary) !== true) {
+      this.#log.info('headless-browser: no live session took teach recording %s; an agent lists it with headless_browser_recordings', trace.recording_id)
+      return summary
+    }
+    this.#log.info('headless-browser: handed teach recording %s to session %s', trace.recording_id, to)
+    return { ...summary, deliveredTo: to }
   }
 
   /**

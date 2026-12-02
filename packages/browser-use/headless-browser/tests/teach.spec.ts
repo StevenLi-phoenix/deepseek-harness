@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { TabInfo } from '../src/input.ts'
-import { commandOf, TEACH_BINDING, TeachRecorder, teachSource, type TeachBrowser, type TeachTrace } from '../src/teach.ts'
+import { commandOf, TEACH_BINDING, TeachRecorder, teachSource, type RecordingSummary, type StoppedRecording, type TeachBrowser, type TeachTrace } from '../src/teach.ts'
 import type { CapturedAct } from '../src/teach-capture.ts'
 import type { TranscribeDeps } from '../src/transcribe.ts'
 
@@ -21,7 +21,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 const tab = (id: string, url: string, active = false, loading = false): TabInfo => ({ id, url, title: '', loading, active })
 const JPEG = await sharp({ create: { width: 640, height: 400, channels: 3, background: '#336699' } }).jpeg().toBuffer()
 
-function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second' } = {}) {
+function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second'; readonly handoff?: (session: string, summary: RecordingSummary) => boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-teach-'))
   roots.push(dir)
   let now = 1_000_000
@@ -64,6 +64,7 @@ function setup(options: { readonly transcription?: 'none' | 'ok' | 'fail-second'
       : { baseUrl: 'https://api.example.com/v1', model: 'whisper-1', apiKey: 'k' },
     deps,
     now: () => now,
+    ...options.handoff === undefined ? {} : { handoff: options.handoff },
   })
   return {
     dir,
@@ -170,6 +171,33 @@ describe('recording', () => {
     expect(bench.recorder.recording).toBeUndefined()
     bench.send('t1', { kind: 'act', t: 1_002_000, action: 'left_click', url: '', vw: 1, vh: 1 })
     expect(await bench.recorder.stop()).toBe('no recording is running')
+  })
+
+  it('hands a stopped recording to the session that called a browser tool last, and names it only when that session took it', async () => {
+    const handed: Array<readonly [string, string]> = []
+    let live = true
+    const bench = setup({ handoff: (session, summary) => { handed.push([session, summary.id]); return live } })
+    const record = async (): Promise<{ readonly id: string; readonly saved: StoppedRecording }> => {
+      const started = await bench.recorder.start()
+      if (typeof started === 'string') throw new Error(started)
+      const saved = await bench.recorder.stop()
+      if (typeof saved === 'string') throw new Error(saved)
+      return { id: started.id, saved }
+    }
+    // No session has used the browser yet, so there is no one to hand it to.
+    expect((await record()).saved).not.toHaveProperty('deliveredTo')
+    expect(handed).toEqual([])
+    bench.recorder.heard('s1')
+    bench.recorder.heard('s2')
+    const second = await record()
+    expect(second.saved).toMatchObject({ id: second.id, deliveredTo: 's2' })
+    expect(handed).toEqual([['s2', second.id]])
+    live = false
+    const third = await record()
+    expect(third.saved).not.toHaveProperty('deliveredTo')
+    expect(handed).toEqual([['s2', second.id], ['s2', third.id]])
+    expect(bench.infos.filter(args => String(args[0]).startsWith('headless-browser: no live session took'))).toHaveLength(2)
+    expect(bench.infos).toContainEqual(['headless-browser: handed teach recording %s to session %s', second.id, 's2'])
   })
 
   it('notes tabs that open, load another address, become active, and close, and captures each new tab', async () => {
