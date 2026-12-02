@@ -5,7 +5,7 @@
  * for this machine.
  */
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -190,5 +190,28 @@ describe.skipIf(!AVAILABLE)('scrolling in a real page', () => {
     if (ref === undefined) throw new Error('find listed no ref for the far button')
     expect((await app.browser.scrollTo({ axId: ref })).scrollY).toBeGreaterThan(1_000)
     await expect(app.browser.scrollTo({ selector: '#ghost' })).rejects.toThrow(ActionRefusedError)
+  }, 120_000)
+})
+
+/** Width and height a PNG file's header declares. */
+function pngSize(path: string): { readonly width: number; readonly height: number } {
+  const data = readFileSync(path)
+  return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
+}
+
+describe.skipIf(!AVAILABLE)('a zoomed snapshot in a real page', () => {
+  it('draws a region of the viewport larger, after a scroll as well, scaled to fit the viewport at most four times', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/wide`)
+    const zoomed = await app.browser.snapshot(undefined, false, { x0: 0, y0: 0, x1: 640, y1: 100 })
+    expect(zoomed.scale).toBe(2)
+    expect(pngSize(zoomed.path)).toEqual({ width: 1280, height: 200 })
+    await app.browser.scroll({ deltaY: 600 })
+    const tiny = await app.browser.snapshot(undefined, false, { x0: 10, y0: 10, x1: 30, y1: 20 })
+    expect(tiny.scale).toBe(4)
+    expect(pngSize(tiny.path)).toEqual({ width: 80, height: 40 })
+    const whole = await app.browser.snapshot()
+    expect(whole).not.toHaveProperty('scale')
+    expect(pngSize(whole.path)).toEqual({ width: 1280, height: 800 })
   }, 120_000)
 })

@@ -317,12 +317,35 @@ describe('screenshots through the tool', () => {
       path: '/tmp/page.png',
       page: { untrusted: 'https://example.com', content: 'https://example.com/' },
     })
-    expect(snapshot).toHaveBeenLastCalledWith(undefined, false)
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined)
     await tools.call('headless_browser_snapshot', { tab: 't2', fullPage: true })
-    expect(snapshot).toHaveBeenLastCalledWith('t2', true)
+    expect(snapshot).toHaveBeenLastCalledWith('t2', true, undefined)
     const definition = definitionOf(tools, 'headless_browser_snapshot')
     expect(definition.presentCall?.({ fullPage: true })).toMatchObject({ title: 'Screenshot the whole page' })
     expect(definition.presentCall?.({})).toMatchObject({ title: 'Screenshot the browser' })
+    expect(definition.presentCall?.({ region: [0, 0, 10, 10] })).toMatchObject({ title: 'Zoom into part of the browser' })
+  })
+
+  it('captures a region drawn larger, reads an empty or all-zero region as none, and refuses a region it cannot use', async () => {
+    const snapshot = vi.fn(async (_tab?: string, _fullPage?: boolean, region?: unknown) => ({
+      path: '/tmp/zoom.png', url: 'https://example.com/', ...region === undefined ? {} : { scale: 2.5 },
+    }))
+    const tools = bench(fakeBrowser({ snapshot }))
+    expect(await tools.call('headless_browser_snapshot', { region: [100, 40, 612, 200] })).toEqual({
+      path: '/tmp/zoom.png', page: { untrusted: 'https://example.com', content: 'https://example.com/' }, scale: 2.5,
+    })
+    expect(snapshot).toHaveBeenLastCalledWith(undefined, false, { x0: 100, y0: 40, x1: 612, y1: 200 })
+    for (const region of [[], [0, 0, 0, 0]]) {
+      await tools.call('headless_browser_snapshot', { region })
+      expect(snapshot).toHaveBeenLastCalledWith(undefined, false, undefined)
+    }
+    expect(await tools.call('headless_browser_snapshot', { region: [1, 2, 3] })).toEqual({ error: 'region takes four numbers: [x0, y0, x1, y1]' })
+    for (const region of [[-1, 0, 10, 10], [10, 0, 10, 10], [0, 20, 10, 10]]) {
+      expect(await tools.call('headless_browser_snapshot', { region })).toEqual({
+        error: 'region needs 0 <= x0 < x1 and 0 <= y0 < y1, the top-left corner first',
+      })
+    }
+    expect(snapshot).toHaveBeenCalledTimes(3)
   })
 
   it('still answers while the user holds the page', async () => {

@@ -13,7 +13,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -231,6 +231,27 @@ export interface ActionTarget {
   /** Viewport point in CSS pixels; the action lands there and the guard inspects what it hit. */
   readonly point?: { readonly x: number; readonly y: number }
 }
+
+/** A part of the viewport, from its top-left corner (x0, y0) to its bottom-right corner (x1, y1), in CSS pixels. */
+export interface SnapshotRegion {
+  readonly x0: number
+  readonly y0: number
+  readonly x1: number
+  readonly y1: number
+}
+
+/** A saved screenshot. */
+export interface SnapshotResult {
+  /** The PNG's path, or the snapshot id a job-apply Session reads it by. */
+  readonly path: string
+  /** The page it captured. */
+  readonly url: string
+  /** Image pixels per CSS pixel, for a region; a point in the image is region corner plus image point divided by it. */
+  readonly scale?: number
+}
+
+/** Largest scale a snapshot draws a region at. */
+export const MAX_ZOOM_SCALE = 4
 
 /** A point in the viewport, in CSS pixels. */
 export interface ViewportPoint {
@@ -1552,30 +1573,56 @@ export class HeadlessBrowserSession {
    * Save a PNG of one tab for the model to read.
    * @param tabId - tab id, or nothing for the active tab.
    * @param fullPage - capture the whole scrollable page instead of the viewport.
-   * @returns the file path and the page it captured.
+   * @param region - a part of the viewport to capture alone, rendered larger, as Claude in Chrome's zoom does.
+   * @returns the file path, the page it captured, and for a region how many image pixels show one CSS pixel.
    */
-  async snapshot(tabId?: string, fullPage = false): Promise<{ path: string; url: string }> {
+  async snapshot(tabId?: string, fullPage = false, region?: SnapshotRegion): Promise<SnapshotResult> {
     return await this.#guarded('taking a snapshot', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
       const covered = await this.#coverScreened(page)
       try {
+        const url = page.url()
+        const zoom = region === undefined ? undefined : await this.#zoomOf(page, tabId, region)
+        const data = zoom === undefined ? await page.screenshot({ fullPage, type: 'png' }) : zoom.data
+        const scale = zoom === undefined ? {} : { scale: zoom.scale }
         const scoped = this.#job.getStore()
         if (scoped !== undefined) {
-          const url = page.url()
-          const data = await page.screenshot({ fullPage, type: 'png' })
           this.#assertJobUrl(page.url())
           if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-          return { path: this.#jobSnapshots.add(scoped.owner, data), url }
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale }
         }
         await mkdir(this.#config.snapshotDir, { recursive: true })
         const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
-        await page.screenshot({ path, fullPage })
-        return { path, url: page.url() }
+        await writeFile(path, data)
+        return { path, url, ...scale }
       } finally {
         if (covered) await uncoverFrames(page)
       }
     })
+  }
+
+  /**
+   * Capture one part of the viewport at a larger scale: the region is drawn again at that scale, so small text and
+   * icons gain real detail rather than bigger pixels.
+   * @param page - the tab's page.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param region - the part of the viewport, in CSS pixels.
+   * @returns the PNG and its scale: as large as fits the viewport, from 1 to {@link MAX_ZOOM_SCALE}.
+   */
+  async #zoomOf(page: Page, tabId: string | undefined, region: SnapshotRegion): Promise<{ readonly data: Buffer; readonly scale: number }> {
+    const cdp = await this.cdp(tabId)
+    const view = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport
+    const width = region.x1 - region.x0
+    const height = region.y1 - region.y0
+    const fit = Math.min(view.clientWidth / width, view.clientHeight / height)
+    const scale = Math.round(Math.min(MAX_ZOOM_SCALE, Math.max(1, fit)) * 100) / 100
+    const shot = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+      clip: { x: view.pageX + region.x0, y: view.pageY + region.y0, width, height, scale },
+    })
+    this.#log.info('headless-browser: captured region %dx%d of %s at %sx', width, height, page.url().split('?')[0], String(scale))
+    return { data: Buffer.from(shot.data, 'base64'), scale }
   }
 
   /**
