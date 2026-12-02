@@ -32,6 +32,7 @@ export const PAGE_HTML = `<!doctype html>
     background: #0b0d12; outline: none; overflow: hidden; }
   #frame { max-width: 100%; max-height: 100%; width: auto; height: auto; box-shadow: 0 0 0 1px #2a2f3a; }
   #empty { position: absolute; color: #6f7686; }
+  #audits { color: #8ecdf7; }
   #insert-text { margin-left: auto; width: 24ch; font: inherit; color: inherit; background: #111318;
     border: 1px solid #2a2f3a; border-radius: 6px; padding: 4px 8px; }
 </style>
@@ -44,6 +45,7 @@ export const PAGE_HTML = `<!doctype html>
   <span id="page-url">浏览器还没打开页面</span>
   <button id="take" hidden>取得控制</button>
   <button id="release" hidden>交还给 agent</button>
+  <a id="audits" href="/headless-browser/audits" target="_blank" rel="noopener">审计回放</a>
   <input id="insert-text" placeholder="输入文本后回车插入" autocomplete="off">
 </header>
 <main id="stage" tabindex="0">

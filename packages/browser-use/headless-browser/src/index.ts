@@ -25,6 +25,9 @@ import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
 import { registerInputTools } from './input-tools.ts'
 import { BrowserSettings } from './settings.ts'
+import { AuditLog } from './audit.ts'
+import { mountAuditRoutes } from './audit-routes.ts'
+import { auditedTool } from './audit-tool.ts'
 import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
 import { mountJobApplyBrowser } from './job-apply.ts'
@@ -106,7 +109,9 @@ export function apply(ctx: Context, config: Config): void {
     humanize: config.humanize === true,
     humanize_speed: config.humanizeSpeed ?? 'fast',
     humanize_seed: config.humanizeSeed ?? null,
+    audit_mode: config.auditMode ?? 'off',
   })
+  const audit = new AuditLog({ dir: config.auditDir ?? dshPath('data', 'headless-browser', 'audits'), log: ctx.logger })
   const browser = new HeadlessBrowserSession(config, ctx.logger, guard, {
     settings,
     tabStore: new TabStore(dshPath('data', 'headless-browser', 'tabs.json'), ctx.logger),
@@ -169,6 +174,7 @@ export function apply(ctx: Context, config: Config): void {
       await keepalives.close()
       await view.close()
       await browser.close()
+      await audit.flush()
     }
   }, 'headless-browser: close the browser')
 
@@ -176,7 +182,8 @@ export function apply(ctx: Context, config: Config): void {
   const recorder = new GifRecorder()
   const offered = new Map<string, ToolDefinition>()
   const offer = (scope: Context, definition: ToolDefinition): void => {
-    const recorded = recordedTool(definition, { browser, recorder, log: ctx.logger })
+    const audited = auditedTool(definition, { audit, browser, settings, log: ctx.logger })
+    const recorded = recordedTool(audited, { browser, recorder, log: ctx.logger })
     offered.set(recorded.name, recorded)
     registerTool(scope, recorded)
   }
@@ -220,5 +227,6 @@ export function apply(ctx: Context, config: Config): void {
       }),
       'headless-browser: take-over routes',
     )
+    web.effect(() => mountAuditRoutes(web.webServer, { audit }), 'headless-browser: audit routes')
   })
 }

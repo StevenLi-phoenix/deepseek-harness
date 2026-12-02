@@ -22,7 +22,7 @@ import type { Config } from '../src/config.ts'
 import type { SecurityEvent } from '../src/guard.ts'
 import * as headlessBrowser from '../src/index.ts'
 import { KeepaliveService, type KeepaliveEvent } from '../src/keepalive.ts'
-import { CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH } from '../src/paths.ts'
+import { AUDITS_PATH, CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH } from '../src/paths.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
@@ -241,6 +241,9 @@ describe('headless-browser plugin', () => {
     const status = await fetch(`${origin}${STATUS_PATH}`)
     await expect(status.json()).resolves.toEqual({ holder: 'agent', launched: false, evictedTabs: 0, viewers: 0, security: { events: [], dropped: 0 }, keepalive: [] })
     expect((await fetch(`${origin}${CREDENTIALS_PATH}`)).status).toBe(200)
+    expect((await fetch(`${origin}${AUDITS_PATH}`)).status).toBe(200)
+    expect(await (await fetch(`${origin}${AUDITS_PATH}/player.js`)).text()).toContain('rrwebPlayer')
+    await expect((await fetch(`${origin}${AUDITS_PATH}/list`)).json()).resolves.toEqual([])
     expect(await app.call('headless_browser_hand_over', { reason: 'sign in' }))
       .toEqual({ url: `${origin}${PAGE_PATH}`, holder: 'human', reason: 'sign in' })
 
@@ -289,6 +292,16 @@ describe('headless-browser plugin', () => {
       pending.resolve(undefined)
       vi.useRealTimers()
     }
+  })
+
+  it('starts the audit from its configuration, and notes nothing before the browser has a tab', async () => {
+    const app = await mount({ web: false, config: root => ({ auditMode: 'audit', auditDir: join(root, 'audits') }) })
+    expect(await app.call('headless_browser_get_config', {})).toMatchObject({ default: { audit_mode: 'audit' } })
+    expect(await app.call('headless_browser_set_config', { key: 'audit_mode', value: 'off' })).not.toHaveProperty('activeHand')
+    await app.call('headless_browser_set_config', { key: 'audit_mode', value: 'audit' })
+    expect(await app.call('headless_browser_wait', { seconds: 0 })).toEqual({ waited: 0 })
+    expect(existsSync(join(app.root, 'audits'))).toBe(false)
+    await app.fiber.dispose()
   })
 
   it('starts the browser settings from the humanize configuration', async () => {

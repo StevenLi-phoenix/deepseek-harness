@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { TEMPOS } from '../src/humanize.ts'
 import { BrowserSettings, SETTING_KEYS, type SettingValues } from '../src/settings.ts'
 
-const INITIAL: SettingValues = { humanize: false, humanize_speed: 'fast', humanize_seed: null }
+const INITIAL: SettingValues = { humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'off' }
 
 describe('browser settings', () => {
   it('starts from the configuration, for every tab', () => {
@@ -16,7 +16,7 @@ describe('browser settings', () => {
     expect(settings.defaults).toEqual(INITIAL)
     expect(settings.effective('t1')).toEqual(INITIAL)
     expect(settings.humanizing()).toBe(false)
-    expect(Object.keys(SETTING_KEYS)).toEqual(['humanize', 'humanize_speed', 'humanize_seed'])
+    expect(Object.keys(SETTING_KEYS)).toEqual(['humanize', 'humanize_speed', 'humanize_seed', 'audit_mode'])
   })
 
   it('changes the default for every tab, and clears it back to the configuration', () => {
@@ -25,6 +25,17 @@ describe('browser settings', () => {
     expect(settings.effective('t3').humanize).toBe(true)
     expect(settings.humanizing()).toBe(true)
     expect(settings.set('humanize', null)).toEqual(INITIAL)
+  })
+
+  it('turns the audit on for every tab or one', () => {
+    const settings = new BrowserSettings(INITIAL)
+    expect(settings.auditing()).toBe(false)
+    settings.set('audit_mode', 'audit', 't1')
+    expect(settings.auditing()).toBe(true)
+    expect(settings.effective('t2').audit_mode).toBe('off')
+    settings.set('audit_mode', null, 't1')
+    settings.set('audit_mode', 'audit')
+    expect(settings.auditing()).toBe(true)
   })
 
   it('overrides one tab over the default, and drops the override when cleared or when the tab closed', () => {
@@ -44,6 +55,7 @@ describe('browser settings', () => {
 
   it('refuses a value of the wrong kind or out of range, and keeps what it had', () => {
     const settings = new BrowserSettings(INITIAL)
+    expect(settings.set('audit_mode', 'video')).toBe('audit_mode takes one of off, audit')
     expect(settings.set('humanize', 'yes')).toBe('humanize takes true or false')
     expect(settings.set('humanize_speed', 'warp')).toBe('humanize_speed takes one of fastest, fast, natural, relaxed')
     for (const seed of [-1, 1.5, 2 ** 32, '7']) {

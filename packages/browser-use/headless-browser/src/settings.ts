@@ -11,11 +11,18 @@
 
 import { createHand, HUMAN_SPEEDS, randomSeed, TEMPOS, type HumanHand, type HumanSpeed } from './humanize.ts'
 
+/** What the audit records: nothing, or every action and the DOM of the pages it touched. */
+export const AUDIT_MODES = ['off', 'audit'] as const
+
+/** One audit mode. */
+export type AuditMode = typeof AUDIT_MODES[number]
+
 /** Every setting's value. */
 export interface SettingValues {
   readonly humanize: boolean
   readonly humanize_speed: HumanSpeed
   readonly humanize_seed: number | null
+  readonly audit_mode: AuditMode
 }
 
 /** A setting's name. */
@@ -38,6 +45,11 @@ export const SETTING_KEYS: Readonly<Record<SettingKey, string>> = {
     + ' key events. Applies only while humanize is true.',
   humanize_seed: 'A 32-bit integer that pins the humanize hand (its tempo, steadiness, overshoot, and typing speed) so a'
     + ' run can be repeated; null draws a fresh hand.',
+  audit_mode: 'Record what agents do in the browser so a person can watch it back. "off" (default) records nothing and costs'
+    + ' nothing. "audit" starts a DOM recording in each tab the first time an action touches it, and keeps one timeline of'
+    + ' actions per DSH Session, replayable on the take-over page\'s audits view. The recorder runs where the page cannot'
+    + ' observe it, and records the DOM rather than pixels: canvas and video content are not captured, password fields are'
+    + ' masked.',
 }
 
 /** The hand in use, as get_config reports it. */
@@ -63,6 +75,8 @@ function accepts(key: SettingKey, value: unknown): value is SettingValue {
       return HUMAN_SPEEDS.some(speed => speed === value)
     case 'humanize_seed':
       return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffff_ffff
+    case 'audit_mode':
+      return AUDIT_MODES.some(mode => mode === value)
   }
 }
 
@@ -79,6 +93,8 @@ function invalidReason(key: SettingKey): string {
       return `humanize_speed takes one of ${HUMAN_SPEEDS.join(', ')}`
     case 'humanize_seed':
       return 'humanize_seed takes an integer from 0 to 4294967295, or null'
+    case 'audit_mode':
+      return `audit_mode takes one of ${AUDIT_MODES.join(', ')}`
   }
 }
 
@@ -132,6 +148,14 @@ export class BrowserSettings {
    */
   humanizing(): boolean {
     return this.#defaults.humanize || [...this.#byTab.values()].some(values => values.humanize === true)
+  }
+
+  /**
+   * Whether any tab may be audited, so a tool call reads its tab's settings only then.
+   * @returns true when the default or an override turns the audit on.
+   */
+  auditing(): boolean {
+    return this.#defaults.audit_mode === 'audit' || [...this.#byTab.values()].some(values => values.audit_mode === 'audit')
   }
 
   /**

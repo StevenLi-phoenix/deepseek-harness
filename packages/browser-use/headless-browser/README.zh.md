@@ -44,6 +44,8 @@ kind: "package-reference"
 | `humanize` | `false` | 像人一样移动鼠标和打字，是 `headless_browser_set_config` 的起始默认值；结果不变，动作耗时更长 |
 | `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
 | `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
+| `auditMode` | `off` | 设为 `audit` 时记录 agent 的动作和它们碰过的页面的 DOM，供审计页回放；是 `headless_browser_set_config` 的起始默认值 |
+| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制 |
 | `viewportWidth` | `1280` | 页面视口宽度（CSS 像素） |
 | `viewportHeight` | `800` | 页面视口高度（CSS 像素） |
 | `jpegQuality` | `60` | 实时画面 JPEG 质量 |
@@ -112,6 +114,12 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 准入交给部署自己：页面和状态路由用 Web 服务器默认的必须认证策略，所以能打开 Web UI 的同一个 Cookie 或启动令牌也能打开它们。实时 socket 另外要求 owner 身份，因为持有它的人可以在一个已登录的 profile 里操作。
 
 页面上的输入只在用户持有控制权时进入浏览器。从页面取得控制会把持有者设为 `human`，理由是「用户从接管页取得控制」；交还按钮把它还给 agent。两个按钮和两个控制工具是同一个状态转换。
+
+#### 审计回放
+
+`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签（从不含输入的文字），记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里，rrweb 会遮蔽密码框。一段录制流到 40 MB 就不再增长。
+
+接管页上的「审计回放」链接打开 `GET /headless-browser/audits`：按时间倒序列出审计和每段经过的站点，选中一段后逐段回放，旁边是它的动作，点一个动作就跳到回放里对应的时刻。`GET /headless-browser/audits/list`、`/headless-browser/audits/session?id=…` 只回答主人，`POST /headless-browser/audits/delete?id=…` 也一样，它删除一段审计以及没有其他审计用到的录制流。
 
 #### 应用内的接管页
 
@@ -257,6 +265,10 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/humanize.ts`](src/humanize.ts) | Claude in Chrome 的拟人规划器：带种子的人设、光标路径、按键标识、点击/悬停/拖拽/输入的步骤及其派发 |
 | [`src/settings.ts`](src/settings.ts) | 运行时设置：默认值、单标签页覆盖，以及唯一的拟人"手" |
 | [`src/settings-tools.ts`](src/settings-tools.ts) | `headless_browser_get_config` 和 `headless_browser_set_config` |
+| [`src/audit.ts`](src/audit.ts) | 审计：装进隔离 world 的 rrweb 录制器、磁盘上的录制流和 Session、分段 |
+| [`src/audit-tool.ts`](src/audit-tool.ts) | 录制工具调用所在标签页、并把调用记在其 Session 下的包装 |
+| [`src/audit-routes.ts`](src/audit-routes.ts) | 审计页的路由：列表、单段审计、删除、rrweb 播放器 |
+| [`src/audit-page.ts`](src/audit-page.ts) | 审计页 |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`：按顺序运行其他浏览器工具，遇到第一个失败就停 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | 页面端的遍历：树的每一行、ref、find 用的记录，以及改写页面里写成 ref 的文字 |
@@ -439,7 +451,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_get_config`（`tab`）和 `headless_browser_set_config`（`key`、`value`、`tab`）读取和修改浏览器设置，和 Claude in Chrome 的 get_config、set_config 一样。get_config 回答 `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`，指定 `tab` 时再加上 `effectiveForTab`；`activeHand` 是拟人动作所用的人设（`seed`、`speed`、`steadiness`、`overshoot`、`typeTempo`）。set_config 不带 `tab` 时设置所有标签页的默认值，带 `tab` 时只为该标签页覆盖，直到它关闭；`null` 清除设置，回到配置值或默认值。它回答 `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`；设置不接受的值或未打开的标签页回答错误。开启 `humanize` 后，点击、悬停、拖拽和输入都像人一样：光标沿弯曲路径移动，先加速再减速，有时冲过头再修正，每 8 毫秒采样一次；按下点落在元素内偏离中心、且该元素自己接收事件的位置（否则落在中心），按住按键片刻再松开；输入的文字逐字符发送，先是一个不插入文字的按键按下，再插入字符，再松开按键，字符间隔呈右偏分布，输入对象是可编辑的文本框、文本区域或可编辑内容，并替换原有内容；滚动前光标先移到滚轮位置。结果与直接动作相同：同一元素、同样的文字、同样的滚动位置。`humanize_speed` 调整耗时，从 `fastest`（约人类节奏的五分之一）到 `relaxed`；`humanize_seed` 固定人设。设置的修改持续到插件重启。
+`headless_browser_get_config`（`tab`）和 `headless_browser_set_config`（`key`、`value`、`tab`）读取和修改浏览器设置，和 Claude in Chrome 的 get_config、set_config 一样。get_config 回答 `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`，指定 `tab` 时再加上 `effectiveForTab`；`activeHand` 是拟人动作所用的人设（`seed`、`speed`、`steadiness`、`overshoot`、`typeTempo`）。set_config 不带 `tab` 时设置所有标签页的默认值，带 `tab` 时只为该标签页覆盖，直到它关闭；`null` 清除设置，回到配置值或默认值。它回答 `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`；设置不接受的值或未打开的标签页回答错误。开启 `humanize` 后，点击、悬停、拖拽和输入都像人一样：光标沿弯曲路径移动，先加速再减速，有时冲过头再修正，每 8 毫秒采样一次；按下点落在元素内偏离中心、且该元素自己接收事件的位置（否则落在中心），按住按键片刻再松开；输入的文字逐字符发送，先是一个不插入文字的按键按下，再插入字符，再松开按键，字符间隔呈右偏分布，输入对象是可编辑的文本框、文本区域或可编辑内容，并替换原有内容；滚动前光标先移到滚轮位置。结果与直接动作相同：同一元素、同样的文字、同样的滚动位置。`humanize_speed` 调整耗时，从 `fastest`（约人类节奏的五分之一）到 `relaxed`；`humanize_seed` 固定人设。`audit_mode` 为 `audit` 时，每次浏览器工具调用先录制它所在标签页的 DOM，并记到审计页上；结果不变。设置的修改持续到插件重启。
 
 #### Token 影响
 
@@ -457,6 +469,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **只能继续使用仍打开的标签页** —— Chromium 进程或浏览器上下文丢失后，标签页元数据无法重建页面或未保存的表单状态。
 - **浏览器二进制由部署负责** —— `playwright-core` 不带浏览器，本包也不下载。没有 `PLAYWRIGHT_BROWSERS_PATH` 或账号缓存里的安装，每次工具调用都会带着启动器诊断失败。
 - **下载在完成后才检查** —— 大小上限针对完成的文件，所以很大的下载在完成或两分钟限制把它取消之前，仍占用浏览器的临时目录；保活项离屏页面的下载不保留。
+- **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。
 - **守卫是保守的** —— 敏感名称表按词匹配，所以「Submit search」「Delete draft」也要主人确认；一次确认就是永不放过真实付款的代价。可见性评分读的是计算样式和几何，封闭 shadow root 里的元素无法做命中测试，会被拒绝。

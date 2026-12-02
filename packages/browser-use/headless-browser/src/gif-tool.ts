@@ -106,6 +106,18 @@ const RECORDED = new Map<string, (args: ActionArgs) => GifAction>([
 ])
 
 /**
+ * What one call of a browser tool did, as a recording frame and an audit label it: the action and its target, never
+ * the text it typed.
+ * @param name - the tool's name.
+ * @param args - the call's arguments.
+ * @returns the label; the tool's short name for a tool whose calls are never framed.
+ */
+export function actionLabel(name: string, args: unknown): string {
+  const label = RECORDED.get(name)
+  return label === undefined || !isArgs(args) ? name.replace(/^headless_browser_/u, '') : label(args).label
+}
+
+/**
  * Make one browser tool add a frame to a running recording after each call that succeeds.
  * @param definition - the tool.
  * @param deps - the recorder, the browser it takes frames from, and the log.

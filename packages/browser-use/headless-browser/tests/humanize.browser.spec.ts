@@ -73,7 +73,7 @@ async function boot(humanize: boolean): Promise<App> {
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
   const port = (server.address() as { port: number }).port
   const ctx = new Context()
-  const settings = new BrowserSettings({ humanize, humanize_speed: 'fastest', humanize_seed: 7 })
+  const settings = new BrowserSettings({ humanize, humanize_speed: 'fastest', humanize_seed: 7, audit_mode: 'off' })
   const browser = new HeadlessBrowserSession({
     profileDir: join(root, 'profile'),
     headless: true,

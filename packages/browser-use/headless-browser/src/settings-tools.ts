@@ -41,6 +41,7 @@ const VALUES_SCHEMA = {
     humanize: { type: 'boolean', required: true },
     humanize_speed: { type: 'string', required: true },
     humanize_seed: { ...SEED_SCHEMA, required: true },
+    audit_mode: { type: 'string', required: true },
   },
 } as const
 
@@ -149,7 +150,7 @@ export function registerSettingsTools(ctx: Context, deps: SettingsToolDeps, regi
               value: { ...VALUE_SCHEMA, required: true },
               scope: { type: 'string', required: true },
               effective: { ...VALUES_SCHEMA, required: true },
-              activeHand: { ...HAND_SCHEMA, required: true },
+              activeHand: HAND_SCHEMA,
             },
           },
           ERROR_SCHEMA,
@@ -164,13 +165,13 @@ export function registerSettingsTools(ctx: Context, deps: SettingsToolDeps, regi
       if (typeof effective === 'string') return { error: effective }
       deps.log.info('headless-browser: set %s to %s for %s', args.key, JSON.stringify(args.value), args.tab ?? 'every tab')
       // Build the hand now, so a pinned seed or a new speed can be read back before an action relies on it.
-      const hand = settings.hand(effective)
+      const hand = args.key.startsWith('humanize') ? settings.hand(effective) : undefined
       return {
         key: args.key,
         value: args.value,
         scope: args.tab === undefined ? 'default (every tab)' : `tab ${args.tab}`,
         effective,
-        activeHand: settings.viewOf(hand),
+        ...hand === undefined ? {} : { activeHand: settings.viewOf(hand) },
       }
     },
     presentCall: args => ({ card: 'generic', title: `Set ${args.key}${args.tab === undefined ? '' : ` for ${args.tab}`}`, kind: 'execute' }),

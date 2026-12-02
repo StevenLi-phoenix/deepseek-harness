@@ -10,6 +10,7 @@ import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { HUMAN_SPEEDS, type HumanSpeed } from './humanize.ts'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
+import { AUDIT_MODES, type AuditMode } from './settings.ts'
 
 /** Minutes a tab can go untouched before an idle sweep may close it. */
 export const DEFAULT_TAB_IDLE_MINUTES = 30
@@ -156,6 +157,14 @@ export interface Config {
   humanizeSpeed?: HumanSpeed
   /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
   humanizeSeed?: number
+  /**
+   * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * @default 'off'
+   */
+  auditMode?: AuditMode
+  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  auditDir?: string
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -188,5 +197,7 @@ export const Config: z<Config> = z.object({
   humanize: z.boolean().default(false),
   humanizeSpeed: z.union(HUMAN_SPEEDS).default('fast'),
   humanizeSeed: z.natural().max(0xffff_ffff),
+  auditMode: z.union(AUDIT_MODES).default('off'),
+  auditDir: z.string().default(dshPath('data', 'headless-browser', 'audits')),
   jobApply: z.union([jobApplyConfig]),
 })

@@ -44,6 +44,8 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `humanize` | `false` | Move the mouse and type as a person does, the default `headless_browser_set_config` starts from; outcomes stay the same and actions take longer |
 | `humanizeSpeed` | `fast` | How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed` |
 | `humanizeSeed` | none | A 32-bit seed that pins the humanize persona so runs repeat; a fresh persona per start when omitted |
+| `auditMode` | `off` | `audit` records agents' actions and the DOM of the pages they touch for the audits page; the default `headless_browser_set_config` starts from |
+| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | Where audits are kept: each Session's actions and each page's DOM recording |
 | `viewportWidth` | `1280` | Page viewport width in CSS pixels |
 | `viewportHeight` | `800` | Page viewport height in CSS pixels |
 | `jpegQuality` | `60` | JPEG quality of live-view frames |
@@ -112,6 +114,12 @@ It invents no font list, spoofs no certificate, and answers no challenge, and it
 Admission is the deployment's, not this package's: the page and status use the Web server's default required policy, so the same Cookie or launch token that opens the Web UI opens them. The live socket additionally requires the owner principal, because whoever holds it can act inside a signed-in profile.
 
 The page's input only reaches the browser while the user holds control. Taking control from the page sets the holder to `human` with the reason "用户从接管页取得控制"; the release button returns it to the agent. Both buttons are the same state transitions as the two control tools.
+
+#### Audits
+
+With the `audit_mode` setting at `audit` (from `auditMode`, or `headless_browser_set_config`), every browser tool call first starts recording its tab, as Claude in Chrome's audit mode does: rrweb records the page's DOM from then on, and each later document the tab loads as a stream of its own. The call is noted with its tool and a label that names its target, never typed text, under the DSH Session that made it; a Session idle for 30 minutes starts a new audit. The recorder runs in an isolated world, so the page's scripts can neither see nor change it; it records the DOM, not pixels, so canvas and video content are absent, and rrweb masks password fields. A stream stops growing at 40 MB.
+
+The take-over page's 审计回放 link opens `GET /headless-browser/audits`: the audits, newest first, with the sites each went through, and a replay of the one picked, segment by segment, beside its actions; clicking an action seeks the replay to it. `GET /headless-browser/audits/list` and `/headless-browser/audits/session?id=…` answer the owner alone, as does `POST /headless-browser/audits/delete?id=…`, which deletes an audit and the streams no other audit shows.
 
 #### The in-app page
 
@@ -257,6 +265,10 @@ The tools share two guards. An acting tool calls `TakeoverState.assertAgent` fir
 | [`src/humanize.ts`](src/humanize.ts) | Claude in Chrome's humanize planners: the seeded persona, cursor paths, key identities, the steps of a click, hover, drag, and type, and their dispatch |
 | [`src/settings.ts`](src/settings.ts) | The runtime settings: the default, per-tab overrides, and the one humanize hand |
 | [`src/settings-tools.ts`](src/settings-tools.ts) | `headless_browser_get_config` and `headless_browser_set_config` |
+| [`src/audit.ts`](src/audit.ts) | The audit: the rrweb recorder installed in an isolated world, streams and Sessions on disk, segments |
+| [`src/audit-tool.ts`](src/audit-tool.ts) | The wrapper that records a tool call's tab and notes the call under its Session |
+| [`src/audit-routes.ts`](src/audit-routes.ts) | The audits page's routes: list, one audit, delete, the rrweb player |
+| [`src/audit-page.ts`](src/audit-page.ts) | The audits page |
 | [`src/batch-tool.ts`](src/batch-tool.ts) | `headless_browser_batch`, which runs the other browser tools in order and stops at the first failure |
 | [`src/keys.ts`](src/keys.ts) | Key and chord names as Claude in Chrome spells them, and what each press does to the focused element |
 | [`src/ax-tree.ts`](src/ax-tree.ts) | The page-side walk: tree lines, refs, find records, and the rewrite of page text that spells a ref |
@@ -439,7 +451,7 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 
 #### What the model sees
 
-`headless_browser_get_config` (`tab`) and `headless_browser_set_config` (`key`, `value`, `tab`) read and change the browser's settings, as Claude in Chrome's get_config and set_config do. get_config answers `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`, plus `effectiveForTab` when `tab` is named; `activeHand` is the persona humanized actions use (`seed`, `speed`, `steadiness`, `overshoot`, `typeTempo`). set_config without `tab` sets the default for every tab, with `tab` overrides it for that tab until the tab closes, and `null` clears it back to the configuration or the default; it answers `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`, and a value the setting does not take or a tab that is not open answers an error. With `humanize` on, a click, hover, drag, and type move as a person's do: the cursor travels a curved path that accelerates, decelerates, and sometimes overshoots and corrects, sampled every 8 milliseconds; a press lands off-centre inside the element where the element itself receives it (else at its centre) and holds the button for a moment; typed text goes in as a key down that inserts nothing, the character, and a key up, with right-skewed gaps between keys, into an editable text field, text area, or editable content, replacing what it held; and a scroll first moves the cursor to the wheel point. The outcome is the same as a direct action: the same element, text, and scroll position. `humanize_speed` scales the time, from `fastest` (about a fifth of human cadence) to `relaxed`; `humanize_seed` pins the persona. Settings changes last until the plugin restarts.
+`headless_browser_get_config` (`tab`) and `headless_browser_set_config` (`key`, `value`, `tab`) read and change the browser's settings, as Claude in Chrome's get_config and set_config do. get_config answers `{ "default": { "humanize": false, "humanize_speed": "fast", "humanize_seed": null }, "perTab": { "t2": { "humanize": true } }, "recognizedKeys": { "humanize": "…" }, "activeHand": null }`, plus `effectiveForTab` when `tab` is named; `activeHand` is the persona humanized actions use (`seed`, `speed`, `steadiness`, `overshoot`, `typeTempo`). set_config without `tab` sets the default for every tab, with `tab` overrides it for that tab until the tab closes, and `null` clears it back to the configuration or the default; it answers `{ "key": "humanize", "value": true, "scope": "default (every tab)", "effective": { … }, "activeHand": { … } }`, and a value the setting does not take or a tab that is not open answers an error. With `humanize` on, a click, hover, drag, and type move as a person's do: the cursor travels a curved path that accelerates, decelerates, and sometimes overshoots and corrects, sampled every 8 milliseconds; a press lands off-centre inside the element where the element itself receives it (else at its centre) and holds the button for a moment; typed text goes in as a key down that inserts nothing, the character, and a key up, with right-skewed gaps between keys, into an editable text field, text area, or editable content, replacing what it held; and a scroll first moves the cursor to the wheel point. The outcome is the same as a direct action: the same element, text, and scroll position. `humanize_speed` scales the time, from `fastest` (about a fifth of human cadence) to `relaxed`; `humanize_seed` pins the persona. With `audit_mode` at `audit`, each browser tool call first records its tab's DOM and is noted for the audits page; results do not change. Settings changes last until the plugin restarts.
 
 #### Token effect
 
@@ -457,6 +469,7 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 - **Resume requires a live tab** — after the Chromium process or browser context is lost, tab metadata cannot reconstruct the page or its unsaved form state.
 - **The browser binary is the deployment's** — `playwright-core` ships no browser, and this package does not download one. Without `PLAYWRIGHT_BROWSERS_PATH` or an install into the account's cache, every tool call fails with the launcher diagnostic.
 - **A download is checked after it finishes** — the size cap applies to the finished file, so a very large download still occupies the browser's temporary directory until it completes or the two-minute limit cancels it; downloads of a keepalive's offscreen page are not kept.
+- **Audits stay until deleted** — the audits page deletes one at a time; nothing expires on its own, so a long-running audit mode fills `auditDir` until the owner deletes audits there.
 - **Headless is the supported mode** — `headless: false` needs a logged-in desktop session; a service account cannot open a window.
 - **A refusal stays a refusal** — the identity fixes what the browser says about itself, not what the site decides: a site that scores the address, the profile, or the request can still refuse the page, and this package answers no challenge.
 - **The guard is conservative** — the sensitive-name table matches a word, so "Submit search" and "Delete draft" need the owner too; one hand-over is the price of never matching a real payment. The visibility score reads computed style and geometry, so an element inside a closed shadow root cannot be hit-tested and is refused.

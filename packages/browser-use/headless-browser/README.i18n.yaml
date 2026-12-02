@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-headless-browser/use-this-package:
-  en: 60b07337a1045487
-  zh: b767821b987529bb
+  en: 5dfede52daadbd07
+  zh: 0b913205a554bc6f
 /deepseek-ai-dsh-headless-browser/use-this-package/continuing-in-an-open-tab:
   en: 5918cabe100969f7
   zh: 6f5c5a56057b0878
@@ -35,6 +35,9 @@
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page:
   en: 133de82ef409c401
   zh: 134e8f8c2fa224bc
+/deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/audits:
+  en: 9c614a67b2d315ea
+  zh: cf239491ae18cc5f
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page/the-in-app-page:
   en: b21317179e46b6e0
   zh: 875d89b47c74b5a4
@@ -57,8 +60,8 @@
   en: bb520d50e9ccf6c4
   zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: e9e074645d1c6c58
-  zh: 4b9a0b1acfeebe87
+  en: 2092292e78ba11ea
+  zh: 241d72fc16186311
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -189,8 +192,8 @@
   en: c97af685e0db6fbc
   zh: 46059a95c7487056
 /deepseek-ai-dsh-headless-browser/model-experience/settings-tools/what-the-model-sees:
-  en: ae22b1846b50a0a7
-  zh: 7bee89f4fb05aa03
+  en: f430a897258a5414
+  zh: 8779cddf76373a56
 /deepseek-ai-dsh-headless-browser/model-experience/settings-tools/token-effect:
   en: 93c6f3ddeb7e62c9
   zh: 488dfc0f65832831
@@ -198,8 +201,8 @@
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: a4bf7db57b660ac2
-  zh: 46f33cc19ea8fb31
+  en: e0d1f044d709b695
+  zh: 008893cb810feef2
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

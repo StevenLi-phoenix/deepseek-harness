@@ -25,7 +25,7 @@ const EXEC: ToolRunContext = {
 }
 
 function setup() {
-  const settings = new BrowserSettings({ humanize: false, humanize_speed: 'fast', humanize_seed: null }, () => 99)
+  const settings = new BrowserSettings({ humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'off' }, () => 99)
   const logged: unknown[][] = []
   const definitions = new Map<string, ToolDefinition>()
   const ctx = new Context()
@@ -59,7 +59,7 @@ describe('reading the settings', () => {
   it('reports the default, the overrides, the catalog, and no hand before one is built', async () => {
     const { call } = setup()
     expect(await call('headless_browser_get_config', {})).toEqual({
-      default: { humanize: false, humanize_speed: 'fast', humanize_seed: null },
+      default: { humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'off' },
       perTab: {},
       recognizedKeys: SETTING_KEYS,
       activeHand: null,

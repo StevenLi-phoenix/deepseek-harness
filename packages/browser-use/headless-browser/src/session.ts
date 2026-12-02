@@ -62,6 +62,7 @@ import { dropAt } from './drop.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
+import { cdpAuditChannel, type AuditLog } from './audit.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -885,6 +886,8 @@ export class HeadlessBrowserSession {
   readonly #navigationMethods = new WeakMap<Page, string>()
   /** What each adopted page logged and requested, for the console and network tools. */
   readonly #pageLog = new PageLog()
+  /** Pages the audit records. */
+  readonly #audited = new WeakSet<Page>()
   /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
   readonly #cursor = new WeakMap<Page, ViewportPoint>()
   readonly #relaunchListeners = new Set<() => void>()
@@ -1358,6 +1361,19 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
     }
     return page
+  }
+
+  /**
+   * Record one tab for the audit, once per page: its current document from now on, and every later one as it loads.
+   * @param tabId - the tab.
+   * @param audit - the audit log the recording goes to.
+   */
+  async auditTab(tabId: string, audit: AuditLog): Promise<void> {
+    const page = await this.page(tabId)
+    if (this.#audited.has(page)) return
+    // Marked before the install, so a failed one is not installed twice over the listener it already added.
+    this.#audited.add(page)
+    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page)))
   }
 
   /**

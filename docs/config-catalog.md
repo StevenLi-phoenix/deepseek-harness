@@ -2764,7 +2764,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:38`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:39`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2889,6 +2889,14 @@ export interface Config {
   humanizeSpeed?: HumanSpeed
   /** A 32-bit seed that pins the humanize hand so runs repeat; a fresh hand per start when omitted. */
   humanizeSeed?: number
+  /**
+   * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * @default 'off'
+   */
+  auditMode?: AuditMode
+  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  auditDir?: string
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -2913,6 +2921,9 @@ export interface KeepaliveExpectation extends Record<string, unknown> {
 
 /** One speed tier. */
 export type HumanSpeed = typeof HUMAN_SPEEDS[number]
+
+/** One audit mode. */
+export type AuditMode = typeof AUDIT_MODES[number]
 
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
