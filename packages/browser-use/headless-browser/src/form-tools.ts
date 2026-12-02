@@ -41,6 +41,21 @@ import {
 } from './tools.ts'
 import { MAX_UPLOAD_FILES, readSnapshot, type UploadFile } from './uploads.ts'
 
+/**
+ * The fields an attach answers with besides what it attached: the page, the inputs a selector matched, the one that
+ * took the files, and the guard's choice.
+ * @param outcome - the attach's outcome.
+ * @returns the fields.
+ */
+function attachedFields(outcome: AttachOutcome): ReturnType<typeof outcomeFields> & { url: string; inputs?: number; index?: number } {
+  return {
+    url: outcome.url,
+    ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
+    ...outcome.index === undefined ? {} : { index: outcome.index },
+    ...outcomeFields(outcome.url, outcome),
+  }
+}
+
 /** The browser operations the form tools call; the session class satisfies them. */
 export interface FormBrowser {
   pageUrl(tabId?: string): Promise<string>
@@ -202,14 +217,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
         const files = await deps.uploads.resolve(args.files)
         const payloads = files.flatMap(file => file.payload === undefined ? [] : [file.payload])
         const outcome = await deps.browser.attachFiles(target, payloads.length === 0 ? files.map(file => file.path) : payloads, args.tab)
-        return {
-          attached: files.map(file => ({ name: file.name, bytes: file.bytes })),
-          ref: outcome.ref,
-          url: outcome.url,
-          ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
-          ...outcome.index === undefined ? {} : { index: outcome.index },
-          ...outcomeFields(outcome.url, outcome),
-        }
+        return { attached: files.map(file => ({ name: file.name, bytes: file.bytes })), ref: outcome.ref, ...attachedFields(outcome) }
       })
     },
     presentCall: args => ({
@@ -416,14 +424,7 @@ function registerUploadImage(ctx: Context, deps: FormToolDeps, snapshotDir: stri
         // A ref names the file input itself or the button that opens the chooser, as a trigger does.
         const target: AttachTarget = selector === undefined ? { trigger: parsed.request } : { selector }
         const outcome = await deps.browser.attachFiles(target, [file], args.tab)
-        return {
-          uploaded,
-          to: outcome.ref,
-          url: outcome.url,
-          ...outcome.inputs === undefined ? {} : { inputs: outcome.inputs },
-          ...outcome.index === undefined ? {} : { index: outcome.index },
-          ...outcomeFields(outcome.url, outcome),
-        }
+        return { uploaded, to: outcome.ref, ...attachedFields(outcome) }
       })
     },
     presentCall: args => ({ card: 'generic', title: `Upload a screenshot to ${args.selector ?? args.axId ?? 'a drop zone'}`, kind: 'execute' }),

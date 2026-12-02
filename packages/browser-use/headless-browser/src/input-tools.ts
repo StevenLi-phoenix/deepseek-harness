@@ -26,9 +26,9 @@ import {
   BLOCKED_SCHEMA,
   describeTarget,
   DOWNLOADS_SCHEMA,
-  downloadFields,
   ERROR_SCHEMA,
   guarded,
+  openedFields,
   outcomeFields,
   POPUPS_SCHEMA,
   registerTool,
@@ -130,8 +130,7 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
           pressed,
           ...repeat === 1 ? {} : { repeat },
           url: outcome.url,
-          ...outcome.downloads === undefined ? {} : downloadFields(outcome.downloads),
-          ...outcome.popups === undefined ? {} : { popups: outcome.popups.map(popup => ({ ...popup })) },
+          ...openedFields(outcome),
         }
       })
     },

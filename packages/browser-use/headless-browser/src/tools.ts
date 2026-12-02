@@ -27,7 +27,7 @@ import { MODIFIER_NAMES } from './keys.ts'
 import { KeepaliveError, MAX_EVERY_MINUTES, MIN_EVERY_MINUTES, type KeepaliveTools } from './keepalive.ts'
 import { MAX_SCROLL_DELTA, type ScrollRequest, type ScrollResult } from './scroll.ts'
 import { BrowserUnavailableError, MAX_ZOOM_SCALE, NoOpenTabError, SecretFieldError, type ActionOutcome, type ActionTarget, type SnapshotRegion, type SnapshotResult, type ClickModifier, type ClickPress, type FillOptions, type OpenResult, type TargetRequest } from './session.ts'
-import { ResumeTabError, TabNotFoundError, type ClosedTab, type ListedTab, type ResumedTab, type ResumeTarget } from './tabs.ts'
+import { ResumeTabError, TabNotFoundError, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeTarget } from './tabs.ts'
 import { UserHoldsBrowserError, type TakeoverState } from './takeover.ts'
 import { UploadRefusedError } from './uploads.ts'
 
@@ -289,6 +289,18 @@ export interface DownloadView {
   readonly url: string
   readonly savedAt: string
   readonly error?: string
+}
+
+/**
+ * The files an action downloaded and the windows it opened, as an action's result lists them.
+ * @param outcome - the action's downloads and popups, when it had any.
+ * @returns the result's `downloads` and `popups` fields, each only when present.
+ */
+export function openedFields(outcome: Pick<ActionOutcome, 'downloads' | 'popups'>): { downloads?: DownloadView[]; popups?: PopupTab[] } {
+  return {
+    ...outcome.downloads === undefined ? {} : downloadFields(outcome.downloads),
+    ...outcome.popups === undefined ? {} : { popups: outcome.popups.map(popup => ({ ...popup })) },
+  }
 }
 
 /**
@@ -999,8 +1011,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
           clicked: outcome.target?.ref ?? describeTarget(parsed.request),
           url: outcome.url,
           ...outcomeFields(outcome.url, outcome),
-          ...outcome.downloads === undefined ? {} : downloadFields(outcome.downloads),
-          ...outcome.popups === undefined ? {} : { popups: outcome.popups.map(popup => ({ ...popup })) },
+          ...openedFields(outcome),
         }
       })
     },
