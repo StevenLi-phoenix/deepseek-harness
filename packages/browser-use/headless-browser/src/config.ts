@@ -136,6 +136,14 @@ export interface Config {
   maxTabs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
+  /**
+   * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
+   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
+   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
+   * action behind the guard. The job-application browser never offers it.
+   * @default true
+   */
+  javascript?: boolean
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
@@ -164,5 +172,6 @@ export const Config: z<Config> = z.object({
   maxUploadMB: z.natural().min(1).default(25),
   maxTabs: z.natural().min(1).max(32).default(8),
   tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
+  javascript: z.boolean().default(true),
   jobApply: z.union([jobApplyConfig]),
 })

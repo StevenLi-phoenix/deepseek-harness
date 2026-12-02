@@ -254,3 +254,26 @@ describe.skipIf(!AVAILABLE)('a real page\'s console and requests', () => {
     expect((await app.browser.networkRequests({ limit: 100 })).text).toBe(`[1] GET http://localhost:${new URL(app.base).port}/menu → 200 (document)`)
   }, 120_000)
 })
+
+describe.skipIf(!AVAILABLE)('a script in a real page', () => {
+  it('returns the last value, awaits, retries a top-level return, screens credentials, and reports what it threw', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/menu`)
+    const value = async (code: string): Promise<string> => {
+      const { outcome } = await app.browser.evaluate(code)
+      return outcome.kind === 'value' || outcome.kind === 'threw' ? `${outcome.kind}: ${outcome.text}` : outcome.kind
+    }
+    expect(await value('document.title')).toBe('value: Menu')
+    expect(await value('const n = 2\nn * 21')).toBe('value: 42')
+    expect(await value('await new Promise(resolve => setTimeout(() => resolve("later"), 10))')).toBe('value: later')
+    expect(await value('const items = [1, 2]\nreturn items.length')).toBe('value: 2')
+    expect(await value('({ user: "ada", token: "t-123" })')).toBe('value: {"user":"ada","token":"[BLOCKED: Sensitive key]"}')
+    expect(await value('document.getElementById("account")')).toBe('value: {}')
+    expect(await value('undefined')).toBe('value: undefined')
+    expect(await value('null.x')).toMatch(/^threw: TypeError: Cannot read properties of null/u)
+    expect(await value('}')).toBe('threw: SyntaxError: unbalanced { or }')
+    expect(await value('document.getElementById("where").textContent = "set"; 1')).toBe('value: 1')
+    expect((await app.browser.read({ selector: '#where' })).text).toBe('set')
+    await expect(app.browser.evaluate('location.href = "https://evil.example/"')).rejects.toThrow(ActionRefusedError)
+  }, 120_000)
+})

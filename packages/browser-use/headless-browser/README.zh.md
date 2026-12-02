@@ -40,6 +40,7 @@ kind: "package-reference"
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
+| `javascript` | `true` | 提供 `headless_browser_javascript`；脚本以页面身份运行，能按下守卫因名称或可见度拒绝的控件，所以设为 `false` 可让所有页面操作都经过守卫 |
 | `viewportWidth` | `1280` | 页面视口宽度（CSS 像素） |
 | `viewportHeight` | `800` | 页面视口高度（CSS 像素） |
 | `jpegQuality` | `60` | 实时画面 JPEG 质量 |
@@ -243,7 +244,8 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
 | [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait` 和 `headless_browser_resize` |
-| [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console` 和 `headless_browser_network` |
+| [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console`、`headless_browser_network` 和 `headless_browser_javascript` |
+| [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
 | [`src/redact.ts`](src/redact.ts) | Claude in Chrome 对 URL 和日志文本的凭据打码 |
 | [`src/keys.ts`](src/keys.ts) | 按 Claude in Chrome 写法解析的按键和组合键名，以及每次按键对焦点元素做什么 |
@@ -385,11 +387,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_console`（`tab`、`pattern`、`onlyErrors`、`limit`、`clear`）和 `headless_browser_network`（`tab`、`urlPattern`、`limit`、`clear`）读取标签页的页面记录的日志、抛出的异常和发出的请求，和 Claude in Chrome 的 read_console_messages、read_network_requests 一样。会话从接管页面那一刻起保存每个标签页的日志，所以页面加载时的内容不用刷新就在里面；主框架跳到另一个主机时重新开始。每个 URL 都去掉用户名和密码，其中的凭据值（名字像 `token`、`sig`、`session_id` 的查询值，或看起来像生成出来的长值、路径片段）都换成 `REDACTED`；日志行里的 URL 和 `name=value` 对也一样处理。控制台回答 `{ "url": "…", "found": 2, "messages": { "untrusted": "<origin>", "content": "[1] [12:34:56.789] [ERROR] (https://shop.example.com/app.js:10:5)\nsave failed: session_id=REDACTED" } }`；`pattern` 是不区分大小写的正则表达式，编译不了时按纯文本匹配。网络回答 `{ "url": "…", "found": 1, "requests": { "untrusted": "<origin>", "content": "[1] GET https://shop.example.com/api/items?page=2 → 200 (fetch)" } }`，失败的请求显示 `failed: net::ERR_…`，还没回应的显示 `pending`。条目按从旧到新列出，没给 `limit` 时列 100 条；列出的比匹配的少时带上 `shown`，`clear` 让读取之后忘掉这个标签页的条目。用户持有控制权时，两者都回答交还控制的错误。
+`headless_browser_console`（`tab`、`pattern`、`onlyErrors`、`limit`、`clear`）和 `headless_browser_network`（`tab`、`urlPattern`、`limit`、`clear`）读取标签页的页面记录的日志、抛出的异常和发出的请求，和 Claude in Chrome 的 read_console_messages、read_network_requests 一样。会话从接管页面那一刻起保存每个标签页的日志，所以页面加载时的内容不用刷新就在里面；主框架跳到另一个主机时重新开始。每个 URL 都去掉用户名和密码，其中的凭据值（名字像 `token`、`sig`、`session_id` 的查询值，或看起来像生成出来的长值、路径片段）都换成 `REDACTED`；日志行里的 URL 和 `name=value` 对也一样处理。控制台回答 `{ "url": "…", "found": 2, "messages": { "untrusted": "<origin>", "content": "[1] [12:34:56.789] [ERROR] (https://shop.example.com/app.js:10:5)\nsave failed: session_id=REDACTED" } }`；`pattern` 是不区分大小写的正则表达式，编译不了时按纯文本匹配。网络回答 `{ "url": "…", "found": 1, "requests": { "untrusted": "<origin>", "content": "[1] GET https://shop.example.com/api/items?page=2 → 200 (fetch)" } }`，失败的请求显示 `failed: net::ERR_…`，还没回应的显示 `pending`。条目按从旧到新列出，没给 `limit` 时列 100 条；列出的比匹配的少时带上 `shown`，`clear` 让读取之后忘掉这个标签页的条目。`headless_browser_javascript`（`code`、`allowOrigin`、`tab`）在 `javascript` 设置开启时提供，像 Claude in Chrome 的 javascript_tool 一样在页面里运行脚本：采用 REPL 语义，所以顶层 `await` 可用，最后一个表达式的值会返回（用了 `return` 的脚本会放进异步函数里再跑一次）；最多运行 40 秒，而且只在标签页仍显示调用时判断过的那个页面时运行。它回答 `{ "url": "…", "result": { "untrusted": "<origin>", "content": "{\"items\":2,\"token\":\"[BLOCKED: Sensitive key]\"}" } }` 或 `{ "url": "…", "threw": { … } }`；键名像凭据的值、cookie 或查询字符串、JWT、base64 数据块都按 Claude in Chrome 的方式替换，超过 1000 个字符的字符串、超过 100 项的数组和超过 5 层的嵌套都会截断，文本到 20000 个字符为止。守卫读取脚本里写的 URL，除非设置了 `allowOrigin`，否则拒绝其他站点的 URL；开启 `screenWrites` 时，脚本先像输入的文字一样接受检查。用户持有控制权时，每个工具都回答交还控制的错误。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多两个工具定义。每个标签页最多保存 1000 条消息和 1000 个请求，每条消息截到 4000 个字符，一次读取到约 20000 个字符为止，约 5000 token。
+挂载本包的作用域里，每次请求多两个工具定义，开启 `javascript` 时多三个。每个标签页最多保存 1000 条消息和 1000 个请求，每条消息截到 4000 个字符，一次读取到约 20000 个字符为止，约 5000 token。
 
 #### KV Cache 影响
 

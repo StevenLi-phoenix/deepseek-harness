@@ -173,7 +173,7 @@ export function apply(ctx: Context, config: Config): void {
 
   registerInputTools(ctx, { browser, takeover })
 
-  registerDebugTools(ctx, { browser, takeover })
+  registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false })
 
   registerFormTools(ctx, { browser, takeover, credentials, uploads, log: ctx.logger })
 

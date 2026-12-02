@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { assertSupportedJsonSchema, validateJsonSchemaValue, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it } from 'vitest'
 import { registerDebugTools, type DebugToolBrowser } from '../src/debug-tools.ts'
+import { ActionRefusedError } from '../src/guard.ts'
 import type { ConsoleQuery, LogView, NetworkQuery } from '../src/page-log.ts'
 import { TakeoverState } from '../src/takeover.ts'
 
@@ -29,11 +30,19 @@ const EXEC: ToolRunContext = {
 const URL = 'https://shop.example.com/cart'
 const VIEW: LogView = { url: URL, found: 3, shown: 3, text: '[1] [12:00:00.000] [ERROR]\nboom' }
 
-function setup(overrides: Partial<DebugToolBrowser> = {}) {
-  const calls = { consoles: [] as [ConsoleQuery, string | undefined][], networks: [] as [NetworkQuery, string | undefined][] }
+function setup(overrides: Partial<DebugToolBrowser> = {}, javascript = true) {
+  const calls = {
+    consoles: [] as [ConsoleQuery, string | undefined][],
+    networks: [] as [NetworkQuery, string | undefined][],
+    scripts: [] as [string, string | undefined, boolean | undefined][],
+  }
   const browser: DebugToolBrowser = {
     consoleMessages: async (query, tabId) => { calls.consoles.push([query, tabId]); return VIEW },
     networkRequests: async (query, tabId) => { calls.networks.push([query, tabId]); return { ...VIEW, shown: 1 } },
+    evaluate: async (code, tabId, allowOrigin) => {
+      calls.scripts.push([code, tabId, allowOrigin])
+      return { url: URL, outcome: { kind: 'value', text: '2' } }
+    },
     ...overrides,
   }
   const definitions = new Map<string, ToolDefinition>()
@@ -45,7 +54,7 @@ function setup(overrides: Partial<DebugToolBrowser> = {}) {
     },
   })
   const takeover = new TakeoverState()
-  registerDebugTools(ctx, { browser, takeover })
+  registerDebugTools(ctx, { browser, takeover, javascript })
   return {
     calls,
     takeover,
@@ -62,9 +71,11 @@ function setup(overrides: Partial<DebugToolBrowser> = {}) {
 }
 
 describe('debug tool registration', () => {
-  it('registers the console and network tools with output schemas the pipeline accepts', () => {
+  it('registers the console and network tools, and the script tool when offered, with output schemas the pipeline accepts', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_console', 'headless_browser_network'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_console', 'headless_browser_network', 'headless_browser_javascript'])
+    expect([...setup({}, false).definitions.keys()]).toEqual(['headless_browser_console', 'headless_browser_network'])
+    expect(bench.definitions.get('headless_browser_javascript')?.presentCall?.({ code: '1' })).toEqual({ card: 'generic', title: 'Run JavaScript in the page', kind: 'execute' })
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     const titles = [
       bench.definitions.get('headless_browser_console')?.presentCall?.({}),
@@ -104,5 +115,40 @@ describe('reading a tab\'s logs', () => {
     bench.takeover.take('paying')
     expect(await bench.call('headless_browser_network', {})).toMatchObject({ error: expect.stringContaining('paying') as string })
     expect(bench.calls.networks).toEqual([])
+  })
+})
+
+describe('running a script', () => {
+  it('forwards the script and returns its value or what it threw as page data', async () => {
+    const bench = setup()
+    expect(await bench.call('headless_browser_javascript', { code: '1 + 1', tab: 't2', allowOrigin: true })).toEqual({
+      url: URL, result: { untrusted: 'https://shop.example.com', content: '2' },
+    })
+    expect(bench.calls.scripts).toEqual([['1 + 1', 't2', true]])
+    const threw = setup({ evaluate: async () => ({ url: URL, outcome: { kind: 'threw', text: 'TypeError: nope' } }) })
+    expect(await threw.call('headless_browser_javascript', { code: 'nope()' })).toEqual({
+      url: URL, threw: { untrusted: 'https://shop.example.com', content: 'TypeError: nope' },
+    })
+  })
+
+  it('answers a moved page, a timeout, an empty script, a refusal, and the user\'s hold', async () => {
+    const moved = setup({ evaluate: async () => ({ url: URL, outcome: { kind: 'moved' } }) })
+    expect(await moved.call('headless_browser_javascript', { code: '1' })).toMatchObject({ error: expect.stringContaining('moved to another page') as string })
+    const slow = setup({ evaluate: async () => ({ url: URL, outcome: { kind: 'timeout' } }) })
+    expect(await slow.call('headless_browser_javascript', { code: '1' })).toEqual({ error: 'the script ran past 40 seconds and the page stopped it' })
+    const bench = setup()
+    expect(await bench.call('headless_browser_javascript', { code: '  ' })).toEqual({ error: 'give the script to run in code' })
+    const refused = setup({
+      evaluate: async () => {
+        throw new ActionRefusedError({
+          rule: 'origin', url: URL, ref: 'eval', name: { untrusted: 'https://shop.example.com', content: '' },
+          reason: 'the script names evil.example', hint: 'ask the owner', failing: [],
+        })
+      },
+    })
+    expect(await refused.call('headless_browser_javascript', { code: 'location = "https://evil.example/"' })).toMatchObject({ blocked: { rule: 'origin' } })
+    bench.takeover.take('paying')
+    expect(await bench.call('headless_browser_javascript', { code: '1' })).toMatchObject({ error: expect.stringContaining('paying') as string })
+    expect(bench.calls.scripts).toEqual([])
   })
 })

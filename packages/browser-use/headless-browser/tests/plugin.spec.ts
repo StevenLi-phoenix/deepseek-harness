@@ -52,6 +52,7 @@ const TOOL_NAMES = [
   'headless_browser_resize',
   'headless_browser_console',
   'headless_browser_network',
+  'headless_browser_javascript',
   'headless_browser_upload',
   'headless_browser_credential',
 ]

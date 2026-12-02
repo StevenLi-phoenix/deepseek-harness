@@ -56,6 +56,7 @@ import {
 } from './visibility.ts'
 import { stripInvisible, visibleText, type SeenText } from './visible-text.ts'
 import { MAIN_CONTENT_SELECTORS, MIN_MAIN_TEXT, mainContent, mainPlace, parseMainFacts, type MainFacts } from './main-content.ts'
+import { isIllegalReturn, pinnedExpression, SCRIPT_TIMEOUT_MS, scriptOutcome, type EvaluateAnswer, type ScriptOutcome } from './javascript.ts'
 import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 
@@ -1909,6 +1910,39 @@ export class HeadlessBrowserSession {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
       return this.#pageLog.network(page, query)
+    })
+  }
+
+  /**
+   * Run a script in one tab's page, as Claude in Chrome's javascript_tool does. The guard reads the URLs the script
+   * names and refuses one on another site unless allowed, and the write check reads the script as text the agent puts
+   * into the page. The run is pinned to the page the call was judged on, so a navigation in between runs nothing.
+   * @param code - the script; its last expression's value comes back, and a top-level `return` works too.
+   * @param tabId - tab id, or nothing for the active tab.
+   * @param allowOrigin - whether the caller allowed a URL of another registrable domain in the script.
+   * @returns the page URL after the run and how the run ended.
+   * @throws ActionRefusedError - when the guard refuses a URL in the script; nothing runs.
+   */
+  async evaluate(code: string, tabId?: string, allowOrigin = false): Promise<{ readonly url: string; readonly outcome: ScriptOutcome }> {
+    return await this.#guarded('running a script', async () => {
+      const page = await this.page(tabId)
+      const url = page.url()
+      this.#assertJobUrl(url)
+      const decision = this.#activeGuard().decideEval({ url, script: code, allowOrigin })
+      if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+      await this.#deps.checkWrite?.(code, url)
+      const cdp = await this.cdp(tabId)
+      const nonce = `_${randomUUID().replaceAll('-', '')}`
+      const run = async (body: string, replMode: boolean): Promise<EvaluateAnswer> => await cdp.send('Runtime.evaluate', {
+        expression: pinnedExpression(url, nonce, body), returnByValue: true, awaitPromise: true, replMode, timeout: SCRIPT_TIMEOUT_MS,
+      })
+      const first = await run(`{${code}\n}`, true)
+      const answer = isIllegalReturn(first) ? await run(`(async()=>{\n${code}\n})()`, false) : first
+      const outcome = scriptOutcome(answer, nonce)
+      this.#log.info('headless-browser: ran a %d-character script on %s: %s', code.length, pageOrigin(url), outcome.kind)
+      this.#activeGuard().anchor(page.url())
+      this.#assertJobUrl(page.url())
+      return { url: page.url(), outcome }
     })
   }
 
