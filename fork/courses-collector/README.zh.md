@@ -22,7 +22,7 @@ kind: "package-reference"
 
 使用 Python 3.9 或更新版本。在本目录运行 `./run-bs-tests.sh` 可执行离线测试。若要安装命令行应用，在本目录建 `.venv`（`uv venv .venv && uv pip install --python .venv/bin/python '.[browser]'`），再运行 `.venv/bin/python -m playwright install chromium-headless-shell` 启用标准 Chromium 回退；选用与主机已缓存浏览器版本对应的 Playwright 版本，避免重复下载。`courses-collector-daily.sh` 在 `.venv/bin/python` 存在时用它，否则用 `python3`；`PYTHON` 可覆盖两者。缺少浏览器依赖时，所有渲染回退都按硬失败报告，不记为 `needs_ui`。只查 API 时和测试均不导入 Playwright。`bs-collect.py` 和 `bs-page-rows.py` 分别保留只处理作业的 JSON 和渲染文本兼容入口。
 
-由主机现有的凭据启动器在执行环境中提供已登录 Brightspace 的 Cookie 请求头（`BS_COOKIE`）和用于课程服务的 PAT（`COURSES_PAT`）。配置了 `gradescope_course_id` 的课程还需要 Gradescope 的 Cookie 请求头（`GS_COOKIE`）；缺少时只有该课程的 Gradescope 区域失败。不要把它们粘贴到模型提示词、命令行参数或仓库文件中。采集器不查找凭据，不读取浏览器配置；会话过期按读取失败处理。发出带凭据的请求前，检查是否为指定的 NYU 地址和[课程服务正式 API 地址](https://api.lishuyu.app/courses/agents.md)；其他主机、镜像或代理均不接受。`GS_COOKIE` 只发往 `https://www.gradescope.com`。只有在启动器可提供两个变量且不打印其值后，才可配置日程。仓库中的启动脚本要求两个变量都已设置，不配置也不轮换凭据。
+由主机现有的凭据启动器在执行环境中提供已登录 Brightspace 的 Cookie 请求头（`BS_COOKIE`）和用于课程服务的 PAT（`COURSES_PAT`）。配置了 `gradescope_course_id` 的课程还需要 Gradescope 的 Cookie 请求头（`GS_COOKIE`）；缺少时只有该课程的 Gradescope 区域失败。不要把它们粘贴到模型提示词、命令行参数或仓库文件中。采集器不查找凭据，不读取浏览器配置；会话过期按读取失败处理。发出带凭据的请求前，检查是否为指定的 NYU 地址和[课程服务正式 API 地址](https://api.lishuyu.app/courses/agents.md)；其他主机、镜像或代理均不接受。`GS_COOKIE` 只发往 `https://www.gradescope.com`。只有在启动器可提供两个变量且不打印其值后，才可配置日程。仓库中的启动脚本在环境里没有 `COURSES_PAT` 时从 `$DSH_HOME/.env` 读取，调用它的 agent 只需传 Cookie；脚本不配置也不轮换任何凭据。
 
 非密钥配置文件是 `$DSH_HOME/data/courses/collector.json`（默认 `$HOME/.dsh/data/courses/collector.json`）；可以用 `--config` 覆盖。在运行时提供真实的课程服务记录 ID 和 Brightspace org unit ID，不要写入本工作树。`assignment_submissions: false` 表示提交证据以其他平台为准，采集器仅检查这门课在 Brightspace 的作业日期。`gradescope_course_id` 指定该课程对应的 Gradescope 课程；没有时省略。
 

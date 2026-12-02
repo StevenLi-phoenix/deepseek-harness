@@ -2,7 +2,7 @@
 
 Time: **07:30 America/New_York** (`FREQ=DAILY` with `DTSTART;TZID=America/New_York` at `073000`). Keep the six-hour assignments schedule unchanged.
 
-The launcher is installed at `/Users/dsh-runtime/opt/courses-collector/courses-collector-daily.sh`, with the browser dependency in that directory's `.venv`. Secrets come from the caller: `BS_COOKIE` from `headless_browser_cookies(domain="brightspace.nyu.edu")`, `GS_COOKIE` from `headless_browser_cookies(domain="gradescope.com")`, and `COURSES_PAT` read from `~/.dsh/.env`; none is printed. The collector writes `$DSH_HOME/data/courses/collector-report.json`; read only the summary and the affected JSON entries, not pages or saved bodies.
+The launcher is installed at `/Users/dsh-runtime/opt/courses-collector/courses-collector-daily.sh`, with the browser dependency in that directory's `.venv`. The caller passes the cookies: `BS_COOKIE` from `headless_browser_cookies(domain="brightspace.nyu.edu")` and `GS_COOKIE` from `headless_browser_cookies(domain="gradescope.com")`. The launcher reads `COURSES_PAT` from `~/.dsh/.env` itself. None is printed. The collector writes `$DSH_HOME/data/courses/collector-report.json`; read only the summary and the affected JSON entries, not pages or saved bodies.
 
 Schedule prompt; the private runbook at the indicated path holds the exact commands:
 
