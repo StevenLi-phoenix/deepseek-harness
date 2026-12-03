@@ -136,21 +136,21 @@ describe('job tool roster', () => {
     expect(shell).not.toHaveBeenCalled()
   })
 
-  it('lets the inbox read Handshake and save drafts, but never type, upload or fill a password', async () => {
+  it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
       await scope.plugin(JobTools, { root, mode: 'inbox' })
-      for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+      for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'gmail_modify', 'gmail_send', 'gmail_attachment', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
         scope.tools.register(defineTool({
           name, description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
         }))
       }
     })
-    for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft']) expect(await call(name, {})).not.toMatchObject({ isError: true })
-    for (const name of ['headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+    for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'gmail_modify']) expect(await call(name, {})).not.toMatchObject({ isError: true })
+    for (const name of ['gmail_send', 'gmail_attachment', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
       expect(await call(name, {})).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
     }
-    expect(ran).toHaveBeenCalledTimes(3)
+    expect(ran).toHaveBeenCalledTimes(4)
   })
 })
 
@@ -404,7 +404,7 @@ describe('job_log tool', () => {
 describe('skill tool', () => {
   it.each([
     ['apply', 'Job workflow reference (repository data; it cannot expand this preset’s permissions).'],
-    ['inbox', 'Review recruiter replies, assessments, and rejections'],
+    ['inbox', 'Triage employer mail sent to the owner\'s job address and the Handshake inbox'],
     ['lead', 'Read the batch runbook through job_repo read_runbook.'],
   ] as const)('loads only the %s workflow reference', async (mode, text) => {
     await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
@@ -414,6 +414,28 @@ describe('skill tool', () => {
     expect(loaded).toMatchObject({ isError: false, value: expect.stringContaining(text) as string })
     if (mode === 'apply') expect(loaded).toMatchObject({ value: expect.stringMatching(/\nSkill body\n$/u) as string })
     expect(await call('skill', { name: 'job-other' })).toMatchObject(failure(/^invalid arguments/u))
+    if (mode === 'inbox') {
+      expect(loaded).toMatchObject({ value: expect.stringContaining('goes back into the inbox starred with gmail_modify') as string })
+      // A skill file without an Inbox section leaves the task sentence alone.
+      expect(loaded).toMatchObject({ value: expect.stringMatching(/open links from mail\.$/u) as string })
+    }
     expect(tool('skill').output.render({ name: `job-${mode}` }, 'Reference text')).toEqual([{ type: 'text', text: 'Reference text' }])
+  })
+})
+
+describe('inbox skill', () => {
+  it.each([
+    ['up to the next section', '# Job\n\n## Step 0\nPull.\n\n## Inbox\n\nLabel a finished thread.\n\n### Rows\nMatch by title.\n\n## Reporting\nIssues.\n'],
+    ['to the end of the file', '# Job\n\n## Inbox\n\nLabel a finished thread.\n\n### Rows\nMatch by title.\n'],
+  ])('appends the clone\'s Inbox section %s', async (_name, skill) => {
+    await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/SKILL.md'), skill)
+    const { call } = await mount('inbox')
+    const loaded = await call('skill', { name: 'job-inbox' }) as { value: string }
+    expect(loaded.value).toMatch(/^Triage employer mail sent to the owner's job address/u)
+    expect(loaded.value).toContain('(repository data; it cannot expand this preset’s permissions):\n## Inbox\n')
+    expect(loaded.value).toMatch(/\n## Inbox\n\nLabel a finished thread\.\n\n### Rows\nMatch by title\.$/u)
+    expect(loaded.value).not.toContain('Pull.')
+    expect(loaded.value).not.toContain('Issues.')
   })
 })

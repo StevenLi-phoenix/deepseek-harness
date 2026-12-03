@@ -5,6 +5,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolGmail from '../src/index.ts'
+import { gmailTools, ToolProblem } from '../src/tools.ts'
 import { openTurn } from './session.ts'
 
 const contexts: Context[] = []
@@ -82,6 +83,64 @@ describe('inbox-draft mode', () => {
     expect(value).toMatchObject({ draft_id: 'd1' })
     expect(draftOf).toHaveBeenCalledOnce()
     expect(JSON.stringify(draftOf.mock.calls[0])).not.toContain('/etc/passwd')
+  })
+})
+
+describe('inbox-triage mode', () => {
+  const exec = { agent: { session: SESSION }, signal: new AbortController().signal } as never
+
+  it('adds an attachment-free draft and a narrowed modify to the triage reads, and no send', async () => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_modify', 'gmail_read', 'gmail_search'])
+    expect(JSON.stringify(ctx.tools.getAll().find(schema => schema.name === 'gmail_draft'))).not.toContain('"attachments"')
+    expect(ctx.tools.get('gmail_send')).toBeUndefined()
+    expect(ctx.tools.get('gmail_attachment')).toBeUndefined()
+    expect(gmail.accounts).not.toHaveBeenCalled()
+  })
+
+  it('lists exactly inbox, star, and label as the modify actions', async () => {
+    const { ctx } = await mount(null, false, 'inbox-triage')
+    const modify = ctx.tools.getAll().find(schema => schema.name === 'gmail_modify')!
+    expect(modify.parameters?.['properties']).toMatchObject({ action: { enum: ['inbox', 'star', 'label'] }, thread_ids: { type: 'array' }, label: { type: 'string' } })
+    expect(modify.description).not.toMatch(/archive|trash|unlabel|unstar/u)
+  })
+
+  it.each([
+    ['inbox', undefined],
+    ['star', undefined],
+    ['label', 'Triaged'],
+  ] as const)('passes %s through to the Gmail service', async (action, label) => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    const modify = vi.fn(async (_account: string, ids: readonly string[]) => ({ changed: ids.length }))
+    Object.assign(gmail, { modify })
+    const value = await ctx.tools.get('gmail_modify')!.execute({ account: 'work', thread_ids: ['t1', 't2'], action, ...label === undefined ? {} : { label } }, exec)
+    expect(value).toEqual({ changed: 2 })
+    expect(modify).toHaveBeenCalledWith('work', ['t1', 't2'], action, label)
+  })
+
+  const REFUSED = ['archive', 'trash', 'untrash', 'unlabel', 'read', 'unread', 'unstar', 'delete', '']
+
+  it.each(REFUSED)('refuses %j in the registered tool before any change', async (action) => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    const modify = vi.fn()
+    Object.assign(gmail, { modify })
+    await expect(ctx.tools.get('gmail_modify')!.execute({ account: 'work', thread_ids: ['t1'], action, label: 'Triaged' }, exec)).rejects.toThrow('invalid arguments')
+    expect(modify).not.toHaveBeenCalled()
+  })
+
+  it.each(REFUSED)('refuses %j in the executor even when the schema check is skipped', async (action) => {
+    const modify = vi.fn()
+    const spec = gmailTools({ ctx: new Context(), gmail: { modify } as never, timeZone: 'UTC', inboxOnly: true, inboxDrafts: true, inboxTriage: true }).find(({ name }) => name === 'gmail_modify')!
+    await expect(spec.run({ account: 'work', thread_ids: ['t1'], action, label: 'Triaged' }, SESSION, undefined)).rejects.toThrow(ToolProblem)
+    await expect(spec.run({ account: 'work', thread_ids: ['t1'], action }, SESSION, undefined)).rejects.toThrow('action must be one of inbox, star, label')
+    expect(modify).not.toHaveBeenCalled()
+  })
+
+  it('keeps the other inbox modes free of gmail_modify', async () => {
+    for (const mode of ['inbox-only', 'inbox-draft'] as const) {
+      const { ctx } = await mount(null, false, mode)
+      expect(ctx.tools.get('gmail_modify')).toBeUndefined()
+    }
   })
 })
 

@@ -26,12 +26,17 @@ export interface ToolDeps {
   readonly inboxOnly?: boolean
   /** With {@link inboxOnly}, also save reply drafts (no attachments) for the owner to send; nothing is sent. */
   readonly inboxDrafts?: boolean
+  /** With {@link inboxOnly} and {@link inboxDrafts}, also surface a thread to the owner: back into the inbox, starred, or labeled. */
+  readonly inboxTriage?: boolean
 }
 
 /** Human-readable error text. */
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+/** The only label changes triage makes: nothing it does hides, removes, or deletes mail. */
+const TRIAGE_ACTIONS = ['inbox', 'star', 'label'] as const satisfies readonly ModifyAction[]
 
 /**
  * Read a model-supplied argument as text.
@@ -106,10 +111,10 @@ interface ToolSpec {
 /**
  * The tool specs.
  * @param deps - the Gmail service and the time zone.
- * @returns the owner tool set, or only search and read in inbox mode.
+ * @returns the owner tool set, or in inbox mode search and read, with a draft and a narrowed modify as the mode adds them.
  */
 export function gmailTools(deps: ToolDeps): ToolSpec[] {
-  const { ctx, gmail, timeZone, inboxOnly, inboxDrafts } = deps
+  const { ctx, gmail, timeZone, inboxOnly, inboxDrafts, inboxTriage } = deps
   const accountParameter = { account: { type: 'string', required: true, description: inboxOnly === true ? 'The Gmail account id named in the inbox triage runbook.' : 'Account id from gmail_accounts, e.g. "personal" or "work".' } } as const satisfies ParameterSchemaSpec
   const specs: ToolSpec[] = [
     {
@@ -271,14 +276,28 @@ export function gmailTools(deps: ToolDeps): ToolSpec[] {
     },
   ]
   if (inboxOnly !== true) return specs
-  const kept = specs.filter(({ name }) => name === 'gmail_search' || name === 'gmail_read' || inboxDrafts === true && name === 'gmail_draft')
+  const kept = specs.filter(({ name }) => name === 'gmail_search' || name === 'gmail_read' || inboxDrafts === true && name === 'gmail_draft' || inboxTriage === true && name === 'gmail_modify')
   // A triage draft carries no attachment: the worker reads strangers' mail, so it never picks files to send out.
-  return kept.map(spec => spec.name !== 'gmail_draft' ? spec : {
+  // A triage change is inbox, star, or label only, enforced here because the schema's enum does not bind a caller.
+  return kept.map(spec => spec.name === 'gmail_draft' ? {
     ...spec,
     description: 'Save a reply draft for the owner to review and send; nothing is sent. A reply: give reply_to_message_id; without to/cc/bcc it goes to the sender, with the thread and the Re: subject filled in. No attachments.',
     parameters: Object.fromEntries(Object.entries(spec.parameters).filter(([key]) => key !== 'attachments')),
     run: async (args, session, cwd) => await spec.run(Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'attachments')), session, cwd),
-  })
+  } : spec.name === 'gmail_modify' ? {
+    ...spec,
+    description: 'Surface threads of an account to the owner: move them back into the inbox (inbox), star them (star), or add one of the account\'s existing labels by name (label). Nothing else can be changed and nothing is removed. A read-only account refuses.',
+    parameters: {
+      ...spec.parameters,
+      action: { type: 'string', required: true, enum: TRIAGE_ACTIONS, description: 'The change: inbox, star, or label.' },
+      label: { type: 'string', description: 'Label name, for label.' },
+    },
+    run: async (args, session, cwd) => {
+      const action = text(args['action'])
+      if (!(TRIAGE_ACTIONS as readonly string[]).includes(action)) throw new ToolProblem(`action must be one of ${TRIAGE_ACTIONS.join(', ')}`)
+      return await spec.run(args, session, cwd)
+    },
+  } : spec)
 }
 
 /**

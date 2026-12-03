@@ -58,7 +58,7 @@ const NO_MEMORY_PRESETS = [...OUTSIDE_PRESETS, 'notify', 'qq-main'] as const
 const JOB_PRESETS = ['job-apply', 'job-inbox', 'job-lead'] as const
 /** The narrowed mode each job preset may mount a WeChat-side package in; any other WeChat-side row fails. */
 const JOB_NARROWED: Record<string, (config: Record<string, unknown>) => boolean> = {
-  '@deepseek-ai/dsh-tool-gmail': config => config['mode'] === 'verification-only' || config['mode'] === 'inbox-only' || config['mode'] === 'inbox-draft',
+  '@deepseek-ai/dsh-tool-gmail': config => config['mode'] === 'verification-only' || config['mode'] === 'inbox-only' || config['mode'] === 'inbox-draft' || config['mode'] === 'inbox-triage',
   '@deepseek-ai/dsh-tool-wechat': config => config['deferOnly'] === true,
 }
 

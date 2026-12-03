@@ -41,7 +41,7 @@ const namesByPreset = {
     'skill', 'subagent', 'todo_write', 'web_fetch', 'web_search',
   ],
   'job-inbox': [
-    'defer_deliver', 'gmail_draft', 'gmail_read', 'gmail_search',
+    'defer_deliver', 'gmail_draft', 'gmail_modify', 'gmail_read', 'gmail_search',
     'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
     'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
     'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',

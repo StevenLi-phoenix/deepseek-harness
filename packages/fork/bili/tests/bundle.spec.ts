@@ -130,8 +130,11 @@ describe('event bundle', () => {
       'bili-digest': ['/Users/dsh-runtime/work/bili', 'B站'],
       'repair': ['/Users/dsh-runtime/work/ci', 'CI'],
       'ci': ['/Users/dsh-runtime/work/ci', 'CI'],
+      'job-mail': ['/Users/dsh-runtime/work/jobapplication', '求职'],
       'qq-main': ['/Users/dsh-runtime/work/qq', 'QQ'],
     })
+    // New job mail starts the narrowed triage preset, and its answer goes to the main agent, never straight to the owner.
+    expect(sessions['job-mail']).toMatchObject({ agentPreset: 'job-inbox', result: 'main', titlePrefix: '求职邮件' })
     expect(sessions['ci']).toMatchObject({ titlePrefix: 'CI', persistent: { enabled: true, key: 'subject' } })
     expect(sessions['bili-digest']).toMatchObject({ titlePrefix: 'B站评论与私信', persistent: { enabled: true } })
     // The notification desk is one long Session, so it remembers earlier batches and merges repeats.

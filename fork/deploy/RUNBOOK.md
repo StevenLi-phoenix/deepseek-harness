@@ -610,6 +610,35 @@ The main agent reads, drafts, and sends mail from the owner's Gmail accounts wit
 
 The send gate guards the tools, not the account: the tokens are readable by `dsh-runtime`, so a shell command of the agent could use them. Keep a sensitive mailbox `confirm-all` or `read-only`.
 
+### Job mail (`cv@lishuyu.app`)
+
+Mail to the job address forwards to the `nyu` account through Cloudflare Email Routing. A Gmail filter there (`to:cv@lishuyu.app` → skip the inbox, apply the label `cv`) keeps codes, receipts, and rejections out of the owner's inbox, so DSH is how the owner hears about an interview, an assessment, or a deadline:
+
+- **Triage is every unlabeled thread.** A `job-inbox` Session (`tool-gmail` in `inbox-triage` mode) works through `to:cv@lishuyu.app -label:cv-triaged` as the Inbox section of the job repository's skill says, moves tracker rows, puts a thread that needs the owner back in the inbox with a star and an `owner` issue, and labels each finished thread `cv/triaged`. The labels `cv` and `cv/triaged` must exist in the account; `gmail_modify` refuses a label it does not find.
+- **Two starts.** The job lead starts one at each batch, and the `job-mail` route starts one within about ten minutes of new mail: the `job` watch on the `gmail` row polls every five minutes with no model call and publishes `gmail.mail.job` events, leaving out code and account mail by subject. Its answer goes to the main agent, which tells the owner.
+- **The watch is the owner's.** It names their account and address, so it lives in the profile patch (`$DSH_HOME/profiles/event/cordis.patch.yml`), not in the bundle:
+
+  ```yaml
+  - id: gmail
+    config:
+      watches:
+        - id: job
+          account: nyu
+          query: 'to:cv@lishuyu.app -label:cv-triaged newer_than:2d'
+          everyMinutes: 5
+          ignoreSubjects:
+            - 'verification code|verify your|(e-?mail|account|identity) verification'
+            - '(security|one[- ]time|access|login|sign[- ]?in|confirmation|authentication) (pass)?code'
+            - '\b(otp|passcode)\b'
+            - 'confirm your (e-?mail|account|identity)'
+            - 'activate your account|account (created|activation|registration)'
+            - '(reset|forgot|change)(ten)? (your )?password|password reset'
+          ignoreSenders:
+            - otp.workday.com
+  ```
+- **Check**: the log shows `watch job: … new, … ignored, … published` at debug and one warning when a poll fails (an account that needs a new sign-in); Settings → Subscriptions shows `job-mail` and pauses it.
+- **Stop**: pause `job-mail` in Settings → Subscriptions, or remove the `watches` entry from the `gmail` row in the profile patch; the batch triage goes on. To return the mail to the inbox, delete the Gmail filter.
+
 ## 30. Names by function (the fork rename)
 
 The fork's packages, services, storage domains, data directories, env names, and routes are named by what they do (fork/CHANGELOG.md has the list). A host that ran an older build moves its data once, with the service stopped: each data directory under `$DSH_HOME` and each storage file under `$DSH_HOME/storages/` gets its new name (a storage file also names its domain in its `"unit"` header, and the QQ store holds absolute paths into its directories), the env names in `.env` and the AMS secrets of `qq-recorder` and `disk-watch` are copied to their new names, the owner patch's row ids follow the bundle's, and `setup-profile.sh` then drops the profile's links to the old package names. While callers move, the old ingest path can stay served by an `event-ingest` row in the owner patch that lists it under `aliases`; because a patch row replaces the whole `config`, that row restates the bundle's `sources`. Once every caller posts to `/hooks/events`, delete the row, which leaves the bundle's row serving `/hooks/events` alone, and delete the old env names and AMS secret names, which nothing reads after the copy. The app directory is `/Users/Shared/dsh`; an installed LaunchDaemon that still names the old directory runs through a compat symlink there until the plist is reinstalled from `deploy/app.lishuyu.dsh-events.plist`. Sessions recorded before the rename keep their old source kinds as attributions; turn-taint and time-gap read the old spellings of `tool-monitor` and `untrusted:` like the new ones.

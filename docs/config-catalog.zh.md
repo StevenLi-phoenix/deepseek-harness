@@ -2697,8 +2697,8 @@ export type RepoStream = 'releases' | 'commits' | 'tags'
 
 ## `@deepseek-ai/dsh-gmail`
 
-- `inject`: `storageDomain` · `credentials`
-- `source`: [`packages/fork/gmail/src/index.ts:77`](../packages/fork/gmail/src/index.ts)
+- `inject`: `storageDomain` · `credentials` · `timer`
+- `source`: [`packages/fork/gmail/src/index.ts:82`](../packages/fork/gmail/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -2729,6 +2729,26 @@ export interface Config {
   maxAttachmentBytes: number
   /** Bytes of one received attachment saved. */
   maxDownloadBytes: number
+  /** Mail watches: each polls one account with a search query and publishes an event-bus event per new matching thread. */
+  watches: MailWatch[]
+}
+
+/** One configured watch. */
+export interface MailWatch {
+  /** Lower-case letters, digits, and dashes; unique among the watches; it names the event kind and subject. */
+  id: string
+  /** Account id as connected in Settings. */
+  account: string
+  /** Gmail search syntax. */
+  query: string
+  /** Minutes between polls. */
+  everyMinutes: number
+  /** Regular-expression sources matched case-insensitively against the thread subject; a match skips the thread. */
+  ignoreSubjects: string[]
+  /** Lower-case domains or full addresses; a thread from an entry's address, domain, or a subdomain of it is skipped. */
+  ignoreSenders: string[]
+  /** Pages of `pageSize` threads one poll reads at most. */
+  maxPages: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gmail -->
@@ -6928,8 +6948,8 @@ export interface Config {
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
-  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
+  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-gmail -->

@@ -23,15 +23,15 @@ export const inject = ['tools']
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
-  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
+  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
 }
 
 /** Configuration schema. */
 export const Config: z<Config> = z.object({
   timeZone: z.string().default('America/New_York').description('IANA zone dates are shown in.'),
-  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft')]).default('full')
-    .description('Expose owner tools, live-tab verification, inbox triage reads, or triage reads plus unsent reply drafts.'),
+  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft'), z.const('inbox-triage')]).default('full')
+    .description('Expose owner tools, live-tab verification, inbox triage reads, triage reads plus unsent reply drafts, or those plus putting a thread back in the inbox, starring it, or labeling it.'),
 })
 
 /**
@@ -52,8 +52,9 @@ export function apply(ctx: Context, config: Config): void {
       registerVerificationTools(scoped, gmail)
       return
     }
-    const inbox = config.mode === 'inbox-only' || config.mode === 'inbox-draft'
-    const specs = gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: inbox, inboxDrafts: config.mode === 'inbox-draft' })
+    const triage = config.mode === 'inbox-triage'
+    const drafts = triage || config.mode === 'inbox-draft'
+    const specs = gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: drafts || config.mode === 'inbox-only', inboxDrafts: drafts, inboxTriage: triage })
     for (const spec of specs) registerTool(scoped, spec)
   })
 }
