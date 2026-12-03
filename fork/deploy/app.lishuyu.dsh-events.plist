@@ -34,7 +34,7 @@
         <key>DSH_AGENTS_HOME</key>
         <string>/Users/dsh-runtime/.agents</string>
         <key>PATH</key>
-        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <string>/Users/dsh-runtime/.dsh/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>LANG</key>
         <string>en_US.UTF-8</string>
     </dict>

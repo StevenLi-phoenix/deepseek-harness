@@ -97,3 +97,22 @@ if [ -d "$PREFIX/fork/skills" ]; then
   done
   echo "setup-profile: linked skills from $PREFIX/fork/skills into $HOME_DIR/skills"
 fi
+# GitHub identity per profile (fork/deploy/github-identity.py): `gh` on PATH and git's github.com credential helper
+# resolve who acts on each repository from the profile's github-identity.json, which ships with the build and is
+# refreshed here. The owner's gh login stays in place and serves every repository the map leaves to the owner;
+# a profile without the file acts as the owner everywhere. The service's git config names the bot as author.
+IDENTITY="$PREFIX/fork/deploy/github-identity.py"
+if [ -f "$IDENTITY" ]; then
+  mkdir -p "$HOME_DIR/bin"
+  for name in github-identity.py gh git-credential-github-identity; do ln -sfn "$IDENTITY" "$HOME_DIR/bin/$name"; done
+  cp "$PROFILE_SRC/github-identity.json" "$PROFILE/github-identity.json"
+  GITCONFIG="$(dirname "$HOME_DIR")/.gitconfig"
+  HELPER_KEY=credential.https://github.com.helper
+  /usr/bin/git config --file "$GITCONFIG" --unset-all "$HELPER_KEY" || true
+  /usr/bin/git config --file "$GITCONFIG" --add "$HELPER_KEY" ''
+  /usr/bin/git config --file "$GITCONFIG" --add "$HELPER_KEY" "$HOME_DIR/bin/git-credential-github-identity"
+  /usr/bin/git config --file "$GITCONFIG" credential.https://github.com.useHttpPath true
+  /usr/bin/git config --file "$GITCONFIG" user.name 'dsh-shuangge[bot]'
+  /usr/bin/git config --file "$GITCONFIG" user.email '346633139+dsh-shuangge[bot]@users.noreply.github.com'
+  echo "setup-profile: github identity map and gh/git credential helpers in $HOME_DIR/bin, git config $GITCONFIG"
+fi

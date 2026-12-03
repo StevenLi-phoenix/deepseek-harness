@@ -53,6 +53,7 @@ if [ -z "$BUILD_ONLY" ]; then
   fi
   # The profile layout must hold in throwaway homes before current points at this build.
   "$ROOT/fork/deploy/check-setup-profile.sh" "$PREFIX"
+  /usr/bin/python3 "$ROOT/fork/deploy/check-github-identity.py"
   PREVIOUS=$(readlink "$APPS/current" || true)
   ln -sfn "$PREFIX" "$APPS/current"
   echo "upgrade: $APPS/current -> $PREFIX"

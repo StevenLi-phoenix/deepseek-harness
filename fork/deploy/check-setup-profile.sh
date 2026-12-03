@@ -90,4 +90,12 @@ ln -s "$GONE" "$FRESH/profiles/event/node_modules/@deepseek-ai/dsh-renamed-away"
 [ ! -L "$FRESH/profiles/event/node_modules/@deepseek-ai/dsh-renamed-away" ] || fail "re-run kept the dead symlink"
 /usr/bin/grep -q '"extra-plugin"' "$FRESH/profiles/event/package.json" || fail "pruning dropped an owner dependency"
 
+# The GitHub identity layer: shims and credential helper link to the build, the map ships in the profile, and the
+# git config names the bot; the owner's gh login is not touched by setup.
+[ -L "$FRESH/bin/gh" ] && [ -L "$FRESH/bin/git-credential-github-identity" ] || fail "github identity shims missing"
+cmp -s "$FRESH/profiles/event/github-identity.json" "$PREFIX/fork/profiles/event/github-identity.json" || fail "github identity map differs from the shipped one"
+[ "$(/usr/bin/git config --file "$WORK/.gitconfig" credential.https://github.com.useHttpPath)" = true ] || fail "git credential config lacks useHttpPath"
+/usr/bin/git config --file "$WORK/.gitconfig" --get-all credential.https://github.com.helper | /usr/bin/grep -qF "$FRESH/bin/git-credential-github-identity" || fail "git credential helper not set"
+[ "$(/usr/bin/git config --file "$WORK/.gitconfig" user.name)" = 'dsh-shuangge[bot]' ] || fail "git author is not the bot"
+
 echo "check-setup-profile: ok ($PREFIX)"
