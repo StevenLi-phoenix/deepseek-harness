@@ -96,7 +96,8 @@ Every write of text other people can read (the card, a note, a mined meme) goes 
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin: configuration, the two modes, the schedule, the web inbox feed, and the answer-length counter |
-| [`src/service.ts`](src/service.ts) | `StyleService` (`ctx.speakingStyle`: block, panel, edits, collection, mining, notes, lookups, card updates, `health()`) |
+| [`src/agent-writes.ts`](src/agent-writes.ts) | `AgentWrites`: the agents' write path (`style_note` checks, `meme_lookup`, `persona_update`) and `normalizeCard` |
+| [`src/service.ts`](src/service.ts) | `StyleService` (`ctx.speakingStyle`: block, panel, edits, collection, mining, `health()`; its note, lookup, and card-update methods delegate to `AgentWrites`) |
 | [`src/view.ts`](src/view.ts) | The panel's types and the sample and note sources; the `./view` subpath, which `speaking-style-settings` imports type-only |
 | [`src/tools.ts`](src/tools.ts) | `meme_lookup`, `style_note` (with its per-turn limit), `persona_update` |
 | [`src/notes.ts`](src/notes.ts) | `notes.json`: memes (with `related` and `meaningSource`), traits, blocked terms, card versions |
