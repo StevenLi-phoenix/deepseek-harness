@@ -53,6 +53,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - Re-acknowledge the fork's four message-source roots after upstream's `2026-11-24-todo-reminder-source` (2026-12-01). Both histories had used the same predecessor; only the fork record's predecessor links changed, and both original schema snapshots remain.
 
 ### Fixed
+- A `job-mail` Session triages only the threads its events name (2026-12-03): the first three swept every unlabeled thread at once, so they overlapped, the Gmail per-minute quota refused 16 calls, one bulk-labeled 837 threads it had not read (course mail among them), and the owner heard about the same thread twice. The batch's worker keeps the sweep.
 - Fork services lose no data and leak no work on these paths (2026-12-03, from a review of `packages/fork`):
   - `qq`: recalling a message, expiring downloads, or pruning text deletes a media file only when no other message still uses it, and two downloads of identical bytes no longer fight over one temporary file; `qq_image` refuses to write through a symlink.
   - `wechat`: an owner message that fails to handle (for example `/help` or `/new`) is logged and the rest of its long-poll batch is still handled, without a backoff.
