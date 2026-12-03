@@ -9,6 +9,7 @@ import {
   describeRollback, mergeConfirmed, mergeToken, planMerge, planPurge, purgeConfirmed, purgeToken, reclassifyEntries,
   reviewWrite, rollbackConfirmed, rollbackToken, type MergeRequest,
 } from '../admin.ts'
+import { NO_STORE, readJsonBody } from '@deepseek-ai/dsh-service-kit'
 import { FeedbackError, type FeedbackStore } from '../feedback.ts'
 import { MAX_TEXT_CHARS } from '../entries.ts'
 import { MemoryError, type MemoryStore, type RollbackFilter } from '../store.ts'
@@ -86,7 +87,7 @@ class Refusal extends Error {
   }
 }
 
-const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: NO_STORE })
 
 function isAction(name: string): name is keyof typeof ACTION_SCHEMAS {
   return Object.hasOwn(ACTION_SCHEMAS, name)
@@ -173,15 +174,14 @@ export class MemoryHandler {
   }
 
   private async act(request: Request, started: number): Promise<Response> {
-    if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) throw new Refusal(415, 'send application/json')
     const origin = request.headers.get('origin')
     if (origin !== null && URL.parse(origin)?.host !== new URL(request.url).host) throw new Refusal(403, 'cross-origin requests are not accepted')
-    let raw: unknown
-    try {
-      raw = await request.json()
-    } catch {
-      throw new Refusal(400, 'the body is not JSON')
+    const read = await readJsonBody(request)
+    if (!read.ok) {
+      this.deps.logger.warn('owner-memory-settings: POST refused (%d) in %dms', read.answer.status, this.now() - started)
+      return read.answer
     }
+    const raw = read.body
     const name = typeof raw === 'object' && raw !== null ? (raw as { action?: unknown }).action : undefined
     if (typeof name !== 'string' || !isAction(name)) throw new Refusal(400, 'unknown action')
     const { action: _action, ...fields } = raw as Record<string, unknown>

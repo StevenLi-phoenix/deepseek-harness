@@ -231,6 +231,21 @@ describe('purge', () => {
     expect(left).not.toContain(secret.id)
   })
 
+  it('replaces the snapshot and the history whole instead of truncating them, leaving no temporary file', async () => {
+    const memory = await store()
+    const secret = (await memory.save({ text: 'private thing', category: 'identity' })).entry
+    day = '2026-10-24'
+    await memory.save({ id: secret.id, text: 'private thing v2', category: 'identity' })
+    const snapshot = join(memory.snapshotDir, 'memory-2026-10-24.jsonl')
+    const before = { snapshot: (await stat(snapshot)).ino, history: (await stat(memory.historyFile)).ino }
+    await memory.purge(secret.id)
+    // A crash during an in-place rewrite would leave a truncated file; a rename swaps in a new inode.
+    expect((await stat(snapshot)).ino).not.toBe(before.snapshot)
+    expect((await stat(memory.historyFile)).ino).not.toBe(before.history)
+    expect((await stat(snapshot)).mode & 0o777).toBe(0o600)
+    for (const dir of [memory.snapshotDir, join(memory.file, '..')]) expect((await readdir(dir)).filter(name => name.endsWith('.tmp'))).toEqual([])
+  })
+
   it('erases an entry from the file, the history, every snapshot, and the waiting writes', async () => {
     const memory = await store()
     const secret = (await memory.save({ text: 'private thing', category: 'identity' })).entry
