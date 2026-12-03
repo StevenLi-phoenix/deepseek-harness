@@ -7,11 +7,8 @@ name = "AMS escalation gate to dsh events"
 secrets = ["EVENT_INGEST_TOKEN"]
 
 [start]
-argv = ["/opt/homebrew/bin/node", "/Users/Shared/dsh/current/fork/deploy/journal-gate.mjs", "--", "/Users/dsh-runtime/ams/.venv/bin/python", "-m", "ams", "watch", "journal", "--journal-config", "/Users/dsh-runtime/work/ga-watch/journal.toml"]
+argv = ["/opt/homebrew/bin/node", "/Users/Shared/dsh/current/fork/deploy/journal-gate.mjs", "--", "/Users/dsh-runtime/ams/.venv/bin/python", "-m", "ams", "watch", "journal", "--journal-config", "/Users/dsh-runtime/work/ga-watch/journal.toml", "--state-dir", "/Users/dsh-runtime/.ams"]
 workdir = "/Users/dsh-runtime"
-
-[env]
-AMS_STATE_DIR = "/Users/dsh-runtime/.ams"
 
 [runtime]
 kind = "none"
