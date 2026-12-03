@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The fork's channel services (Bilibili, WeChat, the QQ bot, the QQ observer), the event bus, and its tools do the same plumbing, so they share one copy of it. Background work is tracked and drained before storage closes, a retry pause ends early on demand, chat Sessions are opened with their presets and claimed by the owner relay, Settings routes read JSON actions the same way, the content guard and the meme miner make their one model call through the same code, every caught value is logged and returned by the same message rule, and every time zone field is checked at load the same way.
+The fork's channel services, the event bus, and their tools do the same plumbing, so they share one copy of it. Background work is tracked and drained before storage closes, a retry pause ends early on demand, chat Sessions open with their presets and are claimed by the owner relay, Settings routes read JSON actions alike, the content guard and the meme miner make their one model call through the same code, and caught values and time zone fields are reported and checked by one rule each.
 
 ## Table of Contents
 
