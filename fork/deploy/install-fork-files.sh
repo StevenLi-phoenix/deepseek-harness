@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT=${1:?checkout}
 PREFIX=${2:?installed prefix}
 mkdir -p "$PREFIX/fork/deploy" "$PREFIX/fork/profiles" "$PREFIX/fork/bundles"
-for script in setup-profile.sh github-identity.py wechat-login.mjs qqbot-login.mjs memory-import.mjs memory-admin.mjs disk-watch.mjs; do
+for script in setup-profile.sh github-identity.py wechat-login.mjs qqbot-login.mjs memory-import.mjs memory-admin.mjs disk-watch.mjs journal-gate.mjs; do
   [ ! -f "$ROOT/fork/deploy/$script" ] || cp "$ROOT/fork/deploy/$script" "$PREFIX/fork/deploy/"
 done
 [ ! -d "$ROOT/fork/profiles/event" ] || /usr/bin/rsync -rlpc --delete "$ROOT/fork/profiles/event/" "$PREFIX/fork/profiles/event/"

@@ -52,7 +52,7 @@ export const NODES: readonly FlowNode[] = [
   {
     id: 'notifySession', cell: [3, 3], tracks: { subscriptions: ['notify-funnel'] }, role: 'agent', title: '通知台', manage: 'event-subscriptions', wired: 'partial',
     via: 'subscription notify-funnel · preset notify',
-    gap: '接主机的非紧急通知、autocut 待确认和失败、B站账号的告警与审核结果，走便宜路由；自动修复和 AMS 的分支还没接进来；紧急的主机告警（磁盘满）不进通知台，直接交主智能体，回复越过勿扰。',
+    gap: '接主机的非紧急通知、AMS 告警闸门的结论（host.ams.warn）、autocut 待确认和失败、B站账号的告警与审核结果，走便宜路由；紧急的主机告警（磁盘满）不进通知台，直接交主智能体，回复越过勿扰。',
   },
   {
     id: 'qqSessions', cell: [1, 7], needs: 'qq', role: 'agent', title: 'QQ 群摘要', service: 'dsh', manage: 'claude-code-sessions', wired: 'partial',
@@ -60,7 +60,7 @@ export const NODES: readonly FlowNode[] = [
   },
   {
     id: 'amsGroup', cell: [1, 5], role: 'agent', title: '服务告警分组', service: 'dsh', manage: 'claude-code-sessions', wired: 'partial',
-    via: 'ga-watch journal Monitor', gap: '分组在 Monitor 的闸门里（新问题、12 小时后复发、抖动），不是 DSH 里的 Session。',
+    via: 'AMS service journal-gate (ams watch journal) → host.ams.warn', gap: '分组在 AMS 的闸门里（新问题、12 小时后复发、抖动），不是 DSH 里的 Session；闸门的每条结论作为事件进通知台。',
   },
   {
     id: 'repairQ', cell: [2, 4], role: 'cond', title: '自动修复？', wired: 'partial', via: 'skill ams-repair (the main agent judges)',

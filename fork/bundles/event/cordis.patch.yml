@@ -255,7 +255,8 @@
             coalesceMs: 0
             maxPerHour: 6
           # The notification desk (message flow page, 通知台): host notices that are not urgent, autocut runs, the
-          # Bilibili account's alerts and review results, CI findings, and monitor output reach one long Session that
+          # Bilibili account's alerts and review results, CI findings, monitor output, and the AMS escalation gate's
+          # findings (`host.ams.warn`, posted by the AMS service `journal-gate`) reach one long Session that
           # filters and sums them up and tells the main agent only what needs the owner. Urgent host kinds stay on
           # `host-alerts`, which waits for no 10-minute batch. The `notify` preset has no tools, and the Session runs on
           # the cheap route `opencode` (see `ci` below), as does `qq-main`.
@@ -302,6 +303,10 @@
                 bili.reply.*) and video review results and stats (bili.archive.*, bili.stats.*). You are the
                 notification desk: filter and sum up. Your answer goes to the main agent, which decides what the
                 owner hears.
+                A host.ams.warn event is one finding of the AMS escalation gate about a resident service: a new
+                cause, a cause back after 12 hours, a flapping cause, or a service that is down or restarted. Pass
+                each new finding on in one line that keeps the service, message, and source it names, because the
+                main agent judges whether it can be repaired; a finding you already passed on is a count.
                 This Session remembers the earlier batches, so a notice that repeats is one line with a count,
                 and a notice you already told the owner about stays silent. Answer exactly NO_REPLY unless the
                 owner has something to do or needs to know: a warning that keeps coming back, a failure whose

@@ -1,11 +1,11 @@
 ---
 name: ams-repair
-description: 常驻服务告警的自动修复判断：ga-watch 的 Monitor 打出 [新问题]，或 `ams escalations` 里出现一条你要处理的记录时用。先判断这个问题能不能交给 Claude Code 修，能修就用 cc_start 起一个会话去修，不能修就照常把告警告诉主人。修只到“改好、测过、留在分支上”为止，部署和重启要主人点头。
+description: 常驻服务告警的自动修复判断：通知台转来 AMS 告警闸门的一条结论（[新问题]、[旧问题重现]、[反复出现]、[服务异常] 这类），或 `ams escalations` 里出现一条你要处理的记录时用。先判断这个问题能不能交给 Claude Code 修，能修就用 cc_start 起一个会话去修，不能修就照常把告警告诉主人。修只到“改好、测过、留在分支上”为止，部署和重启要主人点头。
 ---
 
 # ams-repair（常驻服务告警的自动修复）
 
-你是唯一的大脑，Claude Code 是手：告警由 AMS 的 escalation journal 经 ga-watch 的 Monitor 交给你，你判断；能修的交给 Claude Code，你读它的结果再决定怎么告诉主人。这个技能只管“要不要修、怎么交代、修完怎么汇报”，不替代 AMS 的告警闸门（新问题 / 12 小时后复发 / 抖动）。
+你是唯一的大脑，Claude Code 是手：告警由 AMS 的 escalation journal 经告警闸门（AMS 服务 `journal-gate`）和通知台交给你，你判断；能修的交给 Claude Code，你读它的结果再决定怎么告诉主人。这个技能只管“要不要修、怎么交代、修完怎么汇报”，不替代 AMS 的告警闸门（新问题 / 12 小时后复发 / 抖动）。
 
 ## 1. 判断：能不能自动修
 

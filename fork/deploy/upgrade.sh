@@ -43,6 +43,7 @@ elif [ ! -d "$DIST/dsh" ]; then
   mv "$DIST/dsh.partial" "$DIST/dsh"
 fi
 "$ROOT/fork/deploy/check-prune-builds.sh"
+"$ROOT/fork/deploy/check-journal-gate.sh"
 # Only this commit's tarballs stay: every deploy adds a directory, and any commit rebuilds from git.
 "$ROOT/fork/deploy/prune-builds.sh" --dist "${DIST%/*}" "$SHA"
 if [ -z "$BUILD_ONLY" ]; then
