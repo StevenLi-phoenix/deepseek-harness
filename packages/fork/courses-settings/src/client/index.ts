@@ -9,8 +9,9 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { COURSES_POLL_ROUTE, COURSES_ROUTE } from '../view.ts'
-import { CoursesLoader, createCoursesStore, parseView } from './courses.ts'
+import { ResourceLoader, createResourceStore, requestJson } from '@deepseek-ai/dsh-settings-kit/client'
+import { COURSES_POLL_ROUTE, COURSES_ROUTE, type CoursesView } from '../view.ts'
+import { parseView } from './courses.ts'
 import { CoursesSection, type CoursesInjected } from './CoursesSection.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
@@ -33,20 +34,16 @@ export const inject = ['slots', 'locale']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'courses-settings: dictionaries')
   const t = ctx.locale.bind(NS)
-  const store = createCoursesStore()
-  const answer = async (response: Response) => {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return parseView(await response.json())
-  }
-  const loader = new CoursesLoader(
-    store,
-    // Document-relative, so a served mount keeps working; the sign-in cookie rides along.
-    async () => answer(await fetch(COURSES_ROUTE, { credentials: 'same-origin', cache: 'no-store' })),
-    async () => answer(await fetch(COURSES_POLL_ROUTE, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}' })),
-  )
+  const store = createResourceStore<CoursesView>()
+  // Document-relative routes, so a served mount keeps working; the sign-in cookie rides along.
+  const loader = new ResourceLoader('[courses-settings] course deadline status', store, () => requestJson<unknown>(COURSES_ROUTE).then(parseView))
   // One function each for the registration's lifetime, so the section's polling effect never restarts on re-render.
   const refresh = (): void => { void loader.refresh() }
-  const checkNow = (): void => { void loader.checkNow() }
+  const checkNow = (): void => {
+    void loader.act('poll', () => requestJson<unknown>(COURSES_POLL_ROUTE, { body: {} }).then(parseView)).then((accepted) => {
+      if (!accepted) store.update((draft) => { draft.stale = true })
+    })
+  }
   const injected = (): CoursesInjected => ({ hooks: { courses: store }, refresh, checkNow })
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'courses', order: SECTION_ORDER, label: () => t('nav'), locale: NS, inject: injected,

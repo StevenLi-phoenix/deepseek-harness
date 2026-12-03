@@ -1,33 +1,18 @@
 /**
- * The section's store and loader: one request at a time, shared by every caller, keeping the last answer through
- * failures; a poll now (POST) replaces the answer with the one it returns. Also the text of each card, decided
- * without a DOM.
+ * The section's reading and the text of each card, decided without a DOM. The store and the loader (one request at a
+ * time, the last answer kept through failures; a poll now replaces the answer with the one it returns) are
+ * `@deepseek-ai/dsh-settings-kit`'s.
  */
 
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { shareInFlight } from '@deepseek-ai/dsh-settings-kit/client'
+import type { ResourceState } from '@deepseek-ai/dsh-settings-kit/client'
 import type { CoursesView, PollView, SyncView, UpcomingView } from '../view.ts'
 import type { CoursesKey } from './locales.ts'
 
 /** How often the open section refreshes. */
 export const POLL_INTERVAL_MS = 15_000
 
-/** What the section renders. */
-export interface CoursesState {
-  view: CoursesView | null
-  /** The last read failed, so `view` (if any) is older. */
-  stale: boolean
-  /** A poll now is running. */
-  checking: boolean
-}
-
-/**
- * A store for the section.
- * @returns a store holding the not-yet-loaded state.
- */
-export function createCoursesStore(): SnapshotStore<CoursesState> {
-  return createSnapshotStore<CoursesState>({ view: null, stale: false, checking: false })
-}
+/** What the section renders: `busy.poll` is a poll now running, and a failed one leaves the read stale. */
+export type CoursesState = ResourceState<CoursesView>
 
 /**
  * Check a route answer's outer fields. The Host half of this package wrote the body.
@@ -40,54 +25,6 @@ export function parseView(body: unknown): CoursesView {
     throw new Error('unexpected course deadline answer')
   }
   return body as CoursesView
-}
-
-/** Reads the status into the store, and runs a poll now. */
-export class CoursesLoader {
-  /**
-   * @param store - the store the section renders.
-   * @param read - `GET api/courses`.
-   * @param check - `POST api/courses.poll`.
-   */
-  constructor(
-    private readonly store: SnapshotStore<CoursesState>,
-    private readonly read: () => Promise<CoursesView>,
-    private readonly check: () => Promise<CoursesView>,
-  ) {}
-
-  /**
-   * Read the status once.
-   * @returns settlement after the answer is published; concurrent callers share the request in flight.
-   */
-  readonly refresh: () => Promise<void> = shareInFlight(() => this.apply(this.read))
-
-  /**
-   * Run one poll on the Host; a second call while one runs does nothing.
-   * @returns settlement after the poll's answer is published.
-   */
-  async checkNow(): Promise<void> {
-    if (this.store.getSnapshot().checking) return
-    this.store.update((draft) => { draft.checking = true })
-    try {
-      await this.apply(this.check)
-    } finally {
-      this.store.update((draft) => { draft.checking = false })
-    }
-  }
-
-  private async apply(source: () => Promise<CoursesView>): Promise<void> {
-    let view: CoursesView | undefined
-    try {
-      view = await source()
-    } catch {
-      // Warn when the reading goes stale, not on every refresh after that.
-      if (!this.store.getSnapshot().stale) console.warn('[courses-settings] course deadline status read failed')
-    }
-    this.store.update((draft) => {
-      draft.stale = view === undefined
-      if (view !== undefined) draft.view = view
-    })
-  }
 }
 
 /** The section's `t`. */
