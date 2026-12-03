@@ -43,7 +43,7 @@ export interface Config {
 }
 
 /** Schemastery validation for {@link Config}. */
-export const Config: z<Config> = z.object({
+export const Config: z<Partial<Config>, Config> = z.object({
   enforce: z.boolean().default(true),
   ownerOnlyTools: z.array(z.string()).default(['cc_send', 'cc_start']),
   auditedTools: z.array(z.string()).default(['schedule_create', 'watch_create']),
