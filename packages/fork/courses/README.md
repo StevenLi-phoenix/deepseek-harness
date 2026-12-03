@@ -53,7 +53,7 @@ Mount it at the root of a process that also mounts the storage domain facility, 
 - **Checkpoints** — before an on-time deadline (`due_at`), a poll sends the smallest checkpoint already crossed, once. A first start or an outage that crossed several sends one message.
 - **Late window** — once `due_at` passed and `late_at` or `closes_at` is still ahead, the task is told once as missed, then at the late checkpoints before the earlier of those two.
 - **Done** — a task whose submission is `submitted` or whose progress is `completed` is never reminded; the service's `report` already leaves out work it counts as done.
-- **Once** — a reminder's key is its phase, task, deadline, and checkpoint, stored after the channel accepted the message; a moved deadline starts its checkpoints again; a failed send is retried by the next poll.
+- **Once** — a reminder's key is its phase, task, deadline, and checkpoint, stored before the message is sent and removed again when the channel does not accept it; a moved deadline starts its checkpoints again; a failed send is retried by the next poll.
 - **One message per poll** — every reminder of a poll goes into one message, late windows first; a part (`parent_task_id`) reminded at its parent's deadline is folded into the parent's line.
 - **Outlook** — after the reminders, every message lists "what else is due in the next 72 hours": the other unfinished tasks whose deadline (or, in a late window, whose late deadline) falls within 72 hours, soonest first, one line each with the time left, ⚠️ for a missed on-time deadline that can still be submitted late, at most 6 lines and then `另有 N 项`. It tells the owner which deadline is really the most urgent. The outlook only informs: its tasks are not marked as reminded and still get their own checkpoints.
 - **Quiet** — while quiet, nothing is sent and nothing is marked; the first poll after it sends whatever checkpoint is current then.
@@ -115,7 +115,7 @@ Append-only; the notice follows the reusable request prefix and does not invalid
 <a id="known-limitations-and-deferred-work"></a>
 
 - **Accepted is not delivered** — the WeChat channel queues a message when the reply window is closed (the owner wrote nothing for about 24 hours, or its replies are used up) and sends it after the owner's next message; the stored key then marks a message that is waiting, not one the owner saw.
-- **At least once** — a crash after the channel accepted a message and before the keys are stored sends that message again on the next poll.
+- **At most once** — a crash after the keys are stored and before the channel accepted the message, or a failed removal of the keys after a refused send, leaves a reminder marked as sent that the owner never got; a reminder is never sent twice.
 - **Records only as fresh as the sync** — reminders follow what the course records say; a deadline the sync has not seen yet is not reminded, which is why a broken sync is told.
 
 <a id="dev-note"></a>

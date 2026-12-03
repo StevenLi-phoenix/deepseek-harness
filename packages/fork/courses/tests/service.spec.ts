@@ -80,6 +80,8 @@ interface MountOptions {
   throwValue?: () => unknown
   noNotifier?: boolean
   noPresence?: boolean
+  /** Runs once the notifier took a message. */
+  afterSend?: () => void
 }
 
 async function mount(options: MountOptions = {}) {
@@ -108,6 +110,7 @@ async function mount(options: MountOptions = {}) {
         if (thrown !== undefined) throw thrown
         if (options.failSend?.() === true) throw new Error('storage failed')
         sent.push(note)
+        options.afterSend?.()
       },
     } as never)
   }
@@ -212,6 +215,29 @@ describe('polling', () => {
     expect(await courses.poll('manual')).toMatchObject({ outcome: 'sent' })
     expect(sent).toHaveLength(1)
     expect(courses.status().notes.map(note => note.outcome)).toEqual(['sent', 'failed'])
+  })
+
+  it('never sends a reminder twice when storage fails after the owner was messaged', async () => {
+    const service = fakeService()
+    service.items = [taskRow('a', START + 5 * H)]
+    const pool = new MemoryMediaPool()
+    const { courses, sent } = await mount({ pool, afterSend: () => { pool.failNextWrites = 1 } })
+    await expect(courses.poll('manual')).rejects.toThrow('injected write failure')
+    expect(sent).toHaveLength(1)
+    expect(await courses.poll('manual')).toMatchObject({ reminders: 0, outcome: 'none' })
+    expect(sent).toHaveLength(1)
+  })
+
+  it('sends nothing when the reminder keys cannot be stored, and retries on the next poll', async () => {
+    const service = fakeService()
+    service.items = [taskRow('a', START + 5 * H)]
+    const pool = new MemoryMediaPool()
+    const { courses, sent } = await mount({ pool })
+    pool.failNextWrites = 1
+    await expect(courses.poll('manual')).rejects.toThrow('injected write failure')
+    expect(sent).toHaveLength(0)
+    expect(await courses.poll('manual')).toMatchObject({ reminders: 1, outcome: 'sent' })
+    expect(sent).toHaveLength(1)
   })
 
   it('sends nothing and arms no timer while disabled; a manual poll still refreshes the status', async () => {
