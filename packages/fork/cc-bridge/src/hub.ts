@@ -13,10 +13,12 @@
  * process of this account could claim to be a session, and the account is the agent's own.
  */
 
-import { mkdir, chmod, rename, stat, unlink, writeFile, readdir, readFile } from 'node:fs/promises'
+import { chmod, stat, unlink, readdir, readFile, mkdir } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { Registry, processStart, publicView, type SessionRecord, type SessionView, type StartOf } from './registry.ts'
 import { LINE_LIMIT, addressPath, buildFrame, encodeAddress, parseWrapper, readPeerToken } from './wire.ts'
 
@@ -99,7 +101,6 @@ class Keyed {
   }
 }
 
-const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const preview = (text: string, n = 60): string => {
   const flat = text.split(/\s+/u).filter(Boolean).join(' ')
   return flat.length <= n ? flat : `${flat.slice(0, n)}...`
@@ -189,9 +190,7 @@ export class PeerHub {
       name: this.o.peerName, nameSource: 'user', nameSince: stamp, status: 'idle', updatedAt: stamp, statusUpdatedAt: stamp, dshBridge: true,
     }
     try {
-      await mkdir(this.o.sessionsDir, { recursive: true, mode: 0o700 })
-      await writeFile(`${path}.tmp`, JSON.stringify(record), { mode: 0o644 })
-      await rename(`${path}.tmp`, path)
+      await writeFileAtomic(path, JSON.stringify(record), { mode: 0o644, dirMode: 0o700 })
       this.peerRecord = path
     } catch (error: unknown) {
       this.o.logger.warn(`cc-bridge: peer record not written, ListAgents will not list "${this.o.peerName}": ${errorText(error)}`)

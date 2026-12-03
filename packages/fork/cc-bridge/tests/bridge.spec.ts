@@ -51,14 +51,21 @@ async function mount(options: Options = {}) {
   }
   await ctx.plugin(Bridge, config)
   await until(() => logs.some(line => line.includes('inbox ')))
-  const call = async (agent: unknown, name: string, args: unknown): Promise<Record<string, unknown>> => {
+  const call = async (
+    agent: unknown,
+    name: string,
+    args: unknown,
+    signal: AbortSignal = new AbortController().signal,
+  ): Promise<Record<string, unknown>> => {
     const batch = await ctx.tools.execute({
-      signal: new AbortController().signal,
+      signal,
       calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }],
       ...agent === undefined ? {} : { agent: agent as never },
     })
     const block = batch.results[0]!.result.content.find(item => item.type === 'text')
-    return block?.type === 'text' ? JSON.parse(block.text) as Record<string, unknown> : {}
+    if (block?.type !== 'text') return {}
+    // The runtime replaces the result of an aborted call with its own `Error: ...` text.
+    return block.text.startsWith('Error: ') ? { error: block.text } : JSON.parse(block.text) as Record<string, unknown>
   }
   return { ctx, session, dirs, told, logs, call, inbox: `${dirs.stateDir}/cc.sock` }
 }
@@ -289,6 +296,20 @@ describe('cc_start', () => {
       error: 'session never-up was started but did not register within 45 s; check cc_list_sessions, or stop it with cc_stop',
     })
     expect(tmux.sessions()).toEqual(['never-up'])
+  })
+
+  it('stops waiting for the session to register when the call is cancelled', async () => {
+    const { call, logs } = await mountWithTmux()
+    const controller = new AbortController()
+    const list = vi.spyOn(PeerHub.prototype, 'list').mockImplementation(() => {
+      controller.abort()
+      return Promise.resolve([])
+    })
+    const started = performance.now()
+    expect(await call(CHAT, 'cc_start', { name: 'cancelled' }, controller.signal)).toEqual({ error: 'Error: tool call aborted' })
+    expect(performance.now() - started).toBeLessThan(900)
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(logs).toContainEqual(expect.stringContaining('cc_start "cancelled" was cancelled before the session registered'))
   })
 
   it('logs and returns a refusal from the spawner', async () => {
