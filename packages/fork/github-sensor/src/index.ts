@@ -4,6 +4,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-timer'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { BusEventInput } from '@deepseek-ai/dsh-event-bus'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { WebhookRuleId } from '@deepseek-ai/dsh-webhook'
 // Type-only: merges the `github` delivery event (`{ name, payload }`) into the webhook runtime's event map.
@@ -204,11 +205,6 @@ function watchProblem(ref: string, spec: RepoWatch): string | undefined {
 /** The polling fields of a stored watch. */
 function toRepoWatch(record: WatchRecord): RepoWatch {
   return { repo: record.repo, watch: record.watch, ...(record.branch === undefined ? {} : { branch: record.branch }) }
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Seconds from a header, or undefined when absent or not a positive number. */
@@ -505,7 +501,10 @@ export class GithubSensor extends Service {
   /** Start one tick unless one is running, the domain is not open, or the sensor is stopping. */
   private startTick(): void {
     if (this.current !== undefined || this.domain === undefined || this.stopping) return
-    this.current = this.tick(this.domain).finally(() => {
+    this.current = this.tick(this.domain).catch((error: unknown) => {
+      // A storage failure must neither escape as an unhandled rejection nor stop disposal from closing the domain.
+      this.ctx.logger.warn(`github-sensor: tick failed: ${errorText(error)}`)
+    }).finally(() => {
       this.current = undefined
       if (!this.rerun) return
       this.rerun = false
