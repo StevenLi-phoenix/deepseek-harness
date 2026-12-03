@@ -1417,7 +1417,7 @@ describe('SmartRecruiters experience title typing', () => {
     await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer Intern')).rejects.toThrow(/did not retain the experience title/u)
     expect(input).toHaveBeenCalledTimes(1)
     expect(title.value).toBe('')
-    expect(LOG.info.mock.calls.some(call => call[0].includes('experience title committed'))).toBe(false)
+    expect(LOG.info.mock.calls.some(([message]) => typeof message === 'string' && message.includes('experience title committed'))).toBe(false)
     await session.close()
   })
 })

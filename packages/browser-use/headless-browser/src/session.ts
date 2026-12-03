@@ -2536,7 +2536,7 @@ export class HeadlessBrowserSession {
     try {
       const pageUrl = page.url()
       await pinned.focus()
-      for (const key of ['ControlOrMeta+A', 'Backspace', ...text]) {
+      for (const key of ['ControlOrMeta+A', 'Backspace', ...Array.from(text)]) {
         this.#assertFieldPage(page, pageUrl, resolution)
         if (!await pinned.evaluate(hasFieldFocus)) throw new Error(`${resolution.ref} lost focus before all date digits were typed`)
         await page.keyboard.press(key)
@@ -4148,9 +4148,9 @@ function writeTitleEvents(field: Element, text: string): void {
     || field.type !== 'text' || field.readOnly || field.matches(':disabled')) {
     throw new Error('the experience title is no longer focused and editable')
   }
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  if (setValue === undefined) throw new Error('the page has no native text input setter')
-  setValue.call(field, text)
+  const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+  if (value?.set === undefined) throw new Error('the page has no native text input setter')
+  value.set.call(field, text)
   field.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   field.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
 }

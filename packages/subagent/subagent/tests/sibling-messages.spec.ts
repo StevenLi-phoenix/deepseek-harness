@@ -431,7 +431,7 @@ describe('agent names', () => {
     vi.spyOn(ctx.subagents, 'rootNameOf').mockReturnValue('shuangge')
     expect(ctx.subagents.namesOf(parent)).toEqual({ self: 'shuangge' })
     await expect(startNamed(ctx, parent, 'x', 'shuangge')).rejects.toMatchObject({
-      code: 'INVALID_AGENT_NAME', message: expect.stringContaining('other than "shuangge"'),
+      code: 'INVALID_AGENT_NAME', message: expect.stringContaining('other than "shuangge"') as string,
     })
     const branch = await startNamed(ctx, parent, 'branch', 'reviewer')
     const branchAgent = await running(ctx, branch.childId)
