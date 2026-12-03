@@ -4,13 +4,13 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { BiliSvc } from './bili-svc.ts'
 import {
   BiliEvidenceRefusedError, commentsOf, defaultSaltFile, loadSalt, ownMidsOf, senderKey,
   type BiliEvidence, type BiliEvidenceItem, type CommentCache,
 } from './evidence.ts'
 import type { SessionGate } from './session-gate.ts'
-import { errorText } from './values.ts'
 
 /** How long the creator's own account ids from `/v1/status` are trusted before they are read again. */
 const OWN_MIDS_TTL_MS = 10 * 60_000
@@ -100,8 +100,16 @@ export function createEvidence(deps: EvidenceDeps): BiliEvidence {
         throw new BiliEvidenceRefusedError('turn_cap', `at most ${config.callsPerTurn} evidence calls per turn`)
       }
       const wanted = [...new Set(ids.filter(id => /^[1-9]\d{0,18}$/.test(id)))].slice(0, config.evidence.maxIds).map(Number)
-      salt ??= loadSalt(config.evidence.saltFile ?? defaultSaltFile())
-      const key = await salt
+      const loading = salt ??= loadSalt(config.evidence.saltFile ?? defaultSaltFile())
+      let key: string
+      try {
+        key = await loading
+      } catch (error: unknown) {
+        // A failed load is not kept: the next call reads the file again instead of replaying this failure until restart.
+        salt = undefined
+        ctx.logger.warn(`tool-up: the sender-key salt could not be loaded: ${errorText(error)}`)
+        throw error
+      }
       const known = await ownKnown()
       const found: BiliEvidenceItem[] = []
       let read = 0

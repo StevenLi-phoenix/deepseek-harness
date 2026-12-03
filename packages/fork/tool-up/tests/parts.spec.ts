@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BiliSvc, errorCode, tokenReader, untrusted, type Env } from '../src/bili-svc.ts'
 import { OwnAccounts } from '../src/evidence-service.ts'
 import { sessionGate } from '../src/session-gate.ts'
-import { assertNever, errorText, int, str } from '../src/values.ts'
+import { assertNever, int, str } from '../src/values.ts'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -152,11 +152,6 @@ describe('sessionGate', () => {
 })
 
 describe('values', () => {
-  it('turns anything thrown into text', () => {
-    expect(errorText(new Error('boom'))).toBe('boom')
-    expect(errorText('plain')).toBe('plain')
-  })
-
   it('takes a string argument or nothing, and an integer argument or the fallback', () => {
     expect(str('a')).toBe('a')
     expect(str(3)).toBe('')

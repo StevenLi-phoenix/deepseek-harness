@@ -8,12 +8,13 @@ import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 // Type-only: the `compaction/summary` Session event.
 import type {} from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { errorText, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { guardOf, type GuardVerdict } from './guard.ts'
 import { ChannelNotes, defaultNotesFile, renderNotesBlock, type NoteGate, type NoteOutcome } from './notes.ts'
 import type { SessionGate } from './session-gate.ts'
-import { assertNever, errorText, str } from './values.ts'
+import { assertNever, str } from './values.ts'
 
 /** Source kind of the channel-notes block; declared in `MessageSourceMap` by the plugin entry. */
 const SOURCE_KIND = 'tool-up' as const
@@ -74,7 +75,7 @@ export function mountNotes(ctx: Context, config: NotesConfig, gate: SessionGate)
       op: { type: 'string', required: true, enum: ['add', 'remove'], description: 'add or remove.' },
       text: { type: 'string', required: true, description: `The note (add), or the note's text or id (remove); at most ${config.notes.maxChars} characters.` },
     },
-    output: { schema: JSON_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+    output: { schema: JSON_SCHEMA, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {
       const sessionId = exec.agent?.session.id
       const refused = gate.refusal(sessionId)
