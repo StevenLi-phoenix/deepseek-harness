@@ -79,6 +79,16 @@ describe('pause', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('ends at once on a signal that has already aborted, arming no timer and taking no slot', async () => {
+    vi.useFakeTimers()
+    const abort = new AbortController()
+    abort.abort()
+    const slot: WakeSlot = { wake: undefined }
+    await pause(600_000, abort.signal, slot)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(slot.wake).toBeUndefined()
+  })
+
   it('keeps the wake of a later pause when an earlier one ends', async () => {
     vi.useFakeTimers()
     const signal = new AbortController().signal

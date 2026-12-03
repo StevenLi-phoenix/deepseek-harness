@@ -1,5 +1,5 @@
 ---
-description: "Host helpers the fork's long-running services and tools share: tracked background work and an abortable pause, the Sessions a channel opens and hands to the owner relay, a JSON Settings route's body and errors, one model call without a Session, and JSON tool output."
+description: "Host helpers the fork's long-running services and tools share: tracked background work and an abortable pause, the Sessions a channel opens and hands to the owner relay, a JSON Settings route's body and errors, one model call without a Session, JSON tool output, and the message of a caught value."
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The fork's channel services (Bilibili, WeChat, the QQ bot, the QQ observer), the event bus, and its tools do the same plumbing, so they share one copy of it. Background work is tracked and drained before storage closes, a retry pause ends early on demand, chat Sessions are opened with their presets and claimed by the owner relay, Settings routes read JSON actions the same way, and the content guard and the meme miner make their one model call through the same code.
+The fork's channel services (Bilibili, WeChat, the QQ bot, the QQ observer), the event bus, and its tools do the same plumbing, so they share one copy of it. Background work is tracked and drained before storage closes, a retry pause ends early on demand, chat Sessions are opened with their presets and claimed by the owner relay, Settings routes read JSON actions the same way, the content guard and the meme miner make their one model call through the same code, and every caught value is logged and returned by the same message rule.
 
 ## Table of Contents
 
@@ -42,7 +42,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`BackgroundWork` keeps one chain of serialized storage writes (a rejection reaches its caller and the chain goes on), tracked work whose failure goes to the callback, and held work whose outcome stays the caller's; `drain()` waits for all of it. `pause(ms, signal, slot)` ends on its timer, on abort, or through `slot.wake`, which it clears unless a later pause took it. `unavailableReason` keeps a stored Session that resolves and throws while its agent is busy or its writer held; `openPresetSession` checks the permission preset before it creates anything; `forgetOldest` drops the oldest remembered Sessions; `joinRelay` claims the stored Sessions once storage is open and nothing after the channel left. `readJsonAction` answers 415 or 400 without repeating the body. `callModelOnce` runs at temperature 0 and, on an explicit route, at the lightest reasoning effort offered.
+`BackgroundWork` keeps one chain of serialized storage writes (a rejection reaches its caller and the chain goes on), tracked work whose failure goes to the callback, and held work whose outcome stays the caller's; `drain()` waits for all of it. `pause(ms, signal, slot)` ends on its timer, on abort, or through `slot.wake`, which it clears unless a later pause took it; on a signal that has already aborted it ends at once. `unavailableReason` keeps a stored Session that resolves and throws while its agent is busy or its writer held; `openPresetSession` checks the permission preset before it creates anything; `forgetOldest` drops the oldest remembered Sessions; `joinRelay` claims the stored Sessions once storage is open and nothing after the channel left. `readJsonAction` answers 415 or 400 without repeating the body. `callModelOnce` runs at temperature 0 and, on an explicit route, at the lightest reasoning effort offered. `errorText` reads an `Error` by its message and any other value as its string.
 
 | File | Role |
 |---|---|
@@ -52,6 +52,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 | [`src/json-route.ts`](src/json-route.ts) | `readJsonAction`, `readJsonBody`, `jsonFailure`, `NO_STORE` |
 | [`src/model-call.ts`](src/model-call.ts) | `callModelOnce` |
 | [`src/tool-output.ts`](src/tool-output.ts) | `ERROR_SCHEMA`, `renderJson`, `renderWrapped` |
+| [`src/error-text.ts`](src/error-text.ts) | `errorText` |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 

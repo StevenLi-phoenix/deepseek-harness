@@ -1,5 +1,5 @@
 ---
-description: "fork 各常驻服务和工具共用的 Host 端帮助代码：被跟踪的后台工作和可中止的等待、频道打开并交给主人中继的 Session、JSON 设置路由的请求体与错误、一次不经 Session 的模型调用，以及 JSON 工具的输出。"
+description: "fork 各常驻服务和工具共用的 Host 端帮助代码：被跟踪的后台工作和可中止的等待、频道打开并交给主人中继的 Session、JSON 设置路由的请求体与错误、一次不经 Session 的模型调用、JSON 工具的输出，以及捕获值的消息文本。"
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-fork 的频道服务（B 站、微信、QQ 机器人、QQ 观察者）、事件总线和它们的工具做着同样的底层活，所以共用这一份代码。后台工作被跟踪，在存储关闭前等它们结束；重试等待可以随时提前结束；聊天 Session 按预设打开并由主人中继认领；设置路由用同样的方式读取 JSON 动作；内容守卫和梗挖掘器通过同一段代码完成各自的那一次模型调用。
+fork 的频道服务（B 站、微信、QQ 机器人、QQ 观察者）、事件总线和它们的工具做着同样的底层活，所以共用这一份代码。后台工作被跟踪，在存储关闭前等它们结束；重试等待可以随时提前结束；聊天 Session 按预设打开并由主人中继认领；设置路由用同样的方式读取 JSON 动作；内容守卫和梗挖掘器通过同一段代码完成各自的那一次模型调用；捕获到的值都按同一条规则取消息文本来记录和返回。
 
 ## 目录
 
@@ -42,7 +42,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 <details>
 <summary>实现细节——点击展开</summary>
 
-`BackgroundWork` 维护一条串行的存储写入链（某次失败交给它的调用方，链继续往下走）、失败只交给回调的被跟踪工作，以及结果仍归调用方的被持有工作；`drain()` 等它们全部结束。`pause(ms, signal, slot)` 在定时到点、中止或调用 `slot.wake` 时结束，结束时清掉 `slot.wake`，除非后来的等待已经占用它。`unavailableReason` 保留仍能解析的已存 Session，在 agent 忙或写入者被占用时抛出；`openPresetSession` 在创建任何东西之前先检查权限预设；`forgetOldest` 丢掉最早记住的 Session；`joinRelay` 在存储打开后认领已存的 Session，频道离开后不再认领。`readJsonAction` 回答 415 或 400，不复述请求体。`callModelOnce` 以温度 0 运行，在显式路由上使用模型提供的最轻推理强度。
+`BackgroundWork` 维护一条串行的存储写入链（某次失败交给它的调用方，链继续往下走）、失败只交给回调的被跟踪工作，以及结果仍归调用方的被持有工作；`drain()` 等它们全部结束。`pause(ms, signal, slot)` 在定时到点、中止或调用 `slot.wake` 时结束，结束时清掉 `slot.wake`，除非后来的等待已经占用它；信号已经中止时立即结束。`unavailableReason` 保留仍能解析的已存 Session，在 agent 忙或写入者被占用时抛出；`openPresetSession` 在创建任何东西之前先检查权限预设；`forgetOldest` 丢掉最早记住的 Session；`joinRelay` 在存储打开后认领已存的 Session，频道离开后不再认领。`readJsonAction` 回答 415 或 400，不复述请求体。`callModelOnce` 以温度 0 运行，在显式路由上使用模型提供的最轻推理强度。`errorText` 对 `Error` 取其 message，对其他值取其字符串。
 
 | 文件 | 作用 |
 |---|---|
@@ -52,6 +52,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 | [`src/json-route.ts`](src/json-route.ts) | `readJsonAction`、`readJsonBody`、`jsonFailure`、`NO_STORE` |
 | [`src/model-call.ts`](src/model-call.ts) | `callModelOnce` |
 | [`src/tool-output.ts`](src/tool-output.ts) | `ERROR_SCHEMA`、`renderJson`、`renderWrapped` |
+| [`src/error-text.ts`](src/error-text.ts) | `errorText` |
 
 这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。
 

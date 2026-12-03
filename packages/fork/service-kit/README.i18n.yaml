@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/service-kit/README.md
 /:
-  en: de7b4ebd522e4ac1
-  zh: 38fda13885dd21d1
+  en: a23a2eeb8f7cb91f
+  zh: f7ff813ce5bf968e
 /deepseek-ai-dsh-service-kit:
   en: 46ffee9811a0ffe8
   zh: 737c204a4a660ada
 /deepseek-ai-dsh-service-kit/summary:
-  en: 50ac2eeaacfd3874
-  zh: 8f9f544bfb0028b3
+  en: 6170c69b5e9f06d3
+  zh: 98549084b4c58a28
 /deepseek-ai-dsh-service-kit/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
@@ -18,8 +18,8 @@
   en: 7649a8277dd6c448
   zh: 315e4eda48a694f8
 /deepseek-ai-dsh-service-kit/understand-the-implementation:
-  en: 642d312b4063e5c9
-  zh: 1f26b74534c9dece
+  en: d47b69f7074d0c03
+  zh: ef49a3e5b4ce4a63
 /deepseek-ai-dsh-service-kit/further-exploration:
   en: 7f538ab039fade74
   zh: 989ae3e983ad89b9
