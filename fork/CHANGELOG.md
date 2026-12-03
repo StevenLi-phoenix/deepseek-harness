@@ -55,7 +55,6 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 
 ### Fixed
 - Job-apply guard lets salary fields such as `Desired Pay *`, `What is your desired pay?` and `Pay expectations:` take input instead of refusing them as payments.
-- The persistent pwsh composition spec no longer fails on hosted runners (2026-12-03): pwsh's cold first command is silent for about 3 s there, the terminal's 3 s silence bound called the shell idle, and the spec's settle-reason check failed in 3 of about 70 Fork CI runs. The spec's terminal row now waits 30 s of silence before inferring idle; the check itself is unchanged.
 - A `job-mail` Session triages only the threads its events name (2026-12-03): the first three swept every unlabeled thread at once, so they overlapped, the Gmail per-minute quota refused 16 calls, one bulk-labeled 837 threads it had not read (course mail among them), and the owner heard about the same thread twice. The batch's worker keeps the sweep.
 - Fork services lose no data and leak no work on these paths (2026-12-03, from a review of `packages/fork`):
   - `qq`: recalling a message, expiring downloads, or pruning text deletes a media file only when no other message still uses it, and two downloads of identical bytes no longer fight over one temporary file; `qq_image` refuses to write through a symlink.
