@@ -61,6 +61,7 @@ export class JobLeadRoute {
   /**
    * Whether a Session is a retired job-lead target.
    * @param sessionId - Session to check.
+   * @returns true when a reset replaced it.
    */
   wasReplaced(sessionId: string): boolean {
     return this.state?.resets.some(reset => reset.oldSessionId === sessionId) === true
