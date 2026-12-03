@@ -186,7 +186,7 @@ Polling reports within a minute and spends the owner's shared REST quota on anyt
 3. Register the App with the form prefilled (private, webhook to the relay, read-only permissions, the events below), paste the secret from `~/github-webhook-secret.txt` (`pbcopy < ~/github-webhook-secret.txt`), create it, and install it on the repositories to watch:
    `https://github.com/settings/apps/new?name=dsh-events&description=Webhooks%20for%20the%20dsh%20event%20service&url=https://github.com/StevenLi-phoenix/deepseek-harness&public=false&webhook_active=true&webhook_url=https://api.lishuyu.app/github-relay/github&metadata=read&contents=read&issues=read&pull_requests=read&actions=read&events[]=push&events[]=create&events[]=release&events[]=pull_request&events[]=pull_request_review&events[]=issues&events[]=issue_comment&events[]=workflow_run`
 4. Remove the exported copy: `trash ~/github-webhook-secret.txt`.
-5. The App is `dsh-events`; its bot is `dsh-events[bot]` (user id 346633139). Generate a private key on the App page and pipe it to the service account without printing it, then trash the download:
+5. The App is `dsh-shuangge` (created as `dsh-events`; the rename kept the bot's user id), its bot is `dsh-shuangge[bot]` (user id 346633139). Generate a private key on the App page and pipe it to the service account without printing it, then trash the download:
    ```sh
    cat ~/dsh-events.*.private-key.pem | sudo -n -u dsh-runtime /bin/sh -c 'umask 077; cat > /Users/dsh-runtime/.dsh/github-app.private-key.pem'
    ```

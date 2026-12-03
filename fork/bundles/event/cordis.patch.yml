@@ -133,10 +133,10 @@
       config:
         webUrl: https://dsh.tailc2559b.ts.net/
         # Loop suppression by identity, which the host sets, never by text the model writes: the
-        # agent acts on GitHub as the dsh-events App, so its own pushes, comments, and commits
+        # agent acts on GitHub as the dsh-shuangge App (renamed from dsh-events; same App, bot id 346633139), so its own pushes, comments, and commits
         # (git identity = the bot's noreply address) carry this login.
         suppress:
-          actors: ['dsh-events[bot]']
+          actors: ['dsh-shuangge[bot]']
           markers: []
         # Events the owner's own services push through event-ingest. The instructions are
         # trusted text; the pushed event fields reach the Session as untrusted data.
