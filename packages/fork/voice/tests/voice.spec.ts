@@ -227,6 +227,15 @@ describe('speak', () => {
     expect(host.requests('/feiyu/v1/speech')).toHaveLength(2)
   })
 
+  it('reuses the WAV a call delivered when its mp3 conversion failed, instead of synthesizing the text again', async () => {
+    const { voice } = await mount({ tts: { format: 'mp3', ffmpegPath: '/nonexistent/ffmpeg' } })
+    const first = await voice.speak('转换失败的一句')
+    expect(first.format).toBe('wav')
+    const again = await voice.speak('转换失败的一句')
+    expect(again).toMatchObject({ path: first.path, format: 'wav', cached: true })
+    expect(host.requests('/feiyu/v1/speech')).toHaveLength(1)
+  })
+
   it('synthesizes again when the cache is off or the cached file is gone', async () => {
     const off = await mount({ tts: { cache: false } })
     await off.voice.speak('同一句')
