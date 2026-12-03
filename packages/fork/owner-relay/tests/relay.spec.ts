@@ -491,6 +491,16 @@ describe('OwnerRelay delivery', () => {
     expect(wechat.calls).toEqual(['start:chat-1', 'end:chat-1', 'deliver:chat-1', 'settled:chat-1'])
   })
 
+  it('logs work that rejects instead of leaving an unhandled rejection', async () => {
+    const h = await mount()
+    const wechat = recorder('wechat')
+    h.relay.registerChannel(wechat.channel)
+    h.relay.claim('chat-1', 'wechat')
+    h.relay['deliver'] = vi.fn(() => Promise.reject(new Error('boom')))
+    await turn(h.emit, 'chat-1', 'answer')
+    expect(h.logs.filter(line => line.type === 'warn').map(line => line.text)).toEqual(['owner-relay: background work failed: boom'])
+  })
+
   it('takes a channel\'s kept answer as final: no fallback', async () => {
     const h = await mount()
     const bili = recorder('bili-dm', { fallbackLabel: 'the Bilibili account\'s Session', deliver: async () => 'kept' })

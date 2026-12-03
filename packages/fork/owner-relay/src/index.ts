@@ -11,6 +11,7 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import { failureDetail } from '@deepseek-ai/dsh-event-bus/prompt'
 import { CONTEXT_WINDOW_EXCEEDED_CODE } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
+import { BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/origin'
 import type {} from '@deepseek-ai/dsh-working-directory'
@@ -81,11 +82,6 @@ export interface RelayChannel {
 
 type Hook = 'onTurnStart' | 'onTurnEnd' | 'onTurnSettled'
 
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** How a log line names the way a turn ended. */
 function endedText(outcome: string, detail: string | undefined): string {
   return detail === undefined ? outcome : `${outcome}: ${detail}`
@@ -123,7 +119,8 @@ export class OwnerRelay extends Service {
   private readonly claims = new Map<string, string>()
   /** Assistant texts of the running turn, oldest first, per claimed Session. */
   private readonly texts = new Map<string, string[]>()
-  private readonly inflight = new Set<Promise<void>>()
+  /** The delivery and recovery work running now; teardown waits for it. */
+  private readonly background = new BackgroundWork((error: unknown) => { this.ctx.logger.warn(`owner-relay: background work failed: ${errorText(error)}`) })
 
   /**
    * @param ctx - the context whose `session/event` stream the relay follows.
@@ -142,7 +139,7 @@ export class OwnerRelay extends Service {
       }), 'ownerRelay.jobLead()')
     }
     ctx.effect(() => async () => {
-      await Promise.allSettled([...this.inflight])
+      await this.background.drain()
     }, 'ownerRelay.lifecycle()')
     ctx.on('session/event', (session, event) => { this.observe(session, event) })
   }
@@ -263,7 +260,7 @@ export class OwnerRelay extends Service {
       this.ctx.logger.warn(`owner-relay: job-lead recovery of Session ${session.id} failed: ${errorText(error)}`)
       await this.jobLeadNotice(session.id, 'job-lead 上下文溢出，自动换新会话失败；请查看中继日志。')
     }).finally(() => { this.recoveringJobLead = false })
-    this.track(work)
+    this.background.track(work)
   }
 
   private async replaceJobLead(
@@ -353,11 +350,6 @@ export class OwnerRelay extends Service {
     }
   }
 
-  private track(work: Promise<void>): void {
-    this.inflight.add(work)
-    void work.finally(() => this.inflight.delete(work))
-  }
-
   /** Apply the decision of one ended turn: say why nothing goes out, or hand the answer to its channel. */
   private turnEnded(sessionId: string, channel: RelayChannel, ended: string, decision: RelayDecision): void {
     this.hook(channel, 'onTurnEnd', sessionId, decision.kind)
@@ -375,7 +367,7 @@ export class OwnerRelay extends Service {
     const messages = parts === undefined ? '' : ` from ${parts.length} messages`
     this.ctx.logger.info(`owner-relay: Session ${sessionId} ended a turn (${ended}); relaying ${text.length} chars${messages} through ${channel.name}`)
     const work = this.deliver(channel, answer).finally(() => { this.hook(channel, 'onTurnSettled', sessionId) })
-    this.track(work)
+    this.background.track(work)
   }
 
   /** Hand one answer to its channel; a rejection falls back to the notifier. Never rejects. */
