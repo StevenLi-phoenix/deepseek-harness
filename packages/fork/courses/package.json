@@ -49,6 +49,7 @@
     "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-event-bus": "workspace:*",
     "@deepseek-ai/dsh-presence": "workspace:*",
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*"
   },
   "dependencies": {
@@ -61,6 +62,7 @@
     "@deepseek-ai/dsh-credentials": "workspace:*",
     "@deepseek-ai/dsh-event-bus": "workspace:*",
     "@deepseek-ai/dsh-presence": "workspace:*",
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/dsh-storage": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*"
   }

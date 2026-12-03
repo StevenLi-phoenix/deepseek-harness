@@ -25,6 +25,9 @@
     },
     {
       "path": "../../core/tool-registry-native"
+    },
+    {
+      "path": "../service-kit"
     }
   ]
 }

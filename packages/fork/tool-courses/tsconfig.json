@@ -28,6 +28,12 @@
     },
     {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../service-kit"
+    },
+    {
+      "path": "../../util/atomic-write"
     }
   ]
 }

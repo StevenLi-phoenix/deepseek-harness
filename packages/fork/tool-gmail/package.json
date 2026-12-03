@@ -34,6 +34,7 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-gmail": "workspace:*",
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/dsh-turn-taint": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tools": "workspace:*",
@@ -46,6 +47,7 @@
     "@deepseek-ai/cordis": "workspace:~",
     "@deepseek-ai/dsh-llm": "workspace:*",
     "@deepseek-ai/dsh-gmail": "workspace:*",
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/dsh-turn-taint": "workspace:*",
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",

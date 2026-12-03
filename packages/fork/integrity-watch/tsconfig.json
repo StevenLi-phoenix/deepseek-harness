@@ -25,6 +25,12 @@
     },
     {
       "path": "../event-bus"
+    },
+    {
+      "path": "../service-kit"
+    },
+    {
+      "path": "../../util/atomic-write"
     }
   ]
 }

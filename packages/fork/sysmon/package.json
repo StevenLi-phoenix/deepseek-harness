@@ -68,6 +68,7 @@
     "src"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   }
 }
