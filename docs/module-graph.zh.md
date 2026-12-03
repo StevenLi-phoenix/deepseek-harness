@@ -642,8 +642,6 @@ flowchart TD
   pkg_llm_mock --> pkg_llm
   pkg_reasoning_loop_guard --> pkg_llm
   pkg_service_kit --> pkg_llm
-  pkg_voice --> pkg_credentials
-  pkg_voice --> pkg_home_paths
   pkg_web_search_searxng --> pkg_timeout
   pkg_web_search_searxng --> pkg_web
   pkg_host_authentication_desktop --> pkg_client_connection
@@ -712,6 +710,9 @@ flowchart TD
   pkg_experimental_translator --> pkg_util_values
   pkg_skill_badge --> pkg_skill
   pkg_text_to_speech --> pkg_settings
+  pkg_voice --> pkg_credentials
+  pkg_voice --> pkg_home_paths
+  pkg_voice --> pkg_service_kit
   pkg_host_product_telemetry_otel --> pkg_otel
   pkg_ptc_runtime --> pkg_attachment
   pkg_ptc_runtime --> pkg_error
@@ -1791,6 +1792,7 @@ flowchart TD
   pkg_sdk_jsonrpc_server --> pkg_util_time
   pkg_sdk_jsonrpc_server --> pkg_working_directory
   pkg_cc_bridge --> pkg_agent
+  pkg_cc_bridge --> pkg_atomic_write
   pkg_cc_bridge --> pkg_event_bus
   pkg_cc_bridge --> pkg_service_kit
   pkg_cc_bridge --> pkg_tools
@@ -1799,19 +1801,24 @@ flowchart TD
   pkg_event_ingest --> pkg_host_webserver
   pkg_github_sensor --> pkg_credentials
   pkg_github_sensor --> pkg_event_bus
+  pkg_github_sensor --> pkg_service_kit
   pkg_github_sensor --> pkg_storage_domain
   pkg_gmail --> pkg_credentials
   pkg_gmail --> pkg_event_bus
+  pkg_gmail --> pkg_service_kit
   pkg_gmail --> pkg_storage_domain
+  pkg_integrity_watch --> pkg_atomic_write
   pkg_integrity_watch --> pkg_event_bus
   pkg_integrity_watch --> pkg_home_paths
   pkg_integrity_watch --> pkg_schedule
+  pkg_integrity_watch --> pkg_service_kit
   pkg_integrity_watch --> pkg_session
   pkg_presence --> pkg_event_bus
   pkg_presence --> pkg_service_kit
   pkg_presence --> pkg_storage_domain
   pkg_presence --> pkg_wechat_settings
   pkg_qq --> pkg_api_session_controller
+  pkg_qq --> pkg_atomic_write
   pkg_qq --> pkg_credentials
   pkg_qq --> pkg_event_bus
   pkg_qq --> pkg_home_paths
@@ -1831,6 +1838,7 @@ flowchart TD
   pkg_tool_monitor --> pkg_subprocess
   pkg_tool_monitor --> pkg_tools
   pkg_tool_up --> pkg_agent
+  pkg_tool_up --> pkg_atomic_write
   pkg_tool_up --> pkg_compaction
   pkg_tool_up --> pkg_credentials
   pkg_tool_up --> pkg_event_bus
@@ -1841,6 +1849,7 @@ flowchart TD
   pkg_tool_up --> pkg_tools
   pkg_tool_up --> pkg_util_values
   pkg_tool_voice --> pkg_event_bus
+  pkg_tool_voice --> pkg_service_kit
   pkg_tool_voice --> pkg_tools
   pkg_tool_voice --> pkg_voice
   pkg_turn_taint --> pkg_event_bus
@@ -1850,13 +1859,16 @@ flowchart TD
   pkg_courses --> pkg_credentials
   pkg_courses --> pkg_event_bus
   pkg_courses --> pkg_presence
+  pkg_courses --> pkg_service_kit
   pkg_courses --> pkg_storage_domain
   pkg_gmail_settings --> pkg_gmail
   pkg_owner_memory --> pkg_agent
+  pkg_owner_memory --> pkg_atomic_write
   pkg_owner_memory --> pkg_event_bus
   pkg_owner_memory --> pkg_home_paths
   pkg_owner_memory --> pkg_llm
   pkg_owner_memory --> pkg_owner_memory_admin
+  pkg_owner_memory --> pkg_service_kit
   pkg_owner_memory --> pkg_session
   pkg_owner_memory --> pkg_tools
   pkg_owner_memory --> pkg_turn_taint
@@ -1866,12 +1878,14 @@ flowchart TD
   pkg_owner_relay --> pkg_home_paths
   pkg_owner_relay --> pkg_llm
   pkg_owner_relay --> pkg_schedule
+  pkg_owner_relay --> pkg_service_kit
   pkg_owner_relay --> pkg_session
   pkg_owner_relay --> pkg_turn_taint
   pkg_owner_relay --> pkg_working_directory
   pkg_owner_relay --> pkg_workspace
   pkg_speaking_style --> pkg_agent
   pkg_speaking_style --> pkg_agent_default_model
+  pkg_speaking_style --> pkg_atomic_write
   pkg_speaking_style --> pkg_compaction
   pkg_speaking_style --> pkg_credentials
   pkg_speaking_style --> pkg_event_bus
@@ -1884,6 +1898,7 @@ flowchart TD
   pkg_speaking_style --> pkg_tools
   pkg_speaking_style --> pkg_web
   pkg_tool_gmail --> pkg_gmail
+  pkg_tool_gmail --> pkg_service_kit
   pkg_tool_gmail --> pkg_session
   pkg_tool_gmail --> pkg_tools
   pkg_tool_gmail --> pkg_turn_taint
@@ -1891,11 +1906,13 @@ flowchart TD
   pkg_tool_qq --> pkg_attachment
   pkg_tool_qq --> pkg_llm
   pkg_tool_qq --> pkg_qq
+  pkg_tool_qq --> pkg_service_kit
   pkg_tool_qq --> pkg_tools
   pkg_tool_qq --> pkg_util_values
   pkg_tool_watch --> pkg_agent
   pkg_tool_watch --> pkg_event_bus
   pkg_tool_watch --> pkg_github_sensor
+  pkg_tool_watch --> pkg_service_kit
   pkg_tool_watch --> pkg_tools
   pkg_content_guard --> pkg_agent_default_model
   pkg_content_guard --> pkg_home_paths
@@ -1915,6 +1932,7 @@ flowchart TD
   pkg_notify_learning --> pkg_tools
   pkg_notify_learning --> pkg_turn_taint
   pkg_qqbot --> pkg_api_session_controller
+  pkg_qqbot --> pkg_atomic_write
   pkg_qqbot --> pkg_credentials
   pkg_qqbot --> pkg_event_bus
   pkg_qqbot --> pkg_home_paths
@@ -1928,15 +1946,19 @@ flowchart TD
   pkg_time_gap --> pkg_agent
   pkg_time_gap --> pkg_llm
   pkg_time_gap --> pkg_owner_relay
+  pkg_time_gap --> pkg_service_kit
   pkg_time_gap --> pkg_session
   pkg_time_gap --> pkg_session_projection
   pkg_time_gap --> pkg_turn_taint
+  pkg_tool_courses --> pkg_atomic_write
   pkg_tool_courses --> pkg_courses
   pkg_tool_courses --> pkg_headless_browser
   pkg_tool_courses --> pkg_home_paths
+  pkg_tool_courses --> pkg_service_kit
   pkg_tool_courses --> pkg_tools
   pkg_tool_courses --> pkg_util_values
   pkg_wechat --> pkg_api_session_controller
+  pkg_wechat --> pkg_atomic_write
   pkg_wechat --> pkg_event_bus
   pkg_wechat --> pkg_home_paths
   pkg_wechat --> pkg_llm
@@ -1953,6 +1975,7 @@ flowchart TD
   pkg_wechat --> pkg_voice
   pkg_wechat --> pkg_wechat_settings
   pkg_tool_wechat --> pkg_event_bus
+  pkg_tool_wechat --> pkg_service_kit
   pkg_tool_wechat --> pkg_tools
   pkg_tool_wechat --> pkg_wechat
 ```
@@ -2170,7 +2193,6 @@ flowchart TD
 | [`llm-mock`](../packages/experimental/llm-mock) | `experimental` | [`llm`](../packages/llm/llm) |
 | [`reasoning-loop-guard`](../packages/fork/reasoning-loop-guard) | `fork` | [`llm`](../packages/llm/llm) |
 | [`service-kit`](../packages/fork/service-kit) | `fork` | [`llm`](../packages/llm/llm) |
-| [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths) |
 | [`web-search-searxng`](../packages/fork/web-search-searxng) | `fork` | [`timeout`](../packages/util/timeout), [`web`](../packages/web/web) |
 | [`host-authentication-desktop`](../packages/host/authentication-desktop) | `host` | [`client-connection`](../packages/client/connection) |
 | [`host-authentication-token`](../packages/host/authentication-token) | `host` | [`client-connection`](../packages/client/connection), [`host-webserver`](../packages/host/webserver) |
@@ -2202,6 +2224,7 @@ flowchart TD
 | [`experimental-translator`](../packages/experimental/translator) | `experimental` | [`credentials`](../packages/credentials/credentials), [`launch-environment`](../packages/util/launch-environment), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`timeout`](../packages/util/timeout), [`util-values`](../packages/util/values) |
 | [`skill-badge`](../packages/experimental/skill-badge) | `experimental` | [`skill`](../packages/skill/skill) |
 | [`text-to-speech`](../packages/experimental/text-to-speech) | `experimental` | [`settings`](../packages/settings/settings) |
+| [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit) |
 | [`host-product-telemetry-otel`](../packages/host/product-telemetry-otel) | `host` | [`otel`](../packages/telemetry/otel) |
 | [`ptc-runtime`](../packages/ptc-runtime/ptc-runtime) | `ptc-runtime` | [`attachment`](../packages/attachment/attachment), [`error`](../packages/util/error), [`sandbox`](../packages/sandbox/sandbox) |
 | [`sandbox-local`](../packages/sandbox/sandbox-local) | `sandbox` | [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session) |
@@ -2400,31 +2423,31 @@ flowchart TD
 | [`event-bus`](../packages/fork/event-bus) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`compaction`](../packages/compaction/compaction), [`llm`](../packages/llm/llm), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`storage-domain`](../packages/storage/storage-domain), [`workspace`](../packages/workspace/workspace) |
 | [`tool-schedule`](../packages/schedule/tool-schedule) | `schedule` | [`llm`](../packages/llm/llm), [`schedule`](../packages/schedule/schedule), [`subagent`](../packages/subagent/subagent), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`sdk-jsonrpc-server`](../packages/sdk/server) | `sdk` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`commands`](../packages/interaction/commands), [`deepseek-auth`](../packages/account/deepseek-auth), [`goal`](../packages/goal/goal), [`llm`](../packages/llm/llm), [`llm-deepseek-api-key`](../packages/llm/llm-deepseek-api-key), [`mcp-manager`](../packages/mcp/mcp-manager), [`permission-presets`](../packages/interaction/permission-presets), [`schedule`](../packages/schedule/schedule), [`scope`](../packages/core/scope), [`sdk-protocol`](../packages/sdk/protocol), [`session`](../packages/core/session), [`subagent`](../packages/subagent/subagent), [`user-approval`](../packages/interaction/user-approval), [`user-questions`](../packages/interaction/user-questions), [`util-time`](../packages/util/time), [`working-directory`](../packages/session/working-directory) |
-| [`cc-bridge`](../packages/fork/cc-bridge) | `fork` | [`agent`](../packages/core/agent), [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools) |
+| [`cc-bridge`](../packages/fork/cc-bridge) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools) |
 | [`event-ingest`](../packages/fork/event-ingest) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`host-webserver`](../packages/host/webserver) |
-| [`github-sensor`](../packages/fork/github-sensor) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`storage-domain`](../packages/storage/storage-domain) |
-| [`gmail`](../packages/fork/gmail) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`storage-domain`](../packages/storage/storage-domain) |
-| [`integrity-watch`](../packages/fork/integrity-watch) | `fork` | [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`schedule`](../packages/schedule/schedule), [`session`](../packages/core/session) |
+| [`github-sensor`](../packages/fork/github-sensor) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`storage-domain`](../packages/storage/storage-domain) |
+| [`gmail`](../packages/fork/gmail) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`storage-domain`](../packages/storage/storage-domain) |
+| [`integrity-watch`](../packages/fork/integrity-watch) | `fork` | [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session) |
 | [`presence`](../packages/fork/presence) | `fork` | [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`storage-domain`](../packages/storage/storage-domain), [`wechat-settings`](../packages/fork/wechat-settings) |
-| [`qq`](../packages/fork/qq) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`permission-presets`](../packages/interaction/permission-presets), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain) |
+| [`qq`](../packages/fork/qq) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`permission-presets`](../packages/interaction/permission-presets), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain) |
 | [`tool-monitor`](../packages/fork/tool-monitor) | `fork` | [`agent`](../packages/core/agent), [`api-session-controller`](../packages/api/session-controller), [`event-bus`](../packages/fork/event-bus), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`storage-domain`](../packages/storage/storage-domain), [`subprocess`](../packages/subprocess/subprocess), [`tools`](../packages/core/tools) |
-| [`tool-up`](../packages/fork/tool-up) | `fork` | [`agent`](../packages/core/agent), [`compaction`](../packages/compaction/compaction), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
-| [`tool-voice`](../packages/fork/tool-voice) | `fork` | [`event-bus`](../packages/fork/event-bus), [`tools`](../packages/core/tools), [`voice`](../packages/fork/voice) |
+| [`tool-up`](../packages/fork/tool-up) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`compaction`](../packages/compaction/compaction), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
+| [`tool-voice`](../packages/fork/tool-voice) | `fork` | [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`voice`](../packages/fork/voice) |
 | [`turn-taint`](../packages/fork/turn-taint) | `fork` | [`event-bus`](../packages/fork/event-bus), [`session`](../packages/core/session), [`tools`](../packages/core/tools) |
 | [`cc-admin`](../packages/fork/cc-admin) | `fork` | [`cc-bridge`](../packages/fork/cc-bridge) |
-| [`courses`](../packages/fork/courses) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`presence`](../packages/fork/presence), [`storage-domain`](../packages/storage/storage-domain) |
+| [`courses`](../packages/fork/courses) | `fork` | [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`presence`](../packages/fork/presence), [`service-kit`](../packages/fork/service-kit), [`storage-domain`](../packages/storage/storage-domain) |
 | [`gmail-settings`](../packages/fork/gmail-settings) | `fork` | [`gmail`](../packages/fork/gmail) |
-| [`owner-memory`](../packages/fork/owner-memory) | `fork` | [`agent`](../packages/core/agent), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-memory-admin`](../packages/fork/owner-memory-admin), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint) |
-| [`owner-relay`](../packages/fork/owner-relay) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`schedule`](../packages/schedule/schedule), [`session`](../packages/core/session), [`turn-taint`](../packages/fork/turn-taint), [`working-directory`](../packages/session/working-directory), [`workspace`](../packages/workspace/workspace) |
-| [`speaking-style`](../packages/fork/speaking-style) | `fork` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`compaction`](../packages/compaction/compaction), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`integrity-watch`](../packages/fork/integrity-watch), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`web`](../packages/web/web) |
-| [`tool-gmail`](../packages/fork/tool-gmail) | `fork` | [`gmail`](../packages/fork/gmail), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint), [`util-values`](../packages/util/values) |
-| [`tool-qq`](../packages/fork/tool-qq) | `fork` | [`attachment`](../packages/attachment/attachment), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
-| [`tool-watch`](../packages/fork/tool-watch) | `fork` | [`agent`](../packages/core/agent), [`event-bus`](../packages/fork/event-bus), [`github-sensor`](../packages/fork/github-sensor), [`tools`](../packages/core/tools) |
+| [`owner-memory`](../packages/fork/owner-memory) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-memory-admin`](../packages/fork/owner-memory-admin), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint) |
+| [`owner-relay`](../packages/fork/owner-relay) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`turn-taint`](../packages/fork/turn-taint), [`working-directory`](../packages/session/working-directory), [`workspace`](../packages/workspace/workspace) |
+| [`speaking-style`](../packages/fork/speaking-style) | `fork` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`atomic-write`](../packages/util/atomic-write), [`compaction`](../packages/compaction/compaction), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`integrity-watch`](../packages/fork/integrity-watch), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`web`](../packages/web/web) |
+| [`tool-gmail`](../packages/fork/tool-gmail) | `fork` | [`gmail`](../packages/fork/gmail), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint), [`util-values`](../packages/util/values) |
+| [`tool-qq`](../packages/fork/tool-qq) | `fork` | [`attachment`](../packages/attachment/attachment), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
+| [`tool-watch`](../packages/fork/tool-watch) | `fork` | [`agent`](../packages/core/agent), [`event-bus`](../packages/fork/event-bus), [`github-sensor`](../packages/fork/github-sensor), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools) |
 | [`content-guard`](../packages/fork/content-guard) | `fork` | [`agent-default-model`](../packages/core/agent-default-model), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-memory`](../packages/fork/owner-memory), [`service-kit`](../packages/fork/service-kit) |
 | [`notify-learning`](../packages/fork/notify-learning) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`compaction`](../packages/compaction/compaction), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint) |
-| [`qqbot`](../packages/fork/qqbot) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain) |
-| [`time-gap`](../packages/fork/time-gap) | `fork` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`turn-taint`](../packages/fork/turn-taint) |
-| [`tool-courses`](../packages/fork/tool-courses) | `fork` | [`courses`](../packages/fork/courses), [`headless-browser`](../packages/browser-use/headless-browser), [`home-paths`](../packages/util/home-paths), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
-| [`wechat`](../packages/fork/wechat) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`presence`](../packages/fork/presence), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`time-gap`](../packages/fork/time-gap), [`turn-taint`](../packages/fork/turn-taint), [`voice`](../packages/fork/voice), [`wechat-settings`](../packages/fork/wechat-settings) |
-| [`tool-wechat`](../packages/fork/tool-wechat) | `fork` | [`event-bus`](../packages/fork/event-bus), [`tools`](../packages/core/tools), [`wechat`](../packages/fork/wechat) |
+| [`qqbot`](../packages/fork/qqbot) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain) |
+| [`time-gap`](../packages/fork/time-gap) | `fork` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`turn-taint`](../packages/fork/turn-taint) |
+| [`tool-courses`](../packages/fork/tool-courses) | `fork` | [`atomic-write`](../packages/util/atomic-write), [`courses`](../packages/fork/courses), [`headless-browser`](../packages/browser-use/headless-browser), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
+| [`wechat`](../packages/fork/wechat) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`presence`](../packages/fork/presence), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`time-gap`](../packages/fork/time-gap), [`turn-taint`](../packages/fork/turn-taint), [`voice`](../packages/fork/voice), [`wechat-settings`](../packages/fork/wechat-settings) |
+| [`tool-wechat`](../packages/fork/tool-wechat) | `fork` | [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`wechat`](../packages/fork/wechat) |
 <!-- END GENERATED module-graph:packages -->
