@@ -126,7 +126,18 @@ OneBot v11 WebSocket 服务端是 colima 上 Docker 容器里的 NapCat（[`fork
 | [`src/pii.ts`](src/pii.ts) | 群笔记要过的过滤器：不含个人、号码、地址、学校或成员名 |
 | [`src/digest.ts`](src/digest.ts) | 转录切块、摘要提示词，以及经 Session 的模型调用；`tool-qq` 导入的 `./digest` 子路径 |
 | [`src/protocol.ts`](src/protocol.ts) | 线路协议：zod DTO、版本、路径和 `FEATURE_MINOR` |
-| [`src/recorder.ts`](src/recorder.ts) | 记录器：连接、记录、补抓、媒体、保留期、扫码入口和推送来的设置 |
+| [`src/recorder.ts`](src/recorder.ts) | 记录器：连接循环与状态、推送来的设置，以及对外接口（下列模块的组合） |
+| [`src/recorder-ingest.ts`](src/recorder-ingest.ts) | 群消息的记录、计数器和未列入群的统计 |
+| [`src/recorder-reads.ts`](src/recorder-reads.ts) | 记录器给 server 的读取：群、消息、搜索、成员、已存图片、旧版状态 |
+| [`src/recorder-media.ts`](src/recorder-media.ts) | 下载队列、容量预算，以及图片和语音的获取 |
+| [`src/backfill.ts`](src/backfill.ts) | 连接建立后温和地补抓错过的历史 |
+| [`src/recorder-login.ts`](src/recorder-login.ts) | 扫码入口的缓存答案和二维码刷新 |
+| [`src/recorder-events.ts`](src/recorder-events.ts) | 事件流的监听者，以及按群合并的 `messages` 事件 |
+| [`src/recorder-config.ts`](src/recorder-config.ts) | `recorder-config.json`：读取、保存和地址检查 |
+| [`src/connection-state.ts`](src/connection-state.ts) | `connection-state.json`：最近一次连接存活、读群列表、补抓的时间 |
+| [`src/retention.ts`](src/retention.ts) | 删除过期下载和旧的原始消息 |
+| [`src/refs.ts`](src/refs.ts) | 消息游标、媒体引用，以及已存消息的协议形式 |
+| [`src/recorder-env.ts`](src/recorder-env.ts) | 记录器的日志接口类型和错误文本 |
 | [`src/server.ts`](src/server.ts) | 记录器的 socket API、事件流和健康监听 |
 | [`src/client.ts`](src/client.ts) | DSH 对这套 API 的客户端：握手、设置推送、事件流、`recorder-down` |
 | [`src/digest-storage.ts`](src/digest-storage.ts) | DSH 的 storage domain `qq`：摘要、笔记、常驻 Session、别名盐，以及一次性接管 |

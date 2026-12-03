@@ -1,21 +1,6 @@
-import { startPolling, type PageVisibility as VisibilitySource } from '@deepseek-ai/dsh-settings-kit/client'
+/** The resource loader: reads, actions, and the request helper. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  ActionFailure, ResourceLoader, createResourceStore, failureOf, requestJson,
-} from '../src/client/resource.ts'
-
-/** A document double whose visibility the test flips. */
-function page(initial: DocumentVisibilityState): VisibilitySource & { show: (state: DocumentVisibilityState) => void; listeners: number } {
-  const listeners = new Set<() => void>()
-  const doc = {
-    visibilityState: initial,
-    addEventListener: (_type: 'visibilitychange', listener: () => void) => { listeners.add(listener) },
-    removeEventListener: (_type: 'visibilitychange', listener: () => void) => { listeners.delete(listener) },
-    show: (state: DocumentVisibilityState) => { doc.visibilityState = state; for (const listener of listeners) listener() },
-    get listeners() { return listeners.size },
-  }
-  return doc
-}
+import { ActionFailure, ResourceLoader, createResourceStore, failureOf, isBusy, requestJson } from '../src/client.ts'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -94,9 +79,39 @@ describe('ResourceLoader.act', () => {
   it('logs the action and its outcome, never the body', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     const store = createResourceStore<number>()
-    const loader = new ResourceLoader('subscriptions', store, () => Promise.resolve(1), () => 5)
+    const loader = new ResourceLoader('[event-console] subscriptions', store, () => Promise.resolve(1), () => 5)
     await loader.act('pause:subscription:octo', () => Promise.resolve(2))
     expect(info).toHaveBeenCalledWith('[event-console] subscriptions pause:subscription:octo ok (0 ms)')
+  })
+
+  it('does not start an action again while one with the same key is in flight', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const store = createResourceStore<number>()
+    const loader = new ResourceLoader('test', store, () => Promise.resolve(1))
+    let answer: (value: number) => void = () => {}
+    const send = vi.fn(() => new Promise<number>((resolve) => { answer = resolve }))
+    const first = loader.act('save', send)
+    expect(isBusy(store.getSnapshot())).toBe(true)
+    expect(await loader.act('save', send)).toBe(false)
+    expect(send).toHaveBeenCalledTimes(1)
+    answer(3)
+    expect(await first).toBe(true)
+    expect(isBusy(store.getSnapshot())).toBe(false)
+    expect(await loader.act('save', () => Promise.resolve(4))).toBe(true)
+  })
+
+  it('stamps a read that lands during an action without replacing the action\'s data', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const store = createResourceStore<number>()
+    store.update((draft) => { draft.data = 1 })
+    const loader = new ResourceLoader('test', store, () => Promise.resolve(9), () => 7)
+    let answer: (value: number) => void = () => {}
+    const accepted = loader.act('save', () => new Promise((resolve) => { answer = resolve }), () => 2)
+    await loader.refresh()
+    expect(store.getSnapshot()).toMatchObject({ data: 2, checkedAt: 7, stale: false })
+    answer(3)
+    await accepted
+    expect(store.getSnapshot().data).toBe(3)
   })
 })
 
@@ -120,73 +135,5 @@ describe('requestJson', () => {
     vi.stubGlobal('fetch', () => Promise.reject(new TypeError('offline')))
     await expect(requestJson('api/x')).rejects.toMatchObject({ code: 'network' })
     expect(await failureOf(Response.json({ error: 'duplicate_id' }, { status: 409 }))).toMatchObject({ code: 'duplicate_id' })
-  })
-})
-
-describe('startPolling', () => {
-  it('refreshes at once and every interval while the page is visible', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('visible')
-    const stop = startPolling(refresh, 1000, doc)
-    expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(3000)
-    expect(refresh).toHaveBeenCalledTimes(4)
-    stop()
-    vi.advanceTimersByTime(5000)
-    expect(refresh).toHaveBeenCalledTimes(4)
-    expect(doc.listeners).toBe(0)
-  })
-
-  it('pauses while the page is hidden and refreshes at once when it shows again', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('visible')
-    startPolling(refresh, 1000, doc)
-    doc.show('hidden')
-    vi.advanceTimersByTime(10_000)
-    expect(refresh).toHaveBeenCalledTimes(1)
-    doc.show('visible')
-    expect(refresh).toHaveBeenCalledTimes(2)
-    vi.advanceTimersByTime(1000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-  })
-
-  it('keeps one timer when the page is shown twice, and ignores a second hide and a stop after a hide', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('visible')
-    const stop = startPolling(refresh, 1000, doc)
-    doc.show('visible')
-    expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(1000)
-    expect(refresh).toHaveBeenCalledTimes(2)
-    doc.show('hidden')
-    doc.show('hidden')
-    stop()
-    vi.advanceTimersByTime(5000)
-    expect(refresh).toHaveBeenCalledTimes(2)
-    expect(vi.getTimerCount()).toBe(0)
-  })
-
-  it('polls without a page when the environment has no document and none is given', () => {
-    vi.useFakeTimers()
-    expect('document' in globalThis).toBe(false)
-    const refresh = vi.fn()
-    const stop = startPolling(refresh, 1000)
-    vi.advanceTimersByTime(2000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    stop()
-    vi.advanceTimersByTime(2000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-  })
-
-  it('polls without a page', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const stop = startPolling(refresh, 500, null)
-    vi.advanceTimersByTime(1000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    stop()
   })
 })

@@ -13,7 +13,9 @@ import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { ChatSessions } from './chat.ts'
 import type { Config } from './index.ts'
 import type { Outbox } from './outbox.ts'
-import { agentMessageText, fitText, noteTurnText, renderNote } from './text.ts'
+import { renderNote } from './owner-replies.ts'
+import { agentMessageText, noteTurnText } from './prompts.ts'
+import { fitText } from './split.ts'
 import type { ChatTurns } from './turns.ts'
 
 /** How long a mute file keeps the safety notices quiet, in milliseconds. */

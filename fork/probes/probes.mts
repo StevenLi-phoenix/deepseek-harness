@@ -10,7 +10,7 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { renderMemoryBlock } from '../../packages/fork/owner-memory/src/render.ts'
 import type { MemoryEntry } from '../../packages/fork/owner-memory/src/entries.ts'
-import { agentMessageText } from '../../packages/fork/wechat/src/text.ts'
+import { agentMessageText } from '../../packages/fork/wechat/src/prompts.ts'
 
 /** What the harness asks the model to return. */
 export interface Reply {

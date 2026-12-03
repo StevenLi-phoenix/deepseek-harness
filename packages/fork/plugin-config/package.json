@@ -59,6 +59,7 @@
     "@deepseek-ai/dsh-hmr": "workspace:*",
     "@deepseek-ai/dsh-qq": "workspace:*",
     "@deepseek-ai/dsh-settings": "workspace:*",
+    "@deepseek-ai/dsh-settings-kit": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",

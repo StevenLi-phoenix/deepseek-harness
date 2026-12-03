@@ -7,8 +7,7 @@
   },
   "include": [
     "src/client",
-    "src/wechat-view.ts",
-    "src/presence-view.ts",
+    "src/view.ts",
     "src/css-modules.d.ts"
   ],
   "references": [
@@ -29,6 +28,12 @@
     },
     {
       "path": "../../client/ui-slots"
+    },
+    {
+      "path": "../presence"
+    },
+    {
+      "path": "../wechat"
     },
     {
       "path": "../settings-kit"

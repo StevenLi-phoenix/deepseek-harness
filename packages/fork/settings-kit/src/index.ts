@@ -6,5 +6,6 @@
  */
 
 export type {
-  DurationKey, MinutesAgoKey, PageVisibility, SectionClasses, StatusKey, StatusLine, StatusTone, StatusWording,
+  DurationKey, FailureCode, MinutesAgoKey, Notice, PageVisibility, ResourceState, SectionClasses, StatusKey, StatusLine, StatusTone,
+  StatusWording,
 } from './client.ts'

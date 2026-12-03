@@ -42,14 +42,14 @@ The package has no configuration. Its sections are `wechat` (order 52) and `pres
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The Host half is an empty `apply`, so the plugin appears in the Loader and the browser half (`exports["./client"]`, found through `dsh.client` in `package.json`) is delivered. The routes are not here because they need the live channel and the presence service, which a package with a browser face may not import at runtime; the Host packages keep them and stay host-only. The wire types the routes answer live here only (`src/wechat-view.ts`, `src/presence-view.ts`), as the `./wechat-view` and `./presence-view` subpaths, from which the Host packages import them.
+The Host half is an empty `apply`, so the plugin appears in the Loader and the browser half (`exports["./client"]`, found through `dsh.client` in `package.json`) is delivered. The routes are not here because they need the live channel and the presence service, which a package with a browser face may not import at runtime; the Host packages keep them and stay host-only. The wire types the routes answer belong to the Host packages (`src/view.ts` of `@deepseek-ai/dsh-wechat` and `@deepseek-ai/dsh-presence`, their `./view` subpaths), which stay free of this package; the page imports them type-only through `src/view.ts`, which also declares the few constants the page reads, because a bundled page may not import another plugin's values.
 
 Each page has one store and one loader that share a request in flight, keep the last view when a request fails, and post the page's actions to the same route. The WeChat page also polls an open QR login every 2 seconds, draws the code from the module rows the Host sends (an SVG path on a white card, so it scans in a dark theme too), and offers the link only when it is an HTTPS link on a WeChat domain. Neither page shows a token or a message text: the Host masks ids and answers times, counts, and codes, and nothing on the pages can carry the ingest token.
 
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Node half: the empty `apply` |
-| [`src/wechat-view.ts`](src/wechat-view.ts), [`src/presence-view.ts`](src/presence-view.ts) | The wire types of the `wechat` and `presence` routes; the `./wechat-view` and `./presence-view` subpaths |
+| [`src/view.ts`](src/view.ts) | The routes' wire types re-exported type-only from `@deepseek-ai/dsh-wechat/view` and `@deepseek-ai/dsh-presence/view`, and the constants the page reads |
 | [`src/client/index.ts`](src/client/index.ts) | Browser entry: registers both sections |
 | [`src/client/wechat/`](src/client/wechat) | The WeChat section: store, loader, QR drawing, the section, dictionaries |
 | [`src/client/presence/`](src/client/presence) | The quiet-hours section: store, loader, the section, dictionaries |
@@ -84,7 +84,7 @@ None; this package neither assembles nor sends a provider request.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Two copies of the wire types** — a change to a Host `view.ts` needs the same change in this package; the Host tests fail until it is made.
+- **Copied constants** — a change to a route path, login phase list, or input pattern in a Host `view.ts` needs the same change in `src/view.ts`; `tests/view.spec.ts` fails until it is made.
 - **Only while open** — nothing is polled while nobody has a section open.
 
 <a id="dev-note"></a>

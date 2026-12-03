@@ -56,12 +56,12 @@ export function CoursesSection({ useCourses, refresh, checkNow, renderFactorySlo
   const state = useCourses(value => value)
   useEffect(() => startPolling(refresh, POLL_INTERVAL_MS), [refresh])
   const translate = t as Translate
-  const { view } = state
+  const view = state.data
   const config = renderFactorySlot?.('settings.plugin-config', { entries: CONFIG_ENTRIES })
   if (view === null) return <PendingSection css={css} label={translate('title')} stale={state.stale} t={translate}>{config}</PendingSection>
   const zone = view.timeZone
   const sync = syncLines(view.sync, zone, translate)
-  const busy = state.checking || view.polling
+  const busy = state.busy.poll === true || view.polling
   return (
     <section className={css.section} aria-label={translate('title')} data-stale={state.stale ? '' : undefined}>
       <div className={css.header}>

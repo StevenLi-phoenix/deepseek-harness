@@ -14,7 +14,7 @@ import type { Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import { outboundKind, uploadMedia, type OutboundKind } from './media.ts'
 import type { wechatDomain } from './storage.ts'
-import { fitText, markdownImages, withoutMarkdownImages, type MarkdownImage } from './text.ts'
+import { fitText, type MarkdownImage, markdownImages, withoutMarkdownImages } from './split.ts'
 import type { ChatTurns } from './turns.ts'
 import type { ReplyWindow } from './window.ts'
 

@@ -91,6 +91,7 @@ The relay depends on `@deepseek-ai/dsh-event-bus` for `failureDetail` and `isSil
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | The service: channels, claims, the event follower, delivery, fallback, and logs |
+| [`src/job-lead.ts`](src/job-lead.ts) | The job-lead route: its state, `tellMainAgent`, and the replacement of an overflowed Session |
 | [`src/rules.ts`](src/rules.ts) | Pure rules: `contentText`, `decideRelay`, and the fallback note |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md). Unit tests drive the service with channel doubles; the wechat, event-bus, and bili tests mount it with the real plugins.

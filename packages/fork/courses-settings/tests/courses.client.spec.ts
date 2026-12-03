@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
-import { CoursesLoader, clock, createCoursesStore, parseView, pollLine, ruleLines, syncLines, upcomingText, type Translate } from '../src/client/courses.ts'
+import { clock, parseView, pollLine, ruleLines, syncLines, upcomingText, type Translate } from '../src/client/courses.ts'
 import { en, zh } from '../src/client/locales.ts'
 import type { CoursesView } from '../src/view.ts'
 
@@ -84,101 +83,5 @@ describe('course deadline section text', () => {
 
   it('has the same keys in every dictionary', () => {
     expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
-  })
-})
-
-describe('loader', () => {
-  it('keeps the last answer through a failed read and replaces it with a check\'s answer', async () => {
-    const store = createCoursesStore()
-    let fail = false
-    const read = vi.fn(async () => { if (fail) throw new Error('down'); return VIEW })
-    const check = vi.fn(async () => ({ ...VIEW, polling: true }))
-    const loader = new CoursesLoader(store, read, check)
-    await Promise.all([loader.refresh(), loader.refresh()])
-    expect(read).toHaveBeenCalledTimes(1)
-    fail = true
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await loader.refresh()
-    expect(store.getSnapshot()).toMatchObject({ view: VIEW, stale: true })
-    await loader.checkNow()
-    expect(store.getSnapshot()).toMatchObject({ view: { polling: true }, stale: false, checking: false })
-    expect(() => parseView({})).toThrow('unexpected course deadline answer')
-  })
-
-  it('does not warn again while the reading stays stale, and a second check while one runs does nothing', async () => {
-    const store = createCoursesStore()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    warn.mockClear()
-    const gate = Promise.withResolvers<CoursesView>()
-    const check = vi.fn(() => gate.promise)
-    const loader = new CoursesLoader(store, async () => { throw new Error('down') }, check)
-    await loader.refresh()
-    await loader.refresh()
-    expect(warn).toHaveBeenCalledTimes(1)
-    const first = loader.checkNow()
-    await loader.checkNow()
-    expect(check).toHaveBeenCalledTimes(1)
-    gate.resolve(VIEW)
-    await first
-    expect(store.getSnapshot()).toMatchObject({ view: VIEW, stale: false, checking: false })
-    warn.mockRestore()
-  })
-
-  it('does not start a second timer when a visible page fires visibilitychange, and polls without a page', () => {
-    vi.useFakeTimers()
-    try {
-      const listeners: Array<() => void> = []
-      const page = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: (_: 'visibilitychange', listener: () => void) => { listeners.push(listener) }, removeEventListener: vi.fn() }
-      const refresh = vi.fn()
-      const stop = startPolling(refresh, 1000, page)
-      listeners[0]?.()
-      expect(refresh).toHaveBeenCalledTimes(1)
-      page.visibilityState = 'hidden'
-      listeners[0]?.()
-      listeners[0]?.()
-      page.visibilityState = 'visible'
-      listeners[0]?.()
-      expect(refresh).toHaveBeenCalledTimes(2)
-      stop()
-      expect(page.removeEventListener).toHaveBeenCalledTimes(1)
-      const bare = vi.fn()
-      const stopBare = startPolling(bare, 1000, null)
-      vi.advanceTimersByTime(1000)
-      expect(bare).toHaveBeenCalledTimes(2)
-      stopBare()
-      vi.advanceTimersByTime(3000)
-      expect(bare).toHaveBeenCalledTimes(2)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('polls straight away and on the interval when the runtime has no document', () => {
-    vi.useFakeTimers()
-    try {
-      const refresh = vi.fn()
-      const stop = startPolling(refresh, 1000)
-      vi.advanceTimersByTime(2000)
-      expect(refresh).toHaveBeenCalledTimes(3)
-      stop()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('polls while visible and stops when hidden', () => {
-    vi.useFakeTimers()
-    const listeners: Array<() => void> = []
-    const page = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: (_: 'visibilitychange', listener: () => void) => { listeners.push(listener) }, removeEventListener: vi.fn() }
-    const refresh = vi.fn()
-    const stop = startPolling(refresh, 1000, page)
-    vi.advanceTimersByTime(2000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    page.visibilityState = 'hidden'
-    listeners[0]?.()
-    vi.advanceTimersByTime(5000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    stop()
-    vi.useRealTimers()
   })
 })

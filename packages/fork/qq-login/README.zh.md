@@ -46,7 +46,7 @@ Host 部分在 connection 上注册 `GET /api/qq` 和 `POST /api/qq.refresh`，�
 
 「记录的群」卡片是这个分区自己的代码唯一会写入的地方（「全部设置」卡片通过 plugin-config 写入）。`qq` 的 `groups` 字段可热更新，所以卡片通过 `qq` 条目的插件设置表单（`ctx.configForms`）读取它，并用 `form.set('groups', …)` 写入整份新名单：Host 校验、按修订号加围栏（别处刚改过的名单会被拒绝而不是被覆盖）、保存到 profile patch，观察者无需重启即可跟随，并为新加的群补抓历史。卡片按名称列出名单里的群，列出账号所在的其他群（丢弃消息最多的排前面，来自面板，最多 60 个）供一键添加，接受手输的群号（3 到 20 位数字），移除前要确认。没有任何手工编辑文件。
 
-浏览器部分通过 `ctx.slots.inject` 注册一个 `settings.section` 条目（`qq`，排在系统状态之后）。外壳只挂载当前打开的分区，所以这个分区在打开且页面可见时，有事要处理就每 3 秒请求一次相对于文档的 `api/qq`，QQ 已连接时每分钟一次（已连接的账号没有什么要盯的，而每次读取都会碰到账号所在的主机），关闭时停止。一个 `QqLoader` 共享进行中的请求；请求失败时保留上一次的答案，状态行会说明它的时间。结论由 `headline()` 决定：记录器停了或版本不一致时先说这件事（没有它什么都不知道），然后观察者自己的连接在线时以它为准，否则由 NapCat 的登录状态决定该做什么，扫码入口答不上来时则说明怎么把它拉起来。二维码是内联 SVG（一条由水平条组成的路径，带两个模块的静区），不论主题都是白底黑码，最宽 320 px。
+浏览器部分通过 `ctx.slots.inject` 注册一个 `settings.section` 条目（`qq`，排在系统状态之后）。外壳只挂载当前打开的分区，所以这个分区在打开且页面可见时，有事要处理就每 3 秒请求一次相对于文档的 `api/qq`，QQ 已连接时每分钟一次（已连接的账号没有什么要盯的，而每次读取都会碰到账号所在的主机），关闭时停止。`@deepseek-ai/dsh-settings-kit` 的一个 `ResourceLoader` 共享进行中的请求；请求失败时保留上一次的答案，状态行会说明它的时间。结论由 `headline()` 决定：记录器停了或版本不一致时先说这件事（没有它什么都不知道），然后观察者自己的连接在线时以它为准，否则由 NapCat 的登录状态决定该做什么，扫码入口答不上来时则说明怎么把它拉起来。二维码是内联 SVG（一条由水平条组成的路径，带两个模块的静区），不论主题都是白底黑码，最宽 320 px。
 
 「全部设置」卡片是 `renderFactorySlot('settings.plugin-config', { entries: ['qq'], exclude: ['groups'], reloadWarning })`，并以仅类型方式导入 `@deepseek-ai/dsh-plugin-config/client`。保存会把整份 `qq` 配置写入 owner 补丁。`qq` 标为 `volatile` 的字段（补取历史、图片、语音、转写、保留期和撤回的开关与限额，以及离线通知）直接作用于运行中的观察者；其他字段（`url`、`tokenEnv`、`recorder`、`digest`、`login`）会让 DSH 里的插件重载。OneBot 连接归记录器，两种保存都不会断它，除非 `url` 或 `tokenEnv` 变了；会重载的保存在复核时会显示本页的 `config.reloadWarning` 文案，里面如实说明了这一点。
 
@@ -56,7 +56,7 @@ Host 部分在 connection 上注册 `GET /api/qq` 和 `POST /api/qq.refresh`，�
 | [`src/panel.ts`](src/panel.ts) | 答案组装与二维码矩阵 |
 | [`src/view.ts`](src/view.ts) | 两部分共用的答案类型与路由路径；连接和登录状态用 `qq` 自己的类型（`@deepseek-ai/dsh-qq/status`） |
 | [`src/client/index.ts`](src/client/index.ts) | 浏览器入口：词典、loader、设置分区注册 |
-| [`src/client/qq.ts`](src/client/qq.ts) | store 和 loader；轮询和共享读取来自 `@deepseek-ai/dsh-settings-kit` |
+| [`src/client/qq.ts`](src/client/qq.ts) | 轮询周期和对路由回答的检查；store、loader、轮询和共享读取来自 `@deepseek-ai/dsh-settings-kit` |
 | [`src/client/cards.ts`](src/client/cards.ts) | 由答案得出结论、明细行和二维码路径 |
 | [`src/client/QqLogin.tsx`](src/client/QqLogin.tsx) | 分区本身 |
 

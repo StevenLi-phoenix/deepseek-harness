@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { PresenceSettings, type SettingsPresence } from '../src/settings.ts'
-import { PRESENCE_PATH, type PresenceAnswer, type PresenceView } from '@deepseek-ai/dsh-wechat-settings/presence-view'
+import { PRESENCE_PATH, type PresenceAnswer, type PresenceView } from '../src/view.ts'
 
 const VIEW: PresenceView = {
   asleep: true,

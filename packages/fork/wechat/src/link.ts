@@ -4,13 +4,13 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ChannelError, ChannelLink, ChannelView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { ChannelError, ChannelLink, ChannelView } from './view.ts'
 import { type BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { IlinkClient } from './api.ts'
 import { redact } from './errors.ts'
 import type { Config } from './index.ts'
 import { readAccountFile, type WechatAccount } from './login.ts'
-import { fitText } from './text.ts'
+import { fitText } from './split.ts'
 import type { TypingIndicator } from './typing.ts'
 
 /** Deadline of the offline notice sent while the channel stops, and of the restart notice sent with it. */

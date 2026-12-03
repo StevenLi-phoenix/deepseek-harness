@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoginSessions } from '../src/login-session.ts'
 import { readAccountFile, type WechatAccount } from '../src/login.ts'
 import { WechatSettings, type SettingsChannel } from '../src/settings.ts'
-import { maskId, WECHAT_PATH, type ChannelStatus, type WechatAnswer, type WechatView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import { maskId, WECHAT_PATH, type ChannelStatus, type WechatAnswer, type WechatView } from '../src/view.ts'
 import { FakeIlink } from './fake-ilink.ts'
 
 /** Faults the real file system cannot produce: an error with no `code`. */
@@ -130,6 +130,14 @@ describe('Settings route: reads', () => {
     expect(maskId('plain')).toBe('p…')
     expect(maskId('@im.bot')).toBe('…@im.bot')
     expect(maskId('')).toBe('…')
+  })
+
+  it('masks an id down to its ends and keeps the domain after the last @', () => {
+    expect(maskId('o9cabcdefx1f@im.wechat')).toBe('o9c…1f@im.wechat')
+    expect(maskId('a@b@im.bot')).toBe('a…@im.bot')
+    expect(maskId('abcdef@im.bot')).toBe('a…@im.bot')
+    expect(maskId('abcdefg')).toBe('abc…fg')
+    expect(maskId('😀😁😂😃😄😅😆')).toBe('😀😁😂…😅😆')
   })
 })
 

@@ -7,8 +7,8 @@ import type { PresenceInjected } from '../src/client/presence/index.ts'
 import { PresenceSection } from '../src/client/presence/PresenceSection.tsx'
 import type { WechatInjected } from '../src/client/wechat/index.ts'
 import { WechatSection } from '../src/client/wechat/WechatSection.tsx'
-import type { PresenceView } from '../src/presence-view.ts'
-import type { LoginSnapshot, WechatView } from '../src/wechat-view.ts'
+import type { PresenceView } from '../src/view.ts'
+import type { LoginSnapshot, WechatView } from '../src/view.ts'
 
 const WECHAT: WechatView = {
   binding: { state: 'unbound' },

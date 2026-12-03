@@ -37,6 +37,9 @@
     },
     {
       "path": "../../client/ui-settings-account"
+    },
+    {
+      "path": "../settings-kit"
     }
   ]
 }

@@ -10,9 +10,10 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { QQ_REFRESH_ROUTE, QQ_ROUTE, type QqRefreshAnswer } from '../view.ts'
+import { ResourceLoader, createResourceStore, requestJson } from '@deepseek-ai/dsh-settings-kit/client'
+import { QQ_REFRESH_ROUTE, QQ_ROUTE } from '../view.ts'
 import { GROUP_ID, withGroup, withoutGroup, type GroupsSection } from './groups.ts'
-import { QqLoader, createQqStore, parsePanel } from './qq.ts'
+import { parsePanel, type QqPanel } from './qq.ts'
 import { QqLoginSection, type QqLoginInjected } from './QqLogin.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
@@ -38,26 +39,23 @@ export const inject = ['slots', 'locale', 'configForms']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'qq: dictionaries')
   const t = ctx.locale.bind(NS)
-  const store = createQqStore()
-  const loader = new QqLoader(
-    store,
-    async () => {
-      // Document-relative, so a served mount keeps working; the sign-in cookie rides along.
-      const response = await fetch(QQ_ROUTE, { credentials: 'same-origin', cache: 'no-store' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      return parsePanel(await response.json())
-    },
-    async () => {
-      const response = await fetch(QQ_REFRESH_ROUTE, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const body: unknown = await response.json()
-      const fields = body as { refreshed?: unknown; reason?: unknown }
-      return { ...parsePanel(body), refreshed: fields.refreshed === true, reason: typeof fields.reason === 'string' ? fields.reason as QqRefreshAnswer['reason'] : null }
-    },
-  )
+  const store = createResourceStore<QqPanel, 'declined'>()
+  // Document-relative routes, so a served mount keeps working; the sign-in cookie rides along.
+  const loader = new ResourceLoader('[qq] QQ status', store, () => requestJson<unknown>(QQ_ROUTE).then(parsePanel))
   // Functions stable for the registration's lifetime, so the section's polling effect never restarts on re-render.
   const refresh = (): void => { void loader.refresh() }
-  const renewCode = (): void => { void loader.renewCode() }
+  const renewCode = (): void => {
+    let refreshed = false
+    const send = async (): Promise<QqPanel> => {
+      const body = await requestJson<unknown>(QQ_REFRESH_ROUTE, { body: {} })
+      refreshed = (body as { refreshed?: unknown }).refreshed === true
+      return parsePanel(body)
+    }
+    // The answer carries the panel either way; a refusal to renew still says so.
+    void loader.act('code', send).then((accepted) => {
+      if (accepted && !refreshed) store.update((draft) => { draft.notice = { kind: 'error', code: 'declined' } })
+    })
+  }
   const form = ctx.configForms.get<GroupsSection>(GROUPS_NAMESPACE)
   // Read-modify-write against the form's latest accepted list. The form fences the write by revision, so a list
   // changed elsewhere is refused, not overwritten.

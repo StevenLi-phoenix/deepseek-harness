@@ -7,7 +7,8 @@ import type { QqPanel } from '../src/view.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { GroupsSection } from '../src/client/groups.ts'
-import { createQqStore, type QqState } from '../src/client/qq.ts'
+import { createResourceStore } from '@deepseek-ai/dsh-settings-kit/client'
+import type { QqState } from '../src/client/qq.ts'
 import { QqLoginSection, type QqLoginProps, type QqLoginUsedProps } from '../src/client/QqLogin.tsx'
 import { zh } from '../src/client/locales.ts'
 
@@ -36,7 +37,7 @@ const waiting = (): QqPanel => panel({
 const READY: ConfigFormSnapshot<GroupsSection> = { status: 'ready', value: { groups: ['111111'] }, base: undefined, user: undefined, revision: 3, writable: true }
 
 function mount(state: Partial<QqState>, form: Partial<ConfigFormSnapshot<GroupsSection>> = {}) {
-  const store = createQqStore()
+  const store = createResourceStore<QqPanel, 'declined'>()
   store.update((draft) => { Object.assign(draft, state) })
   const formStore = createSnapshotStore<ConfigFormSnapshot<GroupsSection>>({ ...READY, ...form })
   const refresh = vi.fn()
@@ -62,8 +63,8 @@ afterEach(() => {
 
 describe('QqLoginSection', () => {
   it('ends with the All settings card for qq minus the groups list, explains that the connection stays up, and renders without the factory', () => {
-    const store = createQqStore()
-    store.update((draft) => { Object.assign(draft, { panel: panel(), checkedAt: NOW }) })
+    const store = createResourceStore<QqPanel, 'declined'>()
+    store.update((draft) => { Object.assign(draft, { data: panel(), checkedAt: NOW }) })
     const formStore = createSnapshotStore<ConfigFormSnapshot<GroupsSection>>(READY)
     const renderFactorySlot = vi.fn((_name: string, _props: object) => <div data-testid="plugin-config" />)
     const props = {
@@ -79,7 +80,7 @@ describe('QqLoginSection', () => {
     expect(zh['config.reloadWarning']).toBe('保存只会重新加载 DSH 里的 QQ 观察器；与 QQ 的连接由记录器保持，只有改了地址或令牌名才会重连。')
     expect(container.querySelector('section')?.lastElementChild).toBe(screen.getByTestId('plugin-config'))
     cleanup()
-    mount({ panel: panel(), checkedAt: NOW })
+    mount({ data: panel(), checkedAt: NOW })
     expect(screen.queryByTestId('plugin-config')).toBeNull()
   })
 
@@ -91,7 +92,7 @@ describe('QqLoginSection', () => {
     act(() => { vi.advanceTimersByTime(3_000) })
     expect(refresh).toHaveBeenCalledTimes(2)
     // A store update re-renders without restarting the poller.
-    act(() => { store.update((draft) => { draft.panel = panel() }) })
+    act(() => { store.update((draft) => { draft.data = panel() }) })
     rerender()
     expect(refresh).toHaveBeenCalledTimes(2)
     view.unmount()
@@ -101,14 +102,14 @@ describe('QqLoginSection', () => {
 
   it('reads once a minute while connected and every 3 seconds as soon as it is not', () => {
     vi.useFakeTimers()
-    const { refresh, store, rerender } = mount({ panel: panel(), checkedAt: NOW })
+    const { refresh, store, rerender } = mount({ data: panel(), checkedAt: NOW })
     expect(refresh).toHaveBeenCalledTimes(1)
     act(() => { vi.advanceTimersByTime(59_999) })
     expect(refresh).toHaveBeenCalledTimes(1)
     act(() => { vi.advanceTimersByTime(1) })
     expect(refresh).toHaveBeenCalledTimes(2)
     // The link drops: the reading that follows decides, and from then on the period is short.
-    act(() => { store.update((draft) => { draft.panel = waiting() }) })
+    act(() => { store.update((draft) => { draft.data = waiting() }) })
     rerender()
     act(() => { vi.advanceTimersByTime(60_000) })
     expect(refresh).toHaveBeenCalledTimes(3)
@@ -117,7 +118,7 @@ describe('QqLoginSection', () => {
   })
 
   it('shows one calm verdict and the details when QQ is connected, and no code', () => {
-    mount({ panel: panel(), checkedAt: NOW })
+    mount({ data: panel(), checkedAt: NOW })
     expect(screen.getByRole('heading', { name: 'QQ 已连接' })).toBeTruthy()
     expect(screen.getByText(/账号 小号 \(2153925085\)|账号 2153925085/)).toBeTruthy()
     expect(screen.queryByRole('img', { name: 'QQ 登录二维码' })).toBeNull()
@@ -126,7 +127,7 @@ describe('QqLoginSection', () => {
   })
 
   it('draws the code with a quiet zone when a scan is needed, and offers a fresh one', () => {
-    const { renewCode } = mount({ panel: waiting(), checkedAt: NOW })
+    const { renewCode } = mount({ data: waiting(), checkedAt: NOW })
     expect(screen.getByRole('heading', { name: '需要扫码登录' })).toBeTruthy()
     const qr = screen.getByRole('img', { name: 'QQ 登录二维码' })
     expect(qr.getAttribute('viewBox')).toBe('0 0 7 7')
@@ -139,26 +140,26 @@ describe('QqLoginSection', () => {
   })
 
   it('swaps the code when NapCat rotates it, without remounting the section', () => {
-    const { store, rerender } = mount({ panel: waiting(), checkedAt: NOW })
+    const { store, rerender } = mount({ data: waiting(), checkedAt: NOW })
     const before = screen.getByRole('img', { name: 'QQ 登录二维码' }).querySelector('path')?.getAttribute('d')
-    act(() => { store.update((draft) => { if (draft.panel !== null) draft.panel = { ...draft.panel, login: { ...draft.panel.login, qr: { size: 3, rows: ['111', '000', '111'] } } } }) })
+    act(() => { store.update((draft) => { if (draft.data !== null) draft.data = { ...draft.data, login: { ...draft.data.login, qr: { size: 3, rows: ['111', '000', '111'] } } } }) })
     rerender()
     expect(screen.getByRole('img', { name: 'QQ 登录二维码' }).querySelector('path')?.getAttribute('d')).not.toBe(before)
   })
 
   it('disables the button while a fresh code is pending and says when it was declined', () => {
-    const { store, rerender } = mount({ panel: waiting(), checkedAt: NOW, codeRequested: true })
+    const { store, rerender } = mount({ data: waiting(), checkedAt: NOW, busy: { code: true } })
     const button = screen.getByRole<HTMLButtonElement>('button', { name: '正在刷新…' })
     expect(button.disabled).toBe(true)
-    act(() => { store.update((draft) => { draft.codeRequested = false; draft.codeDeclined = true }) })
+    act(() => { store.update((draft) => { draft.busy = {}; draft.notice = { kind: 'error', code: 'declined' } }) })
     rerender()
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '刷新二维码' }).disabled).toBe(false)
     expect(screen.getByText(/这次没有刷新/)).toBeTruthy()
   })
 
   it('turns to "connected" on the next answer after the scan', () => {
-    const { store, rerender } = mount({ panel: waiting(), checkedAt: NOW })
-    act(() => { store.update((draft) => { draft.panel = panel() }) })
+    const { store, rerender } = mount({ data: waiting(), checkedAt: NOW })
+    act(() => { store.update((draft) => { draft.data = panel() }) })
     rerender()
     expect(screen.getByRole('heading', { name: 'QQ 已连接' })).toBeTruthy()
     expect(screen.queryByRole('img', { name: 'QQ 登录二维码' })).toBeNull()
@@ -166,7 +167,7 @@ describe('QqLoginSection', () => {
 
   it('tells how to bring the door back instead of drawing nothing when it is down', () => {
     mount({
-      panel: panel({ connection: { state: 'reconnecting', attempt: 3, selfId: null }, login: { door: 'unreachable', state: null, uin: null, nickname: null } }),
+      data: panel({ connection: { state: 'reconnecting', attempt: 3, selfId: null }, login: { door: 'unreachable', state: null, uin: null, nickname: null } }),
       checkedAt: NOW,
     })
     expect(screen.getByRole('heading', { name: 'QQ 连不上，扫码入口也没有运行' })).toBeTruthy()
@@ -175,13 +176,13 @@ describe('QqLoginSection', () => {
   })
 
   it('keeps the last reading and says so when a refresh fails', () => {
-    mount({ panel: panel(), checkedAt: NOW, stale: true })
+    mount({ data: panel(), checkedAt: NOW, stale: true })
     expect(screen.getByRole('status').textContent).toMatch(/未能刷新/)
     expect(screen.getByRole('heading', { name: 'QQ 已连接' })).toBeTruthy()
   })
 
   it('lists the recorded groups by name and offers the other groups, busiest first, each with one tap to add', () => {
-    const { addGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { addGroup } = mount({ data: panel(), checkedAt: NOW })
     const recorded = screen.getByRole('list', { name: '记录的群' })
     expect(recorded.textContent).toContain('技术群')
     expect(recorded.textContent).toContain('111111')
@@ -196,7 +197,7 @@ describe('QqLoginSection', () => {
   })
 
   it('removes a group only after a second tap', () => {
-    const { removeGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { removeGroup } = mount({ data: panel(), checkedAt: NOW })
     const row = screen.getByRole('list', { name: '记录的群' })
     fireEvent.click(row.querySelector('button')!)
     expect(removeGroup).not.toHaveBeenCalled()
@@ -205,7 +206,7 @@ describe('QqLoginSection', () => {
   })
 
   it('cancels a pending removal', () => {
-    const { removeGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { removeGroup } = mount({ data: panel(), checkedAt: NOW })
     fireEvent.click(screen.getByRole('list', { name: '记录的群' }).querySelector('button')!)
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     expect(screen.queryByRole('button', { name: '确认移除' })).toBeNull()
@@ -213,7 +214,7 @@ describe('QqLoginSection', () => {
   })
 
   it('adds a typed group number, and refuses what is not one without calling the Host', () => {
-    const { addGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { addGroup } = mount({ data: panel(), checkedAt: NOW })
     const input = screen.getByPlaceholderText('群号（数字）')
     fireEvent.change(input, { target: { value: 'abc' } })
     fireEvent.submit(input.closest('form')!)
@@ -225,7 +226,7 @@ describe('QqLoginSection', () => {
   })
 
   it('says so when the Host refused the write, and keeps the buttons usable', async () => {
-    const { addGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { addGroup } = mount({ data: panel(), checkedAt: NOW })
     addGroup.mockResolvedValueOnce(false)
     await act(async () => { fireEvent.click(screen.getByRole('list', { name: '账号所在的其他群' }).querySelector('button')!) })
     expect(screen.getByRole('alert').textContent).toMatch(/没有保存/)
@@ -233,26 +234,26 @@ describe('QqLoginSection', () => {
   })
 
   it('shows the list as read-only when a higher layer owns it, and explains when the Host does not serve it', () => {
-    mount({ panel: panel(), checkedAt: NOW }, { writable: false })
+    mount({ data: panel(), checkedAt: NOW }, { writable: false })
     expect(screen.getByText(/更高优先级的层/)).toBeTruthy()
     for (const button of screen.getAllByRole<HTMLButtonElement>('button', { name: '移除' })) expect(button.disabled).toBe(true)
     cleanup()
-    mount({ panel: panel(), checkedAt: NOW }, { status: 'unavailable', value: undefined })
+    mount({ data: panel(), checkedAt: NOW }, { status: 'unavailable', value: undefined })
     expect(screen.getByText(/没有开放在页面上编辑群名单/)).toBeTruthy()
     expect(screen.queryByPlaceholderText('群号（数字）')).toBeNull()
   })
 
   it('falls back to the number for a group the account has not named, and shows an empty list plainly', () => {
-    mount({ panel: panel(), checkedAt: NOW }, { value: { groups: ['999999'] } })
+    mount({ data: panel(), checkedAt: NOW }, { value: { groups: ['999999'] } })
     expect(screen.getByRole('list', { name: '记录的群' }).textContent).toContain('999999')
     cleanup()
-    mount({ panel: panel(), checkedAt: NOW }, { value: { groups: [] } })
+    mount({ data: panel(), checkedAt: NOW }, { value: { groups: [] } })
     expect(screen.getByText('名单是空的：现在什么都不记录。')).toBeTruthy()
   })
 
   it('draws no code and shows the reason when a scan is wanted but NapCat sent no code yet', () => {
     mount({
-      panel: panel({
+      data: panel({
         connection: { state: 'reconnecting', attempt: 1, selfId: null },
         login: { state: 'qr', uin: null, nickname: null, qr: null, error: 'qr expired' },
       }),
@@ -264,14 +265,14 @@ describe('QqLoginSection', () => {
   })
 
   it('shows no groups card until the form has a list, and keeps polling', () => {
-    const { refresh } = mount({ panel: panel(), checkedAt: NOW }, { status: 'loading', value: undefined })
+    const { refresh } = mount({ data: panel(), checkedAt: NOW }, { status: 'loading', value: undefined })
     expect(screen.queryByRole('list', { name: '记录的群' })).toBeNull()
     expect(screen.queryByPlaceholderText('群号（数字）')).toBeNull()
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
   it('says the write was refused when the Host call throws', async () => {
-    const { addGroup } = mount({ panel: panel(), checkedAt: NOW })
+    const { addGroup } = mount({ data: panel(), checkedAt: NOW })
     addGroup.mockRejectedValueOnce(new Error('network down'))
     await act(async () => { fireEvent.click(screen.getByRole('list', { name: '账号所在的其他群' }).querySelector('button')!) })
     expect(screen.getByRole('alert').textContent).toMatch(/没有保存/)
@@ -281,7 +282,7 @@ describe('QqLoginSection', () => {
     const many = { ...panel(), groups: Array.from({ length: 12 }, (_v, index) => (
       { groupId: String(500 + index), name: `群${index}`, memberCount: null, recorded: false, seen: 0 }
     )) }
-    mount({ panel: many, checkedAt: NOW })
+    mount({ data: many, checkedAt: NOW })
     const candidates = () => screen.getByRole('list', { name: '账号所在的其他群' }).querySelectorAll('li')
     expect(candidates()).toHaveLength(8)
     fireEvent.click(screen.getByRole('button', { name: /再显示 4 个/ }))

@@ -6,8 +6,6 @@
     "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
   },
   "files": [
-    "src/index.ts",
-    "src/presence-view.ts",
-    "src/wechat-view.ts"
+    "src/index.ts"
   ]
 }

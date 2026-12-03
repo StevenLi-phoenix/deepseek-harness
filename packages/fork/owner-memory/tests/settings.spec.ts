@@ -9,7 +9,7 @@ import { FeedbackStore } from '../src/feedback.ts'
 import { MemoryStore } from '../src/store.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as plugin from '../src/settings.ts'
-import { CATEGORIES, MEMORY_PATH, type ActionResult, type DetailView, type MemoryView } from '@deepseek-ai/dsh-owner-memory-admin/view'
+import { CATEGORIES, MEMORY_PATH, type ActionResult, type DetailView, type MemoryView } from '../src/view.ts'
 
 interface Route {
   path: string

@@ -94,7 +94,7 @@ With [`@deepseek-ai/dsh-presence`](../presence/README.md) mounted, a reply of th
 
 `holdDelivery(text, until?)` is the agent's own hold, behind the `defer_deliver` tool of [`@deepseek-ai/dsh-tool-wechat`](../tool-wechat/README.md): it queues the text as held with a release time (`releaseAt`, at most 7 days ahead) and arms one timer for the earliest. At that time the held texts that came due go out as a digest even while you sleep, since the agent chose the time; if you wake first, the wake releases them with the rest; your own messages do not release them early. Without `until` you have to be asleep now, otherwise nothing is queued and the result tells the agent to put the text in its answer. A text whose time came while the reply window cannot take it stays as an ordinary outbox text. The log names the count and the time, never the text, and the timer is armed again from the stored rows after a restart.
 
-The Settings route `/api/wechat` (registered whenever the Host has the connection service, so under its sign-in) answers and accepts nothing that holds a bot token or a message text: ids are masked, and times, counts, and codes stand in for everything else. The page itself, the section `wechat` (order 52, eight languages like the other `fork` sections), is the browser-only package [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.md), which keeps this package free of a browser face; its copy of `src/view.ts` is byte-identical, and a test checks it.
+The Settings route `/api/wechat` (registered whenever the Host has the connection service, so under its sign-in) answers and accepts nothing that holds a bot token or a message text: ids are masked, and times, counts, and codes stand in for everything else. The page itself, the section `wechat` (order 52, eight languages like the other `fork` sections), is the browser-only package [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.md), which keeps this package free of a browser face and of a dependency on it; the page imports this package's wire types from the `./view` subpath (`src/view.ts`).
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-wechat) is the exhaustive source for every accepted field.
 
@@ -129,8 +129,13 @@ When `ctx.eventBus` is mounted, the channel claims the owner's current chat Sess
 | [`src/api.ts`](src/api.ts) | Minimal iLink client with per-request deadlines; errors never contain the token |
 | [`src/login.ts`](src/login.ts) | QR login status machine, terminal login command, `saveLogin()` (the account file both logins write), account file |
 | [`src/login-session.ts`](src/login-session.ts) | The one QR login the Settings page drives: `waiting`, `scanned`, `needs-code`, `expired`, `done`, `failed`; hands over the verification number; writes the account through `saveLogin()` and tells the channel to reload |
+| [`src/view.ts`](src/view.ts) | The wire types and constants of the Settings route; the `./view` subpath, which the Settings page imports |
 | [`src/settings.ts`](src/settings.ts) | Route `/api/wechat`: the view (binding, channel health, reply window, outbox), schema-checked `login.start`, `login.poll`, `login.code`, `login.cancel`, and `unbind`, each logged with outcome and duration |
-| [`src/text.ts`](src/text.ts) | Inbound text extraction and quote times, Markdown-aware message splitting, digests, time stamps, time-gap and shared-note texts, command replies |
+| [`src/split.ts`](src/split.ts) | Fitting text to the byte and code-point limits, Markdown-aware message splitting, and the images an answer refers to |
+| [`src/digest.ts`](src/digest.ts) | Packing queued outbox texts into one digest message |
+| [`src/inbound-text.ts`](src/inbound-text.ts) | Inbound text extraction (quote prefix, speech-to-text, media placeholders) and quote times |
+| [`src/owner-replies.ts`](src/owner-replies.ts) | Fixed owner-facing texts: command replies, the quota footer, hand-over lines, and a note's text |
+| [`src/prompts.ts`](src/prompts.ts) | Texts the chat Session's model reads: the time-gap notice, shared notes, other Sessions' messages, the hand-over notice |
 | [`src/typing.ts`](src/typing.ts) | Typing indicator: ticket cache with backoff, 5 s keepalive, one-hour cap, failures that never reach a reply |
 | [`src/media.ts`](src/media.ts) | CDN download and decryption, image type detection, the inbox, and the attachment note (with the transcript of an audio file); outbound encryption and upload (`getuploadurl`, CDN POST, `x-encrypted-param`) |
 | [`src/storage.ts`](src/storage.ts) | Storage-domain tables for cursors, reply windows, chat Sessions, the outbox, chat activity, and recently sent texts |

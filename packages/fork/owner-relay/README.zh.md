@@ -91,6 +91,7 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务：通道、认领、事件跟踪、投递、退回和日志 |
+| [`src/job-lead.ts`](src/job-lead.ts) | job-lead 路由：状态、`tellMainAgent`，以及上下文溢出会话的替换 |
 | [`src/rules.ts`](src/rules.ts) | 纯规则：`contentText`、`decideRelay` 和退回通知 |
 
 这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。单元测试用通道替身驱动服务；wechat、event-bus 和 bili 的测试把它和真实插件一起挂载。

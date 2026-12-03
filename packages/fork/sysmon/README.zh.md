@@ -54,7 +54,7 @@ Host 部分在 connection 上注册 `GET /api/sysmon`，因此受 `/api` 的登�
 
 一个卷的 `used` 是 Host 用户不可用的全部空间（`total − bavail × bsize`），因此 `used + free = total`。在 APFS 上这是整个容器的用量，也就是真正会被占满的那部分。
 
-浏览器部分通过 `ctx.slots.inject` 注册一个 `settings.section` 条目（`sysmon`，排在内置分区之后），与上游页面相同，因此跟随设置外壳的生命周期。外壳只挂载当前打开的分区，所以这个分区在打开且页面可见时每 5 秒请求一次相对于文档的 `api/sysmon`，关闭时停止。一个 `SysmonLoader` 共享进行中的请求；请求失败时保留上一次的快照，状态行会说明它的采样时间。
+浏览器部分通过 `ctx.slots.inject` 注册一个 `settings.section` 条目（`sysmon`，排在内置分区之后），与上游页面相同，因此跟随设置外壳的生命周期。外壳只挂载当前打开的分区，所以这个分区在打开且页面可见时每 5 秒请求一次相对于文档的 `api/sysmon`，关闭时停止。`@deepseek-ai/dsh-settings-kit` 的一个 `ResourceLoader` 共享进行中的请求；请求失败时保留上一次的快照，状态行会说明它的采样时间。
 
 | 文件 | 作用 |
 |---|---|
@@ -63,7 +63,7 @@ Host 部分在 connection 上注册 `GET /api/sysmon`，因此受 `/api` 的登�
 | [`src/macmon.ts`](src/macmon.ts) | 运行 macmon 并解析它的 JSON 行 |
 | [`src/snapshot.ts`](src/snapshot.ts) | 两部分共用的快照类型与路由路径 |
 | [`src/client/index.ts`](src/client/index.ts) | 浏览器入口：词典、loader、设置分区注册 |
-| [`src/client/sysmon.ts`](src/client/sysmon.ts) | store 和 loader；轮询和共享读取来自 `@deepseek-ai/dsh-settings-kit` |
+| [`src/client/sysmon.ts`](src/client/sysmon.ts) | 轮询周期和对路由回答的检查；store、loader、轮询和共享读取来自 `@deepseek-ai/dsh-settings-kit` |
 | [`src/client/cards.ts`](src/client/cards.ts) | 由快照得出卡片内容、单位与阈值颜色 |
 | [`src/client/SystemStatus.tsx`](src/client/SystemStatus.tsx) | 分区本身 |
 

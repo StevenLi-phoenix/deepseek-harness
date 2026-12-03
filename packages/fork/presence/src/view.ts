@@ -1,6 +1,7 @@
 /**
- * What the Settings route answers and accepts, shared by both halves as types, constants, and pure
- * helpers only. Nothing here can carry a token.
+ * What the Settings route answers and accepts, as types, constants, and pure helpers only (no Node imports: the
+ * browser half, `@deepseek-ai/dsh-wechat-settings`, imports the types from the `./view` subpath). Nothing here can
+ * carry a token.
  */
 
 /** Absolute Host registration path of the Settings route. */

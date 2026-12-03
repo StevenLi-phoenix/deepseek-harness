@@ -54,7 +54,7 @@ The Host half registers `GET /api/sysmon` on the connection, so the `/api` sign-
 
 A volume's `used` is everything not available to the Host user (`total − bavail × bsize`), so `used + free = total`. On APFS this is the container's use, which is what fills up.
 
-The browser half registers one `settings.section` entry (`sysmon`, after the built-in sections) through `ctx.slots.inject`, as the upstream pages do, so it follows the settings shell's lifetime. The shell mounts only the open section, so the section polls the document-relative `api/sysmon` every 5 seconds while it is open and the page is visible, and stops when it closes. One `SysmonLoader` shares a request in flight; a failed request keeps the last snapshot and the status line says when it was taken.
+The browser half registers one `settings.section` entry (`sysmon`, after the built-in sections) through `ctx.slots.inject`, as the upstream pages do, so it follows the settings shell's lifetime. The shell mounts only the open section, so the section polls the document-relative `api/sysmon` every 5 seconds while it is open and the page is visible, and stops when it closes. One `ResourceLoader` from `@deepseek-ai/dsh-settings-kit` shares a request in flight; a failed request keeps the last snapshot and the status line says when it was taken.
 
 | File | Role |
 |---|---|
@@ -63,7 +63,7 @@ The browser half registers one `settings.section` entry (`sysmon`, after the bui
 | [`src/macmon.ts`](src/macmon.ts) | Running macmon and parsing its JSON line |
 | [`src/snapshot.ts`](src/snapshot.ts) | Snapshot types and the route path, shared by both halves |
 | [`src/client/index.ts`](src/client/index.ts) | Browser entry: dictionaries, the loader, the Settings section registration |
-| [`src/client/sysmon.ts`](src/client/sysmon.ts) | Store and loader; the poller and the shared read are `@deepseek-ai/dsh-settings-kit`'s |
+| [`src/client/sysmon.ts`](src/client/sysmon.ts) | The poll period and the check of the route's answer; the store, loader, poller, and shared read are `@deepseek-ai/dsh-settings-kit`'s |
 | [`src/client/cards.ts`](src/client/cards.ts) | Card contents, units, and threshold colours from a snapshot |
 | [`src/client/SystemStatus.tsx`](src/client/SystemStatus.tsx) | The section |
 

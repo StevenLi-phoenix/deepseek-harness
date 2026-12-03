@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { encode } from 'uqr'
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { LoginError, loginWithQr, saveLogin, type LoginFailure, type LoginOptions, type WechatAccount } from './login.ts'
-import type { LoginFailureView, LoginPhase, LoginQr, LoginSnapshot } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { LoginFailureView, LoginPhase, LoginQr, LoginSnapshot } from './view.ts'
 
 /** Transport and pacing of the login, replaceable in tests. */
 export type LoginTransport = Pick<LoginOptions, 'fetch' | 'baseUrl' | 'pollDelayMs' | 'statusTimeoutMs' | 'maxFailures' | 'maxQrCodes'>

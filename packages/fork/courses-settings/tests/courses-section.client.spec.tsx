@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
-import { createCoursesStore, type CoursesState } from '../src/client/courses.ts'
+import { createResourceStore } from '@deepseek-ai/dsh-settings-kit/client'
+import type { CoursesState } from '../src/client/courses.ts'
 import { CoursesSection, type CoursesProps } from '../src/client/CoursesSection.tsx'
 import { zh } from '../src/client/locales.ts'
 import type { CoursesView } from '../src/view.ts'
@@ -23,7 +24,7 @@ const VIEW: CoursesView = {
 }
 
 function mount(state: Partial<CoursesState>, renderFactorySlot?: CoursesProps['renderFactorySlot']) {
-  const store = createCoursesStore()
+  const store = createResourceStore<CoursesView>()
   store.update((draft) => { Object.assign(draft, state) })
   const refresh = vi.fn()
   const checkNow = vi.fn()
@@ -42,7 +43,7 @@ describe('CoursesSection', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(factory).toHaveBeenCalledWith('settings.plugin-config', { entries: ['courses'] })
     cleanup()
-    const { checkNow } = mount({ view: VIEW }, factory as never)
+    const { checkNow } = mount({ data: VIEW }, factory as never)
     expect(screen.getByRole('status').textContent).toBe('提醒开着现在是静默时段')
     expect(screen.getByText('上次检查 11/2 22:00：3 项未完成，发出 1 条提醒')).toBeTruthy()
     expect(screen.getByText('失败：最近一次成功 11/2 21:00，之后失败 2 次')).toBeTruthy()
@@ -54,7 +55,7 @@ describe('CoursesSection', () => {
   })
 
   it('disables the button while a check runs', () => {
-    mount({ view: VIEW, checking: true })
+    mount({ data: VIEW, busy: { poll: true } })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '正在检查…' }).disabled).toBe(true)
   })
 
@@ -64,14 +65,14 @@ describe('CoursesSection', () => {
   })
 
   it('keeps the old cards under a notice when a later read failed', () => {
-    mount({ view: VIEW, stale: true })
+    mount({ data: VIEW, stale: true })
     expect(screen.getByText(t('status.failed'))).toBeTruthy()
     expect(screen.getByRole('region', { name: t('title') }).hasAttribute('data-stale')).toBe(true)
   })
 
   it('shows an off, quiet-free section with empty lists, no next check, and a failed last check marked as a warning', () => {
     mount({
-      view: {
+      data: {
         ...VIEW, enabled: false, quietNow: false, nextPollAt: null, upcoming: [], notes: [], sync: null,
         lastPoll: { at: AT, trigger: 'timer', durationMs: 5, ok: false, error: 'HTTP 500', openTasks: null, reminders: null, outcome: null },
       },
@@ -86,7 +87,7 @@ describe('CoursesSection', () => {
 
   it('shows an outage with its start, or a dash when the start is unknown, and marks a late row and a failed note without an error', () => {
     mount({
-      view: {
+      data: {
         ...VIEW, lastPoll: null, outage: { failures: 3, since: null, alerted: true },
         upcoming: [{ id: 'l', course: '', title: 'Essay', phase: 'late', deadline: AT, nextAt: null }],
         notes: [{ at: AT, title: 'Quiet one', body: 'b', outcome: 'sent', error: null }, { at: AT + 1, title: 'Lost', body: 'c', outcome: 'failed', error: null }],
@@ -101,18 +102,18 @@ describe('CoursesSection', () => {
   })
 
   it('shows an outage with the time it started', () => {
-    mount({ view: { ...VIEW, outage: { failures: 2, since: AT, alerted: false } } })
+    mount({ data: { ...VIEW, outage: { failures: 2, since: AT, alerted: false } } })
     expect(screen.getByText(t('outage', { count: 2, time: '11/2 22:00' }))).toBeTruthy()
   })
 
   it('shows the sync reason and the alert line of a failing sync in warning text', () => {
-    mount({ view: { ...VIEW, sync: { status: 'failing', latestRunAt: AT, lastSyncedAt: null, failedSinceSynced: 4, reason: 'Browser down', alerting: true } } })
+    mount({ data: { ...VIEW, sync: { status: 'failing', latestRunAt: AT, lastSyncedAt: null, failedSinceSynced: 4, reason: 'Browser down', alerting: true } } })
     expect(screen.getByText(t('sync.reason', { reason: 'Browser down' }))).toBeTruthy()
     expect(screen.getByText(t('sync.alerting'))).toBeTruthy()
   })
 
   it('shows a working button for a poll the Host runs by itself', () => {
-    mount({ view: { ...VIEW, polling: true } })
+    mount({ data: { ...VIEW, polling: true } })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: t('poll.running') }).disabled).toBe(true)
   })
 })
