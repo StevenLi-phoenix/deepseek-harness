@@ -12,6 +12,7 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
+import { NO_STORE } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { BALANCE_PATH, type BalanceRouteBody, type ProviderReading } from './readings.ts'
 import { DEFAULT_SOURCES, readSource, type BalanceSource } from './sources.ts'
@@ -40,7 +41,7 @@ export const Config: z<Config> = z.object({
 /** Required Host services. */
 export const inject = ['credentials', 'connection']
 
-/** A click may bypass the cache, but not more often than this. */
+/** A click may bypass the cache, but not more often than this (or than `cacheMs`, when that is shorter). */
 const MIN_FRESH_MS = 10_000
 
 /**
@@ -76,7 +77,8 @@ export function apply(ctx: Context, config: Config): void {
 
   const read = (fresh: boolean): Promise<readonly ProviderReading[]> => {
     const age = cached === undefined ? Infinity : Date.now() - cached.at
-    if (cached !== undefined && age < (fresh ? MIN_FRESH_MS : config.cacheMs)) return Promise.resolve(cached.readings)
+    const maxAge = fresh ? Math.min(MIN_FRESH_MS, config.cacheMs) : config.cacheMs
+    if (cached !== undefined && age < maxAge) return Promise.resolve(cached.readings)
     inFlight ??= readAll()
       .then((readings) => { cached = { at: Date.now(), readings }; return readings })
       .finally(() => { inFlight = undefined })
@@ -92,7 +94,7 @@ export function apply(ctx: Context, config: Config): void {
     fetch: async (request) => {
       const fresh = new URL(request.url).searchParams.get('fresh') === '1'
       const body: BalanceRouteBody = { readings: await read(fresh) }
-      return Response.json(body, { headers: { 'cache-control': 'no-store' } })
+      return Response.json(body, { headers: NO_STORE })
     },
   }), 'provider-balance: /api/provider-balance')
 }
