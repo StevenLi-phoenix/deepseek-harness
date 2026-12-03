@@ -15,6 +15,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { type BusEventInput, type IngestSink, type OwnerNote } from '@deepseek-ai/dsh-event-bus'
 import { globToRegExp } from '@deepseek-ai/dsh-event-bus/match'
+import { assertTimeZone, BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { PresenceSettings } from './settings.ts'
@@ -65,18 +66,9 @@ export interface DeferralHolder {
 /** Called when the owner falls asleep or wakes. */
 export type PresenceListener = (state: PresenceState) => void
 
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** Fail at load on configuration that cannot work. */
 function assertConfig(config: Config): void {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch {
-    throw new Error(`presence: timeZone "${config.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('presence: timeZone', config.timeZone)
   if (config.window.enabled && config.window.start === config.window.end) throw new Error('presence: window start and end must differ')
 }
 
@@ -109,7 +101,9 @@ export class Presence extends Service implements IngestSink {
   private window: QuietWindow
   private current: PresenceState
   private timer: NodeJS.Timeout | undefined
-  private chain: Promise<unknown> = Promise.resolve()
+  /** Serializes the storage writes; teardown drains it before the domain closes. */
+  /* v8 ignore next -- only `track` reports to the callback; this service serializes, and a rejection reaches its caller */
+  private readonly background = new BackgroundWork((error: unknown) => { this.ctx.logger.warn(`presence: background work failed: ${errorText(error)}`) })
   private domain: Domain<typeof presenceDomain> | undefined
 
   /**
@@ -134,9 +128,10 @@ export class Presence extends Service implements IngestSink {
       this.refresh('restored', false)
       this.ctx.logger.info(`presence: ${this.describe(this.current)}; window ${this.windowText()} ${config.timeZone}${stored?.focus === undefined ? '; no Focus signal yet' : ''}`)
       return async () => {
+        // Drain first: a queued update calls refresh, which re-arms the timer.
+        await this.background.drain()
         if (this.timer !== undefined) clearTimeout(this.timer)
         this.timer = undefined
-        await this.chain
         await domain.close()
       }
     }, 'presence.init()')
@@ -279,7 +274,7 @@ export class Presence extends Service implements IngestSink {
    * @param window - the new window.
    */
   async setWindow(window: QuietWindow): Promise<void> {
-    await this.serialize(async () => {
+    await this.background.serialize(async () => {
       this.window = window
       await this.domain?.table('window').put('window', window)
       this.refresh('window changed', true)
@@ -327,15 +322,9 @@ export class Presence extends Service implements IngestSink {
     return count
   }
 
-  private serialize<T>(work: () => Promise<T>): Promise<T> {
-    const result = this.chain.then(work)
-    this.chain = result.catch(() => undefined)
-    return result
-  }
-
   /** Change the inputs, store them, and tell listeners if the owner fell asleep or woke. */
   private update(change: () => PresenceInputs, reason: string): Promise<void> {
-    return this.serialize(async () => {
+    return this.background.serialize(async () => {
       this.inputs = change()
       try {
         await this.domain?.table('inputs').put('owner', storable(this.inputs))

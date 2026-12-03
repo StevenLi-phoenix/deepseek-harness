@@ -391,6 +391,16 @@ describe('settings route', () => {
   })
 })
 
+describe('teardown', () => {
+  it('leaves no timer armed when an update was still queued as the service stopped', async () => {
+    const { ctx, presence } = await mount()
+    const queued = presence.setManual(true)
+    await ctx.fiber.dispose()
+    await queued
+    expect(presence['timer']).toBeUndefined()
+  })
+})
+
 describe('ingest door', () => {
   it('never publishes a presence event on the bus, so no subscription can start a Session or send a note', async () => {
     const { ctx, presence } = await mount()
