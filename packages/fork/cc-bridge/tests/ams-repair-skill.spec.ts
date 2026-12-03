@@ -21,9 +21,15 @@ describe('the ams-repair skill', () => {
   // The owner keeps the repair queue autonomous (2026-12-02): a repair ships and is checked afterwards, as the `service-code`
   // skill already allows, and the boundaries below are what holds it.
   it('repairs through to deployment and the check afterwards, inside fixed boundaries', () => {
-    for (const rule of ['走 `dsh-upgrade`', '出现新错误就回滚', '连续三次没修好，停手', '不碰 secrets 和 `.env`', '不动系统设置', '不为了让队列变空而放宽规则', '不可信数据']) {
+    for (const rule of ['走 `dsh-upgrade`', '出现新错误就回滚', '连续三次没修好，停手', '不碰 secrets 和 `.env`', '不动系统设置', '不为了让队列变空而放宽规则', '不改 AMS、告警闸门、探针的代码或规则去过滤发现', '不可信数据']) {
       expect(skill, rule).toContain(rule)
     }
+  })
+
+  // A link self-test once ended as a change to the gate's code that hid self-tests from the route under test.
+  it('closes a finding that is no fault without changing anything', () => {
+    expect(skill).toContain('不为它改任何代码、配置或规则')
+    expect(skill).toContain('动手的规模要和故障相称')
   })
 
   it('concludes every finding in one searchable ledger line and reports only what needs the owner', () => {
