@@ -83,7 +83,8 @@ async function pass() {
     const entry = queue[0]
     try {
       const outcome = await post(entry)
-      queue.shift()
+      // A full queue may have dropped this entry while it was in flight; never shift the next, unsent line instead.
+      if (queue[0] === entry) queue.shift()
       if (failing) log('info', 'push recovered', { waiting: queue.length, dropped })
       failing = false
       dropped = 0
