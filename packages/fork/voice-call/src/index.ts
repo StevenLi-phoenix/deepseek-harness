@@ -46,10 +46,7 @@ export type * from './protocol.ts'
 export type * from './speech.ts'
 export type * from './storage.ts'
 export type * from './vad.ts'
-export { ApnsClient, APPLE_HOSTS, providerToken } from './apns.ts'
-export { CallHttpError, ROUTE_PREFIX } from './routes.ts'
-export { sentences, spokenText, voiceSpeech } from './speech.ts'
-export { CONTROL_LABEL, createWebRtcMedia } from './webrtc.ts'
+export { CallHttpError } from './routes.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

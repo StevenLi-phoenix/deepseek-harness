@@ -50,7 +50,8 @@ kind: "package-reference"
 
 | 文件 | 作用 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：工具定义和 `callOutput` |
+| [`src/index.ts`](src/index.ts) | 插件入口：工具定义 |
+| [`src/output.ts`](src/output.ts) | `callOutput`：把响铃结果变成工具输出 |
 
 这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。
 

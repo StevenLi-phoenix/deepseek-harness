@@ -50,7 +50,8 @@ The tool calls `ctx.voiceCall.ring({ reason, urgent }, signal)` and waits; the t
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: the tool definition and `callOutput` |
+| [`src/index.ts`](src/index.ts) | Plugin entry: the tool definition |
+| [`src/output.ts`](src/output.ts) | `callOutput`: the tool output of a ring result |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 

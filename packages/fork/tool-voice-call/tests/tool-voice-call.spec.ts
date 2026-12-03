@@ -5,6 +5,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import type { CallView, RingResult } from '@deepseek-ai/dsh-voice-call'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolVoiceCall from '../src/index.ts'
+import { callOutput } from '../src/output.ts'
 
 const contexts: Context[] = []
 
@@ -49,12 +50,12 @@ const ended = (overrides: Partial<CallView> = {}, transcript: Line[] = []): Ende
 
 describe('callOutput', () => {
   it('reports a refusal', () => {
-    expect(ToolVoiceCall.callOutput({ status: 'refused', reason: 'no phone is registered' }, 10)).toEqual({ refused: 'no phone is registered' })
+    expect(callOutput({ status: 'refused', reason: 'no phone is registered' }, 10)).toEqual({ refused: 'no phone is registered' })
   })
 
   it('reports the outcome, duration, and newest transcript lines', () => {
     const lines = [{ role: 'agent', text: '一' }, { role: 'owner', text: '二' }, { role: 'agent', text: '三' }] as const
-    expect(ToolVoiceCall.callOutput(ended({}, [...lines]), 2)).toEqual({
+    expect(callOutput(ended({}, [...lines]), 2)).toEqual({
       outcome: 'completed',
       detail: 'the owner hung up',
       durationS: 60,
@@ -65,8 +66,8 @@ describe('callOutput', () => {
 
   it('reports an unanswered call as zero seconds, and a call without an outcome as failed', () => {
     const missed: RingResult = { ...ended({ answeredAt: null, outcome: 'missed' }), detail: null }
-    expect(ToolVoiceCall.callOutput(missed, 5)).toEqual({ outcome: 'missed', durationS: 0, transcript: [] })
-    expect(ToolVoiceCall.callOutput(ended({ endedAt: null, outcome: null }), 5)).toMatchObject({ outcome: 'failed', durationS: 0 })
+    expect(callOutput(missed, 5)).toEqual({ outcome: 'missed', durationS: 0, transcript: [] })
+    expect(callOutput(ended({ endedAt: null, outcome: null }), 5)).toMatchObject({ outcome: 'failed', durationS: 0 })
   })
 })
 
