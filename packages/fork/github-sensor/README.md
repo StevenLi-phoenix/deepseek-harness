@@ -59,6 +59,7 @@ The row needs no `config` at all when the agent creates every watch.
 | `perPage` | `20` | Items per list request; more new items than this between polls are missed |
 | `maxTextChars` | `2000` | Characters of release notes and commit messages kept |
 | `maxSeenPerStream` | `200` | Seen ids remembered per stream |
+| `webhookOwners` | none | GitHub logins (accounts or organizations, case-insensitive) whose webhook deliveries are accepted; required, and not empty, when a webhook runtime is mounted: the sensor fails to load without it, and the rule refuses to register if the runtime arrives later. Polling alone needs none |
 | `timeoutMs` | `20000` | Per-request deadline |
 | `apiBase` | `https://api.github.com` | REST origin |
 
@@ -87,7 +88,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Webhooks
 
-With `@deepseek-ai/dsh-webhook` and `@deepseek-ai/dsh-webhook-github` mounted, the sensor also registers one webhook rule (`github-sensor`, kind `github`). A verified delivery is mapped and published to the bus, and the rule never starts a Session itself: a published release, a created tag, and commits pushed to the default branch become the events above with the same keys, so a change seen by both a webhook and a poll is one event; a webhook brings it within seconds and polling covers a missed delivery. Pull requests, issues, issue comments, reviews, finished workflow runs, and other repository events become `github.<event>.<action>`, for example `github.pull_request.opened` or `github.workflow_run.completed`. `ping` and App installation events are dropped. The fork event service receives a GitHub App's deliveries through the `github-relay` service on phm (see the [runbook](../../../fork/deploy/RUNBOOK.md)).
+With `@deepseek-ai/dsh-webhook` and `@deepseek-ai/dsh-webhook-github` mounted, the sensor also registers one webhook rule (`github-sensor`, kind `github`). A verified delivery is mapped and published to the bus, and the rule never starts a Session itself: a published release, a created tag, and commits pushed to the default branch become the events above with the same keys, so a change seen by both a webhook and a poll is one event; a webhook brings it within seconds and polling covers a missed delivery. Pull requests, issues, issue comments, reviews, finished workflow runs, and other repository events become `github.<event>.<action>`, for example `github.pull_request.opened` or `github.workflow_run.completed`. `ping` and App installation events are dropped. Before any mapping, a delivery whose owner is not in `webhookOwners` is dropped and never reaches the bus: GitHub signs every installation's deliveries of one App with the same secret, so a stranger who installs a public App would otherwise feed events to subscriptions. The owner is `repository.owner.login`, or `installation.account.login` for installation events; a delivery that names none is dropped too. The first drop per owner and event name is a warning with the delivery id, then one more at each power of ten of drops with the total; an unlisted account installing the App is a warning every time. The fork event service receives a GitHub App's deliveries through the `github-relay` service on phm (see the [runbook](../../../fork/deploy/RUNBOOK.md)).
 
 -----
 

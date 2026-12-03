@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { releaseEvent } from '../src/github.ts'
-import { deliveryEvents } from '../src/webhook.ts'
+import { deliveryEvents, deliveryOwner, OwnerGate } from '../src/webhook.ts'
 
-const repository = { full_name: 'octo/repo', default_branch: 'main', html_url: 'https://github.com/octo/repo' }
+const repository = { full_name: 'octo/repo', owner: { login: 'octo' }, default_branch: 'main', html_url: 'https://github.com/octo/repo' }
 const sender = { login: 'alice' }
 const events = (name: string, payload: Record<string, unknown>, deliveryId = 'd-1') =>
   deliveryEvents({ name, payload: { repository, sender, ...payload } }, deliveryId, 2000)
@@ -86,6 +86,8 @@ describe('deliveryEvents', () => {
 })
 
 describe('webhook rule', () => {
+  const delivery = (name: string, payload: Record<string, unknown>, deliveryId: string) => ({ kind: 'github', source: 'github-app', deliveryId, receivedAt: 0, event: { name, payload } })
+
   it('registers one github rule that publishes mapped events and starts no Session', async () => {
     const { vi } = await import('vitest')
     const { FakeGitHub } = await import('./fake-github.ts')
@@ -119,5 +121,156 @@ describe('webhook rule', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  const mount = async (config: { webhookOwners?: string[] }) => {
+    const { FakeGitHub } = await import('./fake-github.ts')
+    const { harness } = await import('./harness.ts')
+    const rules: { run: (delivery: unknown, signal: AbortSignal) => Promise<unknown> }[] = []
+    const warn = vi.fn()
+    const h = await harness(new FakeGitHub(), {
+      config,
+      beforeSensor: (ctx) => {
+        vi.spyOn(ctx.logger, 'warn').mockImplementation(warn)
+        ctx.provide('webhookRuntime', { register: (rule: (typeof rules)[number]) => { rules.push(rule); return () => {} } } as never)
+      },
+    })
+    const run = (name: string, payload: Record<string, unknown>, id: string) =>
+      rules[0]!.run(delivery(name, payload, id), new AbortController().signal)
+    return { h, rules, warn, run }
+  }
+
+  it('drops deliveries of unlisted owners before the bus and accepts listed ones in any letter case', async () => {
+    vi.useFakeTimers()
+    try {
+      const { h, warn, run } = await mount({ webhookOwners: ['OCTO', 'Other'] })
+      const stranger = { repository: { ...repository, full_name: 'evil/repo', owner: { login: 'evil' } }, sender }
+      expect(await run('create', { ref_type: 'tag', ref: 'v9', ...stranger }, 'd-1')).toBeNull()
+      expect(await run('installation', { action: 'created', installation: { account: { login: 'evil' } }, sender }, 'd-2')).toBeNull()
+      expect(h.published).toEqual([])
+      expect(warn.mock.calls.map(call => String(call[0])).filter(text => text.includes('webhook dropped'))).toEqual([
+        'github-sensor: webhook dropped: create d-1 from unlisted owner evil',
+        'github-sensor: webhook dropped: unlisted owner evil installed the App (delivery d-2)',
+      ])
+      await run('create', { ref_type: 'tag', ref: 'v2', repository, sender }, 'd-3')
+      expect(h.published.map(event => event.key)).toEqual(['octo/repo:tag:v2'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses to mount with a webhook runtime and no webhookOwners, and polling alone needs none', async () => {
+    vi.useFakeTimers()
+    try {
+      const { FakeGitHub } = await import('./fake-github.ts')
+      const { harness } = await import('./harness.ts')
+      const register = vi.fn(() => () => {})
+      await expect(harness(new FakeGitHub(), {
+        config: { webhookOwners: [] },
+        beforeSensor: (ctx) => { ctx.provide('webhookRuntime', { register } as never) },
+      })).rejects.toThrow('webhookOwners is empty')
+      expect(register).not.toHaveBeenCalled()
+      const polling = await harness(new FakeGitHub(), { config: { webhookOwners: [] } })
+      expect(polling.sensor).toBeDefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not register the rule when a webhook runtime appears after the sensor with no webhookOwners', async () => {
+    vi.useFakeTimers()
+    try {
+      const { FakeGitHub } = await import('./fake-github.ts')
+      const { harness } = await import('./harness.ts')
+      const register = vi.fn(() => () => {})
+      const h = await harness(new FakeGitHub(), { config: { webhookOwners: [] } })
+      h.ctx.provide('webhookRuntime', { register } as never)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(register).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('deliveryOwner', () => {
+  it('reads the repository owner, or the installed account of an installation event', () => {
+    expect(deliveryOwner({ name: 'push', payload: { repository } })).toBe('octo')
+    expect(deliveryOwner({ name: 'installation', payload: { installation: { account: { login: 'Stranger' } }, repository } })).toBe('Stranger')
+    expect(deliveryOwner({ name: 'installation_repositories', payload: { installation: { account: { login: 'Stranger' } } } })).toBe('Stranger')
+    expect(deliveryOwner({ name: 'installation_target', payload: { account: { login: 'Target' } } })).toBe('Target')
+    expect(deliveryOwner({ name: 'installation', payload: { installation: { account: null }, repository } })).toBe('octo')
+    expect(deliveryOwner({ name: 'installation', payload: {} })).toBeUndefined()
+  })
+
+  it('reads no owner from a payload without one or an installation account over a repository', () => {
+    expect(deliveryOwner({ name: 'push', payload: { repository: { full_name: 'x/y' } } })).toBeUndefined()
+    expect(deliveryOwner({ name: 'push', payload: { installation: { account: { login: 'Stranger' } } } })).toBeUndefined()
+    expect(deliveryOwner({ name: 'push', payload: 'not an object' })).toBeUndefined()
+  })
+})
+
+describe('OwnerGate', () => {
+  const gate = (owners: string[]) => {
+    const warn = vi.fn()
+    return { warn, gate: new OwnerGate(owners, { warn }) }
+  }
+
+  it('admits listed owners in any letter case, and ping, which names none', () => {
+    const { gate: g, warn } = gate(['Octo'])
+    expect(g.admit({ name: 'push', payload: { repository } }, 'd-1')).toBe(true)
+    expect(g.admit({ name: 'push', payload: { repository: { full_name: 'x/y', owner: { login: 'OCTO' } } } }, 'd-2')).toBe(true)
+    expect(g.admit({ name: 'ping', payload: { zen: 'x' } }, 'd-3')).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('drops an unlisted owner and warns on the first drop, then at each power of ten', () => {
+    const { gate: g, warn } = gate(['octo'])
+    const stranger = { name: 'issues', payload: { action: 'opened', repository: { full_name: 'evil/r', owner: { login: 'Evil' } } } }
+    for (let n = 1; n <= 100; n++) expect(g.admit(stranger, `d-${n}`)).toBe(false)
+    expect(warn.mock.calls.map(call => call[0])).toEqual([
+      'github-sensor: webhook dropped: issues d-1 from unlisted owner Evil',
+      'github-sensor: webhook dropped: issues d-10 from unlisted owner Evil (10 dropped so far)',
+      'github-sensor: webhook dropped: issues d-100 from unlisted owner Evil (100 dropped so far)',
+    ])
+    expect(g.admit({ ...stranger, name: 'push' }, 'd-200')).toBe(false)
+    expect(warn).toHaveBeenCalledTimes(4)
+  })
+
+  it('judges installation events by the installed account and warns on every unlisted installation', () => {
+    const { gate: g, warn } = gate(['octo'])
+    const created = (login: string) => ({ name: 'installation', payload: { action: 'created', installation: { account: { login } }, repository } })
+    expect(g.admit(created('octo'), 'd-1')).toBe(true)
+    expect(g.admit(created('Stranger'), 'd-2')).toBe(false)
+    expect(g.admit(created('Stranger'), 'd-3')).toBe(false)
+    expect(warn.mock.calls.map(call => call[0])).toEqual([
+      'github-sensor: webhook dropped: unlisted owner Stranger installed the App (delivery d-2)',
+      'github-sensor: webhook dropped: unlisted owner Stranger installed the App (delivery d-3)',
+    ])
+    expect(g.admit({ name: 'installation', payload: { action: 'deleted', installation: { account: { login: 'Stranger' } } } }, 'd-4')).toBe(false)
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops deliveries that name no owner and logs them', () => {
+    const { gate: g, warn } = gate(['octo'])
+    expect(g.admit({ name: 'organization', payload: { action: 'member_added' } }, 'd-1')).toBe(false)
+    expect(g.admit({ name: 'push', payload: 7 }, 'd-2')).toBe(false)
+    expect(warn.mock.calls.map(call => call[0])).toEqual([
+      'github-sensor: webhook dropped: organization d-1 from a payload without an owner',
+      'github-sensor: webhook dropped: push d-2 from a payload without an owner',
+    ])
+  })
+
+  it('forgets its counts at the tracking limit and warns again', () => {
+    const { gate: g, warn } = gate(['octo'])
+    const from = (login: string) => ({ name: 'star', payload: { repository: { full_name: 'x/y', owner: { login } } } })
+    for (let n = 0; n < 1000; n++) g.admit(from(`user${n}`), `d-${n}`)
+    expect(warn).toHaveBeenCalledTimes(1000)
+    g.admit(from('user1000'), 'd-1000')
+    expect(warn).toHaveBeenCalledTimes(1001)
+    g.admit(from('user0'), 'again')
+    expect(warn).toHaveBeenCalledTimes(1002)
+    g.admit(from('user0'), 'again')
+    expect(warn).toHaveBeenCalledTimes(1002)
   })
 })

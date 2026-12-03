@@ -12,7 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import { commitEvent, notificationEvent, parseCommits, parseReleases, parseRepository, parseTags, parseThreads, releaseEvent, tagEvent } from './github.ts'
 import { sensorDomain, type StreamCursor, type WatchRecord } from './storage.ts'
 import { REPO_STREAMS, streamId, type RepoStream } from './streams.ts'
-import { deliveryEvents } from './webhook.ts'
+import { deliveryEvents, OwnerGate } from './webhook.ts'
 
 export type * from './github.ts'
 export type * from './storage.ts'
@@ -108,6 +108,13 @@ export interface Config {
   perPage: number
   /** Seen ids remembered per stream. */
   maxSeenPerStream: number
+  /**
+   * GitHub accounts or organizations (logins, case-insensitive) whose webhook deliveries are accepted.
+   * One App secret signs every installation's deliveries, so a stranger who installs a public App
+   * would otherwise feed the bus. Required, and must list at least one login, when a webhook runtime
+   * is mounted: the webhook rule refuses to register otherwise. Polling needs no entry.
+   */
+  webhookOwners: string[]
 }
 
 /** Webhook rule of this sensor; one per process. */
@@ -157,6 +164,12 @@ function assertConfig(config: Config): void {
   for (const watch of config.repos) {
     if (!REPO_NAME.test(watch.repo)) throw new Error(`github-sensor: repo "${watch.repo}" must be owner/name`)
   }
+}
+
+/** Fail loudly when the webhook rule would accept every account's deliveries. */
+function assertWebhookOwners(config: Config): void {
+  if (config.webhookOwners.length > 0) return
+  throw new Error('github-sensor: a webhook runtime is mounted but webhookOwners is empty; list the GitHub accounts whose deliveries to accept in the github-sensor config (fork/bundles/github/cordis.patch.yml), or unmount the webhook runtime')
 }
 
 /** First problem of a run-time watch, or undefined when it can be polled. */
@@ -216,6 +229,7 @@ export class GithubSensor extends Service {
     maxTextChars: z.natural().min(1).default(2000),
     perPage: z.natural().min(1).max(100).default(20),
     maxSeenPerStream: z.natural().min(1).default(200),
+    webhookOwners: z.array(z.string()).default([]),
   })
 
   private readonly ready: Promise<Domain<typeof sensorDomain>>
@@ -237,13 +251,19 @@ export class GithubSensor extends Service {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'githubSensor')
     assertConfig(config)
+    // An empty owner list is a load failure when a webhook runtime is already mounted;
+    // a runtime that appears later is caught where the rule registers.
+    if (ctx.get('webhookRuntime') !== undefined) assertWebhookOwners(config)
     // Webhooks are optional: with a webhook runtime mounted (and dsh-webhook-github in front of it),
     // deliveries become the same bus events polling produces, seconds after the change.
     ctx.inject(['webhookRuntime'], (scope) => {
+      assertWebhookOwners(config)
+      const gate = new OwnerGate(config.webhookOwners, this.ctx.logger)
       scope.effect(() => scope.webhookRuntime.register({
         id: WEBHOOK_RULE_ID,
         kind: 'github',
         run: async (delivery) => {
+          if (!gate.admit(delivery.event, delivery.deliveryId)) return null
           const events = deliveryEvents(delivery.event, delivery.deliveryId, this.config.maxTextChars)
           const counts = new Map<string, number>()
           for (const event of events) {

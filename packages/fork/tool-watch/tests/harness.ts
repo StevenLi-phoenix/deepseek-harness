@@ -39,6 +39,7 @@ export const sensorConfig: SensorConfig = {
   maxTextChars: 2000,
   perPage: 20,
   maxSeenPerStream: 200,
+  webhookOwners: ['acme'],
 }
 
 /** Paths the fake GitHub serves for `acme/tool`. */

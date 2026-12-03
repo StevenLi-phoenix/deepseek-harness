@@ -25,6 +25,7 @@ export const baseConfig: Config = {
   maxTextChars: 2000,
   perPage: 20,
   maxSeenPerStream: 200,
+  webhookOwners: ['octo'],
 }
 
 const contexts: Context[] = []

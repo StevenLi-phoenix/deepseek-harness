@@ -23,6 +23,80 @@ const HOUSEKEEPING: ReadonlySet<string> = new Set([
   'ping', 'installation', 'installation_repositories', 'installation_target', 'github_app_authorization', 'workflow_job',
 ])
 
+const login = z.object({ login: z.string() })
+const ownerFields = z.object({
+  action: z.string().optional(),
+  repository: z.object({ owner: login.optional() }).optional(),
+  installation: z.object({ account: login.nullable().optional() }).optional(),
+  account: login.optional(),
+})
+
+/** Events about an App installation; their owner is the installed account. */
+const INSTALLATION_EVENTS: ReadonlySet<string> = new Set(['installation', 'installation_repositories', 'installation_target'])
+
+/** Distinct unlisted owners remembered for counting; reaching it forgets them all, so memory and warn rate stay bounded. */
+const MAX_TRACKED_OWNERS = 1000
+
+/**
+ * GitHub account that owns the subject of one delivery.
+ * @param delivery - event name and payload.
+ * @returns the login: the installed account for installation events, else the repository owner; undefined when the payload names none.
+ */
+export function deliveryOwner(delivery: GithubDelivery): string | undefined {
+  const fields = ownerFields.safeParse(delivery.payload)
+  if (!fields.success) return undefined
+  const { repository, installation, account } = fields.data
+  if (INSTALLATION_EVENTS.has(delivery.name)) return installation?.account?.login ?? account?.login ?? repository?.owner?.login
+  return repository?.owner?.login
+}
+
+/** Where {@link OwnerGate} reports; the sensor's logger satisfies it. */
+export interface GateLog {
+  warn: (message: string) => void
+}
+
+/**
+ * Admits only deliveries owned by listed GitHub accounts. A GitHub App's webhook secret signs the
+ * deliveries of every account that installs it, so the signature alone does not show that a
+ * delivery concerns this deployment.
+ */
+export class OwnerGate {
+  private readonly owners: ReadonlySet<string>
+  private readonly dropped = new Map<string, number>()
+
+  /**
+   * @param owners - allowed account logins, compared case-insensitively.
+   * @param log - receives one warning per unlisted owner and event kind, then one at each power of ten of its drops.
+   */
+  constructor(owners: readonly string[], private readonly log: GateLog) {
+    this.owners = new Set(owners.map(owner => owner.toLowerCase()))
+  }
+
+  /**
+   * Whether the delivery may continue to the bus.
+   * @param delivery - event name and payload.
+   * @param deliveryId - `X-GitHub-Delivery`, named in the log.
+   * @returns true for a listed owner and for `ping`, which names none; false otherwise, after logging.
+   */
+  admit(delivery: GithubDelivery, deliveryId: string): boolean {
+    if (delivery.name === 'ping') return true
+    const owner = deliveryOwner(delivery)
+    if (owner !== undefined && this.owners.has(owner.toLowerCase())) return true
+    const who = owner ?? '(none)'
+    const key = `${who.toLowerCase()}\u0000${delivery.name}`
+    if (this.dropped.size >= MAX_TRACKED_OWNERS && !this.dropped.has(key)) this.dropped.clear()
+    const total = (this.dropped.get(key) ?? 0) + 1
+    this.dropped.set(key, total)
+    const installed = owner !== undefined && delivery.name === 'installation' && ownerFields.safeParse(delivery.payload).data?.action === 'created'
+    if (installed) {
+      this.log.warn(`github-sensor: webhook dropped: unlisted owner ${who} installed the App (delivery ${deliveryId})`)
+    } else if (Number.isInteger(Math.log10(total))) {
+      this.log.warn(`github-sensor: webhook dropped: ${delivery.name} ${deliveryId} from ${owner === undefined ? 'a payload without an owner' : `unlisted owner ${who}`}${total === 1 ? '' : ` (${total} dropped so far)`}`)
+    }
+    return false
+  }
+}
+
 const envelope = z.object({
   action: z.string().optional(),
   repository: z.object({ full_name: z.string(), default_branch: z.string().optional(), html_url: z.string().optional() }),

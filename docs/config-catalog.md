@@ -2657,6 +2657,13 @@ export interface Config {
   perPage: number
   /** Seen ids remembered per stream. */
   maxSeenPerStream: number
+  /**
+   * GitHub accounts or organizations (logins, case-insensitive) whose webhook deliveries are accepted.
+   * One App secret signs every installation's deliveries, so a stranger who installs a public App
+   * would otherwise feed the bus. Required, and must list at least one login, when a webhook runtime
+   * is mounted: the webhook rule refuses to register otherwise. Polling needs no entry.
+   */
+  webhookOwners: string[]
 }
 
 /** One watched repository. */

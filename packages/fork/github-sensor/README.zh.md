@@ -59,6 +59,7 @@ kind: "package-reference"
 | `perPage` | `20` | 每次列表请求的条目数；两次轮询之间超过这个数的新条目会漏掉 |
 | `maxTextChars` | `2000` | 保留的 release 说明与提交信息字符数 |
 | `maxSeenPerStream` | `200` | 每个流记住的已见 id 数 |
+| `webhookOwners` | 无 | 允许其 webhook 投递的 GitHub login（账号或组织，不区分大小写）；挂载了 webhook 运行时就必须配置且不能为空：缺失时传感器加载失败，运行时晚于传感器出现则规则拒绝注册。只做轮询时不需要 |
 | `timeoutMs` | `20000` | 单次请求的截止时间 |
 | `apiBase` | `https://api.github.com` | REST 地址 |
 
@@ -87,7 +88,7 @@ kind: "package-reference"
 
 ### Webhook
 
-挂载了 `@deepseek-ai/dsh-webhook` 和 `@deepseek-ai/dsh-webhook-github` 时，传感器还会注册一条 webhook 规则（`github-sensor`，kind 为 `github`）。通过校验的投递被映射后发布到总线，规则本身从不创建 Session：发布的 release、新建的 tag、推到默认分支的提交，都变成上表中 key 相同的事件，所以同一变化即使 webhook 和轮询都看到，也只算一个事件；webhook 让它几秒内到达，轮询兜住漏掉的投递。PR、issue、issue 评论、review、已结束的 workflow run 以及其他仓库事件变成 `github.<event>.<action>`，例如 `github.pull_request.opened` 或 `github.workflow_run.completed`。`ping` 和 App 安装类事件会被丢弃。fork 事件服务通过 phm 上的 `github-relay` 服务接收 GitHub App 的投递（见 [runbook](../../../fork/deploy/RUNBOOK.md)）。
+挂载了 `@deepseek-ai/dsh-webhook` 和 `@deepseek-ai/dsh-webhook-github` 时，传感器还会注册一条 webhook 规则（`github-sensor`，kind 为 `github`）。通过校验的投递被映射后发布到总线，规则本身从不创建 Session：发布的 release、新建的 tag、推到默认分支的提交，都变成上表中 key 相同的事件，所以同一变化即使 webhook 和轮询都看到，也只算一个事件；webhook 让它几秒内到达，轮询兜住漏掉的投递。PR、issue、issue 评论、review、已结束的 workflow run 以及其他仓库事件变成 `github.<event>.<action>`，例如 `github.pull_request.opened` 或 `github.workflow_run.completed`。`ping` 和 App 安装类事件会被丢弃。映射之前，owner 不在 `webhookOwners` 里的投递就被丢弃，到不了总线：同一个 GitHub App 给所有安装方的投递用同一个 secret 签名，陌生人安装公开 App 后，他们的事件否则会喂给订阅。owner 取 `repository.owner.login`，安装类事件取 `installation.account.login`；取不到 owner 的投递同样丢弃。每个 owner 与事件名的第一次丢弃记一条 warning（含投递 id），之后丢弃数每到十的幂次再记一条并带总数；非名单账号安装 App 每次都记 warning。fork 事件服务通过 phm 上的 `github-relay` 服务接收 GitHub App 的投递（见 [runbook](../../../fork/deploy/RUNBOOK.md)）。
 
 -----
 
