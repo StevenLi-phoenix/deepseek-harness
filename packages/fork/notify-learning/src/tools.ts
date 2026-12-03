@@ -5,15 +5,12 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { ERROR_SCHEMA, renderJson } from '@deepseek-ai/dsh-service-kit'
+import { ERROR_SCHEMA, errorText, renderJson } from '@deepseek-ai/dsh-service-kit'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { describeOrigin, turnOrigin } from '@deepseek-ai/dsh-turn-taint/origin'
 import type { Rule } from './records.ts'
 import type { NotifyLearning } from './service.ts'
-
-/** Tool names. */
-export const RULE_TOOLS = ['notify_rules', 'notify_rules_forget'] as const
 
 const RULE_SCHEMA = {
   type: 'object',
@@ -49,11 +46,6 @@ function publicRule(rule: Rule): PublicRule {
   return { id: rule.id, kind: rule.kind, decision: rule.decision, since: rule.since, evidence }
 }
 
-/** The message of a failure. */
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /**
  * Register both tools.
  * @param ctx - the preset scope's context, with `tools` and the Session registry.
@@ -81,7 +73,7 @@ export function registerRuleTools(ctx: Context, service: () => NotifyLearning | 
         const { revision, rules } = await learner.rules()
         return { revision, rules: rules.map(publicRule) }
       } catch (error: unknown) {
-        return { error: messageOf(error) }
+        return { error: errorText(error) }
       }
     },
     presentCall: () => ({ card: 'generic', title: 'List notification rules', kind: 'read' }),
@@ -112,7 +104,7 @@ export function registerRuleTools(ctx: Context, service: () => NotifyLearning | 
         const rule = await learner.forget(args.id)
         return rule === undefined ? { error: `no rule has id ${args.id}; notify_rules lists them` } : { forgot: publicRule(rule) }
       } catch (error: unknown) {
-        return { error: messageOf(error) }
+        return { error: errorText(error) }
       }
     },
     presentCall: args => ({ card: 'generic', title: `Delete notification rule ${args.id}`, kind: 'delete', rawInput: args.id }),
