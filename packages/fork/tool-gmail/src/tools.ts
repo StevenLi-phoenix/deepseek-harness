@@ -7,6 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { type Gmail, type ModifyAction, type Outgoing, type SendOutcome } from '@deepseek-ai/dsh-gmail'
 import { MODIFY_ACTIONS } from '@deepseek-ai/dsh-gmail/actions'
+import { errorText, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { defineTool, type ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { accountLines, dataBlock, searchLines, threadLines, messageLines, size } from './format.ts'
@@ -28,11 +29,6 @@ export interface ToolDeps {
   readonly inboxDrafts?: boolean
   /** With {@link inboxOnly} and {@link inboxDrafts}, also surface a thread to the owner: back into the inbox, starred, or labeled. */
   readonly inboxTriage?: boolean
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** The only label changes triage makes: nothing it does hides, removes, or deletes mail. */
@@ -314,8 +310,8 @@ export function registerTool(scoped: Context, spec: ToolSpec): void {
       schema: { type: 'json' },
       render: (args: unknown, value: unknown) => {
         const record = value as { text?: unknown; error?: unknown }
-        if (typeof record.error === 'string') return [{ type: 'text' as const, text: JSON.stringify({ error: record.error }) }]
-        if (typeof record.text !== 'string') return [{ type: 'text' as const, text: JSON.stringify(value) }]
+        if (typeof record.error === 'string') return renderJson(args, { error: record.error })
+        if (typeof record.text !== 'string') return renderJson(args, value)
         const account = text((args as Record<string, unknown> | undefined)?.['account'])
         return [{ type: 'text' as const, text: spec.untrusted ? dataBlock(account, record.text) : record.text }]
       },

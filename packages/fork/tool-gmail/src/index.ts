@@ -7,6 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Gmail } from '@deepseek-ai/dsh-gmail'
+import { assertTimeZone } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { gmailTools, registerTool } from './tools.ts'
 import { registerVerificationTools } from './verification.ts'
@@ -40,12 +41,7 @@ export const Config: z<Config> = z.object({
  * @param config - the time zone.
  */
 export function apply(ctx: Context, config: Config): void {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch {
-    // RangeError: an unknown zone is a configuration error, reported at load.
-    throw new Error(`tool-gmail: timeZone "${config.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('tool-gmail: timeZone', config.timeZone)
   ctx.inject(['gmail'], (scoped) => {
     const gmail: Gmail = scoped.gmail
     if (config.mode === 'verification-only') {
