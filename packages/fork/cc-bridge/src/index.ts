@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { homedir } from 'node:os'
-import { ERROR_SCHEMA, pause, renderJson } from '@deepseek-ai/dsh-service-kit'
+import { ERROR_SCHEMA, errorText, pause, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { PeerHub, type InboundMessage } from './hub.ts'
 import type { SessionView } from './registry.ts'
 import { plain, resolveSessionsDir, senderLabel, sessionForModel } from './session-text.ts'
@@ -176,7 +176,7 @@ export function apply(ctx: Context, config: Config): void {
     tmux: config.tmux, command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
   })
   const ready = hub.start().then(() => true, (error: unknown) => {
-    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${error instanceof Error ? error.message : String(error)}`)
+    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${errorText(error)}`)
     return false
   })
   ctx.effect(() => async () => { await ready; await hub.stop() }, 'cc-bridge: close the inbox')
