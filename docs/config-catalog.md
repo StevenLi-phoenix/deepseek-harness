@@ -4623,8 +4623,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-presence`
 
 - `inject`: `storageDomain`
-- `refs`: `QuietWindow` (`@deepseek-ai/dsh-wechat-settings/presence-view`)
-- `source`: [`packages/fork/presence/src/index.ts:38`](../packages/fork/presence/src/index.ts)
+- `source`: [`packages/fork/presence/src/index.ts:37`](../packages/fork/presence/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -4641,6 +4640,16 @@ export interface Config {
   manualMaxHours: number
   /** Globs of the event kinds that are sent while the owner sleeps. */
   urgentKinds: string[]
+}
+
+/** Daily fallback window, in the owner's time zone; it wraps past midnight when `start` is later than `end`. */
+export interface QuietWindow {
+  /** Whether the window applies at all. */
+  readonly enabled: boolean
+  /** `HH:MM`, 24-hour. */
+  readonly start: string
+  /** `HH:MM`, 24-hour. */
+  readonly end: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-presence -->
@@ -8046,7 +8055,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:102`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:101`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */

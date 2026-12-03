@@ -4,7 +4,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ChannelError, ChannelLink, ChannelView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { ChannelError, ChannelLink, ChannelView } from './view.ts'
 import { type BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { IlinkClient } from './api.ts'
 import { redact } from './errors.ts'

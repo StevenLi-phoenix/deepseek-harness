@@ -66,7 +66,7 @@ The browser half registers one `settings.section` entry (`owner-memory`, order 5
 
 | File | Role |
 |---|---|
-| [`src/view.ts`](src/view.ts) | The wire types and constants; the `./view` subpath, from which `owner-memory`'s route imports them |
+| [`src/view.ts`](src/view.ts) | The route's wire types re-exported type-only from `@deepseek-ai/dsh-owner-memory/view`, and the constants the page reads (`tests/view.spec.ts` keeps them equal to the service's) |
 | [`src/index.ts`](src/index.ts) | Host half: an empty plugin, so the browser half is delivered |
 | [`src/client/index.ts`](src/client/index.ts) | Browser entry: dictionaries, the Host calls, the Settings section registration |
 | [`src/client/memory.ts`](src/client/memory.ts) | Store and loader (optimistic hiding, previews with tokens); the poller is `@deepseek-ai/dsh-settings-kit`'s |

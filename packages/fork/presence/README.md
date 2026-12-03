@@ -25,7 +25,7 @@ Stop the agent from buzzing your phone while you sleep. The Mac mini reads your 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the row next to `@deepseek-ai/dsh-wechat` and `@deepseek-ai/dsh-event-ingest`; the fork event bundle mounts it. It needs the storage domain facility and, for the Settings route, the Host's `connection` service; the page needs `@deepseek-ai/dsh-wechat-settings` and the settings shell. It provides `ctx.presence`. Add the ingest source that carries `focus-watch`'s signals, a *sink* source whose events go to this service and never to the event bus, so no subscription can start a Session or send a note because of them:
+Mount the row next to `@deepseek-ai/dsh-wechat` and `@deepseek-ai/dsh-event-ingest`; the fork event bundle mounts it. It needs the storage domain facility and, for the Settings route, the Host's `connection` service; the page, shipped separately as `@deepseek-ai/dsh-wechat-settings`, needs this package's types and the settings shell. It provides `ctx.presence`. Add the ingest source that carries `focus-watch`'s signals, a *sink* source whose events go to this service and never to the event bus, so no subscription can start a Session or send a note because of them:
 
 ```yaml
 - id: presence
@@ -69,7 +69,7 @@ Mount the row next to `@deepseek-ai/dsh-wechat` and `@deepseek-ai/dsh-event-inge
 
 The service implements `IngestSink`. `event-ingest` gives a source that names `sink: presence` the validated event instead of publishing it, and answers `202 {"outcome":"asleep"|"awake"}`; any kind other than `presence.sleep.on` and `presence.sleep.off` is a `400`, and an unmounted service a `503`. The route `GET`/`POST /api/presence` sits under `/api`, so the connection's sign-in check guards it; each action (`sleep.now`, `wake.now`, `quiet.until`, `manual.clear`, `window.set`, `flush`) is checked against a schemastery schema and logged with its outcome and duration. No answer carries a token.
 
-The Settings page is the section `presence` (order 53) of the browser-only package [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.md): eight languages, polling `api/presence` every 5 seconds while it is open and the page is visible. This package has no browser face; it imports the page's wire types from that package's `./presence-view` subpath.
+The Settings page is the section `presence` (order 53) of the browser-only package [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.md): eight languages, polling `api/presence` every 5 seconds while it is open and the page is visible. This package has no browser face and does not depend on that package; the page imports this package's wire types from the `./view` subpath (`src/view.ts`).
 
 | File | Role |
 |---|---|
@@ -77,6 +77,7 @@ The Settings page is the section `presence` (order 53) of the browser-only packa
 | [`src/urgent.ts`](src/urgent.ts) | The default urgent event kinds |
 | [`src/state.ts`](src/state.ts) | The pure state machine and clock helpers |
 | [`src/settings.ts`](src/settings.ts) | Route `/api/presence` and its actions |
+| [`src/view.ts`](src/view.ts) | The wire types and constants of the route; the `./view` subpath, which the Settings page imports |
 | [`src/storage.ts`](src/storage.ts) | The storage domain |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).

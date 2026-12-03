@@ -17,10 +17,9 @@ import z from '@deepseek-ai/schemastery'
 import { defaultFeedbackFile, FeedbackStore } from './feedback.ts'
 import { defaultMemoryFile, MemoryStore } from './store.ts'
 import { MemoryHandler } from './settings/handler.ts'
-import { MEMORY_PATH } from '@deepseek-ai/dsh-owner-memory-admin/view'
+import { MEMORY_PATH } from './view.ts'
 
 export { MemoryHandler, SETTINGS_ORIGIN } from './settings/handler.ts'
-export type * from '@deepseek-ai/dsh-owner-memory-admin/view'
 
 /** Plugin configuration. */
 export interface Config {

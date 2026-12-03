@@ -1,6 +1,6 @@
 /**
- * What the Settings route answers and accepts, shared by both halves as types,
- * constants, and pure helpers only. Nothing here can carry a bot token, a
+ * What the Settings route answers and accepts, as types, constants, and pure helpers only (no Node imports:
+ * the browser half, `@deepseek-ai/dsh-wechat-settings`, imports the types from the `./view` subpath). Nothing here can carry a bot token, a
  * message text, or a login payload other than the QR code the owner is meant
  * to scan: ids are masked, and the channel reports times, counts, and codes.
  */

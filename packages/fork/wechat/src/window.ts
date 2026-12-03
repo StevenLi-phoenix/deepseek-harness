@@ -6,7 +6,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import type { WindowClosed, WindowView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { WindowClosed, WindowView } from './view.ts'
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { IlinkApiError, ILINK_SEND_REJECTED, isStaleTokenError, ItemType } from './api.ts'
 import { redact } from './errors.ts'

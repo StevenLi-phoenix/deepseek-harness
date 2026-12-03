@@ -94,7 +94,7 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 
 `holdDelivery(text, until?)` 是 agent 自己的扣留，对应 [`@deepseek-ai/dsh-tool-wechat`](../tool-wechat/README.zh.md) 的 `defer_deliver` 工具：它把文字作为压下的文本入队并带一个释放时间（`releaseAt`，最多 7 天以内），再为最早的一条挂一个定时器。到点时，已到期的压下文本会合成一条汇总发出，即使你还在睡（时间是 agent 选的）；你先醒的话，醒来会连同其他压下的文本一起放出；你自己发消息不会提前放出它们。不带 `until` 时你此刻必须在睡，否则不入队，结果会告诉 agent 把文字放进它的答复。到点时回复窗口接不住的文本留作普通 outbox 文本。日志只记数量和时间，不记正文；重启后定时器从存下来的行重新挂上。
 
-设置页的路由 `/api/wechat`（只要 Host 有 connection 服务就会注册，所以受它的登录保护）的回答和请求里都没有 bot token 和消息正文：id 做了遮挡，其余用时间、数量和代码表示。页面本身，即分区 `wechat`（顺序 52，文案与其他 `fork` 设置页一样有八种语言），在只含浏览器端的包 [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.zh.md) 里，这样本包不带浏览器面；它那份 `src/view.ts` 与这里逐字节相同，由测试检查。
+设置页的路由 `/api/wechat`（只要 Host 有 connection 服务就会注册，所以受它的登录保护）的回答和请求里都没有 bot token 和消息正文：id 做了遮挡，其余用时间、数量和代码表示。页面本身，即分区 `wechat`（顺序 52，文案与其他 `fork` 设置页一样有八种语言），在只含浏览器端的包 [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.zh.md) 里，这样本包不带浏览器面，也不依赖它；页面从 `./view` 子路径（`src/view.ts`）导入本包的线上类型。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-wechat)是全部可用字段的权威来源。
 
@@ -129,6 +129,7 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 | [`src/api.ts`](src/api.ts) | 最小的 iLink 客户端，每个请求有独立时限；错误信息从不包含 token |
 | [`src/login.ts`](src/login.ts) | 二维码登录状态机、终端登录命令、`saveLogin()`（两种登录共同写入的账号文件）、账号文件 |
 | [`src/login-session.ts`](src/login-session.ts) | 设置页驱动的那一个二维码登录：`waiting`、`scanned`、`needs-code`、`expired`、`done`、`failed`；转交验证数字；经 `saveLogin()` 写账号，并通知通道重读 |
+| [`src/view.ts`](src/view.ts) | 设置路由的线上类型和常量；`./view` 子路径，设置页从这里导入 |
 | [`src/settings.ts`](src/settings.ts) | 路由 `/api/wechat`：视图（绑定、通道健康、回复窗口、发件箱），经 schema 校验的 `login.start`、`login.poll`、`login.code`、`login.cancel`、`unbind`，每个都记录结果和耗时 |
 | [`src/text.ts`](src/text.ts) | 入站文本提取与引用时间、按 Markdown 结构拆分消息、摘要、时间戳、时间间隔提示与转来通知的文本、命令回复 |
 | [`src/typing.ts`](src/typing.ts) | “正在输入”提示：带退避的 ticket 缓存、5 秒保活、一小时上限、失败从不影响回复 |

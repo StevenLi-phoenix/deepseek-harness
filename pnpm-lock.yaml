@@ -15767,9 +15767,6 @@ importers:
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
-      '@deepseek-ai/dsh-owner-memory-admin':
-        specifier: workspace:*
-        version: link:../owner-memory-admin
       '@deepseek-ai/dsh-service-kit':
         specifier: workspace:*
         version: link:../service-kit
@@ -15809,6 +15806,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:*
         version: link:../../client/ui-slots
+      '@deepseek-ai/dsh-owner-memory':
+        specifier: workspace:*
+        version: link:../owner-memory
       '@deepseek-ai/dsh-plugin-config':
         specifier: workspace:*
         version: link:../plugin-config
@@ -15967,9 +15967,6 @@ importers:
       '@deepseek-ai/dsh-storage-domain':
         specifier: workspace:*
         version: link:../../storage/storage-domain
-      '@deepseek-ai/dsh-wechat-settings':
-        specifier: workspace:*
-        version: link:../wechat-settings
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -17157,9 +17154,6 @@ importers:
       '@deepseek-ai/dsh-voice':
         specifier: workspace:*
         version: link:../voice
-      '@deepseek-ai/dsh-wechat-settings':
-        specifier: workspace:*
-        version: link:../wechat-settings
 
   packages/fork/wechat-settings:
     devDependencies:
@@ -17184,9 +17178,15 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: workspace:*
         version: link:../../client/ui-slots
+      '@deepseek-ai/dsh-presence':
+        specifier: workspace:*
+        version: link:../presence
       '@deepseek-ai/dsh-settings-kit':
         specifier: workspace:*
         version: link:../settings-kit
+      '@deepseek-ai/dsh-wechat':
+        specifier: workspace:*
+        version: link:../wechat
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

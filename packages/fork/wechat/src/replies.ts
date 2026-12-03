@@ -5,7 +5,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { RelayAnswer, RelayDelivery } from '@deepseek-ai/dsh-owner-relay'
-import type { DeliveryView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { DeliveryView } from './view.ts'
 import type { ChatSessions } from './chat.ts'
 import type { Config } from './index.ts'
 import type { Outbox } from './outbox.ts'

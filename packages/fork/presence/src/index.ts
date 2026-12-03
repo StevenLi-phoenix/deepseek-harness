@@ -22,10 +22,9 @@ import { PresenceSettings } from './settings.ts'
 import { evaluate, hours, nextChange, nextClockTime, type PresenceInputs, type PresenceRules, type PresenceState } from './state.ts'
 import { presenceDomain, type InputsRecord } from './storage.ts'
 import { DEFAULT_URGENT_KINDS } from './urgent.ts'
-import { CLOCK_PATTERN, HEARTBEAT_KEY, KIND_SLEEP_OFF, KIND_SLEEP_ON, PRESENCE_SOURCE, SIGNAL_SILENT_MS, type FocusView, type ManualView, type PresenceView, type QuietWindow } from '@deepseek-ai/dsh-wechat-settings/presence-view'
+import { CLOCK_PATTERN, HEARTBEAT_KEY, KIND_SLEEP_OFF, KIND_SLEEP_ON, PRESENCE_SOURCE, SIGNAL_SILENT_MS, type FocusView, type ManualView, type PresenceView, type QuietWindow } from './view.ts'
 
 export type * from './state.ts'
-export type * from '@deepseek-ai/dsh-wechat-settings/presence-view'
 export type * from './storage.ts'
 
 declare module '@deepseek-ai/cordis' {

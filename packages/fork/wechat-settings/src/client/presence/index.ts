@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { PRESENCE_ROUTE, type PresenceAction } from '../../presence-view.ts'
+import { PRESENCE_ROUTE, type PresenceAction } from '../../view.ts'
 import { PresenceLoader, createPresenceStore, parseAnswer } from './presence.ts'
 import { PresenceSection, type PresenceInjected } from './PresenceSection.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'

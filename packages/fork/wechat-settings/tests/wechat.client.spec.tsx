@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
-import { maskId, type LoginSnapshot, type WechatAnswer, type WechatView } from '../src/wechat-view.ts'
+import type { LoginSnapshot, WechatAnswer, WechatView } from '../src/view.ts'
 import { agoText, dateTime, spanText, stampTime } from '../src/client/wechat/format.ts'
 import { de, en, es, fr, ja, pt, ru, zh } from '../src/client/wechat/locales.ts'
 import { isWeixinLink, qrPath, qrViewSize } from '../src/client/wechat/qr.ts'
@@ -544,16 +544,6 @@ describe('client helpers', () => {
   it('leaves a part blank when the formatter does not give it', () => {
     vi.spyOn(Intl.DateTimeFormat.prototype, 'formatToParts').mockReturnValue([{ type: 'month', value: '11' }])
     expect(dateTime(NOW, 'America/New_York')).toBe('11- :')
-  })
-
-  it('masks an id down to its ends and keeps the domain after the last @', () => {
-    expect(maskId('o9cabcdefx1f@im.wechat')).toBe('o9c…1f@im.wechat')
-    expect(maskId('a@b@im.bot')).toBe('a…@im.bot')
-    expect(maskId('abcdef@im.bot')).toBe('a…@im.bot')
-    expect(maskId('abcdefg')).toBe('abc…fg')
-    expect(maskId('😀😁😂😃😄😅😆')).toBe('😀😁😂…😅😆')
-    expect(maskId('@im.bot')).toBe('…@im.bot')
-    expect(maskId('')).toBe('…')
   })
 
   it('keeps every dictionary on the same keys and placeholders', () => {

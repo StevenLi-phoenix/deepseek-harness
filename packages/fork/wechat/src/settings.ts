@@ -14,7 +14,7 @@ import { readAccountFile, type WechatAccount } from './login.ts'
 import {
   maskId, VERIFY_CODE_PATTERN, WECHAT_PATH,
   type BindingView, type ChannelStatus, type LoginSnapshot, type WechatAction, type WechatAnswer, type WechatView,
-} from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+} from './view.ts'
 
 /** What the route needs of the channel. */
 export interface SettingsChannel {

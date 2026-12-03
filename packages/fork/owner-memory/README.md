@@ -130,7 +130,8 @@ The tools call `MemoryStore`, which validates everything the model sends: catego
 | [`src/export.ts`](src/export.ts) | claude.ai export parser |
 | [`src/curation.ts`](src/curation.ts) | The heuristics the page's suggestions rest on: token similarity and duplicate groups, the merged wording, the clauses that differ, and entries whose expiry or term is over |
 | [`src/admin.ts`](src/admin.ts) | The review functions the CLI and the Settings route share: approve, discard, revert, the previewed rollback and erase with their tokens, and the previewed merge and category change |
-| [`src/settings.ts`](src/settings.ts) | The `/api/owner-memory` route (`@deepseek-ai/dsh-owner-memory/settings`); [`src/settings/`](src/settings) holds its read model and request handler; the wire types come from `@deepseek-ai/dsh-owner-memory-admin/view` |
+| [`src/settings.ts`](src/settings.ts) | The `/api/owner-memory` route (`@deepseek-ai/dsh-owner-memory/settings`); [`src/settings/`](src/settings) holds its read model and request handler; the wire types are in `src/view.ts` |
+| [`src/view.ts`](src/view.ts) | The wire types and constants of the Settings route; the `./view` subpath, which the Memory page imports |
 | [`src/cli.ts`](src/cli.ts) | `memory-import` (run through [`fork/deploy/memory-import.mjs`](../../../fork/deploy/memory-import.mjs)); re-exports `memory-admin` |
 | [`src/admin-cli.ts`](src/admin-cli.ts) | `memory-admin` ([`fork/deploy/memory-admin.mjs`](../../../fork/deploy/memory-admin.mjs)): argument parsing and dispatch |
 | [`src/admin-commands.ts`](src/admin-commands.ts) | The `memory-admin` commands and the usage text |
