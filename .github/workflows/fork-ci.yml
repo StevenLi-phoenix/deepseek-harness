@@ -1,19 +1,22 @@
-# Fork CI: the pull-request gates of ci.yml, run on every push to this fork's main.
-# The fork commits straight to main, so ci.yml (pull_request only, on upstream's
-# larger runners) never runs here, and CI master's push jobs wait for upstream's
-# self-hosted pools. This file is fork-owned (packages/fork/UPSTREAM.md) and uses
-# GitHub-hosted runners only. Runs never cancel each other: a run in progress
-# finishes, and GitHub keeps only the newest pending push behind it.
+# Fork CI: the pull-request gates of ci.yml, run on every push to this fork's main
+# and on every pull request. ci.yml and ci-windows.yml wait for upstream's larger
+# runners and CI master's push jobs for upstream's self-hosted pools, so those
+# workflows are disabled in this repository's settings (packages/fork/UPSTREAM.md
+# lists them). This file is fork-owned and uses GitHub-hosted runners only.
+# On main, runs never cancel each other: a run in progress finishes, and GitHub
+# keeps only the newest pending push behind it. On a pull request the newest
+# push replaces the run before it.
 name: Fork CI
 
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -23,7 +26,8 @@ env:
   # CI runs must never report to the production telemetry endpoint baked
   # into apps/cli/cordis.yml (AppCLIEntry disables the row when set).
   DSH_TELEMETRY_DISABLED: '1'
-  DSH_GATE_FAIL_FAST: '1'
+  # DSH_GATE_FAIL_FAST stays unset: a run here is the only verdict a commit gets,
+  # so each job reports every failing gate instead of stopping at the first.
 
 jobs:
   static:
@@ -34,7 +38,8 @@ jobs:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
 
-      # The archive gate compares against the previous main head, so it needs history.
+      # The archive gate compares against the previous main head, or the pull
+      # request's base, so it needs history.
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -72,7 +77,7 @@ jobs:
 
       - name: Run static gates
         env:
-          DSH_ARCHIVE_BASE_REF: ${{ github.event.before }}
+          DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: pnpm run check:ci:static
 
   lint:
@@ -122,21 +127,23 @@ jobs:
       - name: Run lint and duplication
         run: pnpm run check:ci:lint:contracts-ready
 
-  # Six instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
+  # Nine instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
   # 16-core shards; coverage-report merges them and owns the 100% thresholds.
-  # Three partitions per shard leave a core for Chromium and the exempt gate: at
-  # four, the slowest assembled-client specs ran past their 120 s budgets.
+  # Two partitions per shard leave two cores for what the specs start (Chromium,
+  # PTY shells, pwsh) and for the exempt gate on shard 1. At three partitions a
+  # bash PTY missed its 2 s readiness budget, pwsh took 7 s to print a prompt,
+  # and assembled-client specs ran past 120 s in about one run in eight.
   coverage:
-    name: coverage ${{ matrix.shard }}/6
+    name: coverage ${{ matrix.shard }}/9
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     env:
-      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/6
-      DSH_COVERAGE_PARTITIONS: '3'
+      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/9
+      DSH_COVERAGE_PARTITIONS: '2'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
       - name: Use runner-owned temporary storage
