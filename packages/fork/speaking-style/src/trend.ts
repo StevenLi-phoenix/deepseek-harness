@@ -4,8 +4,9 @@
  * (`answers.json`, kept here: counts and character sums only, never text).
  */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { TrendDay } from './view.ts'
 
 /** Days kept in `answers.json` and shown on the page. */
@@ -27,37 +28,62 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
+/**
+ * Read the stored answer history.
+ * @param path - `answers.json`.
+ * @returns the parsed file, or undefined when it does not exist yet.
+ * @throws when the file exists but cannot be read or parsed, so a write never replaces history it could not read.
+ */
+async function readStored(path: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(path, 'utf8')) as unknown
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
 const days = (value: unknown): Record<string, Record<string, unknown>> => {
   const inner = typeof value === 'object' && value !== null ? (value as { days?: unknown }).days : undefined
   return typeof inner === 'object' && inner !== null ? inner as Record<string, Record<string, unknown>> : {}
 }
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0)
 
-/** Answer lengths per day, written by the collect-mode plugin as the main agent's turns end. */
+/**
+ * Answer lengths per day, written by the collect-mode plugin as the main agent's turns end. A file that exists but
+ * cannot be read or parsed is never replaced: the answer is not counted and the failure is reported once until a write
+ * succeeds, so a damaged file keeps up to 60 days of history for the owner to repair.
+ */
 export class AnswerLog {
   private chain: Promise<void> = Promise.resolve()
+  private reported = false
 
-  /** @param file - absolute path of `answers.json`. */
-  constructor(readonly file: string) {}
+  /**
+   * @param file - absolute path of `answers.json`.
+   * @param warn - receives the text of a failed count; the failure never reaches the caller.
+   */
+  constructor(readonly file: string, private readonly warn: (message: string) => void) {}
 
   /**
    * Count one answer.
    * @param day - `YYYY-MM-DD` (UTC, as integrity-watch counts).
    * @param chars - its length in characters.
-   * @returns settlement after the file is written.
+   * @returns settlement after the file is written, or after the failure was reported.
    */
   record(day: string, chars: number): Promise<void> {
     this.chain = this.chain.then(async () => {
-      const stored = days(await readJson(this.file))
+      const stored = days(await readStored(this.file))
       const entry: AnswerDay = { answers: count(stored[day]?.['answers']) + 1, chars: count(stored[day]?.['chars']) + chars }
       const next: Record<string, AnswerDay> = {}
       for (const key of Object.keys(stored).toSorted().slice(-KEPT_DAYS)) next[key] = { answers: count(stored[key]?.['answers']), chars: count(stored[key]?.['chars']) }
       next[day] = entry
-      await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-      const temporary = `${this.file}.${String(process.pid)}.tmp`
-      await writeFile(temporary, `${JSON.stringify({ days: next })}\n`, { mode: 0o600 })
-      await rename(temporary, this.file)
-    }).catch(() => undefined)
+      await writeFileAtomic(this.file, `${JSON.stringify({ days: next })}\n`, { mode: 0o600, dirMode: 0o700 })
+      this.reported = false
+    }).catch((error: unknown) => {
+      if (this.reported) return
+      this.reported = true
+      this.warn(`an answer of ${day} was not counted in ${this.file}: ${errorText(error)}`)
+    })
     return this.chain
   }
 }

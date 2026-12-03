@@ -85,6 +85,15 @@ describe('prompt mode in the real agent loop', () => {
     expect(raw).not.toContain('好的呀')
   })
 
+  it('keeps an answer history it cannot parse instead of replacing it with one day', async () => {
+    const { ctx, dir } = await harness([textResponse('好的呀')])
+    await writeFile(join(dir, 'answers.json'), '{"days":{"2026-11-01":{"answers":4,')
+    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    await turn(ctx, agent, '在吗')
+    await new Promise((resolve) => { setTimeout(resolve, 30) })
+    expect(await readFile(join(dir, 'answers.json'), 'utf8')).toBe('{"days":{"2026-11-01":{"answers":4,')
+  })
+
   it('shares the block with the up preset by default and leaves presets outside the list alone', async () => {
     const { ctx, adapter } = await harness([textResponse('NO_REPLY'), textResponse('NO_REPLY')])
     const up = await ctx.agentLoop.create(SessionId('up'), { provider: 'mock', model: 'mock' }, { agentPreset: 'up' } as never)

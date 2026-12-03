@@ -5,8 +5,8 @@
  * keep are pure functions; {@link StyleCollector} runs them over the live sources and stores the result.
  */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { cleanBiliText, cleanQqText, FILTER_REASONS, screenExchange, type FilterReason, type LineRules } from './filter.ts'
 import { sampleId, type Candidate, type StyleStore } from './store.ts'
 import type { RunReport, SampleSource } from './view.ts'
@@ -333,10 +333,7 @@ export class StyleCollector {
   }
 
   private async saveState(state: CollectState): Promise<void> {
-    await mkdir(dirname(this.deps.stateFile), { recursive: true, mode: 0o700 })
-    const temporary = `${this.deps.stateFile}.${String(process.pid)}.tmp`
-    await writeFile(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
-    await rename(temporary, this.deps.stateFile)
+    await writeFileAtomic(this.deps.stateFile, `${JSON.stringify(state)}\n`, { mode: 0o600, dirMode: 0o700 })
   }
 
   /**
