@@ -36,7 +36,7 @@ describe('configuration', () => {
     expect(Config({} as Config)).toEqual({
       clientIdEnv: 'GMAIL_CLIENT_ID', clientSecretEnv: 'GMAIL_CLIENT_SECRET', redirectUri: '', trustedRecipients: [],
       maxSendsPerDay: 50, confirmTtlHours: 72, requestTimeoutMs: 30_000, maxSearchResults: 20, maxBodyChars: 20_000,
-      maxHtmlChars: 500_000, maxThreadMessages: 10, maxAttachmentBytes: 18 * 1_048_576, maxDownloadBytes: 25 * 1_048_576,
+      maxHtmlChars: 500_000, maxThreadMessages: 10, maxAttachmentBytes: 18 * 1_048_576, maxDownloadBytes: 25 * 1_048_576, watches: [],
     })
   })
 
