@@ -32,6 +32,12 @@ describe('the ams-repair skill', () => {
     expect(skill).toContain('动手的规模要和故障相称')
   })
 
+  // A reverted fix was once re-applied by the next Session, and its start was announced to the owner directly.
+  it('leaves a reverted fix to the owner and never messages the owner directly', () => {
+    expect(skill).toContain('没有说明也不重新应用')
+    expect(skill).toContain('不直接给主人发消息')
+  })
+
   it('concludes every finding in one searchable ledger line and reports only what needs the owner', () => {
     for (const rule of ['needs-owner', 'already-fixed', 'wontfix', 'repair-queue-done.md', '默认回 `NO_REPLY`']) expect(skill, rule).toContain(rule)
   })
