@@ -127,12 +127,20 @@ const JOB_APPLY_AUDIT: readonly SensitiveAction[] = [
   { label: 'delete form entry', pattern: /\bdelete\b|\bpermanently remove\b|删除/iu },
 ]
 
+/** A salary question's whole label, such as `Desired Pay *` or `What is your expected pay range (USD)?`. */
+const PAY_FIELD_NAME = new RegExp([
+  String.raw`^(?:what (?:is|are) your )?(?:desired|expected|minimum|target|requested)`,
+  String.raw` (?:base |hourly |annual |starting )?pay(?: range| rate| expectations?)?(?: \([a-z]{3}\))?`,
+  String.raw`(?: ?[:*?])*(?: \(required\))?$`,
+  String.raw`|^pay (?:expectations?|requirements?)(?: ?[:*?])*$`,
+].join(''), 'iu')
+
 /** Salary questions are not payment controls. Match the whole label before exempting one. */
 function isPayField(target: ElementFacts, name: string): boolean {
   const field = target.role === 'textbox' || target.role === 'spinbutton' || target.role === 'combobox'
     || target.role === null && (target.tag === 'input' || target.tag === 'select' || target.tag === 'textarea')
   if (!field) return false
-  return /^(?:desired|expected|minimum|target) (?:base |hourly |annual )?pay(?: range| rate)?(?: \([a-z]{3}\))?[:*?]*$/iu.test(name)
+  return PAY_FIELD_NAME.test(name)
 }
 
 /** Two-label public suffixes this repository treats as one site. */
