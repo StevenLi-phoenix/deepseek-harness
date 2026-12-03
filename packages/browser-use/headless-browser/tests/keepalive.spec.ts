@@ -19,6 +19,7 @@ import {
   MIN_EVERY_MINUTES,
   NOTICE_INTERVAL_MS,
   RETRY_BACKOFF_MINUTES,
+  LAUNCH_RETRY_MS,
   type KeepaliveEvent,
   type KeepalivePage,
   type KeepaliveStatus,
@@ -596,6 +597,36 @@ describe('the retry state machine', () => {
     expect(second.state).toBe('error')
     expect(second.consecutiveFailures).toBe(2)
     expect(kinds(bench)).toEqual(['error'])
+  })
+
+  it('retries a launch failure after a minute, not the five a page failure waits', async () => {
+    // 2026-12-02 19:31Z: the browser would not start (ProcessSingleton: the dying one still owned the
+    // profile), both keepalives failed, and the 5-minute page backoff parked them over a launcher that was
+    // fine again within the minute.
+    const bench = boot()
+    const added = await bench.service.add({ url: 'https://example.com/a', everyMinutes: 20 })
+    bench.site.createError = 'browserType.launchPersistentContext: Failed to create a ProcessSingleton for your profile directory.'
+    const waited = (status: KeepaliveStatus): number =>
+      Date.parse(status.nextAttemptAt as string) - Date.parse(status.lastAttemptAt as string)
+    const launch = await bench.service.check(added.id)
+    expect(launch).toMatchObject({ state: 'error', consecutiveFailures: 1, reason: 'network', lastError: expect.stringContaining('ProcessSingleton'), retryAfterMs: LAUNCH_RETRY_MS })
+    expect(waited(launch)).toBe(LAUNCH_RETRY_MS)
+
+    // The same failure again: the delay does not grow, because the browser never got as far as the page.
+    bench.timer.advance(LAUNCH_RETRY_MS)
+    const twice = await bench.service.check(added.id)
+    expect(twice.retryAfterMs).toBe(LAUNCH_RETRY_MS)
+    expect(waited(twice)).toBe(LAUNCH_RETRY_MS)
+
+    // A browser that starts hands the failure to the page, which is back on the network schedule.
+    bench.site.createError = undefined
+    bench.site.landing = { error: 'net::ERR_CONNECTION_RESET' }
+    bench.timer.advance(LAUNCH_RETRY_MS)
+    const page = await bench.service.check(added.id)
+    expect(page.lastError).toBe('net::ERR_CONNECTION_RESET')
+    // Failures 3 and 4 of the run, because a launch failure keeps counting; the page backoff has reached its cap.
+    expect(page.retryAfterMs).toBe(RETRY_BACKOFF_MINUTES.at(-1) as number * 60_000)
+    expect(waited(page)).toBe(RETRY_BACKOFF_MINUTES.at(-1) as number * 60_000)
   })
 
   it('keeps needs-human through a transport failure, because signing in is still what is missing', async () => {
