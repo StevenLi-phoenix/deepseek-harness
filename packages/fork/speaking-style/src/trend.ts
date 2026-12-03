@@ -36,7 +36,8 @@ async function readJson(path: string): Promise<unknown> {
  */
 async function readStored(path: string): Promise<unknown> {
   try {
-    return JSON.parse(await readFile(path, 'utf8')) as unknown
+    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'))
+    return parsed
   } catch (error: unknown) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     throw error
