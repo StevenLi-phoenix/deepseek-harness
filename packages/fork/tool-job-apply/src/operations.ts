@@ -24,6 +24,9 @@ const TRACKER_LIST_MAX_RESPONSE = 8_000_000
 const LIST_MAX_ROWS = 40
 const LIST_FULL_NOTES = 5
 const LIST_NOTE_CHARS = 300
+/** A row UUID or its first 8 or more characters, as lanes quote them. */
+const ID_PREFIX = /^[0-9a-f]{8}[0-9a-f-]{0,28}$/u
+const ID_FILTER_MAX = 60
 const TRACKER_ROW = z.object({
   id: z.string(), status: z.string(), company: z.string(), role: z.string(),
   url: z.string().nullish(), location: z.string().nullish(), source: z.string().nullish(),
@@ -192,6 +195,10 @@ export interface TrackerFilter {
   company?: string | undefined
   role?: string | undefined
   url?: string | undefined
+  /** Row UUIDs or their first 8 or more characters, separated by spaces or commas; searches every status. */
+  ids?: string | undefined
+  /** Keep only rows whose notes contain this text, ignoring case and runs of spaces. */
+  notesContain?: string | undefined
   /** Rows to skip before the shown page, so a queue longer than one page can be read through. */
   offset?: number | undefined
 }
@@ -206,6 +213,11 @@ function urlKey(value: string | null | undefined): string {
   const parsed = URL.parse(value ?? '')
   if (parsed === null) return fold(value)
   return `${parsed.hostname.replace(/^www\./u, '')}${parsed.pathname.replace(/\/$/u, '')}`.toLowerCase()
+}
+
+/** Lowercase with runs of whitespace collapsed, for a plain substring match on notes. */
+function squash(value: string | null | undefined): string {
+  return (value ?? '').toLowerCase().replace(/\s+/gu, ' ').trim()
 }
 
 /** Either side contains the other, so a role with or without its requisition number still matches. */
@@ -223,8 +235,9 @@ function compactRow(row: TrackerRow, fullNotes: boolean): Record<string, string 
 }
 
 /**
- * List tracker rows. A company, role or URL filter reads every status and matches ignoring case and punctuation;
- * otherwise the tracker filters by status. Output is bounded: at most 40 rows from `offset`, with full notes only when 5 or fewer match.
+ * List tracker rows. A company, role, URL or ids filter reads every status and matches ignoring case and punctuation;
+ * otherwise the tracker filters by status. A notes filter narrows either kind of list.
+ * Output is bounded: at most 40 rows from `offset`, with full notes only when 5 or fewer match.
  * @param filter Model-supplied filters, fillers already removed.
  * @param token Service-provisioned token.
  * @param signal Cancellation from tool execution.
@@ -246,7 +259,12 @@ export async function listTrackerRows(
   const company = bounded(filter.company, 'company') === undefined ? undefined : fold(filter.company)
   const role = bounded(filter.role, 'role') === undefined ? undefined : fold(filter.role)
   const url = bounded(filter.url, 'url') === undefined ? undefined : urlKey(filter.url)
-  const search = company !== undefined || role !== undefined || url !== undefined
+  const idPrefixes = bounded(filter.ids, 'ids')?.toLowerCase().split(/[\s,]+/u).filter(Boolean)
+  if (idPrefixes !== undefined && (idPrefixes.length > ID_FILTER_MAX || idPrefixes.some(prefix => !ID_PREFIX.test(prefix)))) {
+    throw new Error(`The ids filter takes up to ${String(ID_FILTER_MAX)} row UUIDs or their first 8 or more characters, separated by spaces or commas.`)
+  }
+  const notesContain = squash(bounded(filter.notesContain, 'notes_contain'))
+  const search = company !== undefined || role !== undefined || url !== undefined || idPrefixes !== undefined
   const body = JSON.stringify(search || status === undefined ? {} : { status })
   const every = body === '{}'
   const now = Date.now()
@@ -271,19 +289,24 @@ export async function listTrackerRows(
   if (search) {
     const byCompany = company === undefined ? rows : rows.filter(row => overlaps(fold(row.company), company))
     const roleMatches = (row: TrackerRow) => role === undefined || overlaps(fold(row.role), role)
-    matched = byCompany.filter(row => roleMatches(row) && (url === undefined || urlKey(row.url) === url))
-    if (matched.length === 0 && company !== undefined && byCompany.length > 0) {
+    const idMatches = (row: TrackerRow) => idPrefixes === undefined || idPrefixes.some(prefix => row.id.toLowerCase().startsWith(prefix))
+    matched = byCompany.filter(row => roleMatches(row) && idMatches(row) && (url === undefined || urlKey(row.url) === url))
+    if (matched.length === 0 && company !== undefined && idPrefixes === undefined && byCompany.length > 0) {
       matched = byCompany
       fallback = 'No row matched the role or URL; these are every row for the company.'
     }
   }
+  if (notesContain) matched = matched.filter(row => squash(row.notes).includes(notesContain))
   const offset = filter.offset ?? 0
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error(`Offset must be a whole number of rows from 0 (got ${String(offset)}).`)
   const shown = matched.slice(offset, offset + LIST_MAX_ROWS)
   const after = matched.length - offset - shown.length
   const fullNotes = matched.length <= LIST_FULL_NOTES
   return JSON.stringify({
-    filter: search ? { company: filter.company, role: filter.role, url: filter.url, statuses: 'all' } : { status: status ?? 'all' },
+    filter: {
+      ...(search ? { company: filter.company, role: filter.role, url: filter.url, ids: filter.ids, statuses: 'all' } : { status: status ?? 'all' }),
+      ...(notesContain ? { notes_contain: filter.notesContain } : {}),
+    },
     matched: matched.length,
     ...(fallback === undefined ? {} : { note: fallback }),
     ...(offset > 0 ? { offset } : {}),
