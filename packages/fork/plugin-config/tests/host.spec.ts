@@ -195,8 +195,6 @@ describe('plugin-config Host route', () => {
     expect(await post({ id: 'missing', revision: 'x', ops: [{ op: 'unset', path: ['url'] }] })).toMatchObject({ status: 404 })
     const bad = await routes[0]!.fetch(new Request('http://127.0.0.1/api/plugin-config?entries='))
     expect(bad.status).toBe(400)
-    const notJson = await routes[0]!.fetch(new Request('http://127.0.0.1/api/plugin-config', { method: 'POST', body: '{' }))
-    expect(notJson.status).toBe(400)
   })
 
   it('leaves an expression-valued field read-only and keeps it through another save', async () => {
@@ -357,6 +355,21 @@ describe('malformed and failing requests', () => {
     expect(await post({ ...save, exclude: ['a b'] })).toMatchObject({ status: 400 })
     // A comma-separated string is a valid list; the request then fails on its stale revision, not on its shape.
     expect(await post({ ...save, exclude: 'groups,media' })).toMatchObject({ status: 409, body: { reason: 'conflict' } })
+  })
+
+  it('refuses a save that is not a JSON body, with the refusal reason the client reads', async () => {
+    const { route } = await configFixture()
+    const send = async (init: RequestInit): Promise<{ status: number; body: unknown; cache: string | null }> => {
+      const response = await route().fetch(new Request('http://127.0.0.1/api/plugin-config', { method: 'POST', ...init }))
+      return { status: response.status, body: await response.json(), cache: response.headers.get('cache-control') }
+    }
+    expect(await send({ body: '{}' })).toEqual({
+      status: 415, body: { ok: false, reason: 'bad-request', message: 'expected application/json' }, cache: 'no-store',
+    })
+    expect(await send({ body: 'not json', headers: { 'content-type': 'application/json' } })).toEqual({
+      status: 400, body: { ok: false, reason: 'bad-request', message: 'body is not JSON' }, cache: 'no-store',
+    })
+    expect(await send({ body: 'null', headers: { 'content-type': 'application/json' } })).toMatchObject({ status: 400, body: { reason: 'bad-request' } })
   })
 
   it('refuses edits that are not a list of well-formed edits', async () => {
