@@ -280,6 +280,27 @@ describe('dsh-tool-subagent-control', () => {
     expect(renderContextSnapshot(await ctx.systemPrompt.assemble({}))).not.toContain('To message other agents')
   })
 
+  it('names the root role in the root identity, each member\'s view of the root, and the list_agents root row', async () => {
+    const { ctx, parent, controlFiber } = await setup([])
+    await controlFiber.dispose()
+    await ctx.plugin(tool, { rootRole: ' the job application lead ' })
+    const { agent: child } = await ctx.agents.create({
+      sessionId: brandString<SessionId>('role-child'),
+      meta: { origin: 'subagent', parentSession: parent.id },
+      setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
+    })
+    const identity = async (agent: typeof parent) => (await ctx.systemPrompt.assemble({ agent, scope: agent }))
+      .contexts.find(context => context.name === 'subagent:identity')?.text
+
+    expect(await identity(parent)).toContain(
+      'You are the job application lead, the root agent of your collaboration tree. Your name there is "lead".\n\n')
+    expect(await identity(child)).toContain('The root agent of your collaboration tree is "lead", the job application lead.')
+    const listed = await callTool(ctx, 'list_agents', {}, parent)
+    expect(listed.isError ? undefined : listed.value).toMatchObject({
+      agents: [{ name: 'lead', description: 'the job application lead' }],
+    })
+  })
+
   it.each([
     new Error('root lookup failed'),
     new SubagentError('root data is unreadable', 'PERSISTENCE_UNAVAILABLE'),
@@ -528,7 +549,8 @@ describe('dsh-tool-subagent-control', () => {
 
   it('defaults interruption and waiting on and rejects non-boolean configuration', () => {
     expect(tool.Config({})).toEqual({ interrupt: true, wait: true })
-    expect(tool.Config({ interrupt: false, wait: false })).toEqual({ interrupt: false, wait: false })
+    expect(tool.Config({ interrupt: false, wait: false, rootRole: 'the WeChat profile\'s main agent' }))
+      .toEqual({ interrupt: false, wait: false, rootRole: 'the WeChat profile\'s main agent' })
     expect(() => tool.Config({ interrupt: 'false' } as never)).toThrow()
   })
 

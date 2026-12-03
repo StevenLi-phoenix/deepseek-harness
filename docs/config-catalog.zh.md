@@ -7310,6 +7310,12 @@ export interface Config {
   interrupt?: boolean
   /** Register `wait_agent`. Defaults to true. */
   wait?: boolean
+  /**
+   * Noun phrase naming the role of this tree's root agent, such as `the job application lead`. The root's
+   * identity and every member's view of the root use it beside the reserved address `lead`; unset keeps the
+   * generic wording.
+   */
+  rootRole?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-subagent-control -->

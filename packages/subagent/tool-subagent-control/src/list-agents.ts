@@ -64,9 +64,10 @@ function project(
 /**
  * Register the `list_agents` tool.
  * @param ctx - context carrying the tool registry, subagent service, and live Agent registry.
+ * @param rootRole - noun phrase listed as the root row's description; `root agent` when unset.
  * @returns the registered definition for scoped availability checks.
  */
-export function registerListAgents(ctx: Context): ToolDefinition {
+export function registerListAgents(ctx: Context, rootRole?: string): ToolDefinition {
   const definition = defineTool({
     name: 'list_agents',
     description:
@@ -142,7 +143,7 @@ export function registerListAgents(ctx: Context): ToolDefinition {
         ...ctx.subagents.capacityOf(parent),
         ...omitted > 0 ? { omittedInactive: omitted } : {},
         agents: [
-          { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: 'root agent' },
+          { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: rootRole ?? 'root agent' },
           ...kept,
         ],
       }
