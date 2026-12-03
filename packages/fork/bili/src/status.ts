@@ -2,8 +2,9 @@
  * bili-svc's status as the agent's own token reads it: the status answer and the Reply Gate's
  * comment speaker, each reused for a short time, the agent's account card, and the account's own mid.
  */
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { navInfo } from './api.ts'
-import { errorText, type RemoteBiliClient, type ServiceAccount, type ServiceStatus } from './client.ts'
+import type { RemoteBiliClient, ServiceAccount, ServiceStatus } from './client.ts'
 import { SESSION_STATES, type AccountView, type SessionState } from './view.ts'
 
 /** A bili-svc status answer is reused for this long. */

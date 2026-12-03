@@ -40,17 +40,17 @@ export interface IngestSource {
 /** Route, sources, and body ceiling. */
 export interface Config {
   /** Route path; must start with `/hooks/` and not end with `/`. */
-  path?: string
+  path: string
   /** More paths that answer exactly like {@link Config.path}, e.g. an older path callers still post to; same rules as `path`. */
-  aliases?: string[]
+  aliases: string[]
   /** Services allowed to push, each with its own bearer token; with none configured every request gets 503. */
-  sources?: IngestSource[]
+  sources: IngestSource[]
   /** Largest accepted request body, in bytes. */
-  maxBodyBytes?: number
+  maxBodyBytes: number
 }
 
-/** Schemastery validation for {@link Config}. */
-export const Config: z<Config> = z.object({
+/** Schemastery validation for {@link Config}: every field may be left out of the input. */
+export const Config: z<Partial<Config>, Config> = z.object({
   path: z.string().default('/hooks/events'),
   aliases: z.array(z.string()).default([]),
   sources: z.array(z.object({
@@ -112,10 +112,8 @@ function sameToken(given: string, expected: string): boolean {
  * @param config - route, sources, and body ceiling.
  */
 export function apply(ctx: Context, config: Config): void {
-  const path = config.path ?? '/hooks/events'
-  const paths = [path, ...config.aliases ?? []]
-  const sources = config.sources ?? []
-  const maxBodyBytes = config.maxBodyBytes ?? 65_536
+  const { sources, maxBodyBytes } = config
+  const paths = [config.path, ...config.aliases]
   for (const [index, entry] of paths.entries()) {
     if (!entry.startsWith('/hooks/') || entry.endsWith('/')) throw new Error(`event-ingest: path must be under /hooks/, got ${entry}`)
     if (paths.indexOf(entry) !== index) throw new Error(`event-ingest: path ${entry} is listed twice`)

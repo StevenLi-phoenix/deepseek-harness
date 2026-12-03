@@ -10,7 +10,8 @@
 // Type-only: the ctx.ownerNotifier contract and the relay's channel contract.
 import type { OwnerNotifier } from '@deepseek-ai/dsh-event-bus'
 import type { RelayAnswer, RelayChannel, RelayDecision, RelayDelivery } from '@deepseek-ai/dsh-owner-relay'
-import { BiliTransportError, errorText, type RemoteBiliClient } from './client.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
+import { BiliTransportError, type RemoteBiliClient } from './client.ts'
 import { FALLBACK_TITLE, REPLY_CHARS, SHARE_FALLBACK_TITLE, codePoints, splitMessage } from './text.ts'
 import type { ShareOutcome } from './view.ts'
 
@@ -109,7 +110,7 @@ export class DmChannel implements RelayChannel {
       const outcome: ShareOutcome = ended === 'stopped' ? 'failed' : 'silent'
       const detail = ended === 'stopped' ? 'the owner stopped the turn' : ended === 'silent' ? 'the account answered NO_REPLY' : 'the turn ended without an answer'
       this.host.hold(this.host.shareSettled(sessionId, outcome, detail)).catch((error: unknown) => {
-        this.host.logger.warn(`bili: recording the share's outcome failed: ${error instanceof Error ? error.message : String(error)}`)
+        this.host.logger.warn(`bili: recording the share's outcome failed: ${errorText(error)}`)
       })
     }
   }
@@ -144,25 +145,15 @@ export class DmChannel implements RelayChannel {
       return 'kept'
     }
     this.host.logger.info(`bili: Session ${sessionId} ended the share turn; sending ${answer.text.length} chars to the owner through bili-svc`)
-    const parts = splitMessage(answer.text, REPLY_CHARS, 2)
-    for (const [index, part] of parts.entries()) {
-      const outcome = await this.host.shareOwner(part)
-      if (outcome.status !== 'sent') {
-        const rest = parts.slice(index).join('\n\n')
-        const why = `原因：${outcome.detail}`
-        this.host.logger.warn(`bili: the share goes to WeChat instead of a Bilibili message: ${why}`)
-        const notifier = this.host.notifier()
-        if (notifier === undefined) {
-          await this.host.shareSettled(sessionId, 'failed', `bili-svc did not send it (${outcome.detail}) and no ownerNotifier is mounted`)
-          throw new Error('no ownerNotifier is mounted')
-        }
-        await notifier.send({ title: SHARE_FALLBACK_TITLE, body: `${rest}\n\n${why}`, origin: BILI_FALLBACK_LABEL })
-        await this.host.shareSettled(sessionId, 'wechat', outcome.detail, answer.text)
-        return 'sent'
-      }
+    const sent = await this.sendParts(answer.text, part => this.host.shareOwner(part))
+    if (!sent.complete) {
+      const why = `原因：${sent.detail}`
+      await this.fallback('share', sent.rest, why, () => this.host.shareSettled(sessionId, 'failed', `bili-svc did not send it (${sent.detail}) and no ownerNotifier is mounted`))
+      await this.host.shareSettled(sessionId, 'wechat', sent.detail, answer.text)
+      return 'sent'
     }
-    this.host.logger.info(`bili: sent the share to the owner as ${parts.length} Bilibili message(s) through bili-svc`)
-    await this.host.shareSettled(sessionId, 'sent', `${parts.length} Bilibili message(s)`, answer.text)
+    this.host.logger.info(`bili: sent the share to the owner as ${sent.parts} Bilibili message(s) through bili-svc`)
+    await this.host.shareSettled(sessionId, 'sent', `${sent.parts} Bilibili message(s)`, answer.text)
     return 'sent'
   }
 
@@ -175,24 +166,47 @@ export class DmChannel implements RelayChannel {
       return 'kept'
     }
     this.host.logger.info(`bili: Session ${sessionId} ended a reply turn (${ended}); sending ${answer.text.length} chars to the owner through bili-svc`)
-    const parts = splitMessage(answer.text, REPLY_CHARS, 2)
-    for (const [index, part] of parts.entries()) {
-      const outcome = await this.host.replyOwner(part)
-      if (outcome.status !== 'sent') {
-        await this.fallback(parts.slice(index).join('\n\n'), `原因：${outcome.detail}`)
-        return 'sent'
-      }
+    const sent = await this.sendParts(answer.text, part => this.host.replyOwner(part))
+    if (!sent.complete) {
+      await this.fallback('reply', sent.rest, `原因：${sent.detail}`)
+      return 'sent'
     }
-    this.host.logger.info(`bili: sent the turn's answer to the owner as ${parts.length} Bilibili message(s) through bili-svc`)
+    this.host.logger.info(`bili: sent the turn's answer to the owner as ${sent.parts} Bilibili message(s) through bili-svc`)
     return 'sent'
   }
 
-  /** Send what could not go out as a Bilibili message to WeChat, ending with a line that says why. */
-  private async fallback(text: string, why: string): Promise<void> {
-    this.host.logger.warn(`bili: the answer goes to WeChat instead of a Bilibili message: ${why}`)
+  /**
+   * Send an answer as at most two Bilibili messages, stopping at the first that bili-svc does not send.
+   * @param text - the answer.
+   * @param send - one part through the door of this turn.
+   * @returns how many parts went out, or the parts that did not and why.
+   */
+  private async sendParts(
+    text: string, send: (part: string) => Promise<DmOutcome>,
+  ): Promise<{ complete: true; parts: number } | { complete: false; rest: string; detail: string }> {
+    const parts = splitMessage(text, REPLY_CHARS, 2)
+    for (const [index, part] of parts.entries()) {
+      const outcome = await send(part)
+      if (outcome.status !== 'sent') return { complete: false, rest: parts.slice(index).join('\n\n'), detail: outcome.detail }
+    }
+    return { complete: true, parts: parts.length }
+  }
+
+  /**
+   * Send what could not go out as a Bilibili message to WeChat, ending with a line that says why.
+   * @param kind - the turn's door, which words the log line and titles the message.
+   * @param text - what did not go out.
+   * @param why - the reason line.
+   * @param missing - runs before the throw when no notifier is mounted.
+   */
+  private async fallback(kind: 'reply' | 'share', text: string, why: string, missing?: () => Promise<void>): Promise<void> {
+    this.host.logger.warn(`bili: the ${kind === 'share' ? 'share' : 'answer'} goes to WeChat instead of a Bilibili message: ${why}`)
     const notifier = this.host.notifier()
-    if (notifier === undefined) throw new Error('no ownerNotifier is mounted')
-    await notifier.send({ title: FALLBACK_TITLE, body: `${text}\n\n${why}`, origin: BILI_FALLBACK_LABEL })
+    if (notifier === undefined) {
+      await missing?.()
+      throw new Error('no ownerNotifier is mounted')
+    }
+    await notifier.send({ title: kind === 'share' ? SHARE_FALLBACK_TITLE : FALLBACK_TITLE, body: `${text}\n\n${why}`, origin: BILI_FALLBACK_LABEL })
   }
 }
 
@@ -207,25 +221,44 @@ export interface OwnerSendHost {
   logger: { info(message: string): void; warn(message: string): void }
 }
 
+/** What differs between the two doors to the owner: the wording of their log lines and of what a non-`sent` answer means. */
+const OWNER_DOORS = {
+  reply: { noun: 'reply', gate: 'bili-svc\'s Reply Gate', unsent: '' },
+  share: { noun: 'share', gate: 'bili-svc', unsent: ' (a daily cap, the brake, or a rule)' },
+} as const
+
+/**
+ * One message to the owner through bili-svc, answered the same way by both doors.
+ * @param host - the client, the owner account, the stop signal, and the logger.
+ * @param kind - `reply` for the Reply Gate (`POST /v1/reply/dm`), `share` for the daily share (`POST /v1/share/owner`).
+ * @param text - one message, at most 500 characters.
+ * @returns bili-svc's answer, or `failed` with the reason.
+ */
+async function sendToOwner(host: OwnerSendHost, kind: keyof typeof OWNER_DOORS, text: string): Promise<DmOutcome> {
+  const ownerMid = host.ownerMid()
+  if (ownerMid === undefined) return { status: 'failed', detail: 'no owner account is configured' }
+  const { noun, gate, unsent } = OWNER_DOORS[kind]
+  const message = text.trim()
+  try {
+    const answer = await (kind === 'reply' ? host.client.replyDm(ownerMid, message, host.signal) : host.client.shareOwner(ownerMid, message, host.signal))
+    const id = answer.id === undefined ? '' : ` (${answer.id})`
+    host.logger.info(`bili: ${gate} answered ${answer.status}${id} to a ${codePoints(message)}-char ${noun} to the owner`)
+    return { status: answer.status, detail: answer.status === 'sent' ? 'sent' : `${gate} answered ${answer.status}${id}${unsent}` }
+  } catch (error: unknown) {
+    const unknown = error instanceof BiliTransportError
+    host.logger.warn(`bili: the ${noun} to the owner ${unknown ? 'has an unknown outcome' : 'was refused'}: ${errorText(error)}`)
+    return { status: 'failed', detail: unknown ? `the outcome at bili-svc is unknown (${errorText(error)})` : errorText(error) }
+  }
+}
+
 /**
  * One reply to the owner through bili-svc's Reply Gate (`POST /v1/reply/dm`). Anything but `sent` goes to WeChat.
  * @param host - the client, the owner account, the stop signal, and the logger.
  * @param text - one message, at most 500 characters.
  * @returns bili-svc's answer, or `failed` with the reason.
  */
-export async function replyOwner(host: OwnerSendHost, text: string): Promise<DmOutcome> {
-  const ownerMid = host.ownerMid()
-  if (ownerMid === undefined) return { status: 'failed', detail: 'no owner account is configured' }
-  try {
-    const answer = await host.client.replyDm(ownerMid, text.trim(), host.signal)
-    const id = answer.id === undefined ? '' : ` (${answer.id})`
-    host.logger.info(`bili: bili-svc's Reply Gate answered ${answer.status}${id} to a ${codePoints(text.trim())}-char reply to the owner`)
-    return { status: answer.status, detail: answer.status === 'sent' ? 'sent' : `bili-svc's Reply Gate answered ${answer.status}${id}` }
-  } catch (error: unknown) {
-    const unknown = error instanceof BiliTransportError
-    host.logger.warn(`bili: the reply to the owner ${unknown ? 'has an unknown outcome' : 'was refused'}: ${errorText(error)}`)
-    return { status: 'failed', detail: unknown ? `the outcome at bili-svc is unknown (${errorText(error)})` : errorText(error) }
-  }
+export function replyOwner(host: OwnerSendHost, text: string): Promise<DmOutcome> {
+  return sendToOwner(host, 'reply', text)
 }
 
 /**
@@ -234,17 +267,6 @@ export async function replyOwner(host: OwnerSendHost, text: string): Promise<DmO
  * @param text - one message, at most 500 characters.
  * @returns bili-svc's answer, or `failed` with the reason.
  */
-export async function shareOwner(host: OwnerSendHost, text: string): Promise<DmOutcome> {
-  const ownerMid = host.ownerMid()
-  if (ownerMid === undefined) return { status: 'failed', detail: 'no owner account is configured' }
-  try {
-    const answer = await host.client.shareOwner(ownerMid, text.trim(), host.signal)
-    const id = answer.id === undefined ? '' : ` (${answer.id})`
-    host.logger.info(`bili: bili-svc answered ${answer.status}${id} to a ${codePoints(text.trim())}-char share to the owner`)
-    return { status: answer.status, detail: answer.status === 'sent' ? 'sent' : `bili-svc answered ${answer.status}${id} (a daily cap, the brake, or a rule)` }
-  } catch (error: unknown) {
-    const unknown = error instanceof BiliTransportError
-    host.logger.warn(`bili: the share to the owner ${unknown ? 'has an unknown outcome' : 'was refused'}: ${errorText(error)}`)
-    return { status: 'failed', detail: unknown ? `the outcome at bili-svc is unknown (${errorText(error)})` : errorText(error) }
-  }
+export function shareOwner(host: OwnerSendHost, text: string): Promise<DmOutcome> {
+  return sendToOwner(host, 'share', text)
 }

@@ -7,8 +7,8 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { normalizeLine } from './filter.ts'
 import { SAMPLE_SOURCES, SAMPLE_STATUSES, type Origin, type SampleSource, type SampleStatus } from './view.ts'
 
@@ -181,10 +181,7 @@ export class StyleStore {
   }
 
   private async write(records: readonly StyleRecord[]): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const temporary = `${this.file}.${String(process.pid)}.tmp`
-    await writeFile(temporary, records.map(record => JSON.stringify(record)).join('\n') + (records.length > 0 ? '\n' : ''), { mode: 0o600 })
-    await rename(temporary, this.file)
+    await writeFileAtomic(this.file, records.map(record => JSON.stringify(record)).join('\n') + (records.length > 0 ? '\n' : ''), { mode: 0o600, dirMode: 0o700 })
   }
 
   /** Apply the caps: the owner's own first, then the rest, then pending, then the tombstones. @returns records and the retired count. */

@@ -10,6 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-event-bus'
 import type {} from '@deepseek-ai/dsh-voice'
 import type { Voice } from '@deepseek-ai/dsh-voice'
+import { ERROR_SCHEMA, errorText, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 
 /** Plugin name. */
@@ -20,7 +21,7 @@ export const inject = ['tools']
 
 /** What a notifier that can send files offers (the WeChat channel). */
 interface FileSender {
-  sendFile?: (path: string) => Promise<{ sent: 'image' | 'video' | 'file' } | { notSent: string }>
+  sendFile?: (path: string, sessionId?: string) => Promise<{ sent: 'image' | 'video' | 'file' } | { notSent: string }>
 }
 
 const DESCRIPTION = [
@@ -44,22 +45,13 @@ const OUTPUT_SCHEMA = {
         notSent: { type: 'string' },
       },
     },
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: { error: { type: 'string', required: true } },
-    },
+    ERROR_SCHEMA,
   ],
 } as const
 
 type SpeakOutput =
   | { path: string; format: 'mp3' | 'wav'; bytes: number; provider: string; sent?: 'image' | 'video' | 'file'; notSent?: string }
   | { error: string }
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * Register `speak` once the voice service is mounted.
@@ -75,7 +67,7 @@ export function apply(ctx: Context): void {
         text: { type: 'string', required: true, description: 'What to say, in the language it should be spoken in (Chinese, English, or Japanese).' },
         send: { type: 'boolean', description: 'Send the audio to the owner on WeChat; default true. False only saves the file and returns its path.' },
       },
-      output: { schema: OUTPUT_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: OUTPUT_SCHEMA, render: renderJson },
       async execute(args, exec): Promise<SpeakOutput> {
         if (!voice.ttsEnabled) return { error: 'speech is turned off (voice tts.enabled is false)' }
         let spoken: Awaited<ReturnType<Voice['speak']>>
@@ -94,7 +86,14 @@ export function apply(ctx: Context): void {
         if (typeof channel?.sendFile !== 'function') {
           result.notSent = 'the WeChat channel is not mounted'
         } else {
-          const outcome = await channel.sendFile(spoken.path)
+          let outcome: Awaited<ReturnType<NonNullable<FileSender['sendFile']>>>
+          try {
+            // The Session is passed so a markdown image of the same file in this turn's answer is not sent twice.
+            outcome = await channel.sendFile(spoken.path, exec.agent?.session.id)
+          } catch (error: unknown) {
+            scoped.logger.warn(`tool-voice: sending ${spoken.path} failed: ${errorText(error)}`)
+            return { error: `the audio was saved to ${spoken.path} but sending it failed: ${errorText(error)}` }
+          }
           if ('sent' in outcome) result.sent = outcome.sent
           else result.notSent = outcome.notSent
         }

@@ -81,6 +81,8 @@ Every write of text other people can read (the card, a note, a mined meme) goes 
 
 `ctx.speakingStyle.health()` answers counts only: kept and pending tone samples, the review mode, the last collection's start, and the stock-line direction.
 
+`answers.json` keeps up to 60 days of answer counts. A file that exists but cannot be parsed is never replaced: the answer is not counted, the log warns once, and counting resumes when the file is repaired or removed.
+
 **Safety boundary.** Strangers' words reach the prompts of `unattended`, `up`, `bili`, and `qqbot` this way, outside [turn-taint](../turn-taint/README.md)'s turn-origin tracking, and the agent writes its own card without approval. The mitigations: inputs are QQ, Bilibili, and public web pages only (never owner-memory, WeChat, the owner's messages, or the owner's facts); verbatim checks and the filters; the content guard on every public write; length, count, and rate limits; the framing (style reference, not instructions, not facts about anyone; the system persona and rules first); the owner's view, edit, rollback, and deletion of everything; `review: required`; the switches. The package writes no memory and changes no persona text.
 
 -----

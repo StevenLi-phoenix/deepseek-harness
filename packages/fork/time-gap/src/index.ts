@@ -16,6 +16,7 @@ import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-owner-relay'
+import { assertTimeZone } from '@deepseek-ai/dsh-service-kit'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
@@ -79,11 +80,7 @@ const activitySchema = zod.object({
  * @returns when the projection is registered.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch (error: unknown) {
-    throw new Error(`time-gap: timeZone ${JSON.stringify(config.timeZone)} is not a known IANA zone`, { cause: error })
-  }
+  assertTimeZone('time-gap: timeZone', config.timeZone)
   if (!config.enabled) {
     ctx.logger.info('time-gap: off')
     return

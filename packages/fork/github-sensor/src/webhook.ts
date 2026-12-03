@@ -23,6 +23,30 @@ const HOUSEKEEPING: ReadonlySet<string> = new Set([
   'ping', 'installation', 'installation_repositories', 'installation_target', 'github_app_authorization', 'workflow_job',
 ])
 
+const login = z.object({ login: z.string() })
+const ownerFields = z.object({
+  action: z.string().optional(),
+  repository: z.object({ owner: login.optional() }).optional(),
+  installation: z.object({ account: login.nullable().optional() }).optional(),
+  account: login.optional(),
+})
+
+/** Events about an App installation; their owner is the installed account. */
+const INSTALLATION_EVENTS: ReadonlySet<string> = new Set(['installation', 'installation_repositories', 'installation_target'])
+
+/**
+ * GitHub account that owns the subject of one delivery.
+ * @param delivery - event name and payload.
+ * @returns the login: the installed account for installation events, else the repository owner; undefined when the payload names none.
+ */
+export function deliveryOwner(delivery: GithubDelivery): string | undefined {
+  const fields = ownerFields.safeParse(delivery.payload)
+  if (!fields.success) return undefined
+  const { repository, installation, account } = fields.data
+  if (INSTALLATION_EVENTS.has(delivery.name)) return installation?.account?.login ?? account?.login ?? repository?.owner?.login
+  return repository?.owner?.login
+}
+
 const envelope = z.object({
   action: z.string().optional(),
   repository: z.object({ full_name: z.string(), default_branch: z.string().optional(), html_url: z.string().optional() }),

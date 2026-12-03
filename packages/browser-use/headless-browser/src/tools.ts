@@ -1140,7 +1140,8 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
       x: { type: 'number', description: `Viewport x in CSS pixels; give with y and no selector. ${POINT_FRAMES}` },
       y: { type: 'number', description: 'Viewport y in CSS pixels; give with x and no selector.' },
       text: { type: 'string', required: true, description: 'Text written into the element; an empty string clears it. "true" or "false" sets a checkbox or radio. Without selector, axId, or x and y, the text goes in at the caret of the field that has the focus.' },
-      enter: { type: 'boolean', description: 'Press Enter in the field after typing, for a search box that lists its matches only on Enter (a Workday prompt that says to type and press Enter); then click the listed option you mean. Leave it out elsewhere: Enter can submit a form or pick a highlighted option.' },
+      enter: { type: 'boolean', description: 'Press Enter for a search box that lists its matches only on Enter. Leave it out elsewhere: Enter can submit a form. Verified date segments and experience titles do not use Enter.' },
+      resumeTitle: { type: 'string', description: 'Optional equivalent title from the résumé for the same experience. Used only if a SmartRecruiters title autocomplete has no suggestions and does not retain text on Tab; never guess a title.' },
       allowOrigin: { type: 'boolean', description: 'Allow a move to another registrable domain; only after the owner agreed.' },
       tab: { type: 'string', description: 'Tab id to type in; the active tab when omitted.' },
     },
@@ -1166,7 +1167,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
       },
       render: renderJson,
     },
-    execute: async (args: TargetArgs & { text: string; enter?: boolean; tab?: string }) => {
+    execute: async (args: TargetArgs & { text: string; enter?: boolean; resumeTitle?: string; tab?: string }) => {
       if (args.selector === undefined && args.axId === undefined && args.x === undefined && args.y === undefined) {
         // No target types at the caret, as Claude in Chrome's computer type does.
         return await guarded(deps, 'typing into the focused field', async () => {
@@ -1177,8 +1178,11 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
       const parsed = targetOf(args)
       if (!parsed.ok) return { error: parsed.error }
       return await guarded(deps, `typing into ${describeTarget(parsed.request)}`, async () => {
-        const outcome = args.enter === true
-          ? await deps.browser.fill(parsed.request, args.text, args.tab, { enter: true })
+        const outcome = args.enter === true || args.resumeTitle !== undefined
+          ? await deps.browser.fill(parsed.request, args.text, args.tab, {
+            ...args.enter === true ? { enter: true } : {},
+            ...args.resumeTitle === undefined ? {} : { resumeTitle: args.resumeTitle },
+          })
           : await deps.browser.fill(parsed.request, args.text, args.tab)
         return {
           typed: outcome.target?.ref ?? describeTarget(parsed.request),

@@ -69,6 +69,7 @@
     "src"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "uqr": "0.1.3"
   }
 }

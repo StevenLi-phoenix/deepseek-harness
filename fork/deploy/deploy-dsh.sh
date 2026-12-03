@@ -6,7 +6,7 @@
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/deploy-paths.sh"
-WAIT_S=${DSH_DEPLOY_WAIT_S:-7500}
+WAIT_S=${DSH_DEPLOY_WAIT_S:-2700}
 POLL_S=${DSH_DEPLOY_POLL_S:-5}
 
 die() { echo "deploy-dsh: $*" >&2; exit 1; }
@@ -96,7 +96,11 @@ while upgrade_running; do
   sleep "$POLL_S"
 done
 
-mini log | sed 's/^/  /'
+UPGRADE_LOG=$(mini log)
+printf '%s\n' "$UPGRADE_LOG" | sed 's/^/  /'
+# `current` points at the new build while the old process still runs (it is switched before the wait for turns), so a service stopped
+# mid-wait leaves the new commit "running" on paper; only the upgrade's own last line says it finished.
+printf '%s\n' "$UPGRADE_LOG" | /usr/bin/grep -Eq 'dsh-upgrade: done(, still pid [0-9]+)?$' || die "the upgrade ended without finishing (stopped or failed), so $SHORT is not deployed even if the mini's current build says so; see the log above"
 NOW=$(mini commit)
 PID_AFTER=$(mini pid)
 [ "$(git rev-parse -q --verify "$NOW^{commit}" 2>/dev/null || true)" = "$SHA" ] || die "the deploy ended but $NOW runs, not $SHORT"

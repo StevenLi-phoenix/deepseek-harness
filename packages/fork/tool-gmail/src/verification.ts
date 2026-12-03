@@ -62,6 +62,10 @@ const TENANT_SENDERS: ReadonlyMap<string, readonly string[]> = new Map([
  */
 const TENANT_SENDER_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['careers.withwaymo.com', ['waymo.mail.clinchtalent.com']],
+  // Amazon's candidate sign-in at atozpublic.idprism-auth.amazon.com (reached from passport.amazon.jobs) mailed its A to Z
+  // code from noreply@portal-na.idprism-auth.amazon.dev (2026-12-02 13:12 ET); lookups for amazon.com found nothing all day.
+  ['atozpublic.idprism-auth.amazon.com', ['portal-na.idprism-auth.amazon.dev']],
+  ['passport.amazon.jobs', ['portal-na.idprism-auth.amazon.dev']],
 ])
 
 /**
@@ -177,7 +181,10 @@ async function vouchedEmployer(
   if (!vouchingSite(browser, site, sender) || signal.aborted) return false
   try {
     const hosts = await browser.linkedHosts(sessionId, signal)
-    return hosts.some(host => registrable(browser, host) === sender)
+    return hosts.some((host) => {
+      const linked = registrable(browser, host)
+      return linked === sender || (linked !== null && mailVariant(linked, sender))
+    })
   } catch {
     // A page that cannot be read vouches for nothing.
     return false
@@ -249,6 +256,27 @@ function pinnedHost(browser: JobApplyBrowser, live: string, sender: string): str
 
 // Suffixes an employer adds to its name for a recruiting mail domain (transunionapps.com).
 const TENANT_MAIL_SUFFIXES = ['', 'apps', 'careers', 'jobs', 'hr', 'recruiting', 'talent'] as const
+
+/**
+ * Nabors' Oracle Cloud HCM site mailed its identity code from no-reply@naborscloud.com (2026-12-03 08:50 ET) while its pages
+ * link nabors.com, and the worker's oraclecloud.com lookup found nothing.
+ * @param linked - the registrable domain a page of the site links to.
+ * @param sender - the requested sender's registrable domain.
+ * @returns whether the sender is that employer domain with a recruiting or cloud suffix on its first label, same public suffix.
+ */
+function mailVariant(linked: string, sender: string): boolean {
+  if (UNVOUCHED_DOMAINS.has(linked)) return false
+  const dot = linked.indexOf('.')
+  if (dot < 3) return false
+  const label = linked.slice(0, dot)
+  const rest = linked.slice(dot)
+  return sender.endsWith(rest) && [...TENANT_MAIL_SUFFIXES, 'cloud', 'mail'].some(suffix => suffix !== '' && sender === `${label}${suffix}${rest}`)
+}
+
+/** What a worker does when a lookup on an Oracle, Taleo or Salesforce host's own domain found nothing. */
+const EMPLOYER_MAIL_HINT = 'This ATS mails candidates from the employer\'s own domain, not its own: call again with sender_domain set to the '
+  + 'employer\'s domain or its recruiting variant as the sender shows it (nabors.com mails from naborscloud.com), keeping the job\'s '
+  + 'posting page open in a second tab, and do not request another code.'
 
 /**
  * A Workday tenant may mail from the employer's own domain, named as the tenant is: Colliers' account email for
@@ -337,7 +365,7 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
   }))
   ctx.tools.register(defineTool({
     name: 'gmail_verification_code',
-    description: 'Find a recent sign-in or verification code (4–8 digits, 6–8 capital letters and digits, or the one 5–8 character token of letters and digits near the word code under a verification subject), or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned; a tenant may also mail from the employer domain it is named for, colliers.wd3.myworkdayjobs.com from colliers.com, or that name plus apps, careers, jobs, hr, recruiting or talent, transunion.wd5 from transunionapps.com), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com), and the Waymo careers site mails from waymo.mail.clinchtalent.com (ask for clinchtalent.com); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Pass employer, the employer name as the application page shows it, so a code another employer sent through the same ATS (every Greenhouse employer mails from greenhouse-mail.io) does not make the answer ambiguous. Only the code or link, sender domain, receipt time and ambiguity flag are returned, with a hint when ambiguous; never type an ambiguous code. Do not share the code or link; use them only to complete verification on the matching job application site.',
+    description: 'Find a recent sign-in or verification code (4–8 digits, 6–8 capital letters and digits, or the one 5–8 character token of letters and digits near the word code under a verification subject), or a verification or password reset link if there is no code, for the active job application tab. The sender domain must belong to that live site or a pinned ATS-owned alias; for Workday or Greenhouse every alias domain is searched (a link for another Workday tenant is never returned; a tenant may also mail from the employer domain it is named for, colliers.wd3.myworkdayjobs.com from colliers.com, or that name plus apps, careers, jobs, hr, recruiting or talent, transunion.wd5 from transunionapps.com), mail Gmail filed as spam counts only when Gmail, or the mail forwarder Gmail saw relay it, authenticated its sender (DKIM or DMARC pass), and a Greenhouse form embedded in the employer page counts as live; a few Oracle tenants mail from one pinned address on oracle.com (Goldman Sachs: ask for oracle.com), the Waymo careers site mails from waymo.mail.clinchtalent.com (ask for clinchtalent.com), and Amazon\'s A to Z sign-in mails from portal-na.idprism-auth.amazon.dev (ask for amazon.dev); on Oracle Cloud HCM, Taleo or a Salesforce Site it may also be the employer domain that one of your open pages on that host links to, or that domain\'s name plus cloud, mail, apps, careers, jobs, hr, recruiting or talent (nabors.com mails from naborscloud.com), and on a careers site Eightfold runs it may be eightfold.ai when an open page there links to it (open the posting page in a second tab if the application step links nowhere). Sensitive sender domains are refused. Pass employer, the employer name as the application page shows it, so a code another employer sent through the same ATS (every Greenhouse employer mails from greenhouse-mail.io) does not make the answer ambiguous. Only the code or link, sender domain, receipt time and ambiguity flag are returned, with a hint when ambiguous; never type an ambiguous code. Do not share the code or link; use them only to complete verification on the matching job application site.',
     parameters: {
       account: { type: 'string', required: true, description: 'Account id from gmail_accounts.' },
       sender_domain: { type: 'string', required: true, description: 'Expected sender domain, not a URL or email address.' },
@@ -469,6 +497,10 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       // Compare the whole host, including the ATS tenant, rather than comparing only registrable domains.
       if (await liveHost(browser, sessionId, exec.signal) !== before) return mismatch()
       // A lookup that found nothing on a site with a pinned sender names that sender, unless it already asked for it.
+      if (answer === null && ownSite && EMPLOYER_MAIL_ATS.has(site) && Object.keys(pinHint(browser, before)).length === 0) {
+        ctx.logger.info('tool-gmail: gmail_verification_code found nothing from %s itself; pointed the worker at the employer domain', site)
+        return { ...NO_CODE, hint: EMPLOYER_MAIL_HINT }
+      }
       if (answer === null) return { ...NO_CODE, ...pinned === undefined && pinnedMail === undefined ? pinHint(browser, before) : {} }
       if (answer.ambiguous) ctx.logger.warn('tool-gmail: gmail_verification_code answered ambiguous on %s%s', answer.domain, employer === undefined ? ' without an employer' : '')
       return {

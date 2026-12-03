@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { encode } from 'uqr'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { LoginError, loginWithQr, saveLogin, type LoginFailure, type LoginOptions, type WechatAccount } from './login.ts'
 import type { LoginFailureView, LoginPhase, LoginQr, LoginSnapshot } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
 
@@ -44,11 +45,6 @@ interface Entry {
 
 /** Phases a login ends in. */
 const SETTLED: readonly LoginPhase[] = ['expired', 'done', 'failed']
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /** @returns what an aborted signal stopped for: a login error here, or an error made from whatever else was given. */
 function abortError(signal: AbortSignal): Error {

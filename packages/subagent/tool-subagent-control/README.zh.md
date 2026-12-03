@@ -40,11 +40,11 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-tool-subagent-control'
 ```
 
-设置 `config.interrupt: false` 可省略 `interrupt_agent`。默认值为 `true`。其余三个工具和 `ctx.subagents.interrupt()` 仍然可用。参见生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-subagent-control)。
+设置 `config.interrupt: false` 可省略 `interrupt_agent`。默认值为 `true`。其余三个工具和 `ctx.subagents.interrupt()` 仍然可用。将 `config.rootRole` 设为 `the job application lead` 这类名词短语，可说明根代理是谁：根的身份写作 `You are <role>, the root agent of your collaboration tree`，各成员眼中的根写作 `"lead", <role>`，`list_agents` 的根行以它作描述。根的名称由 subagent 运行时给出（默认 `lead`，`config.rootNames` 可按 preset 改成其他名称）；不设置则保持 `You are the root agent`。参见生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-subagent-control)。
 
 ### send_message
 
-向同一 subagent 树中的另一个 agent 发送消息。`agent` 接受 `list_agents` 中的名称：根为 `lead`，其他成员为完整名称，例如 `reviewer/checker`。不是树中名称的文本按 Session id 处理，因此 Session id 同样可用，包括以 Session id 列出的成员。调用方必须是在线根代理或驻留的可继续子代理。工作中的目标在下一步接收 Steer 输入；不活跃目标开始或恢复一个轮次。只恢复目标，其创建祖先保持离线。成功返回收件箱接受结果（`messageId`），不返回回复。自身、无关树、不支持的目标、未知名称或 id、不可用历史和被拒绝的输入都会返回错误。
+向同一 subagent 树中的另一个 agent 发送消息。`agent` 接受 `list_agents` 中的名称：根为根名称（默认 `lead`），其他成员为完整名称，例如 `reviewer/checker`。不是树中名称的文本按 Session id 处理，因此 Session id 同样可用，包括以 Session id 列出的成员。调用方必须是在线根代理或驻留的可继续子代理。工作中的目标在下一步接收 Steer 输入；不活跃目标开始或恢复一个轮次。只恢复目标，其创建祖先保持离线。成功返回收件箱接受结果（`messageId`），不返回回复。自身、无关树、不支持的目标、未知名称或 id、不可用历史和被拒绝的输入都会返回错误。
 
 ### interrupt_agent
 

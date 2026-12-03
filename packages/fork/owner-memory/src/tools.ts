@@ -4,6 +4,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { renderJson } from '@deepseek-ai/dsh-service-kit'
 import { type TurnOrigin } from '@deepseek-ai/dsh-turn-taint'
 import { describeOrigin, turnOrigin } from '@deepseek-ai/dsh-turn-taint/origin'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
@@ -45,8 +46,6 @@ const ERROR_SCHEMA = {
     message: { type: 'string', required: true },
   },
 } as const
-
-const renderValue = (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
 
 const CATEGORY_HELP = 'instructions: how the owner wants you to work; preferences: tastes and opinions; identity: who the owner is, people, school, accounts; career: jobs and applications; projects: what the owner builds or researches.'
 
@@ -107,7 +106,7 @@ function searchTool({ ctx, store, hold, originOf }: ToolDeps) {
           ERROR_SCHEMA,
         ],
       },
-      render: renderValue,
+      render: renderJson,
     },
     async execute(args, exec) {
       const limit = Math.min(SEARCH_LIMIT_MAX, Math.max(1, Math.floor(args.limit ?? SEARCH_LIMIT)))
@@ -161,7 +160,7 @@ function saveTool({ ctx, store, hold, enqueue, originOf }: ToolDeps) {
           ERROR_SCHEMA,
         ],
       },
-      render: renderValue,
+      render: renderJson,
     },
     async execute(args, exec) {
       const session = exec.agent?.session
@@ -213,7 +212,7 @@ function forgetTool({ ctx, store, hold, enqueue, originOf }: ToolDeps) {
           ERROR_SCHEMA,
         ],
       },
-      render: renderValue,
+      render: renderJson,
     },
     async execute(args, exec) {
       const session = exec.agent?.session

@@ -12,7 +12,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import { registerListAgents } from './list-agents.ts'
@@ -27,12 +26,18 @@ export interface Config {
   interrupt?: boolean
   /** Register `wait_agent`. Defaults to true. */
   wait?: boolean
+  /**
+   * Noun phrase naming the role of this tree's root agent, such as `the job application lead`. The root's
+   * identity and every member's view of the root use it beside the root's name; unset keeps the generic wording.
+   */
+  rootRole?: string
 }
 
 /** Loader schema for optional subagent control tools. */
 export const Config: z<Config> = z.object({
   interrupt: z.boolean().default(true),
   wait: z.boolean().default(true),
+  rootRole: z.string().description('Noun phrase naming the root agent\'s role, such as "the job application lead". The root\'s identity and each member\'s view of the root show it beside the root\'s name; unset keeps the generic wording.'),
 })
 
 /**
@@ -42,7 +47,8 @@ export const Config: z<Config> = z.object({
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const interrupt = config.interrupt !== false
-  registerListAgents(ctx)
+  const rootRole = config.rootRole?.trim() || undefined
+  registerListAgents(ctx, rootRole)
   if (config.wait !== false) registerWaitAgent(ctx)
   const sendMessage = defineTool({
     name: 'send_message',
@@ -96,10 +102,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       try {
         const names = ctx.subagents.namesOf(agent)
         let identity = names.parent === undefined
-          ? `You are the root agent. Your name is ${JSON.stringify(names.self)}.`
+          ? rootRole === undefined
+            ? `You are the root agent. Your name is ${JSON.stringify(names.self)}.`
+            : `You are ${rootRole}, the root agent of your collaboration tree. Your name there is ${JSON.stringify(names.self)}.`
           : `You are a subagent delegated by agent ${JSON.stringify(names.parent)}.\n`
             + `Your name is ${JSON.stringify(names.self)}.\n`
-            + `The root agent of your collaboration tree is ${JSON.stringify(ROOT_AGENT_NAME)}.`
+            + `The root agent of your collaboration tree is ${JSON.stringify(ctx.subagents.rootNameOf(ctx.subagents.rootOf(agent)))}${rootRole === undefined ? '' : `, ${rootRole}`}.`
         const guidance = ['To message other agents, use send_message({ agent: "<agent-name>", message: "..." }).']
         // Team mode coordinates results through shared tasks, so only plain delegation asks for a report.
         if (names.parent !== undefined && ctx.get('agentTeams')?.isEnabled(agent) !== true) {

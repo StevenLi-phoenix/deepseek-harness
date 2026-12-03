@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
-import { BackgroundWork, pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
+import { assertTimeZone, BackgroundWork, errorText, pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
 import { DEFAULT_MEDIA_HOST_SUFFIXES, isPrivateAddress, isPrivateUrl } from './address.ts'
 import { RecorderClient, RecorderError, RecorderUnavailable } from './client.ts'
 import { DigestStore, qqDomain, type DigestRecord } from './digest-storage.ts'
@@ -229,16 +229,7 @@ function assertConfig(config: Config): void {
   for (const id of config.groups.get()) {
     if (!GROUP_ID.test(id)) throw new Error(`qq: ${JSON.stringify(id)} is not a group number (digits only)`)
   }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.digest.timeZone })
-  } catch {
-    throw new Error(`qq: digest.timeZone "${config.digest.timeZone}" is not a valid IANA time zone`)
-  }
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  assertTimeZone('qq: digest.timeZone', config.digest.timeZone)
 }
 
 /** The recorder does not hold the picture asked for; the message says why. */

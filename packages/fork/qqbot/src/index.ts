@@ -15,7 +15,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
-import { BackgroundWork, forgetOldest, joinRelay, openPresetSession, pause, unavailableReason } from '@deepseek-ai/dsh-service-kit'
+import { assertTimeZone, BackgroundWork, errorText, forgetOldest, joinRelay, openPresetSession, pause, unavailableReason } from '@deepseek-ai/dsh-service-kit'
 import { qqDomain } from './storage.ts'
 import { ATTACHMENT_NOTE, FORWARD_FAILED_PREFIX, frameInbound, HELP_REPLY, NEW_CHAT_REPLY, shortId, splitText } from './text.ts'
 import { createSdkTransport, peerKeyOf, type QqInbound, type QqTarget, type QqTransport } from './transport.ts'
@@ -103,16 +103,7 @@ const UNKNOWN_PREVIEW_CHARS = 80
 function assertConfig(config: Config): void {
   if (!isAbsolute(config.session.workspacePath)) throw new Error('qqbot: session.workspacePath must be an absolute path')
   if (config.session.titlePrefix.trim() === '') throw new Error('qqbot: session.titlePrefix must be non-empty')
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.session.timeZone })
-  } catch {
-    throw new Error(`qqbot: session.timeZone "${config.session.timeZone}" is not a valid IANA time zone`)
-  }
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  assertTimeZone('qqbot: session.timeZone', config.session.timeZone)
 }
 
 /** Messages per rolling minute, per key. */

@@ -29,11 +29,11 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
-import { BackgroundWork } from '@deepseek-ai/dsh-service-kit'
+import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
 import { AccountSession, type SessionConfig } from './account-session.ts'
 import type { CommentView, DanmakuLine, FeedPost, HotSearch, SearchOrder, SubtitleView, VideoCard, VideoDetail } from './api.ts'
-import { DEFAULT_SERVICE_URL, RemoteBiliClient, TOKEN_CREDENTIAL, errorText } from './client.ts'
-import { BILI_RELAY_CHANNEL, DmChannel, replyOwner, shareOwner, type DmOutcome, type OwnerSendHost } from './dm.ts'
+import { DEFAULT_SERVICE_URL, RemoteBiliClient, TOKEN_CREDENTIAL } from './client.ts'
+import { DmChannel, replyOwner, shareOwner, type DmOutcome, type OwnerSendHost } from './dm.ts'
 import { HotStore, type BiliHot } from './hot.ts'
 import { Journal } from './journal.ts'
 import { tellMainAgent, type MainAgentHost } from './main-agent.ts'
@@ -46,7 +46,6 @@ import { SettingsView } from './settings-view.ts'
 import { assertShareConfig, DailyShare, type ShareConfig } from './share.ts'
 import { AccountStatus } from './status.ts'
 import { biliDomain } from './storage.ts'
-import { isTimeZone } from './time.ts'
 import { BILI_PATH, type ActionResult, type BiliView } from './view.ts'
 import { BiliWrites, type WriteOutcome } from './writes.ts'
 
@@ -117,7 +116,7 @@ export interface Config {
 function assertConfig(config: Config): void {
   if (!isAbsolute(config.session.workspacePath)) throw new Error('bili: session.workspacePath must be an absolute path')
   if (config.session.title.trim() === '') throw new Error('bili: session.title must be non-empty')
-  if (!isTimeZone(config.timeZone)) throw new Error(`bili: timeZone "${config.timeZone}" is not a valid IANA time zone`)
+  assertTimeZone('bili: timeZone', config.timeZone)
   if (!/^[a-z0-9_-]{1,64}$/.test(config.account)) throw new Error(`bili: account "${config.account}" is not a bili-svc account id`)
   if (!CREDENTIAL_NAME.test(config.manageTokenEnv)) throw new Error(`bili: manageTokenEnv "${config.manageTokenEnv}" is not a credential name (a shell identifier)`)
   assertShareConfig(config.share)
@@ -372,21 +371,8 @@ export class BiliAccount extends Service {
    * @returns a disposer that unregisters the channel, which releases its claims.
    */
   private joinRelay(child: Context): () => void {
-    const relay = child.ownerRelay
-    const unregister = relay.registerChannel(this.dm)
-    let joined = true
-    this.ready.then((domain) => {
-      if (!joined) return
-      const ids = [...domain.table('sessions').keys()]
-      for (const id of ids) relay.claim(id, BILI_RELAY_CHANNEL)
-      this.ctx.logger.info(`bili: the relay carries ${ids.length} Session(s) through channel ${BILI_RELAY_CHANNEL}`)
-    }, (error: unknown) => {
-      this.ctx.logger.warn(`bili: Sessions not claimed with the relay: ${errorText(error)}`)
-    })
-    return () => {
-      joined = false
-      unregister()
-    }
+    const stored = this.ready.then(domain => [...domain.table('sessions').keys()])
+    return joinRelay(this.ctx, child.ownerRelay, this.dm, stored, 'bili')
   }
 
   /** One reply to the owner through bili-svc's Reply Gate ({@link replyOwner}). */

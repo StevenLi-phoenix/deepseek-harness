@@ -59,6 +59,9 @@ The row needs no `config` at all when the agent creates every watch.
 | `perPage` | `20` | Items per list request; more new items than this between polls are missed |
 | `maxTextChars` | `2000` | Characters of release notes and commit messages kept |
 | `maxSeenPerStream` | `200` | Seen ids remembered per stream |
+| `webhookOwners` | `[]` | Extra GitHub logins (case-insensitive) whose webhook deliveries are accepted, beyond the token's user and the organizations that user administers |
+| `webhookOwnersRefreshMs` | none | Age in milliseconds after which the token's user and administered organizations are read again, at the next delivery; required when a webhook runtime is mounted (the sensor fails to load without it, and the rule refuses to register if the runtime arrives later), not for polling alone |
+| `webhookOwnersMinRefreshMs` | none | Least milliseconds between two such reads; a delivery from an owner outside the known set triggers a read unless one ran more recently; required together with `webhookOwnersRefreshMs` |
 | `timeoutMs` | `20000` | Per-request deadline |
 | `apiBase` | `https://api.github.com` | REST origin |
 
@@ -87,7 +90,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 ### Webhooks
 
-With `@deepseek-ai/dsh-webhook` and `@deepseek-ai/dsh-webhook-github` mounted, the sensor also registers one webhook rule (`github-sensor`, kind `github`). A verified delivery is mapped and published to the bus, and the rule never starts a Session itself: a published release, a created tag, and commits pushed to the default branch become the events above with the same keys, so a change seen by both a webhook and a poll is one event; a webhook brings it within seconds and polling covers a missed delivery. Pull requests, issues, issue comments, reviews, finished workflow runs, and other repository events become `github.<event>.<action>`, for example `github.pull_request.opened` or `github.workflow_run.completed`. `ping` and App installation events are dropped. The fork event service receives a GitHub App's deliveries through the `github-relay` service on phm (see the [runbook](../../../fork/deploy/RUNBOOK.md)).
+With `@deepseek-ai/dsh-webhook` and `@deepseek-ai/dsh-webhook-github` mounted, the sensor also registers one webhook rule (`github-sensor`, kind `github`). A verified delivery is mapped and published to the bus, and the rule never starts a Session itself: a published release, a created tag, and commits pushed to the default branch become the events above with the same keys, so a change seen by both a webhook and a poll is one event; a webhook brings it within seconds and polling covers a missed delivery. Pull requests, issues, issue comments, reviews, finished workflow runs, and other repository events become `github.<event>.<action>`, for example `github.pull_request.opened` or `github.workflow_run.completed`. `ping` and App installation events are dropped. Before any mapping, a delivery is dropped, and never reaches the bus, unless its owner is the user of the sensor's `tokenEnv` token (`GET /user`), an organization where that user has the admin role (`GET /user/memberships/orgs`, which needs the `read:org` scope), or a login in `webhookOwners`: GitHub signs every installation's deliveries of one App with the same secret, so a stranger who installs a public App would otherwise feed events to subscriptions. The owner is `repository.owner.login`, or `installation.account.login` for installation events; a delivery that names none is dropped too. The set is cached in memory and read again when older than `webhookOwnersRefreshMs`, and when a delivery comes from an owner outside it, at most once per `webhookOwnersMinRefreshMs`, so an organization joined or an admin role gained takes effect on the next delivery. A failed read keeps the previous set; before any read has succeeded every delivery except those of `webhookOwners` is dropped and a warning says why. Trust extends to every admin of those organizations, since they can install the App there. Each read logs one line (login, admin organization count, milliseconds). The first drop per owner and event name is a warning with the delivery id, then one more at each power of ten of drops with the total; an unlisted account installing the App is a warning every time. The fork event service receives a GitHub App's deliveries through the `github-relay` service on phm (see the [runbook](../../../fork/deploy/RUNBOOK.md)).
 
 -----
 
@@ -104,7 +107,8 @@ One tick polls the union of configured and agent-created repositories, each stre
 | [`src/index.ts`](src/index.ts) | Service, configuration, run-time watches, probe, tick, conditional fetch, rate-limit backoff |
 | [`src/streams.ts`](src/streams.ts) | The repository streams and their cursor keys; the `./streams` subpath, which `tool-watch` imports |
 | [`src/github.ts`](src/github.ts) | Response parsing and event mapping |
-| [`src/webhook.ts`](src/webhook.ts) | Webhook delivery mapping |
+| [`src/webhook.ts`](src/webhook.ts) | Webhook delivery mapping and owner extraction |
+| [`src/owners.ts`](src/owners.ts) | Owner gate: the allowed accounts, their reload, and drop logging |
 | [`src/storage.ts`](src/storage.ts) | Cursor and watch tables |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md). `tests/fake-github.ts` is a REST double with ETag, Last-Modified, X-Poll-Interval, and rate-limit behavior; the `@deepseek-ai/dsh-tool-watch` tests reuse it.

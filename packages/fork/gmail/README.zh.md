@@ -46,6 +46,7 @@ kind: "package-reference"
 | `maxBodyChars` / `maxHtmlChars` | `20000` / `500000` | 给模型看的一封正文字符数，以及最多读取的 HTML 正文字符数 |
 | `maxThreadMessages` | `10` | 一个会话显示的最新邮件数；更早的只计数 |
 | `maxAttachmentBytes` / `maxDownloadBytes` | 18 MiB / 25 MiB | 一封外发邮件的全部附件，以及保存的一个收到的附件 |
+| `watches` | `[]` | [邮件监视](#mail-watches)：每项有 `id`（小写字母、数字、连字符；唯一）、`account`、`query`、`everyMinutes`（默认 5）、`ignoreSubjects`（正则，默认 `[]`）、`ignoreSenders`（域名或地址，默认 `[]`）和 `maxPages`（默认 3）；加载时检查 |
 
 ### 发信规则
 
@@ -67,6 +68,15 @@ kind: "package-reference"
 - **重新登录**：Google 拒绝 refresh token 时，账号被标记，对它的每次调用都失败，主人收到一条微信通知，去设置页重新登录。
 - **移除**：在 Google 撤销 token、删掉它，并丢弃这个账号所有待确认的信。
 
+<a id="mail-watches"></a>
+### 邮件监视
+
+一个监视每隔 `everyMinutes` 用一条 Gmail 搜索语句轮询一个已连接的账号（启动后立刻跑第一次），为每个新的匹配会话发布一个事件总线事件，不经过模型；部署再用总线订阅把这些事件交给某个 Session。它需要事件总线，每次发布时读取：没有挂载时轮询失败并记一条 warn 日志，挂载后的第一次轮询把这些会话发布出去。一次轮询按新到旧读若干页（每页 `maxSearchResults` 个会话），读到没有新会话的一页、最后一页或 `maxPages` 页时停止。会话的 id 加邮件数没见过，就算这个监视的新会话，所以已知会话里来了新邮件会再算一次；每个监视在内存里最多记 5000 个这样的标识，总线按 `key` 跨重启去重。主题匹配 `ignoreSubjects` 里的正则，或发件地址等于 `ignoreSenders` 的某项、落在该域名或其子域名下（`workday.com` 匹配 `mail.workday.com`，不匹配 `notworkday.com`）的会话直接跳过，不发事件。
+
+每个事件的 `source` 是 `gmail`，`kind` 是 `gmail.mail.<id>`，`key` 是 `<id>:<会话 id>:<邮件数>`，`subject` 是 `<id>`，标题是 `New mail for <id>`，`actor` 是发件地址（`From` 不是单个普通地址时省略），`occurredAt` 是会话最新一封邮件的时间，`text` 是会话 id、`From`、主题和摘要。`text` 由发件人写，不可信；总线把它当数据交给 Session。
+
+轮询失败（账号没连接或要重新登录、Google 出错、总线拒收）记一条 warn 日志，写明监视和错误信息，同样的失败重复时不再记，之后轮询恢复时记一条 info 日志；发布失败的会话下次轮询重试。每次轮询记一条只含数量的 debug 日志，不含邮件正文、主题和地址。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -85,6 +95,7 @@ kind: "package-reference"
 | [`src/oauth-client.ts`](src/oauth-client.ts) | 凭据库中的 OAuth 客户端：读取、设置页展示、从 Google 的 JSON 文件导入 |
 | [`src/sign-in.ts`](src/sign-in.ts) | 登录流程：同意页地址、回调校验、换取授权码、读取账号地址 |
 | [`src/read.ts`](src/read.ts) | 搜索、读会话、读邮件、保存附件 |
+| [`src/watch.ts`](src/watch.ts) | 邮件监视：轮询、已见集合、忽略规则、事件和失败日志 |
 | [`src/outgoing.ts`](src/outgoing.ts) | 按工具参数拼装的新邮件，以及供发信判断读回的草稿 |
 | [`src/outbox.ts`](src/outbox.ts) | 草稿、发信与确认后的发信：发信判断、每日上限、转为待确认 |
 | [`src/holds.ts`](src/holds.ts) | 待确认的信：确认码、确认时的查找、丢弃、过期、清理 |
@@ -144,7 +155,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 
 - **关卡管的是工具，不是机器**：refresh token 存在 DSH 用户的凭据库里，以这个用户身份运行的 shell 或代码工具能读到它们并直接调 Google；真正的隔离要把 token 放到另一个用户下。
-- **没有新邮件触发**：agent 在被要求或定时任务运行时才读信；Gmail 推送（Pub/Sub watch）没有接入。
+- **新邮件只靠轮询**：[邮件监视](#mail-watches)在 `everyMinutes` 内发现新邮件；Gmail 推送（Pub/Sub watch）没有接入，重启会忘掉已见集合（总线按 `key` 去重）。
 - **更早的轮次**：干净的一轮里，模型上下文中仍可能留着前几轮读到的文字；收件人必须被主人点名或以前发过信，这条规则限制了这些文字能做的事。
 - **Workspace 账号**：组织的 Google Workspace 管理员可以屏蔽未经 Google 验证的应用。
 - **接收不等于送达**：微信回复窗口关着时，待确认通知会排队；无论如何，设置页都列出每一封待确认的信。

@@ -32,7 +32,7 @@ async function mount(style?: object) {
   return { routes, route }
 }
 
-const post = (path: string, body?: string): Request => new Request(`http://h${path}`, { method: 'POST', ...body === undefined ? {} : { body } })
+const post = (path: string, body?: string): Request => new Request(`http://h${path}`, { method: 'POST', ...body === undefined ? {} : { body, headers: { 'content-type': 'application/json' } } })
 
 describe('speaking-style-settings Host routes', () => {
   it('registers the panel, edit, and collect routes under /api', async () => {
@@ -55,6 +55,9 @@ describe('speaking-style-settings Host routes', () => {
     const bad = await route(STYLE_EDIT_PATH).fetch(post(STYLE_EDIT_PATH, '{not json'))
     expect(bad.status).toBe(400)
     expect(await bad.json()).toMatchObject({ ok: false, error: 'invalid_input', panel: PANEL })
+    const untyped = await route(STYLE_EDIT_PATH).fetch(new Request(`http://h${STYLE_EDIT_PATH}`, { method: 'POST', body: '{}' }))
+    expect(untyped.status).toBe(415)
+    expect(await untyped.json()).toMatchObject({ ok: false, error: 'invalid_input', panel: PANEL })
     expect(await (await route(STYLE_COLLECT_PATH).fetch(post(STYLE_COLLECT_PATH))).json()).toMatchObject({ running: true })
   })
 

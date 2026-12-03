@@ -17,7 +17,7 @@ DSH_HOME=${DSH_UPGRADE_HOME:-/Users/dsh-runtime/.dsh}
 URL=${DSH_UPGRADE_URL:-http://127.0.0.1:3081}
 WAIT_S=${DSH_UPGRADE_WAIT_S:-180}
 SETTLE_S=${DSH_UPGRADE_SETTLE_S:-60}
-DRAIN_S=${DSH_UPGRADE_DRAIN_S:-6600}
+DRAIN_S=${DSH_UPGRADE_DRAIN_S:-600}
 DRAIN_POLL_S=${DSH_UPGRADE_DRAIN_POLL_S:-10}
 DSH_LOG=${DSH_UPGRADE_LOG:-/Users/dsh-runtime/logs/stdout.log}
 # The reconcile needs a selected bundle to name; the selection itself does not change.
@@ -113,21 +113,47 @@ import json, sys
 print(sum(1 for item in json.load(sys.stdin)["result"]["value"]["items"] if item.get("running")))'
 }
 
-# Hold a restart until no turn runs, so it ends none. Bounded at 110 minutes, past the 90 a job-apply run may take (a 30-minute
-# bound ended the 2026-11-25 16:30 run 88 minutes in, with 72 commits unpushed): a turn that never ends must not hold a deploy forever, and DRAINED
-# says what happened for the report.
+# The running turns as `<preset>「<title>」` lines, for the log; empty when the process cannot say.
+running_turn_labels() {
+  api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
+import json, sys
+for item in json.load(sys.stdin)["result"]["value"]["items"]:
+    if item.get("running"):
+        values = (item.get("projections") or {}).get("values") or {}
+        print("%s「%s」" % (values.get("agentPreset") or "?", str(values.get("title") or "")[:40]))' 2>/dev/null || true
+}
+
+# The running turns as `<preset>×<count>` for the report to the main agent. Only presets, never titles: a title is model-written
+# from event text, and the report is read by a model.
+running_turn_presets() {
+  api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
+import collections, json, sys
+counts = collections.Counter()
+for item in json.load(sys.stdin)["result"]["value"]["items"]:
+    if item.get("running"):
+        values = (item.get("projections") or {}).get("values") or {}
+        counts[str(values.get("agentPreset") or "?")[:32]] += 1
+print("、".join("%s×%d" % pair for pair in counts.most_common()))' 2>/dev/null || true
+}
+
+# Hold a restart for a grace period so short turns end on their own, then restart whatever still runs. Bounded at 10 minutes: the
+# scheduled repair queue runs 10-46 minutes every 30 minutes and the job lead's runs last up to two hours, so "no turn runs" was
+# rarely true and a deploy waited its whole 110 minutes (2026-12-02: 26 and 20+ minutes for two restarts, both ended by luck). What
+# a restart cuts is re-run by its next schedule tick, and the job lead resumes from the job repo and tracker. DRAINED says what
+# was cut, for the report.
 drain_turns() {
-  local deadline=$((SECONDS + DRAIN_S)) count
+  local deadline=$((SECONDS + DRAIN_S)) count labels
   DRAINED=
   while :; do
     count=$(turns_running) || { log "cannot read the running turns; restarting without waiting"; return 0; }
     [ "$count" != 0 ] || { log "no turn is running"; return 0; }
+    labels=$(running_turn_labels | paste -sd ';' -)
     if [ "$SECONDS" -ge "$deadline" ]; then
-      log "$count turn(s) still running after ${DRAIN_S}s; restarting anyway"
-      DRAINED="等了 $((DRAIN_S / 60)) 分钟仍有 ${count} 个回合没结束，被这次重启打断。"
+      log "$count turn(s) still running after ${DRAIN_S}s; restarting anyway: ${labels:-unknown}"
+      DRAINED="等了 $((DRAIN_S / 60)) 分钟仍有 ${count} 个回合没结束（$(running_turn_presets)），被这次重启打断；定时任务下个周期会重跑，求职 lead 从仓库和进度表接着做。"
       return 0
     fi
-    log "waiting for $count running turn(s)"
+    log "waiting for $count running turn(s): ${labels:-unknown}"
     sleep "$DRAIN_POLL_S"
   done
 }

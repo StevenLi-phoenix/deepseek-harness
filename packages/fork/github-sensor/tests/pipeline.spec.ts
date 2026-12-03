@@ -52,6 +52,9 @@ const sensorConfig: SensorConfig = {
   maxTextChars: 2000,
   perPage: 20,
   maxSeenPerStream: 200,
+  webhookOwners: [],
+  webhookOwnersRefreshMs: 3_600_000,
+  webhookOwnersMinRefreshMs: 60_000,
 }
 
 const REL = '/repos/octo/repo/releases?per_page=20'

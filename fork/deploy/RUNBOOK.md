@@ -186,11 +186,15 @@ Polling reports within a minute and spends the owner's shared REST quota on anyt
 3. Register the App with the form prefilled (private, webhook to the relay, read-only permissions, the events below), paste the secret from `~/github-webhook-secret.txt` (`pbcopy < ~/github-webhook-secret.txt`), create it, and install it on the repositories to watch:
    `https://github.com/settings/apps/new?name=dsh-events&description=Webhooks%20for%20the%20dsh%20event%20service&url=https://github.com/StevenLi-phoenix/deepseek-harness&public=false&webhook_active=true&webhook_url=https://api.lishuyu.app/github-relay/github&metadata=read&contents=read&issues=read&pull_requests=read&actions=read&events[]=push&events[]=create&events[]=release&events[]=pull_request&events[]=pull_request_review&events[]=issues&events[]=issue_comment&events[]=workflow_run`
 4. Remove the exported copy: `trash ~/github-webhook-secret.txt`.
-5. The App is `dsh-events`; its bot is `dsh-events[bot]` (user id 346633139). Generate a private key on the App page and pipe it to the service account without printing it, then trash the download:
+5. The App is `dsh-shuangge` (created as `dsh-events`; the rename kept the bot's user id), its bot is `dsh-shuangge[bot]` (user id 346633139). Generate a private key on the App page and pipe it to the service account without printing it, then trash the download:
    ```sh
    cat ~/dsh-events.*.private-key.pem | sudo -n -u dsh-runtime /bin/sh -c 'umask 077; cat > /Users/dsh-runtime/.dsh/github-app.private-key.pem'
    ```
    The service's git identity is the bot (step 5's `git config`), so the agent's commits carry the login the event bus suppresses (`suppress.actors`), whichever token pushes them.
+
+6. Who acts on which repository is decided per profile by `fork/profiles/event/github-identity.json` (`setup-profile.sh` copies it to the profile directory on every upgrade): `bot` lists the repositories (`owner/name` or `owner/*`) where the agent acts as the App, and every other repository keeps the owner's `gh` login, which setup never touches. `gh` on the service's PATH (`/Users/dsh-runtime/.dsh/bin`, first in the LaunchDaemon's `PATH`) and git's github.com credential helper (`credential.useHttpPath=true`) are `fork/deploy/github-identity.py`; for a bot repository they mint an installation token (cached 600 under `~/.dsh/github-identity/`, refreshed five minutes before expiry) and stop with a message when none can be minted, never falling back to the owner. A repository in an organization needs the App installed there first (a private App installs only on its owner's account, so make the App public or transfer it, then install it on the organization with that repository selected). Check: `sudo -n -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /Users/dsh-runtime/.dsh/bin/github-identity.py resolve <owner/repo>` prints `bot` or `owner`; every resolution is one line in `/Users/dsh-runtime/logs/github-identity.log`. Calls that carry no repository (`gh api graphql`, `gh search`) act as the owner.
+
+The App is public, and GitHub signs every installation's deliveries with the same secret, so `github-sensor` accepts only deliveries whose owner (`repository.owner.login`, or `installation.account.login` for installation events) is the user of its `GITHUB_SENSOR_TOKEN` (`GET /user`), an organization where that user is an admin (`GET /user/memberships/orgs`; the token needs `read:org`), or a login in `webhookOwners` (empty in the `github` bundle). The set is cached and read again after `webhookOwnersRefreshMs` (1 h) or, at most every `webhookOwnersMinRefreshMs` (1 min), when an owner outside it delivers, so a new organization works from its next delivery; other admins of those organizations are trusted too, since they can install the App there. A profile patch that sets the `github-sensor` config must restate both timings, or the service fails to start. `stdout.log` has one `webhook owners: <login> and N admin organization(s)` line per read and `webhook dropped: …` warnings for the rest; an unlisted account installing the App warns every time, and a failed read keeps the previous set (before the first success only `webhookOwners` passes).
 
 Verify on the App's **Advanced** page: the `ping` delivery shows `202`, and `stdout.log` gains `github-sensor: webhook …` lines for later deliveries. A `401` means the secrets differ; `502` means phm could not reach the mini; `415` means the content type is not `application/json`. Watches still poll, so a missed delivery is caught within a minute.
 
@@ -410,15 +414,15 @@ bili-svc is a separate private service on this Mac (`app.lishuyu.bili.svc`, `127
 
 ## 17. Unified warning intake (AMS)
 
-Warnings do not enter DSH through an ingest source. Every machine hands them to **AMS** (agent-managed-services, `ams run` as `dsh-runtime`), which appends them to the escalation journal that the journal Monitor reads. Pieces:
+Warnings do not enter DSH through an ingest source. Every machine hands them to **AMS** (agent-managed-services, `ams run` as `dsh-runtime`), which appends them to the escalation journal that the gate reads. The gate's findings, not the warnings, enter DSH as `host.ams.finding` events. Pieces:
 
 - **Intake**: the AMS service `intake` (`/Users/dsh-runtime/.ams/services/intake/service.toml`, port 18090, secret `INTAKE_TOKEN`) is an HTTP receiver, `POST /escalate` with the `warn` payload. Hosts reach it over the tailnet; the owner's `ams watch` reaches it on loopback. Hosts tagged `tag:server` (racknerd, like the mini) need a tailnet grant to `tcp:18090` on the mini.
 - **Senders** (`tools/warn` in the AMS repository): the `warn` CLI, the `warn@.service` template with `OnFailure=warn@%n.service` drop-ins on Linux hosts, `docker_health_watch.py` on the laptop. Token and address are per-host files `~/.config/warn/{token,url}`.
 - **Host watcher**: `ams watch` (LaunchAgent `app.lishuyu.ams-watch`, the former mini-ops without its model) escalates launchd jobs, probes, logs and Tailscale Services through the same intake.
-- **The Monitor** `mon-127dc2` (`work/ga-watch/watch.py`, a launcher) runs `ams watch journal` with `work/ga-watch/journal.toml`: one gate for every record (new / back after 12 h / flapping), ignore rules scoped per service, a health poll of `global-awareness`, `disk-watch` and `intake`. A host restart starts the Monitor over, which is when a changed script takes effect. If AMS cannot be imported the launcher falls back to `watch_legacy.py`.
-- **In DSH**: nothing but the Monitor and the agent. CI failures are the exception that proves the rule: they already arrive as GitHub App webhooks, so the bundle's `ci` subscription (`github.workflow_run.completed` of `StevenLi-phoenix/*`, 4 sessions an hour, successes `NO_REPLY`) stays.
+- **The gate**: the AMS service `journal-gate` (`deploy/journal-gate/service.toml`; `deploy/journal-gate.mjs` from the installed build) runs `ams watch journal` with `work/ga-watch/journal.toml`: one gate for every record (new / back after 12 h / flapping), ignore rules scoped per service, a health poll of `global-awareness`, `disk-watch` and `intake`. It posts each line the gate prints as `host.ams.finding` (source `host`, the token `disk-watch` holds) to `/hooks/events`; a line the route refuses waits in memory and is retried every 30 s. `journal.toml` ignores this service's own `push failed`, so an outage of dsh is not reported to dsh. AMS restarts it; no Session owns it.
+- **In DSH**: the `repair` subscription (`host.*.finding`) is the repair queue (§25). No finding, no model call: nothing polls a queue. CI failures are the exception that proves the rule: they already arrive as GitHub App webhooks, so the bundle's `ci` subscription (`github.workflow_run.completed` of `StevenLi-phoenix/*`, 4 sessions an hour, successes `NO_REPLY`) stays.
 
-Check: `ams escalations -n 5` (as `dsh-runtime`, `AMS_STATE_DIR=/Users/dsh-runtime/.ams`) shows the record; the Monitor prints a `[新问题]` line for a new cause. The WeChat reply allowance (about 10 per owner message) is shared by every source, and alert text is untrusted data. Details and the AMS side: `docs/watch.md` in the AMS repository.
+Check: `ams escalations -n 5` (as `dsh-runtime`, `AMS_STATE_DIR=/Users/dsh-runtime/.ams`) shows the record; the gate prints a `[新问题]` line for a new cause and `journal-gate` logs `pushed` (`grep 'journal-gate:stdout' /Users/dsh-runtime/logs/ams.out.log`), and **Settings → Subscriptions** shows the `repair` batch that carried it. The WeChat reply allowance (about 10 per owner message) is shared by every source, and alert text is untrusted data. Details and the AMS side: `docs/watch.md` in the AMS repository.
 
 ## 18. Quiet hours: the owner's sleep (optional)
 
@@ -519,7 +523,7 @@ Then, as `dsh-runtime`, copy `deploy/dsh-upgrade/{service.toml,start.sh}` to `/U
 
 - **Hot, no build.** Every changed path is one no process loads or one the deploy copies as it is: `docs/`, `.agents/`, a README or CHANGELOG, `fork/skills/`, or `fork/deploy/` other than `setup-profile.sh` and `qq-recorder/` (`deploy/deploy-paths.sh`). It copies the files and relinks the skills, in seconds, with no reconcile.
 - **Hot.** Every changed path is a plugin's own file under `packages/fork` (not its `package.json`), or under `fork/` other than `deploy/setup-profile.sh`, `profiles/`, and `bundles/`. A plugin's own files reload in about two minutes, with the process and every turn alive. It builds and tests with `DSH_BUILD_ONLY=1` and packs only the plugins (`deploy/pack-hot-plugins.sh`; the whole release takes about three minutes for tarballs this path never opens), which installs no new prefix, replaces the changed plugins' files in the running build, and calls `pluginManager/setBundleEnabled` on the bundle that is already selected. That reconciles the profile with disk: the framework's HMR restarts the changed plugins and nothing else, and the process stays. `current` keeps its name, and `.hot-sha` records what the disk now holds. No copy of the old files is made, and HMR does not restore a version it stopped: a plugin that fails to start stays down, the deploy reports it and exits non-zero, and every later reconcile imports it again. Deploy a fix, or the old commit, which then goes the same way. Deploying the commit that failed again does nothing; only a restart would retry it. If the failed plugin is `wechat` or `owner-relay`, the report does not reach WeChat, so use the Web UI or SSH.
-- **Restart.** Anything else, including a plugin a live agent holds, for which the reconcile answers `restart-required` (`unmanaged-plugin`). It waits until no Session has a running turn (`session/list`, at most 110 minutes, longer than a 90-minute job-apply run, then restarts anyway and says so; `deploy-dsh.sh` waits 125 minutes for it), then TERMs the process. Background jobs and monitors are not counted and end with the restart.
+- **Restart.** Anything else, including a plugin a live agent holds, for which the reconcile answers `restart-required` (`unmanaged-plugin`). It waits until no Session has a running turn (`session/list`, at most 10 minutes: the scheduled repair queue runs 10–46 minutes every 30 minutes and the job lead's runs last up to two hours, so a wait for none lasted the whole bound), logging each poll with the running turns' presets and titles, then TERMs the process and tells the main agent how many turns of which presets it cut (`DSH_UPGRADE_DRAIN_S`; `deploy-dsh.sh` waits 45 minutes for the whole deploy). A cut scheduled run is re-run by its next tick, and the job lead resumes from the job repo and tracker. Background jobs and monitors are not counted and end with the restart.
 
 What the framework can replace live, measured with a model stream held open across each replacement:
 
@@ -561,7 +565,7 @@ Two boxes of the message flow picture that ride on pieces already there.
   1. Create the token on the Mac mini without printing it, as in §18 (back up `.env` first, `EVENT_INGEST_TOKEN_UPLOAD`, restart afterwards), and give the same value to the sender on the other machine (a file readable by its owner only).
   2. The sender posts to `http://<mini tailnet address>:3081/hooks/events` with `Authorization: Bearer <token>` and the body `{"kind":"upload.local.ready","key":"<file name>-<mtime>","subject":"<file name>","title":"<one line>","text":"path: …\nsize: …\nedit requested: yes|no"}`. The sender script is the machine's own; nothing in this repository sends it.
   3. Check: **Settings → Subscriptions** shows `upload-local` with a batch five seconds after the post.
-- **Auto-repair** (no subscription, no ingest source). A service's error reaches the main agent through the AMS journal Monitor (§17); the `ams-repair` skill (`fork/skills/ams-repair`, linked into the home by `setup-profile.sh`) tells the agent when a fault is one Claude Code may fix (a clear cause in a service's code or configuration, a reversible change, a test that proves it) and when it only reports (credentials, quota, outages, a full disk, an unknown cause, a repeat), how to brief a `cc_start` session (a `repair/<service>-<date>` branch, tests, no push, no deploy, no restart, no credentials), and how to report in one or two sentences. Deploying and restarting wait for the owner's yes. Switch it off by removing the skill link from `$DSH_HOME/skills`.
+- **Auto-repair** (the `repair` subscription, source `host`). The repair queue is the subscription: faults wait on the bus as `host.*.finding` events, batched for ten minutes, at most two batches an hour, and each batch starts a new Session in the `CI` workspace that follows the `ams-repair` skill (`fork/skills/ams-repair`, linked into the home by `setup-profile.sh`): conclude every finding, repair what can be repaired through to deployment and the check afterwards (sources and deploy steps come from the `service-code` skill), and append one line per cause to `/Users/dsh-runtime/logs/repair-queue-done.md`. Its answer goes to the notification desk (`flow.repair.result`), and it is `NO_REPLY` unless the owner must act or a deployment was rolled back. Producers: `journal-gate` (§17, `host.ams.finding`) and the probe `ams-watch` (an AMS service of the service account; `host.dsh.finding` for dsh's own log warnings, browser keepalives, and stuck jobs, which the AMS journal does not carry). Pause it in **Settings → Subscriptions**; findings wait there. The daily self-improvement task follows the `self-improve` skill (`fork/skills/self-improve`), which names what counts as waste and which savings are refused.
 
 ## 26. Platform status (read-only PAT)
 
@@ -605,6 +609,35 @@ The main agent reads, drafts, and sends mail from the owner's Gmail accounts wit
 5. **Stop**: set an account to `read-only` (reads still work), or **断开** it (revokes the token at Google and discards its held messages); to remove the tools, set `disabled: true` on the `gmail` row in the profile patch. The owner can also revoke the app at myaccount.google.com → Security → Third-party connections. Held messages, sends, and activity are in the storage domain `gmail`; the tokens are grant records `gmail/<id>` in the credential store.
 
 The send gate guards the tools, not the account: the tokens are readable by `dsh-runtime`, so a shell command of the agent could use them. Keep a sensitive mailbox `confirm-all` or `read-only`.
+
+### Job mail (`cv@lishuyu.app`)
+
+Mail to the job address forwards to the `nyu` account through Cloudflare Email Routing. A Gmail filter there (`to:cv@lishuyu.app` → skip the inbox, apply the label `cv`) keeps codes, receipts, and rejections out of the owner's inbox, so DSH is how the owner hears about an interview, an assessment, or a deadline:
+
+- **Triage is every unlabeled thread.** A `job-inbox` Session (`tool-gmail` in `inbox-triage` mode) works through `to:cv@lishuyu.app -label:cv-triaged` as the Inbox section of the job repository's skill says, moves tracker rows, puts a thread that needs the owner back in the inbox with a star and an `owner` issue, and labels each finished thread `cv/triaged`. The labels `cv` and `cv/triaged` must exist in the account; `gmail_modify` refuses a label it does not find.
+- **Two starts.** The job lead starts one at each batch, and the `job-mail` route starts one within about ten minutes of new mail: the `job` watch on the `gmail` row polls every five minutes with no model call and publishes `gmail.mail.job` events, leaving out code and account mail by subject. Its answer goes to the main agent, which tells the owner.
+- **The watch is the owner's.** It names their account and address, so it lives in the profile patch (`$DSH_HOME/profiles/event/cordis.patch.yml`), not in the bundle:
+
+  ```yaml
+  - id: gmail
+    config:
+      watches:
+        - id: job
+          account: nyu
+          query: 'to:cv@lishuyu.app -label:cv-triaged newer_than:2d'
+          everyMinutes: 5
+          ignoreSubjects:
+            - 'verification code|verify your|(e-?mail|account|identity) verification'
+            - '(security|one[- ]time|access|login|sign[- ]?in|confirmation|authentication) (pass)?code'
+            - '\b(otp|passcode)\b'
+            - 'confirm your (e-?mail|account|identity)'
+            - 'activate your account|account (created|activation|registration)'
+            - '(reset|forgot|change)(ten)? (your )?password|password reset'
+          ignoreSenders:
+            - otp.workday.com
+  ```
+- **Check**: the log shows `watch job: … new, … ignored, … published` at debug and one warning when a poll fails (an account that needs a new sign-in); Settings → Subscriptions shows `job-mail` and pauses it.
+- **Stop**: pause `job-mail` in Settings → Subscriptions, or remove the `watches` entry from the `gmail` row in the profile patch; the batch triage goes on. To return the mail to the inbox, delete the Gmail filter.
 
 ## 30. Names by function (the fork rename)
 

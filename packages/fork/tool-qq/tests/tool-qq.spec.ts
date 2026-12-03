@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -303,6 +303,26 @@ describe('qq_image', () => {
     expect(answer.error).toContain('EACCES')
     chmodSync(join(cwd, '.qq-media'), 0o700)
     expect(() => statSync(join(cwd, '.qq-media', 'm12ab.png'))).toThrow()
+  })
+
+  it('refuses to write through a symbolic link planted at the picture path', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'qq-image-'))
+    dirs.push(cwd)
+    const outside = join(cwd, 'outside.txt')
+    writeFileSync(outside, 'keep me')
+    mkdirSync(join(cwd, '.qq-media'), { mode: 0o700 })
+    symlinkSync(outside, join(cwd, '.qq-media', 'm12ab.png'))
+    const done = await run(holding(), { ref: 'm12ab' }, { cwd })
+    expect((JSON.parse(done.text) as { error: string }).error).toContain('is a symbolic link')
+    expect(readFileSync(outside, 'utf8')).toBe('keep me')
+  })
+
+  it('reports any other failure to open the picture path as it is', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'qq-image-'))
+    dirs.push(cwd)
+    mkdirSync(join(cwd, '.qq-media', 'm12ab.png'), { recursive: true })
+    const done = await run(holding(), { ref: 'm12ab' }, { cwd })
+    expect((JSON.parse(done.text) as { error: string }).error).toContain('EISDIR')
   })
 
   describe('when the route reads pictures', () => {

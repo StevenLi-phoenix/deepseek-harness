@@ -8,13 +8,21 @@
 # from the same tarballs the main-repository release workflow publishes.
 name: Sandbox
 
+# Fork: the confinement proofs run on every push to main and finish in minutes.
+# The darwin unit inventory takes about an hour on a hosted macOS runner, which
+# GitHub sometimes never assigns, so it runs nightly and on request instead of
+# on each push. A run in progress finishes; pushes and the nightly run queue
+# apart so neither displaces the other.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -144,6 +152,7 @@ jobs:
   # longer and the suite ran past 60 minutes (run 46844261991, both attempts).
   unit-darwin:
     name: unit tests (darwin parity, macos-latest)
+    if: ${{ github.event_name != 'push' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:

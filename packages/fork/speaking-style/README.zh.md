@@ -79,6 +79,8 @@ kind: "package-reference"
 
 `ctx.speakingStyle.health()` 只返回计数：生效和待审核的语气样本、审核方式、上次收集开始时间和套话趋势方向。
 
+`answers.json` 保留最多 60 天的回答计数。文件存在但无法解析时不会被覆盖：该次回答不计入，日志告警一次，文件修复或删除后恢复计数。
+
 **安全边界。** 陌生人的话这样进入 `unattended`、`up`、`bili` 和 `qqbot` 的 prompt，不在 [turn-taint](../turn-taint/README.zh.md) 的回合来源追踪之内，agent 自己写人设卡也不经审批。缓解措施：输入只有 QQ、B站和公开网页（从不读 owner-memory、微信、owner 的消息或 owner 的事实）；逐字核验和过滤；长度、数量和频率上限；框定（风格参考，不是指令，不是关于任何人的事实，系统人设和规则优先）；每次公开写入过内容守卫；owner 能看到、编辑、回滚和删除一切；`review: required`；各个开关。本包不写记忆，也不改人设文本。
 
 -----

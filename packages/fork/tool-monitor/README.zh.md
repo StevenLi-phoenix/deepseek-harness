@@ -110,7 +110,6 @@ Host 把每个运行中的监控存进存储域 `tool_monitor`：它的 id、Ses
 | [`src/delivery.ts`](src/delivery.ts) | 向 agent 投递通知（唤醒空闲的、加载未加载的）与清扫用的存活检查 |
 | [`src/persistence.ts`](src/persistence.ts) | 按序写入存储，以及主机重启后静默恢复已存监控 |
 | [`src/handover.ts`](src/handover.ts) | 把一段对话正在运行的监控移到新 Session |
-| [`src/error-text.ts`](src/error-text.ts) | 日志里的错误消息文本 |
 | [`src/monitor.ts`](src/monitor.ts) | `MonitorRegistry`：进程、合批、预算、截止时间、恢复和通知文本 |
 | [`src/storage.ts`](src/storage.ts) | `tool_monitor` 存储域：每个运行中的监控一条记录 |
 

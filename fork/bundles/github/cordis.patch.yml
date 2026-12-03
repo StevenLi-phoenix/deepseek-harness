@@ -19,5 +19,14 @@
         secretEnv: GITHUB_WEBHOOK_SECRET
         maxBodyBytes: 26214400
 
+    # A public GitHub App signs every installation's deliveries with the same secret, so the sensor
+    # drops deliveries unless their owner is the sensor token's user or an organization where that user
+    # is an admin (read from GitHub and cached; webhookOwners adds fixed extra accounts, none here).
+    # The set is read again after webhookOwnersRefreshMs, and, no more often than every
+    # webhookOwnersMinRefreshMs, when a delivery comes from an owner outside it. A patch that sets this
+    # entry's config must restate both timings, or the service fails to start.
     - id: github-sensor
       name: '@deepseek-ai/dsh-github-sensor'
+      config:
+        webhookOwnersRefreshMs: 3600000
+        webhookOwnersMinRefreshMs: 60000

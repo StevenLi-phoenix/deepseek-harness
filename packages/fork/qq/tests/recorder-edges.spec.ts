@@ -549,6 +549,40 @@ describe('QqRecorder retention', () => {
     expect(h.logs.filter(line => line.text.startsWith('qq-recorder: removed'))).toHaveLength(1)
   })
 
+  it('keeps a download that a message newer than the retention window shares by content, until the last of them expires', async () => {
+    const config = { media: { retainDays: 30 }, retention: { textDays: 0 } }
+    const h = await bootRecorder({ fetch: vi.fn(async () => new Response(PNG)), config })
+    await connected(h)
+    for (const [time, name] of [[OLD, 'a.png'], [OLD + 1_000_000, 'b.png']] as const) {
+      h.fake.push(groupMessage(GROUP, '10001', [{ type: 'image', data: { url: `https://gchat.qpic.cn/${name}`, file: name } }], { time }))
+    }
+    await until(() => [1, 2].every(id => h.recorder.store.mediaOf(id).some(m => m.localPath !== null)), 'both pictures')
+    const path = h.recorder.store.mediaOf(1)[0]!.localPath!
+    expect(h.recorder.store.mediaOf(2)[0]!.localPath).toBe(path)
+    h.recorder.now = () => (OLD + 500_000) * 1000 + 30 * 86_400_000
+    await h.recorder.prune()
+    expect(existsSync(path)).toBe(true)
+    expect(h.recorder.store.mediaOf(1)[0]!.localPath).toBeNull()
+    h.recorder.now = () => (OLD + 2_000_000) * 1000 + 30 * 86_400_000
+    await h.recorder.prune()
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('keeps the download of a recalled message while another message shares its bytes', async () => {
+    const h = await bootRecorder({ fetch: vi.fn(async () => new Response(PNG)) })
+    await connected(h)
+    const first = groupMessage(GROUP, '10001', [{ type: 'image', data: { url: 'https://gchat.qpic.cn/a.png', file: 'a.png' } }])
+    h.fake.push(first)
+    h.fake.push(groupMessage(GROUP, '10001', [{ type: 'image', data: { url: 'https://gchat.qpic.cn/b.png', file: 'b.png' } }], { time: first['time'] }))
+    await until(() => [1, 2].every(id => h.recorder.store.mediaOf(id).some(m => m.localPath !== null)), 'both pictures')
+    const path = h.recorder.store.mediaOf(1)[0]!.localPath!
+    expect(h.recorder.store.mediaOf(2)[0]!.localPath).toBe(path)
+    h.fake.push({ post_type: 'notice', notice_type: 'group_recall', group_id: Number(GROUP), message_id: first['message_id'] })
+    await until(() => h.recorder.store.mediaOf(1).length === 0, 'the recall')
+    expect(existsSync(path)).toBe(true)
+    expect(h.recorder.store.mediaOf(2)[0]!.localPath).toBe(path)
+  })
+
   it('keeps recent messages when nothing is old enough', async () => {
     const h = await bootRecorder()
     await connected(h)

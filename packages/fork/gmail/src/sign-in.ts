@@ -5,8 +5,9 @@
  */
 
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { GmailApi } from './api.ts'
-import { errorText, GmailError } from './errors.ts'
+import { GmailError } from './errors.ts'
 import { SEND_POLICIES, type SendPolicy } from './gate.ts'
 import { authorizationUrl, exchangeCode, GMAIL_SCOPE, newState, pkcePair, type OAuthClient, type TokenAnswer } from './oauth.ts'
 import { ACCOUNT_ID, OAUTH_PATH, oauthRedirect, SignInStore } from './sign-in-store.ts'

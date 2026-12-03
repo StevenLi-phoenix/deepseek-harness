@@ -5,6 +5,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolGmail from '../src/index.ts'
+import { gmailTools, ToolProblem } from '../src/tools.ts'
 import { openTurn } from './session.ts'
 
 const contexts: Context[] = []
@@ -82,6 +83,64 @@ describe('inbox-draft mode', () => {
     expect(value).toMatchObject({ draft_id: 'd1' })
     expect(draftOf).toHaveBeenCalledOnce()
     expect(JSON.stringify(draftOf.mock.calls[0])).not.toContain('/etc/passwd')
+  })
+})
+
+describe('inbox-triage mode', () => {
+  const exec = { agent: { session: SESSION }, signal: new AbortController().signal } as never
+
+  it('adds an attachment-free draft and a narrowed modify to the triage reads, and no send', async () => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    expect(ctx.tools.getAll().map(schema => schema.name).sort()).toEqual(['gmail_draft', 'gmail_modify', 'gmail_read', 'gmail_search'])
+    expect(JSON.stringify(ctx.tools.getAll().find(schema => schema.name === 'gmail_draft'))).not.toContain('"attachments"')
+    expect(ctx.tools.get('gmail_send')).toBeUndefined()
+    expect(ctx.tools.get('gmail_attachment')).toBeUndefined()
+    expect(gmail.accounts).not.toHaveBeenCalled()
+  })
+
+  it('lists exactly inbox, star, and label as the modify actions', async () => {
+    const { ctx } = await mount(null, false, 'inbox-triage')
+    const modify = ctx.tools.getAll().find(schema => schema.name === 'gmail_modify')!
+    expect(modify.parameters?.['properties']).toMatchObject({ action: { enum: ['inbox', 'star', 'label'] }, thread_ids: { type: 'array' }, label: { type: 'string' } })
+    expect(modify.description).not.toMatch(/archive|trash|unlabel|unstar/u)
+  })
+
+  it.each([
+    ['inbox', undefined],
+    ['star', undefined],
+    ['label', 'Triaged'],
+  ] as const)('passes %s through to the Gmail service', async (action, label) => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    const modify = vi.fn(async (_account: string, ids: readonly string[]) => ({ changed: ids.length }))
+    Object.assign(gmail, { modify })
+    const value = await ctx.tools.get('gmail_modify')!.execute({ account: 'work', thread_ids: ['t1', 't2'], action, ...label === undefined ? {} : { label } }, exec)
+    expect(value).toEqual({ changed: 2 })
+    expect(modify).toHaveBeenCalledWith('work', ['t1', 't2'], action, label)
+  })
+
+  const REFUSED = ['archive', 'trash', 'untrash', 'unlabel', 'read', 'unread', 'unstar', 'delete', '']
+
+  it.each(REFUSED)('refuses %j in the registered tool before any change', async (action) => {
+    const { ctx, gmail } = await mount(null, false, 'inbox-triage')
+    const modify = vi.fn()
+    Object.assign(gmail, { modify })
+    await expect(ctx.tools.get('gmail_modify')!.execute({ account: 'work', thread_ids: ['t1'], action, label: 'Triaged' }, exec)).rejects.toThrow('invalid arguments')
+    expect(modify).not.toHaveBeenCalled()
+  })
+
+  it.each(REFUSED)('refuses %j in the executor even when the schema check is skipped', async (action) => {
+    const modify = vi.fn()
+    const spec = gmailTools({ ctx: new Context(), gmail: { modify } as never, timeZone: 'UTC', inboxOnly: true, inboxDrafts: true, inboxTriage: true }).find(({ name }) => name === 'gmail_modify')!
+    await expect(spec.run({ account: 'work', thread_ids: ['t1'], action, label: 'Triaged' }, SESSION, undefined)).rejects.toThrow(ToolProblem)
+    await expect(spec.run({ account: 'work', thread_ids: ['t1'], action }, SESSION, undefined)).rejects.toThrow('action must be one of inbox, star, label')
+    expect(modify).not.toHaveBeenCalled()
+  })
+
+  it('keeps the other inbox modes free of gmail_modify', async () => {
+    for (const mode of ['inbox-only', 'inbox-draft'] as const) {
+      const { ctx } = await mount(null, false, mode)
+      expect(ctx.tools.get('gmail_modify')).toBeUndefined()
+    }
   })
 })
 
@@ -387,6 +446,43 @@ describe('verification-only mode', () => {
     const h = await mount(host, true, 'verification-only', links)
     expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
     expect(h.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
+  it('accepts the employer\'s recruiting mail domain an Oracle page names, as Nabors mails from naborscloud.com', async () => {
+    // 2026-12-03 08:50 ET: Nabors' Oracle Cloud HCM site mailed its code from no-reply@naborscloud.com; its pages link nabors.com,
+    // and the worker's oraclecloud.com lookup found nothing.
+    const h = await mount('ekfz.fa.us2.oraclecloud.com', true, 'verification-only', ['www.nabors.com', 'www.linkedin.com'])
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup.domain).toBe('naborscloud.com')
+      expect(lookup.allowsLinkHost('ekfz.fa.us2.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('evil.example')).toBe(false)
+      return { ...RESULT, domain: 'naborscloud.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'naborscloud.com' })).value).toMatchObject({ found: true, from_domain: 'naborscloud.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s vouched by the %s page')
+    const short = await mount('ekfz.fa.us2.oraclecloud.com', true, 'verification-only', ['ab.com'])
+    expect((await short.invoke({ ...ARGS, sender_domain: 'abcloud.com' })).value).toMatchObject({ error: 'domain_mismatch' })
+    for (const sender_domain of ['naborsevil.com', 'nabors.evil.com', 'linkedincloud.com', 'naborscloud.net']) {
+      expect((await h.invoke({ ...ARGS, sender_domain })).value).toMatchObject({ error: 'domain_mismatch' })
+    }
+    h.gmail.verificationCode.mockResolvedValue(null)
+    expect((await h.invoke({ ...ARGS, sender_domain: 'oraclecloud.com' })).value)
+      .toEqual({ ...NO_CODE, hint: expect.stringContaining('employer\'s own domain') as string })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code found nothing from %s itself; pointed the worker at the employer domain')
+  })
+
+  it('accepts Amazon\'s A to Z code from its pinned amazon.dev mail host on the sign-in page', async () => {
+    // 2026-12-02 13:12 ET: atozpublic.idprism-auth.amazon.com sent its code from noreply@portal-na.idprism-auth.amazon.dev.
+    const h = await mount('atozpublic.idprism-auth.amazon.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'amazon.dev', senderHost: 'portal-na.idprism-auth.amazon.dev' })
+      return { ...RESULT, domain: 'amazon.dev' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'amazon.dev' })).value).toMatchObject({ found: true, from_domain: 'amazon.dev' })
+    h.gmail.verificationCode.mockResolvedValue(null)
+    expect((await h.invoke({ ...ARGS, sender_domain: 'amazon.com' })).value)
+      .toEqual({ ...NO_CODE, hint: 'This site mails its codes from portal-na.idprism-auth.amazon.dev: call again with sender_domain amazon.dev.' })
+    expect((await (await mount('careers.other.com')).invoke({ ...ARGS, sender_domain: 'amazon.dev' })).value).toEqual(MISMATCH)
   })
 
   it('accepts the employer sender a Salesforce Site links to, as Sage mails from careers.sage.com', async () => {

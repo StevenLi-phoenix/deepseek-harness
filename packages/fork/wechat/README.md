@@ -125,7 +125,7 @@ When `ctx.eventBus` is mounted, the channel claims the owner's current chat Sess
 | [`src/outbox.ts`](src/outbox.ts) | `deliver()`: splitting, holds for sleep and for a time, send or queue, and `flushOutbox()` digests |
 | [`src/outgoing.ts`](src/outgoing.ts) | Files sent with `wechat_send_file` and the local pictures of a final answer |
 | [`src/window.ts`](src/window.ts) | The reply window: its state, each send and its count, chat activity, sent texts for quotes, and the restart notice |
-| [`src/errors.ts`](src/errors.ts) | Error text and bot-token redaction |
+| [`src/errors.ts`](src/errors.ts) | Bot-token redaction |
 | [`src/api.ts`](src/api.ts) | Minimal iLink client with per-request deadlines; errors never contain the token |
 | [`src/login.ts`](src/login.ts) | QR login status machine, terminal login command, `saveLogin()` (the account file both logins write), account file |
 | [`src/login-session.ts`](src/login-session.ts) | The one QR login the Settings page drives: `waiting`, `scanned`, `needs-code`, `expired`, `done`, `failed`; hands over the verification number; writes the account through `saveLogin()` and tells the channel to reload |

@@ -14,7 +14,7 @@
  * are slot entries with their own behavior, so this component threads no
  * action callbacks and hosts no action surface.
  */
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { WorkspaceDialogs } from './WorkspaceDialogs.tsx'
 import {
@@ -39,7 +39,8 @@ import {
   owningGroupKey, owningParentFolder,
   pinCurrentBlank, reconcileManualOrder, sessionMemberIds, UNGROUPED_KEY,
 } from '../tree.ts'
-import { ProjectRowItem, SearchResultItem, SessionNodeItem } from './Rows.tsx'
+import { ProjectRowItem, ScheduledSessionRow, SearchResultItem, SessionNodeItem } from './Rows.tsx'
+import { containsSession, groupScheduledSessions, type ScheduledSessionGroup, type SidebarSessionRow } from './scheduled-sessions.ts'
 import { FLAT_SESSION_ORDER_KEY, type SessionGroupBy } from '../stores.ts'
 import { WorkspacePickFlow } from '../WorkspacePicker.tsx'
 import css from './WorkspaceBrowser.module.css'
@@ -59,13 +60,13 @@ const SESSION_WATERMARK_BASE = 5
 const SESSION_WATERMARK_AUTO_MAX = 50
 
 /** Show the blank row plus the first `watermark` non-blank rows, in list order. */
-function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
-  rows: readonly SessionNode[]
+function watermarkRows(sessions: readonly SidebarSessionRow[], watermark: number): {
+  rows: readonly SidebarSessionRow[]
   hiddenCount: number
 } {
   let count = 0
   const rows = sessions.filter((session) => {
-    if (session.blank) return true
+    if (!('runs' in session) && session.blank) return true
     count += 1
     return count <= watermark
   })
@@ -77,20 +78,20 @@ function watermarkRows(sessions: readonly SessionNode[], watermark: number): {
  * child, awaits the user, carries an unread completion, or is current, and the reveal target at any position.
  */
 function requiredWatermark(
-  sessions: readonly SessionNode[],
+  sessions: readonly SidebarSessionRow[],
   current: SessionId | undefined,
   revealSessionId: SessionId | undefined,
 ): number {
   let index = 0
   let required = 0
   for (const session of sessions) {
-    if (session.blank) continue
+    if (!('runs' in session) && session.blank) continue
     index += 1
-    const attention = index <= SESSION_WATERMARK_AUTO_MAX && (
-      session.running || session.runningSubagentCount > 0 || session.pendingInteraction !== undefined
-      || session.completed || session.id === current
-    )
-    if (attention || session.id === revealSessionId) required = index
+    const needsAttention = (run: SessionNode): boolean => run.running || run.runningSubagentCount > 0
+      || run.pendingInteraction !== undefined || run.completed || run.id === current
+    const attention = index <= SESSION_WATERMARK_AUTO_MAX
+      && ('runs' in session ? session.runs.some(needsAttention) : needsAttention(session))
+    if (attention || containsSession(session, revealSessionId) || ('runs' in session && containsSession(session, current))) required = index
   }
   return required
 }
@@ -312,6 +313,54 @@ type SessionTreeProps = Pick<
   revealSessionId?: SessionId | undefined
   /** Acknowledge that the chosen Session row has been revealed. */
   onSessionRevealed: (sessionId: SessionId) => void
+} & ScheduledExpansion
+
+type SidebarWorkspaceGroup = GroupNode & { readonly sidebarRows: readonly SidebarSessionRow[] }
+
+interface ScheduledExpansion {
+  readonly expandedSchedules: ReadonlySet<string>
+  readonly setScheduleExpanded: (key: string, expanded: boolean) => void
+}
+
+function scheduleExpanded(row: ScheduledSessionGroup, expansion: ReadonlySet<string>, reveal: SessionId | undefined): boolean {
+  return expansion.has(row.key) || containsSession(row, reveal)
+}
+
+function sessionAnimationKeys(rows: readonly SidebarSessionRow[], expansion: ReadonlySet<string>, reveal: SessionId | undefined): string[] {
+  return rows.flatMap((row) => {
+    if (!('runs' in row)) return [`session:${row.id}`]
+    return scheduleExpanded(row, expansion, reveal) ? [row.key, ...row.runs.map(run => `session:${run.id}`)] : [row.key]
+  })
+}
+
+/** Render ordinary Session rows and any children of an expanded batch. */
+function renderSessionRows(
+  rows: readonly SidebarSessionRow[],
+  { expandedSchedules, setScheduleExpanded, current, revealSessionId, now, t }: ScheduledExpansion & {
+    current: SessionId | undefined
+    revealSessionId: SessionId | undefined
+    now: number
+    t: WorkspaceBrowserProps['t']
+  },
+  renderSession: (node: SessionNode, scheduleKey?: string) => ReactNode,
+): ReactNode[] {
+  return rows.map((row) => {
+    if (!('runs' in row)) return renderSession(row)
+    const expanded = scheduleExpanded(row, expandedSchedules, revealSessionId)
+    return (
+      <Fragment key={row.key}>
+        <ScheduledSessionRow
+          group={row} expanded={expanded} containsCurrent={containsSession(row, current)} now={now} t={t}
+          onToggle={(next) => { setScheduleExpanded(row.key, next) }}
+        />
+        {expanded && (
+          <div role="group" className={css.scheduledRuns}>
+            {row.runs.map(run => renderSession(run, row.key))}
+          </div>
+        )}
+      </Fragment>
+    )
+  })
 }
 
 /**
@@ -356,7 +405,7 @@ function SessionTree({
   insertWorkspaceBefore,
   nestWorkspaces, groupExpansion, setGroupExpanded,
   setSessionOrder, home, t,
-  revealSessionId, onSessionRevealed, shortcuts,
+  revealSessionId, onSessionRevealed, expandedSchedules, setScheduleExpanded, shortcuts,
 }: SessionTreeProps) {
   const panelActive = usePanelInfo(info => info.activePanelId !== null)
   const statuses = useSessionStatus(s => s)
@@ -405,11 +454,13 @@ function SessionTree({
     return [...workspaces.map(workspace => workspace.workspaceId), UNGROUPED_KEY]
       .filter(key => groupExpansion[key] ?? ancestorKeys.has(key))
   }, [groupExpansion, parents, workspaces])
-  const groups = useMemo(
+  const groups = useMemo<SidebarWorkspaceGroup[]>(
     () => deriveGroups(list, workspaces, rowState, statuses, {
       expandedGroups,
       ungroupedOrder: ungroupedSessionIds,
-    }),
+    }).map(group => ({
+      ...group, sidebarRows: groupScheduledSessions(group.sessions, list.byId, () => group.workspaceId),
+    })),
     [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
   )
   useEffect(() => {
@@ -420,7 +471,7 @@ function SessionTree({
     }
   }, [groupExpansion, parents, revealGroup, setGroupExpanded])
   const baselines = new Map(groups.map(group => [group.key, Math.max(SESSION_WATERMARK_BASE, requiredWatermark(
-    group.sessions,
+    group.sidebarRows,
     current,
     group.key === revealGroup ? revealSessionId : undefined,
   ))]))
@@ -459,7 +510,8 @@ function SessionTree({
       ? ungroupedSessionIds
       : workspaces.find(workspace => workspace.workspaceId === activeDrag.accountKey)?.sessionIds
     if (accountSessionIds === undefined) return
-    const renderedSessions = watermarkRows(group.sessions, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
+    const renderedSessions = watermarkRows(group.sidebarRows, sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE).rows
+      .filter((row): row is SessionNode => !('runs' in row))
     const nextOrder = sessionDragOrder(accountSessionIds, renderedSessions, activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(activeDrag.accountKey, nextOrder)
   }
@@ -487,7 +539,7 @@ function SessionTree({
   }
   const childrenByParent = useMemo(() => {
     const rendered = new Set(groups.map(group => group.key))
-    const children = new Map<string | undefined, GroupNode[]>()
+    const children = new Map<string | undefined, SidebarWorkspaceGroup[]>()
     for (const group of groups) {
       // The archived-only view drops empty groups, so an ancestor may be
       // absent; nest under the nearest rendered one.
@@ -505,18 +557,19 @@ function SessionTree({
     && workspaceDrag.over.half === 'before'
 
   const rowKeys: string[] = groups.length === 0 ? ['empty'] : []
-  const renderGroup = (group: GroupNode, depth: number): ReactNode => {
+  const renderGroup = (group: SidebarWorkspaceGroup, depth: number): ReactNode => {
     const workspaceId = group.workspaceId
     const children = childrenByParent.get(group.key) ?? []
     const compatibleDrag = workspaceDrag !== null && parents.get(workspaceDrag.workspaceId) === parents.get(group.key)
     const watermark = sessionWatermarks[group.key] ?? SESSION_WATERMARK_BASE
-    const collapsed = watermarkRows(group.sessions, baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
-    const visible = watermarkRows(group.sessions, watermark)
+    const rows = group.sidebarRows
+    const collapsed = watermarkRows(rows, baselines.get(group.key) ?? SESSION_WATERMARK_BASE)
+    const visible = watermarkRows(rows, watermark)
     const sessionsExpanded = visible.hiddenCount === 0
     rowKeys.push(`workspace:${group.key}`)
     const childRows = group.expanded ? children.map(child => renderGroup(child, depth + 1)) : []
-    const sessions = visible.rows
-    for (const node of sessions) rowKeys.push(`session:${node.id}`)
+    const revealInGroup = group.key === revealGroup ? revealSessionId : undefined
+    rowKeys.push(...sessionAnimationKeys(visible.rows, expandedSchedules, revealInGroup))
     if (collapsed.hiddenCount > 0) rowKeys.push(`overflow:${group.key}`)
     const workspaceMarker = workspaceId !== undefined && workspaceDrag?.over?.id === workspaceId
       ? workspaceDrag.over.half
@@ -610,7 +663,10 @@ function SessionTree({
             {childRows}
           </div>
         )}
-        {sessions.map((node) => {
+        {renderSessionRows(visible.rows, {
+          expandedSchedules, setScheduleExpanded, current, now, t,
+          revealSessionId: revealInGroup,
+        }, (node, scheduleKey) => {
         // Session drag never leaves its browser-local account, and pinned
         // rows reorder only within their leading pinned block.
           const sameGroupDrag = drag !== null && drag.accountKey === group.key
@@ -652,10 +708,13 @@ function SessionTree({
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
-              onReveal={node.id === revealSessionId && group.key === revealGroup
-                ? () => { onSessionRevealed(node.id) }
+              onReveal={node.id === revealInGroup
+                ? () => {
+                  if (scheduleKey !== undefined) setScheduleExpanded(scheduleKey, true)
+                  onSessionRevealed(node.id)
+                }
                 : undefined}
-              drag={dragProps}
+              drag={scheduleKey === undefined ? dragProps : undefined}
               home={home}
               useSessionAccess={useSessionAccess}
               t={t}
@@ -710,15 +769,19 @@ function SessionTree({
   )
 }
 
-/** The flat "In one list" body: every session is one draggable top-level row. */
+/** The flat "In one list" body uses one browser-local order across accounts. */
 function FlatList({
-  list, sessionIds, rowState, onLeaveArchivedOnly, onShowAllKinds, useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
+  list, workspaces, sessionIds, rowState, onLeaveArchivedOnly, onShowAllKinds,
+  useSessionStatus, useSessionAccess, open, onSessionRenameRequest,
   usePanelInfo, setSessionOrder, workspaceReady, animationResetKey,
-  revealSessionId, onSessionRevealed, renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
+  revealSessionId, onSessionRevealed, expandedSchedules, setScheduleExpanded,
+  renderSlot, renderFactorySlot, useContextMenuOpener, useContextMenu, home, t,
 }: Pick<
   SessionTreeProps,
   | 'useSessionStatus'
   | 'useSessionAccess'
+  | 'workspaces'
+  | 'expandedSchedules' | 'setScheduleExpanded'
   | 'open'
   | 'onSessionRenameRequest'
   | 'renderSlot'
@@ -744,6 +807,10 @@ function FlatList({
     () => deriveFlat(list, sessionIds, rowState, statuses),
     [list, sessionIds, rowState, statuses],
   )
+  const groupedRows = useMemo(() => {
+    const accounts = new Map(workspaces.flatMap(workspace => workspace.sessionIds.map(id => [id, workspace.workspaceId] as const)))
+    return groupScheduledSessions(rows, list.byId, row => accounts.get(row.id))
+  }, [rows, list.byId, workspaces])
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
@@ -754,7 +821,7 @@ function FlatList({
     if (dropCommitted.current) return
     dropCommitted.current = true
     setDrag(null)
-    const nextOrder = sessionDragOrder(sessionIds, rows, activeDrag, over)
+    const nextOrder = sessionDragOrder(sessionIds, groupedRows.filter((row): row is SessionNode => !('runs' in row)), activeDrag, over)
     if (nextOrder !== undefined) setSessionOrder(FLAT_SESSION_ORDER_KEY, nextOrder)
   }
   const now = Date.now()
@@ -764,17 +831,18 @@ function FlatList({
         className={clsx(css.list, css.flatList)}
         role="tree"
         label={t('section.sessions')}
-        rowKeys={rows.length === 0 ? ['empty'] : rows.map(row => `session:${row.id}`)}
+        rowKeys={groupedRows.length === 0 ? ['empty'] : sessionAnimationKeys(groupedRows, expandedSchedules, revealSessionId)}
         ready={list.phase === 'ready' && workspaceReady && drag === null}
         resetKey={animationResetKey}
       >
         {rows.length === 0 && (
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} onShowAllKinds={onShowAllKinds} t={t} />
         )}
-        {rows.map((node) => {
+        {renderSessionRows(groupedRows, {
+          expandedSchedules, setScheduleExpanded, current: currentId, revealSessionId, now, t,
+        }, (node, scheduleKey) => {
           const active = drag !== null && drag.pinned === node.pinned
-          const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
-            node.blank ? 'after' : half
+          const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' => node.blank ? 'after' : half
           return (
             <SessionNodeItem
               key={node.id}
@@ -787,10 +855,13 @@ function FlatList({
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
               onReveal={node.id === revealSessionId
-                ? () => { onSessionRevealed(node.id) }
+                ? () => {
+                  if (scheduleKey !== undefined) setScheduleExpanded(scheduleKey, true)
+                  onSessionRevealed(node.id)
+                }
                 : undefined}
               useSessionAccess={useSessionAccess}
-              drag={{
+              drag={scheduleKey !== undefined ? undefined : {
                 start: () => {
                   dropCommitted.current = false
                   setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
@@ -1153,6 +1224,16 @@ export function WorkspaceBrowser({
     setSearchExpanded(expanded)
   }
   const [revealSessionId, setRevealSessionId] = useState<SessionId | undefined>(undefined)
+  const [expandedSchedules, setExpandedSchedules] = useState<ReadonlySet<string>>(() => new Set())
+  const setScheduleExpanded = useCallback((key: string, expanded: boolean): void => {
+    setExpandedSchedules((previous) => {
+      if (previous.has(key) === expanded) return previous
+      const next = new Set(previous)
+      if (expanded) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [])
   const normalizedQuery = sanitizeSearchQuery(query).trim()
   const [remoteSearch, setRemoteSearch] = useState<RemoteSearchState>({
     query: '',
@@ -1438,6 +1519,7 @@ export function WorkspaceBrowser({
           : groupBy === 'flat'
             ? (
               <FlatList
+                workspaces={workspaces}
                 useSessionAccess={useSessionAccess}
                 usePanelInfo={usePanelInfo}
                 list={list}
@@ -1455,6 +1537,7 @@ export function WorkspaceBrowser({
                 useContextMenuOpener={useContextMenuOpener}
                 setSessionOrder={saveSessionOrder}
                 revealSessionId={revealSessionId}
+                expandedSchedules={expandedSchedules} setScheduleExpanded={setScheduleExpanded}
                 onSessionRevealed={acknowledgeSessionReveal}
                 home={home}
                 t={t}
@@ -1487,6 +1570,7 @@ export function WorkspaceBrowser({
                 open={guardedOpen}
                 insertWorkspaceBefore={insertWorkspaceBefore}
                 revealSessionId={revealSessionId}
+                expandedSchedules={expandedSchedules} setScheduleExpanded={setScheduleExpanded}
                 onSessionRevealed={acknowledgeSessionReveal}
                 home={home}
                 t={t}

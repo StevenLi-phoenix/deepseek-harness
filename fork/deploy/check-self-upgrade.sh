@@ -81,6 +81,8 @@ restart_dsh() { echo restart >>"$CALLS"; }
 prune_builds() { echo "prune $(basename "$1")" >>"$CALLS"; }
 dsh_pid() { echo "$FAKE_PIDS" | cut -d' ' -f"$(cat "$CALLS.pids")"; echo $(($(cat "$CALLS.pids") + 1)) >"$CALLS.pids"; }
 answers() { :; }
+running_turn_labels() { echo 'unattended「处理修复队列」'; }
+running_turn_presets() { echo 'unattended×1'; }
 # The running-turn counts the deploy sees, one per call; the last repeats. "x" means the count could not be read.
 turns_running() {
   local word
@@ -116,7 +118,11 @@ hot() {
   REPO="$WORK/$name.repo"
   mkdir -p "$REPO"
   git -C "$REPO" init -q
-  git -C "$REPO" -c user.name=c -c user.email=c@localhost commit -q --allow-empty -m base
+  # install-fork-files.sh copies fork/bundles/, which every real checkout has; the base commit carries one so a path change leaves it unchanged.
+  mkdir -p "$REPO/fork/bundles/demo"
+  echo base >"$REPO/fork/bundles/demo/README.md"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.name=c -c user.email=c@localhost commit -q -m base
   BASE=$(git -C "$REPO" rev-parse --short HEAD)
   mkdir -p "$REPO/$(dirname "$path")" "$REPO/fork/skills/demo"
   echo new >"$REPO/$path"
@@ -145,7 +151,7 @@ hot hot-applied "$PLUGIN_SRC"
 [ "$RC" = 0 ] || fail "a plugin change must exit 0 (rc $RC): $(cat "$WORK/hot-applied.out")"
 [ "$(readlink "$APPS/current")" = "$BUILD" ] || fail "a plugin change must leave current where it is"
 [ "$(lib)" = new ] || fail "a plugin change must replace the running file"
-[ ! -e "$PLUGIN/lib/stale.js" ] || fail "a file the new build dropped must go"
+[ -e "$PLUGIN/lib/stale.js" ] || fail "a file the new build dropped must stay: loaded code still imports its old chunks (2026-11-27)"
 [ "$(cat "$PLUGIN/node_modules/dep/index.js")" = nested ] || fail "a plugin's nested dependencies must stay"
 [ "$(cat "$BUILD/fork/skills/demo/SKILL.md")" = new-skill ] || fail "skills must follow the checkout"
 [ "$(cat "$BUILD/.hot-sha")" = "$(git -C "$REPO" rev-parse --short HEAD)" ] || fail "the running build must record the commit it now runs"
@@ -209,6 +215,8 @@ called restart || fail "a restart must follow once no turn runs"
 HOT_TURNS=1 hot hot-drain-timeout packages/boot/hmr/src/index.ts DSH_UPGRADE_DRAIN_S=0
 called restart || fail "a turn that never ends must not hold a deploy forever"
 called '仍有' || fail "a restart that cut a turn must say so"
+called 'unattended×1' || fail "a restart that cut a turn must name the presets it cut"
+/usr/bin/grep -q 'unattended「处理修复队列」' "$WORK/hot-drain-timeout.out" || fail "the log must name the running turns"
 
 HOT_TURNS=x hot hot-drain-unknown packages/boot/hmr/src/index.ts
 called restart || fail "a turn count that cannot be read must not hold a deploy"

@@ -89,17 +89,3 @@ export function formatStamp(ms: number, timeZone: string): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${weekday} ${year}-${pad(month)}-${pad(day)} ${pad(hour)}:${pad(minute)}`
 }
-
-/**
- * Whether `timeZone` is a zone the runtime knows.
- * @param timeZone - candidate IANA name.
- * @returns true when `Intl.DateTimeFormat` accepts the name.
- */
-export function isTimeZone(timeZone: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone })
-    return true
-  } catch {
-    return false
-  }
-}

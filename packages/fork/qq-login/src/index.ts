@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 // Type-only: pulls the QQ observer's Context merge (ctx.qq).
 import type {} from '@deepseek-ai/dsh-qq'
+import { NO_STORE } from '@deepseek-ai/dsh-service-kit'
 import { buildPanel, buildRefresh, type QqSource } from './panel.ts'
 import { QQ_PATH, QQ_REFRESH_PATH } from './view.ts'
 
@@ -30,13 +31,13 @@ export function apply(ctx: Context): void {
     requestBody: 'buffered',
     fetch: async request => Response.json(
       await buildPanel(source(), { fresh: new URL(request.url).searchParams.get('fresh') === '1' }),
-      { headers: { 'cache-control': 'no-store' } },
+      { headers: NO_STORE },
     ),
   }), `qq-login: ${QQ_PATH}`)
   ctx.effect(() => connection.fetch.register({
     path: QQ_REFRESH_PATH,
     methods: ['POST'],
     requestBody: 'buffered',
-    fetch: async () => Response.json(await buildRefresh(source()), { headers: { 'cache-control': 'no-store' } }),
+    fetch: async () => Response.json(await buildRefresh(source()), { headers: NO_STORE }),
   }), `qq-login: ${QQ_REFRESH_PATH}`)
 }

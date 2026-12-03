@@ -7,9 +7,10 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { normalizeText } from './entries.ts'
-import { freshId, replaceFile, serialized } from './store.ts'
+import { freshId, serialized } from './store.ts'
 
 /** The personas whose replies the owner reviews: the creator account's session (`up`) and the cat's own account (`bili`). */
 export const FEEDBACK_SCOPES = ['up', 'bili'] as const
@@ -149,7 +150,7 @@ export class FeedbackStore {
   }
 
   private async write(entries: readonly FeedbackEntry[]): Promise<void> {
-    await replaceFile(this.file, serialize(entries))
+    await writeFileAtomic(this.file, serialize(entries), { mode: 0o600, dirMode: 0o700 })
   }
 
   /**

@@ -6,7 +6,7 @@
 // Type-only: the ctx.ownerNotifier contract.
 import type { OwnerNotifier } from '@deepseek-ai/dsh-event-bus'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import { errorText } from './client.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { BILI_AGENT_ORIGIN } from './dm.ts'
 import { seqKey, type biliDomain } from './storage.ts'
 import { MAIN_AGENT_MAX_CHARS, codePoints } from './text.ts'

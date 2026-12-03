@@ -6,8 +6,9 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { piiKind, type PiiKind } from './pii.ts'
 
@@ -161,10 +162,7 @@ export class ChannelNotes {
 
   /** Replace the file atomically; private to the owning user. */
   private async write(content: NotesFile): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const temporary = `${this.file}.${randomBytes(4).toString('hex')}.tmp`
-    await writeFile(temporary, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600 })
-    await rename(temporary, this.file)
+    await writeFileAtomic(this.file, `${JSON.stringify(content, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
   }
 
   /** Run one read-modify-write after the previous one; a failure reaches the caller without breaking the chain. */

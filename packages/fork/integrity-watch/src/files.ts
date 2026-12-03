@@ -1,8 +1,9 @@
 /** The small file helpers of the state directory. */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
 /**
  * Hash text.
@@ -30,10 +31,7 @@ export async function readJson<T>(path: string): Promise<T | undefined> {
  * @param value - a JSON-serializable value.
  */
 export async function writeJson(path: string, value: unknown): Promise<void> {
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const temporary = `${path}.${String(process.pid)}.tmp`
-  await writeFile(temporary, `${JSON.stringify(value, null, 1)}\n`, { mode: 0o600 })
-  await rename(temporary, path)
+  await writeFileAtomic(path, `${JSON.stringify(value, null, 1)}\n`, { mode: 0o600, dirMode: 0o700 })
 }
 
 /**

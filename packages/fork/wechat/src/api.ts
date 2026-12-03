@@ -1,6 +1,7 @@
 /** Minimal iLink bot HTTP client: QR login, long-poll updates, and text sends. */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 
 /** API origin of every login; a bound account then uses the `baseurl` the login returned. */
 export const ILINK_BASE_URL = 'https://ilinkai.weixin.qq.com'
@@ -232,11 +233,6 @@ export function clientVersion(version: string): number {
 /** `X-WECHAT-UIN`: base64 of the decimal text of a random uint32. */
 function randomUin(): string {
   return Buffer.from(String(randomBytes(4).readUInt32BE(0)), 'utf8').toString('base64')
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Request body metadata the server uses for observability. */

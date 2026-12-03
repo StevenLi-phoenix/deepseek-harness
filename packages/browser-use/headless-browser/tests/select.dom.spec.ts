@@ -102,4 +102,25 @@ describe('reading the options a combobox controls', () => {
       + '<input id="missing" role="combobox" aria-controls="not-rendered-yet">'
     expect(['#closed', '#blank', '#missing'].map(selector => readComboboxOptions(find(selector)))).toEqual([[], [], []])
   })
+
+  it('finds the list inside the shadow root the input lives in before the document', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<input id="city" role="combobox" aria-controls="cities"><div id="cities" role="listbox"><div role="option" id="nyc">New York</div></div>'
+    document.body.insertAdjacentHTML('beforeend', '<div id="cities" role="listbox"><div role="option" id="elsewhere">Elsewhere</div></div>')
+    sizes.set(shadow.getElementById('nyc')!, [240, 32])
+    show('#elsewhere')
+    expect(readComboboxOptions(shadow.getElementById('city')!)).toEqual([{ label: 'New York', value: 'nyc', disabled: false }])
+  })
+
+  it('reads the one unlinked listbox in a title input wrapper only when asked to, and hides its empty-state row', () => {
+    document.body.innerHTML = '<div class="c-spl-input-wrapper"><input id="title" role="combobox">'
+      + '<div role="listbox"><div role="option" id="eng">Engineer</div><div role="option" id="none">No suggestions available.</div></div></div>'
+      + '<div class="c-spl-input-wrapper"><input id="two" role="combobox"><div role="listbox"></div><div role="listbox"></div></div>'
+    show('#eng, #none')
+    expect(readComboboxOptions(find('#title'))).toEqual([])
+    expect(readComboboxOptions(find('#title'), true)).toEqual([{ label: 'Engineer', value: 'eng', disabled: false }])
+    expect(readComboboxOptions(find('#two'), true)).toEqual([])
+  })
 })

@@ -182,7 +182,160 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
   b.view.rerender(<WorkspaceBrowser {...b.props} />)
 }
 
+const scheduledRun = (id: string, updatedAt: number, title: string, agentPreset = 'unattended', lastPromptAt: number | null = null): SessionSummary => summary(id, updatedAt, {
+  title, displayTitle: title, projectionValues: { agentPreset, sessionListMetadata: { blank: false, lastPromptAt } },
+})
+
 describe('WorkspaceBrowser', () => {
+  it.each(['workspace', 'workspace-tree', 'flat'] as const)('folds 374 scheduled runs before applying the %s row limit', (mode) => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy(mode)
+    preferences.actions.setGroupExpanded('alpha', true)
+    const now = Date.now()
+    const runs = Array.from({ length: 374 }, (_, index) => {
+      const time = now - (373 - index) * 30 * 60_000 - 120_000
+      const stamp = new Date(time).toISOString().slice(0, 16).replace('T', ' ')
+      return { ...scheduledRun(`run-${index}`, time, `Scheduled task · ${stamp}`), running: index === 373 }
+    })
+    mount({
+      useSessions: hook(sessionState(runs, { main: sid('run-0') })),
+      useWorkspaces: hook(workspaceState([workspace('alpha', runs.map(run => run.id))])),
+    })
+    const header = screen.getByText('Scheduled task').closest('[role="treeitem"]')!
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(within(header as HTMLElement).getByText('×374')).toBeTruthy()
+    expect(within(header as HTMLElement).getByText('2分钟')).toBeTruthy()
+    expect(within(header as HTMLElement).getByText(t('status.running'))).toBeTruthy()
+    expect(header.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getAllByRole('treeitem')).toHaveLength(mode === 'flat' ? 1 : 2)
+    expect(screen.queryByText(runs[0]!.title!)).toBeNull()
+  })
+
+  it('keeps separate task titles, presets, workspaces, manual chats and invalid suffixes out of a batch', () => {
+    createWorkspaceViewStore().create().actions.setGroupBy('flat')
+    const runs = [
+      scheduledRun('one', 3, 'Check · inbox · 2026-12-02 17:30'),
+      scheduledRun('two', 4, 'Check · inbox · 2026-12-02 18:00'),
+      scheduledRun('other-title', 5, 'Other task · 2026-12-02 18:00'),
+      scheduledRun('other-preset', 6, 'Check · inbox · 2026-12-02 18:10', 'standard'),
+      scheduledRun('other-workspace', 7, 'Check · inbox · 2026-12-02 18:15'),
+      scheduledRun('owner', 8, 'Check · inbox · 2026-12-02 18:20', 'unattended', 8),
+      scheduledRun('no-suffix', 9, 'Check · inbox'),
+      scheduledRun('invalid-date', 10, 'Check · inbox · 2026-02-30 18:30'),
+      scheduledRun('invalid-time', 11, 'Check · inbox · 2026-12-02 24:00'),
+      scheduledRun('trailing-line', 12, 'Check · inbox · 2026-12-02 18:30\n'),
+    ]
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([workspace('alpha', runs.filter(run => run.id !== sid('other-workspace')).map(run => run.id)), workspace('beta', ['other-workspace'])])),
+    })
+    expect(screen.getAllByRole('treeitem')).toHaveLength(runs.length - 1)
+    expect(screen.getByText('×2')).toBeTruthy()
+    expect(sessionRowTitles()).toEqual(expect.arrayContaining(runs.slice(2).map(run => run.title?.trim())))
+  })
+
+  it('expands in run order, preserves row actions, and reveals a searched run in a closed batch', () => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    const first = scheduledRun('first', 3, 'Inbox · 2026-12-02 18:00')
+    const second = scheduledRun('second', 2, 'Inbox · 2026-12-02 18:30')
+    const third = scheduledRun('third', 1, 'Inbox · 2026-12-02 19:00')
+    const open = vi.fn()
+    const renderFactorySlot = vi.fn(renderMenuButton)
+    mount({
+      useSessions: hook(sessionState([first, second, third])),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['first', 'second', 'third'])])),
+      open, renderFactorySlot,
+    })
+    const header = screen.getByText('Inbox').closest<HTMLElement>('[role="treeitem"]')!
+    header.focus()
+    expect(document.activeElement).toBe(header)
+    fireEvent.keyDown(header, { key: 'ArrowRight' })
+    expect(header.getAttribute('aria-expanded')).toBe('true')
+    expect(sessionRowTitles()).toEqual([third.title, second.title, first.title])
+    const row = screen.getByText(second.title!).closest<HTMLElement>('[role="treeitem"]')!
+    expect(row.tabIndex).toBe(0)
+    fireEvent.keyDown(row, { key: 'Enter' })
+    expect(open).toHaveBeenLastCalledWith(second.id)
+    expect(renderFactorySlot).toHaveBeenCalledWith('contextMenu.button', expect.objectContaining({
+      target: { kind: 'session', value: { sessionId: second.id, displayTitle: second.title } },
+    }))
+    fireEvent.keyDown(header, { key: 'ArrowLeft' })
+    expect(screen.queryByText(first.title!)).toBeNull()
+    const input = screen.getByPlaceholderText('搜索会话名称')
+    fireEvent.change(input, { target: { value: '18:00' } })
+    fireEvent.click(screen.getByText(first.title!))
+    expect(open).toHaveBeenLastCalledWith(first.id)
+    expect(screen.getByText('Inbox').closest('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByText(first.title!).closest('[role="treeitem"]'))
+  })
+  it('toggles a batch by click, Enter, or Space, and leaves modified keys and other keys alone', () => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    const runs = [scheduledRun('first', 2, 'Inbox · 2026-12-02 18:00'), scheduledRun('second', 1, 'Inbox · 2026-12-02 18:30')]
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['first', 'second'])])),
+    })
+    const header = screen.getByText('Inbox').closest<HTMLElement>('[role="treeitem"]')!
+    const expanded = () => header.getAttribute('aria-expanded')
+    fireEvent.click(header)
+    expect(expanded()).toBe('true')
+    fireEvent.click(header)
+    expect(expanded()).toBe('false')
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const) {
+      expect(fireEvent.keyDown(header, { key: 'Enter', [modifier]: true })).toBe(true)
+      expect(expanded()).toBe('false')
+    }
+    expect(fireEvent.keyDown(header, { key: 'a' })).toBe(true)
+    expect(expanded()).toBe('false')
+    expect(fireEvent.keyDown(header, { key: 'Enter' })).toBe(false)
+    expect(expanded()).toBe('true')
+    expect(fireEvent.keyDown(header, { key: ' ' })).toBe(false)
+    expect(expanded()).toBe('false')
+    fireEvent.keyDown(header, { key: 'ArrowLeft' })
+    expect(expanded()).toBe('false')
+  })
+
+  it('opens the runs of one scheduled minute by recency, then by Session id', () => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    preferences.actions.setSessionOrder('alpha', ['m', 'z', 'k', 'a', 'previous-minute', 'newest'], {})
+    const title = 'Inbox · 2026-12-02 18:00'
+    const runs = [
+      scheduledRun('m', 5, title), scheduledRun('k', 5, title), scheduledRun('z', 5, title), scheduledRun('a', 5, title),
+      scheduledRun('newest', 9, title), scheduledRun('previous-minute', 20, 'Inbox · 2026-12-02 17:30'),
+    ]
+    const open = vi.fn<(id: SessionId) => void>()
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([workspace('alpha', runs.map(run => run.id))])),
+      open,
+    })
+    fireEvent.keyDown(screen.getByText('Inbox').closest<HTMLElement>('[role="treeitem"]')!, { key: 'ArrowRight' })
+    for (const row of screen.getAllByRole('treeitem').filter(item => item.getAttribute('aria-expanded') === null)) fireEvent.click(row)
+    expect(open.mock.calls.map(([id]) => id)).toEqual(['newest', 'a', 'k', 'm', 'z', 'previous-minute'])
+  })
+
+  it('folds ungrouped runs only within one working directory', () => {
+    createWorkspaceViewStore().create().actions.setGroupBy('flat')
+    const runs = [
+      { ...scheduledRun('a-early', 1, 'Inbox · 2026-12-02 18:00'), cwd: '/projects/a' },
+      { ...scheduledRun('a-late', 2, 'Inbox · 2026-12-02 18:30'), cwd: '/projects/a' },
+      { ...scheduledRun('b-only', 3, 'Inbox · 2026-12-02 18:00'), cwd: '/projects/b' },
+    ]
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([])),
+    })
+    expect(screen.getAllByRole('treeitem')).toHaveLength(2)
+    expect(screen.getByText('×2')).toBeTruthy()
+    expect(sessionRowTitles()).toEqual([runs[2]!.title])
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')

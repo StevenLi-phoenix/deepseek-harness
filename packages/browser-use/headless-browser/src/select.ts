@@ -49,12 +49,16 @@ export function isComboboxInput(element: Element): boolean {
  * option is a visible `[role=option]` in it; its `value` carries the option's
  * id so the host can click it. Playwright serialises this function.
  * @param input - the combobox input.
+ * @param useLocalList - allow an unlinked listbox inside the title input's wrapper.
  * @returns the options in order; nothing while the list is closed or empty.
  */
-export function readComboboxOptions(input: Element): SelectOption[] {
+export function readComboboxOptions(input: Element, useLocalList = false): SelectOption[] {
   const id = input.getAttribute('aria-controls') ?? input.getAttribute('aria-owns')
-  const list = id === null || id === '' ? null : input.ownerDocument.getElementById(id)
-  if (list === null) return []
+  const root = input.getRootNode()
+  const linked = !id ? null : (root instanceof ShadowRoot ? root.getElementById(id) : null) ?? input.ownerDocument.getElementById(id)
+  const nearby = useLocalList ? input.closest('.c-spl-input-wrapper')?.querySelectorAll('[role="listbox"]') : undefined
+  const list = linked ?? (nearby?.length === 1 ? nearby[0] : undefined)
+  if (list === undefined) return []
   return Array.from(list.querySelectorAll('[role="option"]'))
     .filter((option) => {
       const box = option.getBoundingClientRect()
@@ -65,6 +69,7 @@ export function readComboboxOptions(input: Element): SelectOption[] {
       value: option.id,
       disabled: option.getAttribute('aria-disabled') === 'true',
     }))
+    .filter(option => !useLocalList || !/^no suggestions available\.?$/iu.test(option.label))
 }
 
 /**

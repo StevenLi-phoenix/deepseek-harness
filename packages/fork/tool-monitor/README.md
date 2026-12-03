@@ -110,7 +110,6 @@ The registry reports every ending except disposal to the plugin as soon as its r
 | [`src/delivery.ts`](src/delivery.ts) | Delivery of a notice to the agent (waking an idle one, loading an unloaded one) and the liveness check the sweep uses |
 | [`src/persistence.ts`](src/persistence.ts) | The ordered store writes and the silent restore of stored monitors after a host restart |
 | [`src/handover.ts`](src/handover.ts) | Moves a conversation's running monitors to its new Session |
-| [`src/error-text.ts`](src/error-text.ts) | Error message text for logs |
 | [`src/monitor.ts`](src/monitor.ts) | `MonitorRegistry`: processes, batching, budget, deadlines, restore, and the notice text |
 | [`src/storage.ts`](src/storage.ts) | The `tool_monitor` storage domain: one record per running monitor |
 

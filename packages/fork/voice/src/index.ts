@@ -18,6 +18,7 @@ import { promisify } from 'node:util'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { isAudioName, transcribeAudio } from './asr.ts'
 import { VoiceError, type CallOptions } from './http.ts'
@@ -144,11 +145,6 @@ export interface TranscribeResult {
 }
 
 const DAY_MS = 86_400_000
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /** First eight hex digits of the text's SHA-256: the cache key in file names. */
 function textHash(text: string): string {
@@ -332,26 +328,31 @@ export class Voice extends Service {
     throw new VoiceError(`speech failed (${failed ?? 'no provider'})`)
   }
 
-  /** The newest delivered file of an earlier call for this text, in the configured format. */
+  /**
+   * The newest delivered file of an earlier call for this text, in the configured format; with `mp3` configured and no
+   * MP3 of the text, the newest WAV, which is what a call delivers when the conversion failed.
+   */
   private async cachedAudio(text: string, started: number): Promise<SpeakResult | undefined> {
     const dir = join(this.dataDir, 'audio')
-    const format = this.config.tts.format
-    const pattern = new RegExp(`^\\d{8}-\\d{6}-${textHash(text)}-(feiyu|mac-mini)\\.${format}$`)
     let names: string[]
     try {
       names = await readdir(dir)
     } catch {
       return undefined
     }
-    for (const name of names.filter(item => pattern.test(item)).sort().reverse()) {
-      const path = join(dir, name)
-      /* v8 ignore next -- every voice name matches the pattern. */
-      const provider = (pattern.exec(name)?.[1] ?? 'mac-mini') as TtsProviderName
-      try {
-        const info = await stat(path)
-        if (info.size > 0) return { path, format, bytes: info.size, provider, cached: true, elapsedMs: Date.now() - started }
-      } catch {
-        continue
+    const configured = this.config.tts.format
+    for (const format of configured === 'mp3' ? ['mp3', 'wav'] as const : [configured]) {
+      const pattern = new RegExp(`^\\d{8}-\\d{6}-${textHash(text)}-(feiyu|mac-mini)\\.${format}$`)
+      for (const name of names.filter(item => pattern.test(item)).sort().reverse()) {
+        const path = join(dir, name)
+        /* v8 ignore next -- every voice name matches the pattern. */
+        const provider = (pattern.exec(name)?.[1] ?? 'mac-mini') as TtsProviderName
+        try {
+          const info = await stat(path)
+          if (info.size > 0) return { path, format, bytes: info.size, provider, cached: true, elapsedMs: Date.now() - started }
+        } catch {
+          continue
+        }
       }
     }
     return undefined

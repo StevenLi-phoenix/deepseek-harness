@@ -13,6 +13,7 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
+import { errorText, openPresetSession } from '@deepseek-ai/dsh-service-kit'
 import type { Message as MessageRow, Member } from './protocol.ts'
 import { checkNote } from './pii.ts'
 import { MAX_NOTES_PER_GROUP, type DigestStore, type NoteRecord as GroupNote } from './digest-storage.ts'
@@ -82,11 +83,6 @@ interface ContentGuard {
 
 /** What a tool answers the model. */
 export type ToolOutcome = { ok: true; message: string } | { ok: false; error: string }
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * `MM-DD HH:mm` in a zone.
@@ -725,23 +721,17 @@ export class DigestRunner {
   /** A new Session of the digest preset, titled and given its model and permission preset. */
   private async createSession(title: string): Promise<SessionId> {
     const config = this.config
-    // Fails on an unknown preset before a Session exists.
-    this.ctx.permissionPresets.resolve(config.permissionPreset)
     await mkdir(config.workspacePath, { recursive: true })
-    const created = await this.ctx.sessionController.create({ cwd: config.workspacePath, agentPreset: config.agentPreset })
-    const resolved = await this.ctx.sessionController.resolveAgent(created.sessionId)
-    if ('error' in resolved) throw resolved.error
-    this.ctx.permissionPresets.set(resolved.agent.session, config.permissionPreset)
-    this.ctx.sessionTitle.rename(resolved.agent.session, title)
+    const sessionId = await openPresetSession(this.ctx, config, title)
     if (config.model !== undefined) {
       try {
         const { provider, model } = config.model
-        await this.ctx.sessionController.selectModel({ sessionId: created.sessionId, provider, model })
+        await this.ctx.sessionController.selectModel({ sessionId, provider, model })
       } catch (error: unknown) {
         this.ctx.logger.warn(`qq: digest model ${config.model.provider}/${config.model.model} could not be selected (${errorText(error)}); the profile default runs`)
       }
     }
-    return created.sessionId
+    return sessionId
   }
 
   /** One turn: one prompt in the Session, and the final assistant text. A one-shot Session is archived when its turn ends. */

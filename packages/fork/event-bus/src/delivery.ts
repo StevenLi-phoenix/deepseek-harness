@@ -4,7 +4,8 @@
  */
 
 import { mkdir } from 'node:fs/promises'
-import { errorText, type BusLogger } from './log.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
+import type { BusLogger } from './log.ts'
 
 /** Webhook provider kind of every delivery this bus dispatches. */
 export const BUS_EVENT_KIND = 'bus-event'

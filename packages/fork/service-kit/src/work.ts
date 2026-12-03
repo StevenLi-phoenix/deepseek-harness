@@ -58,14 +58,16 @@ export interface WakeSlot {
 }
 
 /**
- * Wait `ms`, or less: until `signal` aborts, or until `slot.wake` is called. The slot holds the wake function while the
- * pause runs and is cleared when it ends, unless a later pause took it over.
+ * Wait `ms`, or less: until `signal` aborts, or until `slot.wake` is called. A signal that has already aborted ends it at
+ * once. The slot holds the wake function while the pause runs and is cleared when it ends, unless a later pause took it
+ * over.
  * @param ms - the longest wait.
  * @param signal - ends the wait when it aborts.
  * @param slot - where the wake function is kept; omitted, only the timer and `signal` end the wait.
  * @returns settlement when the wait ends; it never rejects.
  */
 export function pause(ms: number, signal: AbortSignal, slot?: WakeSlot): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     const done = (): void => {
       clearTimeout(timer)

@@ -83,7 +83,7 @@ Prefix-stable while tool definitions and visibility are unchanged; mounting or d
 
 #### What the model sees
 
-One JSON text block per call: `{ "path", "format": "mp3" | "wav", "bytes", "provider", "sent"? , "notSent"? }` with `sent` set to what went out or `notSent` holding the reason (`reply window expired`, `the owner has not written yet`, `the WeChat channel is not mounted`, and the other reasons `wechat_send_file` reports), or `{ "error": "<reason>" }` such as `speech is turned off (voice tts.enabled is false)`, `the text is 300 characters; speech takes at most 200, so say it in parts`, or `speech failed (feiyu: …; mac-mini: …)`.
+One JSON text block per call: `{ "path", "format": "mp3" | "wav", "bytes", "provider", "sent"? , "notSent"? }` with `sent` set to what went out or `notSent` holding the reason (`reply window expired`, `the owner has not written yet`, `the WeChat channel is not mounted`, and the other reasons `wechat_send_file` reports), or `{ "error": "<reason>" }` such as `speech is turned off (voice tts.enabled is false)`, `the text is 300 characters; speech takes at most 200, so say it in parts`, `speech failed (feiyu: …; mac-mini: …)`, or `the audio was saved to <path> but sending it failed: <reason>` when the channel's `sendFile` throws after the synthesis.
 
 #### Token effect
 

@@ -1,6 +1,7 @@
 /** Session handover: move what earlier Sessions own to the Session a conversation continues in (WeChat `/new`). */
 
-import { errorText, type BusLogger } from './log.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
+import type { BusLogger } from './log.ts'
 import type { SubscriptionStore } from './subscriptions.ts'
 import type { SessionHandoverMover, SessionHandoverReport } from './types.ts'
 

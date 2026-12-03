@@ -15,17 +15,20 @@
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
 /deepseek-ai-dsh-gmail/use-this-package:
-  en: b55be126889a7dd7
-  zh: b2e80cd0583329af
+  en: cdce144ff0f89838
+  zh: 341ffe4ec4c33c01
 /deepseek-ai-dsh-gmail/use-this-package/policies:
   en: 79c7005e32665de5
   zh: 1e292b476bf586ea
 /deepseek-ai-dsh-gmail/use-this-package/rules:
-  en: afe76b8740c87887
-  zh: 7c42c5c4b680fa6d
+  en: 1083dc6861661c6d
+  zh: 6e2d5b6764dd2039
+/deepseek-ai-dsh-gmail/use-this-package/mail-watches:
+  en: c84a7004ed31af4b
+  zh: 1fc370e1a4222590
 /deepseek-ai-dsh-gmail/understand-the-implementation:
-  en: 58b37434a0651be2
-  zh: 7ab6e1df83b04996
+  en: af964ee6ba63af0a
+  zh: 32d50587e89c3cc5
 /deepseek-ai-dsh-gmail/further-exploration:
   en: 10437a434f671062
   zh: a91ba419bdebac4e
@@ -45,8 +48,8 @@
   en: 7a48f9c3a3e24b09
   zh: 1b043bae7e8f5db7
 /deepseek-ai-dsh-gmail/known-limitations-and-deferred-work:
-  en: d4fb3f87d29528de
-  zh: 02b5d30c52632105
+  en: 34408f4fd425c19a
+  zh: 74ac955d14b4e111
 /deepseek-ai-dsh-gmail/known-limitations-and-deferred-work/dev-note:
   en: c2db7fbf656189fa
   zh: 46c9c5e5db37c73c

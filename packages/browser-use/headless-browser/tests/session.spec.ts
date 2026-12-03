@@ -265,7 +265,10 @@ class FakePage {
       click: async (): Promise<void> => { this.clicked.push(node) },
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
-      focus: async (): Promise<void> => { this.focused.push(node) },
+      focus: async (): Promise<void> => {
+        this.focused.push(node)
+        if (node instanceof HTMLElement) node.focus()
+      },
       setInputFiles: async (files: readonly string[]): Promise<void> => { this.attached.set(node, files) },
       // jsdom has no embedded page to enter: one the test registers runs page functions in this document with inFrame set,
       // and any other iframe reports none, as one Playwright cannot reach does.
@@ -452,6 +455,7 @@ class FakePage {
       bringToFront: async (): Promise<void> => {
         if (this.failFront) throw new Error('page.bringToFront: Target closed')
       },
+      waitForTimeout: async (): Promise<void> => {},
       close: async (): Promise<void> => {
         if (this.closeFailure !== undefined) throw new Error(this.closeFailure)
         this.closed = true
@@ -1276,15 +1280,394 @@ describe('pressing Enter after a type', () => {
 })
 
 describe('typing into a spin-button segment', () => {
-  it('focuses a role=spinbutton field and sends keystrokes instead of writing its value', async () => {
-    // Workday's date segments take digits from keydown; a written value leaves the display at "YYYY".
+  it('commits a Workday year key by key and verifies the committed segment', async () => {
     document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
+    const year = element('#year')
     const { session, page } = await withTab()
-    await session.fill({ selector: '#year' }, '2023', 't1')
-    expect(page.focused).toEqual([element('#year')])
+    const steps: string[] = []
+    const typed: string[] = []
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      steps.push(key)
+      if (/^\d$/u.test(key)) typed.push(key)
+      if (key === 'Tab') year.setAttribute('aria-valuetext', typed.join(''))
+    })
+    vi.spyOn(year, 'getAttribute').mockImplementation((name) => {
+      if (name === 'aria-valuetext') steps.push('read')
+      return Element.prototype.getAttribute.call(year, name)
+    })
+    await session.fill({ selector: '#year' }, '2023', 't1', { enter: true })
+    expect(page.focused).toEqual([year])
+    expect(steps).toEqual(['ControlOrMeta+A', 'Backspace', '2', '0', '2', '3', 'Tab', 'read'])
+    expect(page.typed).toEqual([])
+    expect(page.filled.has(year)).toBe(false)
+    await session.close()
+  })
+
+  it('reports the Workday month as uncommitted when the display is still 02', async () => {
+    document.body.innerHTML = '<input id="month" role="spinbutton" aria-label="Month" aria-valuetext="2" value="2">'
+    const { session, page } = await withTab()
+    const month = element('#month') as HTMLInputElement
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key === 'Tab') month.value = '07'
+    })
+    await expect(session.fill({ selector: '#month' }, '07')).rejects.toThrow(/did not retain the requested date digits/u)
+    expect(page.filled.has(month)).toBe(false)
+    await session.close()
+  })
+
+  it('opens a Workday year combobox and chooses its displayed option without pressing Enter', async () => {
+    document.body.innerHTML = '<button type="button" id="year" role="combobox" aria-label="Year" aria-controls="years">YYYY</button>'
+      + '<div id="years" role="listbox"></div>'
+    const { session, page } = await withTab({}, 'https://example.wd1.myworkdayjobs.com/apply')
+    const trigger = element('#year')
+    const original = page.clickWith.bind(page)
+    vi.spyOn(page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      if (page.clicked.at(-1) === trigger) {
+        element('#years').innerHTML = '<div id="year-2024" role="option">2024</div>'
+        vi.spyOn(element('#year-2024'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 100, height: 24 }))
+      }
+    })
+    const result = await session.fill({ selector: '#year' }, '2024', 't1', { enter: true })
+    expect(result.selected).toBe('2024')
+    expect(page.clicked).toEqual([trigger, element('#year-2024')])
+    expect(page.pressed).toEqual([])
+    await session.close()
+  })
+
+  /** A Workday date dropdown whose listbox gains the option 2024 once the trigger is clicked. */
+  async function withDateMenu(markup: string, url = 'https://example.wd1.myworkdayjobs.com/apply') {
+    document.body.innerHTML = `${markup}<div id="years" role="listbox"></div>`
+    const app = await withTab({}, url)
+    const trigger = element('#year')
+    const original = app.page.clickWith.bind(app.page)
+    vi.spyOn(app.page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      if (app.page.clicked.at(-1) === trigger) {
+        element('#years').innerHTML = '<div id="year-2024" role="option">2024</div>'
+        vi.spyOn(element('#year-2024'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 100, height: 24 }))
+      }
+    })
+    return { ...app, trigger }
+  }
+
+  it.each([
+    ['named by its automation id', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" data-automation-id="Year">YYYY</button>'],
+    ['inside the date input wrapper', '<div data-automation-id="dateInputWrapper"><button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Pick">YYYY</button></div>'],
+  ])('chooses an option in a Workday dropdown button %s', async (_name, markup) => {
+    const { session, page, trigger } = await withDateMenu(markup)
+    const result = await session.fill({ selector: '#year' }, '2024')
+    expect(result.selected).toBe('2024')
+    expect(page.clicked).toEqual([trigger, element('#year-2024')])
+    await session.close()
+  })
+
+  it.each([
+    ['a submit button', '<button id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>', 'https://example.wd1.myworkdayjobs.com/apply'],
+    ['a dropdown button with no name and no date wrapper', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years">YYYY</button>', 'https://example.wd1.myworkdayjobs.com/apply'],
+    ['a dropdown button named something else', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Country">YYYY</button>', 'https://example.wd1.myworkdayjobs.com/apply'],
+    ['a Year dropdown on another site', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>', 'https://careers.example.com/apply'],
+  ])('writes into %s instead of choosing from a date menu', async (_name, markup, url) => {
+    const { session, page, trigger } = await withDateMenu(markup, url)
+    const result = await session.fill({ selector: '#year' }, '2024')
+    expect(result.selected).toBeUndefined()
+    expect(page.filled.get(trigger)).toBe('2024')
+    expect(page.clicked).toEqual([])
+    await session.close()
+  })
+
+  it('writes into a Year dropdown button when the page address is not a URL', async () => {
+    const { session, page, trigger } = await withDateMenu('<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>')
+    page.address = 'not a url'
+    const result = await session.fill({ selector: '#year' }, '2024')
+    expect(result.selected).toBeUndefined()
+    expect(page.filled.get(trigger)).toBe('2024')
+    await session.close()
+  })
+
+  it('reports a Workday year dropdown that lists no matching option, with the options it did find', async () => {
+    const { session, page } = await withDateMenu('<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>')
+    await expect(session.fill({ selector: '#year' }, '1999')).rejects.toThrow(/2024/u)
+    expect(page.clicked).toHaveLength(1)
+    await session.close()
+  })
+
+  it.each(['', 'Jan'])('sends %j to a Workday date segment as keystrokes after clearing it', async (text) => {
+    document.body.innerHTML = '<input id="month" role="spinbutton" aria-label="Month" aria-valuetext="07">'
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#month' }, text)
+    expect(page.focused).toEqual([element('#month')])
     expect(page.pressed).toEqual(['keyboard:ControlOrMeta+A', 'keyboard:Backspace'])
-    expect(page.typed).toEqual(['2023'])
-    expect(page.filled.has(element('#year'))).toBe(false)
+    expect(page.typed).toEqual([text])
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('leaves Tab to the widget when it moves focus on by itself after the last digit', async () => {
+    document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
+    const year = element('#year')
+    const { session, page } = await withTab()
+    const keys: string[] = []
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      keys.push(key)
+      if (key === '3') { year.setAttribute('aria-valuetext', '2023'); (year as HTMLInputElement).blur() }
+    })
+    await session.fill({ selector: '#year' }, '2023')
+    expect(keys).toEqual(['ControlOrMeta+A', 'Backspace', '2', '0', '2', '3'])
+    await session.close()
+  })
+
+  it('reads a segment without an accessible value from its own value and accepts it ignoring leading zeros', async () => {
+    document.body.innerHTML = '<input id="day" role="spinbutton" aria-label="Day">'
+    const day = element('#day') as HTMLInputElement
+    const { session, page } = await withTab()
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') day.value = '07' })
+    await session.fill({ selector: '#day' }, '7')
+    expect(day.value).toBe('07')
+    await session.close()
+  })
+
+  it('types a date segment found by accessibility id and verifies it', async () => {
+    document.body.innerHTML = '<input id="day" role="spinbutton" aria-label="Day" aria-valuetext="DD">'
+    const day = element('#day')
+    const { session, page } = await withTab()
+    session.setAxResolver({ resolve: async () => page.elementHandle(day) })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') day.setAttribute('aria-valuetext', '15') })
+    await session.fill({ axId: 'ax1' }, '15')
+    expect(day.getAttribute('aria-valuetext')).toBe('15')
+    await session.close()
+  })
+
+  it('reports a date segment that is not an input as unretained', async () => {
+    document.body.innerHTML = '<div id="day" role="spinbutton" tabindex="0" aria-label="Day"></div>'
+    const { session } = await withTab()
+    await expect(session.fill({ selector: '#day' }, '15')).rejects.toThrow(/did not retain the requested date digits/u)
+    await session.close()
+  })
+
+  it('stops typing a date when the segment loses focus', async () => {
+    document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
+    const year = element('#year') as HTMLInputElement
+    vi.spyOn(year, 'focus').mockImplementation(() => {})
+    const { session, page } = await withTab()
+    await expect(session.fill({ selector: '#year' }, '2023')).rejects.toThrow(/#year lost focus before all date digits were typed/u)
+    expect(page.pressed).toEqual([])
+    await session.close()
+  })
+
+  it('stops typing a date when the page navigates under it', async () => {
+    document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
+    const { session, page } = await withTab({}, 'https://example.wd1.myworkdayjobs.com/apply')
+    const keys: string[] = []
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      keys.push(key)
+      page.address = 'https://example.wd1.myworkdayjobs.com/other'
+    })
+    await expect(session.fill({ selector: '#year' }, '2023')).rejects.toThrow(/#year: the page changed while editing this field/u)
+    expect(keys).toEqual(['ControlOrMeta+A'])
+    await session.close()
+  })
+})
+
+describe('SmartRecruiters experience title typing', () => {
+  async function withTitle() {
+    document.body.innerHTML = '<label for="spl-form-element_11">Title</label><div class="c-spl-input-wrapper">'
+      + '<input id="spl-form-element_11" class="c-spl-input c-spl-input--error" type="text" autocomplete="off" aria-autocomplete="both" aria-invalid="true" aria-required="true" aria-controls="title-options">'
+      + '<div id="title-options" role="listbox"><div id="empty-option" role="option">No suggestions available</div></div></div><button>Continue</button>'
+    vi.spyOn(element('#empty-option'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 100, height: 24 }))
+    const app = await withTab({}, 'https://careers.example.com/apply')
+    return { ...app, title: element('#spl-form-element_11') as HTMLInputElement, options: element('#title-options') }
+  }
+
+  it('uses Tab instead of Enter when SmartRecruiters offers no suggestions and verifies the retained title', async () => {
+    const { session, page, title } = await withTitle()
+    const steps: string[] = []
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => { steps.push(`type:${text}`); title.value = text })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      steps.push(key)
+      if (key === 'Tab') { title.setAttribute('aria-invalid', 'false'); title.blur() }
+      if (key === 'Enter') title.value = ''
+    })
+    title.addEventListener('input', () => steps.push('native input'))
+    await session.fill({ selector: '#spl-form-element_11' }, 'Application Engineer Intern', 't1', { enter: true })
+    expect(steps).toEqual(['ControlOrMeta+A', 'Backspace', 'type:Application Engineer Intern', 'Tab'])
+    expect(title.value).toBe('Application Engineer Intern')
+    expect(page.clicked).toEqual([title])
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', '#spl-form-element_11', 'tab')
+    await session.close()
+  })
+
+  it.each([true, false])('tries Tab, then the supplied résumé title, then the native input events only if needed (%s)', async (hasOption) => {
+    const { session, page, title, options } = await withTitle()
+    const steps: string[] = []
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      steps.push(`type:${text}`)
+      title.value = text
+      if (hasOption && text === 'Engineer Intern') {
+        options.innerHTML = '<div id="resume-option" role="option">Engineer Intern</div>'
+        vi.spyOn(element('#resume-option'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 100, height: 24 }))
+      }
+    })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key !== 'Tab') return
+      steps.push('Tab')
+      if (title.getAttribute('aria-invalid') === 'true') title.value = ''
+      title.blur()
+    })
+    title.addEventListener('input', () => { steps.push('input'); title.setAttribute('aria-invalid', 'false') })
+    title.addEventListener('change', () => steps.push('change'))
+    const original = page.clickWith.bind(page)
+    vi.spyOn(page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      if (page.clicked.at(-1)?.id === 'resume-option') {
+        steps.push('option')
+        title.setAttribute('aria-invalid', 'false')
+      }
+    })
+    const getAttribute = title.getAttribute.bind(title)
+    vi.spyOn(title, 'getAttribute').mockImplementation((name) => {
+      if (name === 'aria-invalid') steps.push('verify')
+      return getAttribute(name)
+    })
+    const result = await session.fill({ selector: '#spl-form-element_11' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' })
+    expect(result.selected).toBe(hasOption ? 'Engineer Intern' : undefined)
+    expect(steps.slice(-3)).toEqual(['Tab', 'verify', 'verify'])
+    expect(steps.filter(step => step !== 'verify')).toEqual(hasOption
+      ? ['type:Application Engineer Intern', 'Tab', 'type:Engineer Intern', 'option', 'Tab']
+      : ['type:Application Engineer Intern', 'Tab', 'type:Engineer Intern', 'input', 'change', 'Tab'])
+    expect(title.value).toBe(hasOption ? 'Engineer Intern' : 'Application Engineer Intern')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', '#spl-form-element_11', hasOption ? 'résumé option' : 'input/change')
+    await session.close()
+  })
+
+  it('does not report success when the title is still rejected after native input events', async () => {
+    const { session, page, title } = await withTitle()
+    const input = vi.fn()
+    title.addEventListener('input', input)
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key === 'Tab') { title.value = ''; title.blur() }
+    })
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer Intern')).rejects.toThrow(/did not retain the experience title/u)
+    expect(input).toHaveBeenCalledTimes(1)
+    expect(title.value).toBe('')
+    expect(LOG.info.mock.calls.some(([message]) => typeof message === 'string' && message.includes('experience title committed'))).toBe(false)
+    await session.close()
+  })
+
+  /** Make the page list one visible suggestion once the given text has been typed. */
+  function suggestOnType(page: FakePage, title: HTMLInputElement, options: Element, typedText: string, label: string) {
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      if (text !== typedText) return
+      options.innerHTML = `<div id="suggestion" role="option">${label}</div>`
+      vi.spyOn(element('#suggestion'), 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 100, height: 24 }))
+    })
+  }
+
+  it('chooses the suggestion that reads exactly like the typed title and verifies it', async () => {
+    const { session, page, title, options } = await withTitle()
+    suggestOnType(page, title, options, 'Engineer Intern', 'engineer intern')
+    const original = page.clickWith.bind(page)
+    vi.spyOn(page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      if (page.clicked.at(-1)?.id === 'suggestion') { title.value = 'engineer intern'; title.setAttribute('aria-invalid', 'false') }
+    })
+    const result = await session.fill({ selector: '#spl-form-element_11' }, 'Engineer Intern')
+    expect(result.selected).toBe('engineer intern')
+    expect(title.value).toBe('engineer intern')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', '#spl-form-element_11', 'suggestion')
+    await session.close()
+  })
+
+  it('leaves the typed title to the page when no suggestion reads like it', async () => {
+    const { session, page, title, options } = await withTitle()
+    suggestOnType(page, title, options, 'Engineer', 'Engineering Manager')
+    const result = await session.fill({ selector: '#spl-form-element_11' }, 'Engineer')
+    expect(result.selected).toBeUndefined()
+    expect(page.clicked).toEqual([title])
+    expect(title.value).toBe('Engineer')
+    expect(LOG.info.mock.calls.some(([message]) => typeof message === 'string' && message.includes('experience title committed'))).toBe(false)
+    await session.close()
+  })
+
+  it('does not report a chosen suggestion the field rejects', async () => {
+    const { session, page, title, options } = await withTitle()
+    suggestOnType(page, title, options, 'Engineer', 'Engineer')
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer')).rejects.toThrow(/did not retain the chosen experience title/u)
+    await session.close()
+  })
+
+  it('stops when the title field stops being editable before the résumé title is typed', async () => {
+    const { session, page, title } = await withTitle()
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key === 'Tab') { title.value = ''; title.readOnly = true; title.blur() }
+    })
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' }))
+      .rejects.toThrow(/#spl-form-element_11 is no longer an editable experience title/u)
+    await session.close()
+  })
+
+  it.each(['ControlOrMeta+A', 'Backspace'])('stops typing the title when the field loses focus at %s', async (blurAt) => {
+    const { session, page, title } = await withTitle()
+    const type = vi.spyOn(page.page.keyboard, 'type')
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === blurAt) title.blur() })
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer Intern')).rejects.toThrow(/lost focus before typing the experience title/u)
+    expect(type).not.toHaveBeenCalled()
+    await session.close()
+  })
+
+  it('refuses to write the title through native events once the field lost focus', async () => {
+    const { session, page, title } = await withTitle()
+    let focusable = true
+    vi.spyOn(title, 'focus').mockImplementation(() => { if (focusable) HTMLElement.prototype.focus.call(title) })
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      if (text === 'Engineer Intern') { focusable = false; title.blur() }
+    })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') { title.value = ''; title.blur() } })
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' }))
+      .rejects.toThrow(/no longer focused and editable/u)
+    await session.close()
+  })
+
+  it('refuses to write the title when the page replaced the native value setter', async () => {
+    const { session, page, title } = await withTitle()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      if (text === 'Engineer Intern') stub(HTMLInputElement.prototype, 'value', 'replaced')
+    })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') { title.value = ''; title.blur() } })
+    await expect(session.fill({ selector: '#spl-form-element_11' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' }))
+      .rejects.toThrow(/no native text input setter/u)
+    await session.close()
+  })
+
+  it('types a title found by accessibility id and verifies it', async () => {
+    const { session, page, title } = await withTitle()
+    session.setAxResolver({ resolve: async () => page.elementHandle(title) })
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => { title.value = text })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') { title.setAttribute('aria-invalid', 'false'); title.blur() } })
+    await session.fill({ axId: 'ax1' }, 'Engineer Intern')
+    expect(title.value).toBe('Engineer Intern')
+    await session.close()
+  })
+
+  it('recognises an experience title field by its aria-labelledby label, in the page or in a shadow root', async () => {
+    document.body.innerHTML = '<span id="title-label">Experience title *</span><div class="c-spl-input-wrapper">'
+      + '<input id="spl-form-element_21" class="c-spl-input" type="text" aria-autocomplete="both" aria-labelledby="missing title-label"></div>'
+    const host = document.createElement('div')
+    document.body.append(host)
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<span id="inner-label">Title</span><div class="c-spl-input-wrapper">'
+      + '<input id="spl-form-element_22" class="c-spl-input" type="text" aria-autocomplete="both" aria-labelledby="inner-label"></div>'
+    const { session, page } = await withTab({}, 'https://careers.example.com/apply')
+    for (const field of [element('#spl-form-element_21'), shadow.getElementById('spl-form-element_22')!]) {
+      session.setAxResolver({ resolve: async () => page.elementHandle(field) })
+      vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => { (field as HTMLInputElement).value = text })
+      vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => { if (key === 'Tab') (field as HTMLInputElement).blur() })
+      await session.fill({ axId: 'ax1' }, 'Engineer Intern')
+      expect(LOG.info).toHaveBeenLastCalledWith('headless-browser: %s experience title committed via %s', 'ax1', 'tab')
+    }
     await session.close()
   })
 })

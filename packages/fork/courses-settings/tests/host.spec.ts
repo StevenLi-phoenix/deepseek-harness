@@ -85,7 +85,7 @@ describe('courses-settings Host routes', () => {
     const { route, poll } = await mount()
     const refused = await route('/api/courses.poll').fetch(new Request('http://127.0.0.1/api/courses.poll', { method: 'POST' }))
     expect(refused.status).toBe(415)
-    expect(await refused.json()).toEqual({ error: 'send application/json' })
+    expect(await refused.json()).toEqual({ error: 'expected application/json' })
     expect(poll).not.toHaveBeenCalled()
   })
 
@@ -97,5 +97,13 @@ describe('courses-settings Host routes', () => {
     const ok = await route('/api/courses.poll').fetch(new Request('http://127.0.0.1/api/courses.poll', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }))
     expect(ok.status).toBe(200)
     expect(poll).toHaveBeenCalledWith('manual')
+  })
+
+  it('refuses a JSON POST whose body is not JSON', async () => {
+    const { route, poll } = await mount()
+    const refused = await route('/api/courses.poll').fetch(new Request('http://127.0.0.1/api/courses.poll', { method: 'POST', body: '{', headers: { 'content-type': 'application/json' } }))
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toEqual({ error: 'body is not JSON' })
+    expect(poll).not.toHaveBeenCalled()
   })
 })

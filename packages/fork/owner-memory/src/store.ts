@@ -5,8 +5,9 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
   entryFrom,
@@ -189,18 +190,8 @@ export async function serialized<T>(file: string, task: () => Promise<T>): Promi
   return await run
 }
 
-/**
- * Replace a file's whole text through a temporary sibling and a rename, so a reader sees the old text or the new one;
- * a missing directory is created owner-only.
- * @param file - the file.
- * @param text - its new text, written owner-only.
- */
-export async function replaceFile(file: string, text: string): Promise<void> {
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  const temporary = `${file}.${String(process.pid)}.tmp`
-  await writeFile(temporary, text, { mode: 0o600 })
-  await rename(temporary, file)
-}
+/** Owner-only files in owner-only directories: how every memory file is replaced. */
+const OWNER_ONLY = { mode: 0o600, dirMode: 0o700 } as const
 
 function validText(raw: unknown): string {
   if (typeof raw !== 'string') throw new MemoryError('invalid_text', 'text must be a string.')
@@ -639,12 +630,10 @@ export class MemoryStore {
       if (options.dryRun === true) return planned
       if (kept.length !== entries.length) await this.writeEntries(kept)
       if (keptHistory.length !== history.length) {
-        const temporary = `${this.historyFile}.${String(process.pid)}.tmp`
-        await writeFile(temporary, keptHistory.map(record => JSON.stringify(record)).join('\n') + (keptHistory.length > 0 ? '\n' : ''), { mode: 0o600 })
-        await rename(temporary, this.historyFile)
+        await writeFileAtomic(this.historyFile, keptHistory.map(record => JSON.stringify(record)).join('\n') + (keptHistory.length > 0 ? '\n' : ''), OWNER_ONLY)
       }
       for (const [name, left] of snapshotLines) {
-        await writeFile(join(this.snapshotDir, name), left.join('\n') + (left.length > 0 ? '\n' : ''), { mode: 0o600 })
+        await writeFileAtomic(join(this.snapshotDir, name), left.join('\n') + (left.length > 0 ? '\n' : ''), OWNER_ONLY)
       }
       if (keptPending.length !== pending.length) await this.writePending(keptPending)
       return planned
@@ -728,11 +717,11 @@ export class MemoryStore {
   }
 
   private async writeEntries(entries: readonly MemoryEntry[]): Promise<void> {
-    await replaceFile(this.file, serialize(entries))
+    await writeFileAtomic(this.file, serialize(entries), OWNER_ONLY)
   }
 
   private async writePending(pending: readonly PendingEntry[]): Promise<void> {
-    await replaceFile(this.pendingFile, pending.map(entry => JSON.stringify(entry)).join('\n') + (pending.length > 0 ? '\n' : ''))
+    await writeFileAtomic(this.pendingFile, pending.map(entry => JSON.stringify(entry)).join('\n') + (pending.length > 0 ? '\n' : ''), OWNER_ONLY)
   }
 
   private async snapshotNames(): Promise<string[]> {
@@ -790,7 +779,7 @@ export class MemoryStore {
     await mkdir(this.snapshotDir, { recursive: true, mode: 0o700 })
     const names = await this.snapshotNames()
     if (!names.includes(name)) {
-      await writeFile(join(this.snapshotDir, name), serialize(before), { mode: 0o600 })
+      await writeFileAtomic(join(this.snapshotDir, name), serialize(before), OWNER_ONLY)
       names.push(name)
     }
     for (const old of names.toSorted().slice(0, Math.max(0, names.length - SNAPSHOTS_KEPT))) {

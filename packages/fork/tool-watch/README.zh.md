@@ -78,7 +78,10 @@ kind: "package-reference"
 
 | 文件 | 作用 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：watch 工具注册、参数校验与视图投影 |
+| [`src/index.ts`](src/index.ts) | 插件入口：watch 工具注册与参数校验 |
+| [`src/schemas.ts`](src/schemas.ts) | watch 工具的输出 schema、描述与拒绝码 |
+| [`src/views.ts`](src/views.ts) | 订阅及其传感器状态的投影，以及审计通知的行 |
+| [`src/common.ts`](src/common.ts) | watch 与 flow 工具共用的部分：拒绝 schema、待定卡片、主人审计通知、新行的限额与 Session 设置 |
 | [`src/flow.ts`](src/flow.ts) | `flow_read` 和 `flow_edit`：路由视图，以及调用字段到路由改动的映射 |
 | [`src/limits.ts`](src/limits.ts) | 工具调用可请求值的上下限 |
 

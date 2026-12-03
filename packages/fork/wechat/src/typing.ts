@@ -6,6 +6,7 @@
  * cosmetic: every failure is logged once per streak and never reaches a reply.
  */
 
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { TypingStatus, type TypingStatusValue } from './api.ts'
 
 /** Resend period of an active indicator. */
@@ -28,11 +29,6 @@ export interface TypingIo {
   warn(message: string): void
   /** Note a freshly fetched ticket (about once a day). */
   fetched?(): void
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** One owner's typing indicator. `start` and `stop` may be called any number of times. */

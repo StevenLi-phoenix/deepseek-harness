@@ -14,7 +14,7 @@ import { stat } from 'node:fs/promises'
 import z from '@deepseek-ai/schemastery'
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { z as zod } from 'zod'
-import { errorText } from './log.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 
 const DAY_MS = 86_400_000
 const HOUR_MS = 3_600_000

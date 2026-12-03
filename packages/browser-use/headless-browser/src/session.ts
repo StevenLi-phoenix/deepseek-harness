@@ -85,6 +85,9 @@ const COMBOBOX_WAIT_MS = 2_500
 /** How often the dropdown's list is read while waiting for it. */
 const COMBOBOX_POLL_MS = 250
 
+/** Let segmented widgets finish handling one key before sending the next. */
+const FIELD_KEY_SETTLE_MS = 55
+
 /** How long a listed option may take to finish appearing (a fade or slide-in) before the guard judges it. */
 const OPTION_SETTLE_MS = 1_500
 
@@ -328,6 +331,8 @@ type ToggleTarget = { readonly axId: string } | { readonly selector: string }
 export interface FillOptions {
   /** Press Enter in the field after typing, for a search box that lists its matches only on Enter. */
   readonly enter?: boolean
+  /** An equivalent, documented résumé title for the same experience, used only by the title autocomplete. */
+  readonly resumeTitle?: string
 }
 
 /** What a mutating tool reports about the element it acted on. */
@@ -2451,11 +2456,39 @@ export class HeadlessBrowserSession {
         this.#assertJobUrl(page.url())
         return { url: page.url(), target, selected }
       }
-      if (await element.evaluate(isComboboxInput)) {
-        const selected = await this.#typeIntoCombobox(page, resolution, element, text, request.allowOrigin === true, enter)
+      const allowOrigin = request.allowOrigin === true
+      if (text !== '' && await element.evaluate(isExperienceTitleInput)) {
+        const selected = await this.#typeExperienceTitle(page, resolution, element, text, options.resumeTitle, allowOrigin)
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
+      }
+      const inputCombobox = await element.evaluate(isComboboxInput)
+      const dateMenu = /(?:^|\.)myworkdayjobs\.com$/u.test(URL.parse(resolution.url)?.hostname ?? '') && await element.evaluate(isDateMenu)
+      if (dateMenu && !inputCombobox) {
+        const pageUrl = page.url()
+        this.#accept(this.#activeGuard().decideTarget({ action: 'click', url: resolution.url, ref: resolution.ref, candidates: resolution.facts.slice(target.index, target.index + 1), allowOrigin }))
+        await element.click()
+        const choices = await this.#comboboxOptions(page, element)
+        const index = matchOption(choices, text)
+        const option = index === undefined ? undefined : choices[index]
+        if (option === undefined) throw new Error(optionMiss(resolution.ref, choices, text))
+        this.#assertFieldPage(page, pageUrl, resolution)
+        await this.#clickComboboxOption(page, resolution, option, allowOrigin)
+        this.#activeGuard().anchor(page.url())
+        this.#assertJobUrl(page.url())
+        return { url: page.url(), target, selected: option.label }
+      }
+      if (inputCombobox) {
+        const selected = await this.#typeIntoCombobox(page, resolution, element, text, allowOrigin, enter && !dateMenu)
+        this.#activeGuard().anchor(page.url())
+        this.#assertJobUrl(page.url())
+        return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
+      }
+      if (/^[0-9]+$/u.test(text) && await element.evaluate(isSpinButton)) {
+        await this.#typeDateDigits(page, resolution, element, text)
+        this.#activeGuard().anchor(page.url())
+        return { url: page.url(), target }
       }
       const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
       const hand = await this.#handFor(tabId)
@@ -2494,6 +2527,110 @@ export class HeadlessBrowserSession {
       this.#assertJobUrl(page.url())
       return { url: page.url(), target }
     })
+  }
+
+  /** Wait for a widget's key or blur handler to update before sending another key or verifying. */
+  async #typeDateDigits(page: Page, resolution: Resolution, element: Actionable, text: string): Promise<void> {
+    const pinned = await pin(element)
+    try {
+      const pageUrl = page.url()
+      await pinned.focus()
+      for (const key of ['ControlOrMeta+A', 'Backspace', ...Array.from(text)]) {
+        this.#assertFieldPage(page, pageUrl, resolution)
+        if (!await pinned.evaluate(hasFieldFocus)) throw new Error(`${resolution.ref} lost focus before all date digits were typed`)
+        await page.keyboard.press(key)
+        await page.waitForTimeout(FIELD_KEY_SETTLE_MS)
+      }
+      await this.#commitField(page, pageUrl, resolution, pinned)
+      if (!await pinned.evaluate(dateMatches, text)) {
+        throw new Error(`${resolution.ref} did not retain the requested date digits after typing. Read the date widget before trying again.`)
+      }
+    } finally { if (pinned !== element) await pinned.dispose() }
+  }
+
+  #assertFieldPage(page: Page, pageUrl: string, resolution: Resolution): void {
+    this.#assertJobUrl(page.url())
+    this.#assertJobUrl(resolution.scope.url())
+    if (page.url() !== pageUrl || resolution.scope.url() !== resolution.url) {
+      throw new Error(`${resolution.ref}: the page changed while editing this field; read it again before typing`)
+    }
+  }
+
+  async #commitField(page: Page, pageUrl: string, resolution: Resolution, field: ElementHandle<Element>): Promise<void> {
+    this.#assertFieldPage(page, pageUrl, resolution)
+    // Some widgets move focus themselves on their last digit or on selecting an option.
+    if (await field.evaluate(hasFieldFocus)) await page.keyboard.press('Tab')
+    await page.waitForTimeout(COMBOBOX_POLL_MS)
+    this.#assertFieldPage(page, pageUrl, resolution)
+  }
+
+  async #typeExperienceTitle(page: Page, resolution: Resolution, element: Actionable, text: string,
+    resumeTitle: string | undefined, allowOrigin: boolean): Promise<string | undefined> {
+    const pageUrl = page.url()
+    const field = await pin(element)
+    const ref = resolution.ref
+    const guardField = async (): Promise<void> => {
+      this.#assertFieldPage(page, pageUrl, resolution)
+      if (!await field.evaluate(isExperienceTitleInput)) throw new Error(`${ref} is no longer an editable experience title`)
+      const facts = readElementFacts(await field.evaluate(probeElement))
+      this.#accept(this.#activeGuard().decideTarget({ action: 'type', url: resolution.url, ref, candidates: [facts], allowOrigin }))
+      this.#authorizeTarget(resolution.url, facts)
+    }
+    const type = async (title: string): Promise<void> => {
+      await guardField()
+      await field.click()
+      await field.focus()
+      for (const key of ['ControlOrMeta+A', 'Backspace']) {
+        this.#assertFieldPage(page, pageUrl, resolution)
+        if (!await field.evaluate(hasFieldFocus)) throw new Error(`${ref} lost focus before typing the experience title`)
+        await page.keyboard.press(key)
+      }
+      this.#assertFieldPage(page, pageUrl, resolution)
+      if (!await field.evaluate(hasFieldFocus)) throw new Error(`${ref} lost focus before typing the experience title`)
+      await page.keyboard.type(title)
+    }
+    const choose = async (suggestions: readonly SelectOption[], title: string): Promise<string | undefined> => {
+      const normalized = title.trim().replace(/\s+/gu, ' ').toLowerCase()
+      const [option, duplicate] = suggestions.filter(item => !item.disabled && item.label.toLowerCase() === normalized)
+      if (option === undefined || duplicate !== undefined) return undefined
+      this.#assertFieldPage(page, pageUrl, resolution)
+      await this.#clickComboboxOption(page, resolution, option, allowOrigin)
+      await this.#commitField(page, pageUrl, resolution, field)
+      if (!await field.evaluate(titleMatches, option.label)) throw new Error(`${ref} did not retain the chosen experience title`)
+      return option.label
+    }
+    try {
+      await type(text)
+      const options = await this.#comboboxOptions(page, field, true)
+      if (options.length > 0) {
+        const selected = await choose(options, text)
+        if (selected !== undefined) this.#log.info('headless-browser: %s experience title committed via %s', ref, 'suggestion')
+        return selected
+      }
+      await this.#commitField(page, pageUrl, resolution, field)
+      if (await field.evaluate(titleMatches, text)) {
+        this.#log.info('headless-browser: %s experience title committed via %s', ref, 'tab')
+        return undefined
+      }
+      const documentedTitle = resumeTitle ?? text
+      if (documentedTitle !== text) await this.#deps.checkWrite?.(documentedTitle, pageUrl)
+      await type(documentedTitle)
+      const selected = await choose(await this.#comboboxOptions(page, field, true), documentedTitle)
+      if (selected !== undefined) {
+        this.#log.info('headless-browser: %s experience title committed via %s', ref, 'résumé option')
+        return selected
+      }
+      await guardField()
+      await field.focus()
+      this.#assertFieldPage(page, pageUrl, resolution)
+      await field.evaluate(writeTitleEvents, text)
+      await this.#commitField(page, pageUrl, resolution, field)
+      if (!await field.evaluate(titleMatches, text)) {
+        throw new Error(`${ref} did not retain the experience title; read the form before trying again`)
+      }
+      this.#log.info('headless-browser: %s experience title committed via %s', ref, 'input/change')
+      return undefined
+    } finally { if (field !== element) await field.dispose() }
   }
 
   /**
@@ -2563,11 +2700,7 @@ export class HeadlessBrowserSession {
       await page.keyboard.press('Enter')
       this.#log.info('headless-browser: pressed Enter in %s after typing', ref)
     }
-    let options: readonly SelectOption[] = []
-    for (let waited = 0; waited <= COMBOBOX_WAIT_MS && options.length === 0; waited += COMBOBOX_POLL_MS) {
-      await page.waitForTimeout(COMBOBOX_POLL_MS)
-      options = readSelectOptions(await element.evaluate(readComboboxOptions))
-    }
+    const options = await this.#comboboxOptions(page, element)
     const index = matchOption(options, text)
     const option = index === undefined ? undefined : options[index]
     if (index === undefined || option === undefined) {
@@ -2575,6 +2708,21 @@ export class HeadlessBrowserSession {
       return undefined
     }
     this.#log.info('headless-browser: %s listed %d option(s) after typing; choosing option %d', ref, options.length, index + 1)
+    await this.#clickComboboxOption(page, resolution, option, allowOrigin)
+    return option.label
+  }
+
+  async #comboboxOptions(page: Page, element: Actionable, useLocalList = false): Promise<readonly SelectOption[]> {
+    let options: readonly SelectOption[] = []
+    for (let waited = 0; waited <= COMBOBOX_WAIT_MS && options.length === 0; waited += COMBOBOX_POLL_MS) {
+      await page.waitForTimeout(COMBOBOX_POLL_MS)
+      options = readSelectOptions(await element.evaluate(readComboboxOptions, useLocalList))
+    }
+    return options
+  }
+
+  async #clickComboboxOption(page: Page, resolution: Resolution, option: SelectOption, allowOrigin: boolean): Promise<void> {
+    const ref = resolution.ref
     const locator = resolution.scope.locator(`[id=${JSON.stringify(option.value)}]`)
     // A menu that fades or slides in lists its options before a person can see
     // them (Eightfold's Phone Device Type starts at opacity 0): wait for the
@@ -2587,7 +2735,7 @@ export class HeadlessBrowserSession {
       settled += COMBOBOX_POLL_MS
       facts = readElementFacts(await locator.evaluate(probeElement))
     }
-    if (settled > 0) this.#log.info('headless-browser: %s option %d took %d ms to appear', ref, index + 1, settled)
+    if (settled > 0) this.#log.info('headless-browser: %s option took %d ms to appear', ref, settled)
     this.#accept(this.#activeGuard().decideTarget({
       action: 'click',
       url: resolution.url,
@@ -2597,7 +2745,6 @@ export class HeadlessBrowserSession {
     }))
     this.#authorizeTarget(resolution.url, facts)
     await locator.click()
-    return option.label
   }
 
   /**
@@ -3958,6 +4105,54 @@ function codeSlots(element: Element, focus: number): { readonly count: number; r
  */
 function isSpinButton(element: Element): boolean {
   return element.getAttribute('role') === 'spinbutton'
+}
+
+function isDateMenu(field: Element): boolean {
+  const name = field.getAttribute('aria-label') ?? field.getAttribute('data-automation-id') ?? ''
+  return (field.getAttribute('role') === 'combobox' || field.matches('button[aria-haspopup="listbox"]'))
+    && !field.matches('button:not([type="button"])')
+    && (/^(?:month|year)$/iu.test(name.trim()) || field.closest('[data-automation-id="dateInputWrapper"]') !== null)
+}
+
+function hasFieldFocus(field: Element): boolean {
+  return field.isConnected && field.matches(':focus')
+}
+
+function dateMatches(field: Element, text: string): boolean {
+  if (!(field instanceof HTMLInputElement) || !field.isConnected) return false
+  // The accessible value follows the displayed segment, not the input's transient edit buffer.
+  const value = field.getAttribute('aria-valuetext') ?? field.value
+  return /^[0-9]+$/u.test(value) && value.replace(/^0+(?=\d)/u, '') === text.replace(/^0+(?=\d)/u, '')
+}
+
+function isExperienceTitleInput(field: Element): boolean {
+  if (!(field instanceof HTMLInputElement) || !field.isConnected || field.type !== 'text' || field.readOnly || field.matches(':disabled')) return false
+  if (!field.id.startsWith('spl-form-element_') || !field.classList.contains('c-spl-input')
+    || field.closest('.c-spl-input-wrapper') === null || field.getAttribute('aria-autocomplete') !== 'both' || field.labels === null) return false
+  const root = field.getRootNode()
+  const scope = root instanceof ShadowRoot ? root : field.ownerDocument
+  const labels = field.getAttribute('aria-labelledby')?.split(/\s+/u).flatMap((id) => {
+    const label = scope.getElementById(id)
+    return label === null ? [] : [label.textContent]
+  }) ?? []
+  return [field.getAttribute('aria-label'), ...labels, ...Array.from(field.labels, label => label.textContent)]
+    .some(label => /^(?:experience\s+)?title\s*\*?$/iu.test(label?.trim() ?? ''))
+}
+
+function titleMatches(field: Element, title: string): boolean {
+  return field.isConnected && field instanceof HTMLInputElement && field.getAttribute('aria-invalid') !== 'true' && field.value === title
+}
+
+function writeTitleEvents(field: Element, text: string): void {
+  if (!(field instanceof HTMLInputElement) || !field.isConnected || !field.matches(':focus')
+    || field.type !== 'text' || field.readOnly || field.matches(':disabled')) {
+    throw new Error('the experience title is no longer focused and editable')
+  }
+  const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+  if (value?.set === undefined) throw new Error('the page has no native text input setter')
+  value.set.call(field, text)
+  field.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  field.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
 }
 
 /** A structural probe: selectors test for controls but never inspect or return their values. */

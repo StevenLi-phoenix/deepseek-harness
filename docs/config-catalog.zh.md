@@ -516,7 +516,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-bili`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/bili/src/index.ts:91`](../packages/fork/bili/src/index.ts)
+- `source`: [`packages/fork/bili/src/index.ts:90`](../packages/fork/bili/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1237,7 +1237,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-courses`
 
 - `inject`: `storageDomain` · `credentials`
-- `source`: [`packages/fork/courses/src/index.ts:47`](../packages/fork/courses/src/index.ts)
+- `source`: [`packages/fork/courses/src/index.ts:48`](../packages/fork/courses/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1624,7 +1624,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-event-bus`
 
 - `inject`: `timer` · `storageDomain`
-- `source`: [`packages/fork/event-bus/src/index.ts:65`](../packages/fork/event-bus/src/index.ts)
+- `source`: [`packages/fork/event-bus/src/index.ts:64`](../packages/fork/event-bus/src/index.ts)
 
 ```ts config-catalog
 /** Bus configuration. */
@@ -1836,13 +1836,13 @@ export interface Config {
 /** Route, sources, and body ceiling. */
 export interface Config {
   /** Route path; must start with `/hooks/` and not end with `/`. */
-  path?: string
+  path: string
   /** More paths that answer exactly like {@link Config.path}, e.g. an older path callers still post to; same rules as `path`. */
-  aliases?: string[]
+  aliases: string[]
   /** Services allowed to push, each with its own bearer token; with none configured every request gets 503. */
-  sources?: IngestSource[]
+  sources: IngestSource[]
   /** Largest accepted request body, in bytes. */
-  maxBodyBytes?: number
+  maxBodyBytes: number
 }
 
 /** One service allowed to push. */
@@ -2634,7 +2634,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-github-sensor`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `eventBus`
-- `source`: [`packages/fork/github-sensor/src/index.ts:90`](../packages/fork/github-sensor/src/index.ts)
+- `source`: [`packages/fork/github-sensor/src/index.ts:92`](../packages/fork/github-sensor/src/index.ts)
 
 ```ts config-catalog
 /** Sensor configuration. */
@@ -2659,6 +2659,22 @@ export interface Config {
   perPage: number
   /** Seen ids remembered per stream. */
   maxSeenPerStream: number
+  /**
+   * GitHub logins (case-insensitive) whose webhook deliveries are accepted in addition to the token's
+   * user and the organizations that user administers. Empty by default.
+   */
+  webhookOwners: string[]
+  /**
+   * Milliseconds after which the token's user and administered organizations are read again, at the next
+   * delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersRefreshMs?: number
+  /**
+   * Least milliseconds between two reads of the token's accounts; a delivery from an owner outside the
+   * known set triggers a read unless one ran more recently, so an organization joined or a role gained
+   * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersMinRefreshMs?: number
 }
 
 /** One watched repository. */
@@ -2681,8 +2697,8 @@ export type RepoStream = 'releases' | 'commits' | 'tags'
 
 ## `@deepseek-ai/dsh-gmail`
 
-- `inject`: `storageDomain` · `credentials`
-- `source`: [`packages/fork/gmail/src/index.ts:77`](../packages/fork/gmail/src/index.ts)
+- `inject`: `storageDomain` · `credentials` · `timer`
+- `source`: [`packages/fork/gmail/src/index.ts:82`](../packages/fork/gmail/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -2713,6 +2729,26 @@ export interface Config {
   maxAttachmentBytes: number
   /** Bytes of one received attachment saved. */
   maxDownloadBytes: number
+  /** Mail watches: each polls one account with a search query and publishes an event-bus event per new matching thread. */
+  watches: MailWatch[]
+}
+
+/** One configured watch. */
+export interface MailWatch {
+  /** Lower-case letters, digits, and dashes; unique among the watches; it names the event kind and subject. */
+  id: string
+  /** Account id as connected in Settings. */
+  account: string
+  /** Gmail search syntax. */
+  query: string
+  /** Minutes between polls. */
+  everyMinutes: number
+  /** Regular-expression sources matched case-insensitively against the thread subject; a match skips the thread. */
+  ignoreSubjects: string[]
+  /** Lower-case domains or full addresses; a thread from an entry's address, domain, or a subdomain of it is skipped. */
+  ignoreSenders: string[]
+  /** Pages of `pageSize` threads one poll reads at most. */
+  maxPages: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-gmail -->
@@ -3432,19 +3468,19 @@ export type SessionCommandsLocale = 'zh' | 'en'
 /** Settings. */
 export interface Config {
   /** Turn the whole watch off. */
-  enabled?: boolean
+  enabled: boolean
   /** Directories the agent works in: their instruction files and skill directories are watched. */
-  workspaces?: string[]
+  workspaces: string[]
   /** Seconds between scans. */
-  intervalSec?: number
+  intervalSec: number
   /** Tell the owner on WeChat when a target changes. */
-  notify?: boolean
+  notify: boolean
   /** Fewest seconds between two notices; changes seen sooner wait for the next one. */
-  minGapSec?: number
+  minGapSec: number
   /** Notices in a day. */
-  noticesPerDay?: number
+  noticesPerDay: number
   /** Agent presets whose answers are checked for the persona's forbidden stock lines. */
-  ticPresets?: string[]
+  ticPresets: string[]
   /** Directory of the state files; defaults to `<DSH_HOME>/integrity-watch`. */
   stateDir?: string
   /** The memory file whose digest is checked against the memory history; defaults to `<DSH_HOME>/owner-memory/memory.jsonl`. */
@@ -4177,7 +4213,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-notify-learning`
 
-- `source`: [`packages/fork/notify-learning/src/index.ts:60`](../packages/fork/notify-learning/src/index.ts)
+- `source`: [`packages/fork/notify-learning/src/index.ts:61`](../packages/fork/notify-learning/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -4376,7 +4412,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:32`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:33`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -4590,7 +4626,7 @@ export interface Config {
 
 - `inject`: `storageDomain`
 - `refs`: `QuietWindow` (`@deepseek-ai/dsh-wechat-settings/presence-view`)
-- `source`: [`packages/fork/presence/src/index.ts:37`](../packages/fork/presence/src/index.ts)
+- `source`: [`packages/fork/presence/src/index.ts:38`](../packages/fork/presence/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -4617,7 +4653,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-provider-balance`
 
 - `inject`: `credentials` · `connection`
-- `source`: [`packages/fork/provider-balance/src/index.ts:20`](../packages/fork/provider-balance/src/index.ts)
+- `source`: [`packages/fork/provider-balance/src/index.ts:21`](../packages/fork/provider-balance/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -5648,7 +5684,7 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 
 ## `@deepseek-ai/dsh-speaking-style`
 
-- `source`: [`packages/fork/speaking-style/src/index.ts:82`](../packages/fork/speaking-style/src/index.ts)
+- `source`: [`packages/fork/speaking-style/src/index.ts:83`](../packages/fork/speaking-style/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -6070,6 +6106,11 @@ export interface Config {
    * the parent's route.
    */
   freshChildRoute?: FreshChildRoute | null
+  /**
+   * Model-facing name of a tree root by its agent preset id, for roots that are not `lead`; a preset without an entry
+   * keeps `lead`. A child cannot take its tree root's name.
+   */
+  rootNames?: Readonly<Record<string, string>>
 }
 
 /** The route a fresh child runs on when nothing else names one. */
@@ -6288,7 +6329,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:22`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts:23`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -6550,7 +6591,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-time-gap`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/fork/time-gap/src/index.ts:44`](../packages/fork/time-gap/src/index.ts)
+- `source`: [`packages/fork/time-gap/src/index.ts:45`](../packages/fork/time-gap/src/index.ts)
 
 ```ts config-catalog
 /** Settings, edited in Settings → 订阅与监控 through the All settings card. */
@@ -6900,15 +6941,15 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-gmail`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-gmail/src/index.ts:23`](../packages/fork/tool-gmail/src/index.ts)
+- `source`: [`packages/fork/tool-gmail/src/index.ts:24`](../packages/fork/tool-gmail/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
-  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
+  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-gmail -->
@@ -6936,7 +6977,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:17`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:18`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7123,7 +7164,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-qq`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-qq/src/index.ts:26`](../packages/fork/tool-qq/src/index.ts)
+- `source`: [`packages/fork/tool-qq/src/index.ts:28`](../packages/fork/tool-qq/src/index.ts)
 
 ```ts config-catalog
 /** Which tools the plugin registers. */
@@ -7301,7 +7342,7 @@ export interface PresetSelectionConfig {
 ## `@deepseek-ai/dsh-tool-subagent-control`
 
 - `inject`: `tools` · `subagents` · `agents` · `systemPrompt`
-- `source`: [`packages/subagent/tool-subagent-control/src/index.ts:25`](../packages/subagent/tool-subagent-control/src/index.ts)
+- `source`: [`packages/subagent/tool-subagent-control/src/index.ts:24`](../packages/subagent/tool-subagent-control/src/index.ts)
 
 ```ts config-catalog
 /** Optional subagent control tools. */
@@ -7310,6 +7351,11 @@ export interface Config {
   interrupt?: boolean
   /** Register `wait_agent`. Defaults to true. */
   wait?: boolean
+  /**
+   * Noun phrase naming the role of this tree's root agent, such as `the job application lead`. The root's
+   * identity and every member's view of the root use it beside the root's name; unset keeps the generic wording.
+   */
+  rootRole?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-subagent-control -->
@@ -7428,7 +7474,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-watch`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-watch/src/index.ts:27`](../packages/fork/tool-watch/src/index.ts)
+- `source`: [`packages/fork/tool-watch/src/index.ts:36`](../packages/fork/tool-watch/src/index.ts)
 
 ```ts config-catalog
 /** Defaults applied to watches the model creates. */
@@ -7539,7 +7585,7 @@ export interface FetchDigestConfig {
 ## `@deepseek-ai/dsh-tool-wechat`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/tool-wechat/src/index.ts:26`](../packages/fork/tool-wechat/src/index.ts)
+- `source`: [`packages/fork/tool-wechat/src/index.ts:27`](../packages/fork/tool-wechat/src/index.ts)
 
 ```ts config-catalog
 /** Which WeChat tools a preset row exposes. */
@@ -7615,13 +7661,13 @@ export interface Config {
    * Refuse the owner-only tools outside a clean owner turn; off only logs what would have been refused.
    * `TURN_TAINT_ENFORCE=0` in the environment turns it off whatever the configuration says.
    */
-  enforce?: boolean
+  enforce: boolean
   /** Tools that act on other sessions or machines, refused outside a clean owner turn. */
-  ownerOnlyTools?: string[]
+  ownerOnlyTools: string[]
   /** Tools that outlive the turn, allowed everywhere but marked when a turn that is not clean uses them. */
-  auditedTools?: string[]
+  auditedTools: string[]
   /** Tell the owner on WeChat about an audited call that keeps running (a recurring reminder or a watch), one merged notice per turn. */
-  notify?: boolean
+  notify: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-turn-taint -->
@@ -7702,7 +7748,7 @@ export type ApprovalPolicy = 'ask' | 'never'
 ## `@deepseek-ai/dsh-voice`
 
 - `inject`: `credentials`
-- `source`: [`packages/fork/voice/src/index.ts:43`](../packages/fork/voice/src/index.ts)
+- `source`: [`packages/fork/voice/src/index.ts:44`](../packages/fork/voice/src/index.ts)
 
 ```ts config-catalog
 /** Voice configuration. Every field has a default, so a patch entry restates only what it changes. */
@@ -8166,7 +8212,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:103`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:102`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */

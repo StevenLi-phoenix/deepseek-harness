@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  agentMessageText, buildDigest, fitText, formatGap, formatStamp, handoverNotice, handoverText, inboundText, markdownImages, quotedAt,
+  agentMessageText, buildDigest, fitText, handoverNotice, handoverText, inboundText, markdownImages, quotedAt,
   renderNote, sharedNoteText, splitText, timeGapNotice, withoutMarkdownImages,
 } from '../src/text.ts'
 
@@ -155,22 +155,6 @@ describe('buildDigest', () => {
     const digest = buildDigest([{ text: '中'.repeat(30), queuedAt: at }, { text: '中'.repeat(30), queuedAt: at }], 1000, 'UTC', 200)
     expect(digest.count).toBe(1)
     expect(Buffer.byteLength(digest.text, 'utf8')).toBeLessThanOrEqual(200)
-  })
-})
-
-describe('formatStamp and formatGap', () => {
-  it('prints weekday, date, and 24-hour time in the zone', () => {
-    expect(formatStamp(Date.parse('2026-10-22T12:49:00Z'), 'America/New_York')).toBe('Thu 2026-10-22 08:49')
-    expect(formatStamp(Date.parse('2026-10-22T04:05:00Z'), 'America/New_York')).toBe('Thu 2026-10-22 00:05')
-  })
-
-  it('rounds gaps down to minutes, hours, and days', () => {
-    expect(formatGap(59_000)).toBe('under a minute')
-    expect(formatGap(12 * 60_000 + 59_000)).toBe('12 min')
-    expect(formatGap(5 * 3_600_000)).toBe('5 h')
-    expect(formatGap(5 * 3_600_000 + 39 * 60_000)).toBe('5 h 39 min')
-    expect(formatGap(2 * 86_400_000 + 3 * 3_600_000 + 7 * 60_000)).toBe('2 d 3 h')
-    expect(formatGap(-5)).toBe('under a minute')
   })
 })
 

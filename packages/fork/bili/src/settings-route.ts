@@ -4,6 +4,7 @@
  * under the manage token) and answers the new view. bili-svc's refusals map to the route's own
  * HTTP statuses, so the browser never sees bili-svc's 401 or 403.
  */
+import { jsonFailure, NO_STORE, readJsonBody } from '@deepseek-ai/dsh-service-kit'
 import { parseAction } from './actions.ts'
 import { LEDGER_MAX_ROWS, LEDGER_ROWS, ManageError } from './manage.ts'
 import type { ManageSettings } from './settings.ts'
@@ -43,6 +44,11 @@ function manageMessage(error: ManageError): string {
   return error.detail === '' ? error.code : error.detail
 }
 
+/** A JSON answer, never cached. */
+function answer(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: NO_STORE })
+}
+
 /** The Settings section's route. */
 export class SettingsRoute {
   /** @param host - the view, the management actions, the status cache, the daily share, and the owner account. */
@@ -54,49 +60,43 @@ export class SettingsRoute {
    * @returns the JSON response, never cached.
    */
   async handle(request: Request): Promise<Response> {
-    const headers = { 'cache-control': 'no-store' }
     if (request.method !== 'POST') {
       const asked = Number(new URL(request.url).searchParams.get('ledger'))
       const rows = Number.isInteger(asked) && asked > 0 ? Math.min(asked, LEDGER_MAX_ROWS) : LEDGER_ROWS
-      return Response.json(await this.host.view(null, rows), { headers })
+      return answer(await this.host.view(null, rows))
     }
-    if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) return Response.json({ error: 'expected application/json' }, { status: 415, headers })
-    let body: unknown
-    try {
-      body = await request.json()
-    } catch {
-      return Response.json({ error: 'body is not JSON' }, { status: 400, headers })
-    }
-    const parsed = parseAction(body)
-    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400, headers })
+    const read = await readJsonBody(request)
+    if (!read.ok) return read.answer
+    const parsed = parseAction(read.body)
+    if (!parsed.ok) return jsonFailure(400, parsed.error)
     const { action } = parsed
     if (action.action === 'owner') {
       const { view } = await this.host.status.accountView()
-      if (action.mid === view.mid) return Response.json({ error: 'mid is this account itself, not the owner\'s main account' }, { status: 400, headers })
+      if (action.mid === view.mid) return jsonFailure(400, 'mid is this account itself, not the owner\'s main account')
       await this.host.setOwner(action.mid)
-      return Response.json(await this.host.view(null, LEDGER_ROWS), { headers })
+      return answer(await this.host.view(null, LEDGER_ROWS))
     }
     // The daily share is DSH's own: no manage token needed.
     if (action.action === 'share.enabled') {
       await this.host.share.setEnabled(action.enabled)
-      return Response.json(await this.host.view({ action: action.action, account: null, outcome: action.enabled ? 'on' : 'off', days: null }, LEDGER_ROWS), { headers })
+      return answer(await this.host.view({ action: action.action, account: null, outcome: action.enabled ? 'on' : 'off', days: null }, LEDGER_ROWS))
     }
     if (action.action === 'share.now') {
       const outcome = await this.host.share.sendNow()
-      return Response.json(await this.host.view({ action: action.action, account: null, outcome, days: null }, LEDGER_ROWS), { headers })
+      return answer(await this.host.view({ action: action.action, account: null, outcome, days: null }, LEDGER_ROWS))
     }
     if (!await this.host.settings.hasToken()) {
-      return Response.json({ error: `the manage token is not set (credential ${this.host.manageTokenEnv})`, code: 'no_token' }, { status: 403, headers })
+      return answer({ error: `the manage token is not set (credential ${this.host.manageTokenEnv})`, code: 'no_token' }, 403)
     }
     try {
       const result = await this.host.settings.run(action, request.signal)
       // The agent's own status answer may predate the change.
       this.host.status.forget()
-      return Response.json(await this.host.view(result, action.action === 'ledger' ? action.limit : LEDGER_ROWS), { headers })
+      return answer(await this.host.view(result, action.action === 'ledger' ? action.limit : LEDGER_ROWS))
     } catch (error: unknown) {
       this.host.status.forget()
       if (!(error instanceof ManageError)) throw error
-      return Response.json({ error: manageMessage(error), code: error.code }, { status: manageStatus(error), headers })
+      return answer({ error: manageMessage(error), code: error.code }, manageStatus(error))
     }
   }
 }

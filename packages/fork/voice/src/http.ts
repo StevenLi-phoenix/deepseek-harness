@@ -4,6 +4,8 @@
  * query, a header, or a response body beyond a short clip.
  */
 
+import { errorText } from '@deepseek-ai/dsh-service-kit'
+
 /** A voice-service call that failed. */
 export class VoiceError extends Error {
   /** @param message - reason fit for the agent and the log. */
@@ -68,7 +70,7 @@ export async function callService(label: string, url: string, init: RequestInit,
     } catch (error: unknown) {
       if (cancelled()) throw new VoiceError(`${label} was cancelled`)
       const code = error instanceof Error && error.cause instanceof Error ? (error.cause as NodeJS.ErrnoException).code : undefined
-      reason = timeout.aborted ? `${label} timed out after ${options.timeoutMs} ms` : `${label} failed${code === undefined ? '' : ` (${code})`}: ${error instanceof Error ? error.message : String(error)}`
+      reason = timeout.aborted ? `${label} timed out after ${options.timeoutMs} ms` : `${label} failed${code === undefined ? '' : ` (${code})`}: ${errorText(error)}`
     }
     if (!retryable || attempt === attempts) throw new VoiceError(attempt > 1 ? `${reason} (after ${attempt} attempts)` : reason)
     options.onRetry?.(attempt, reason)

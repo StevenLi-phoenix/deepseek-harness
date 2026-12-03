@@ -52,7 +52,7 @@ export const NODES: readonly FlowNode[] = [
   {
     id: 'notifySession', cell: [3, 3], tracks: { subscriptions: ['notify-funnel'] }, role: 'agent', title: '通知台', manage: 'event-subscriptions', wired: 'partial',
     via: 'subscription notify-funnel · preset notify',
-    gap: '接主机的非紧急通知、autocut 待确认和失败、B站账号的告警与审核结果，走便宜路由；自动修复和 AMS 的分支还没接进来；紧急的主机告警（磁盘满）不进通知台，直接交主智能体，回复越过勿扰。',
+    gap: '接主机的非紧急通知、修复会话的结果、autocut 待确认和失败、B站账号的告警与审核结果，走便宜路由；紧急的主机告警（磁盘满）不进通知台，直接交主智能体，回复越过勿扰。',
   },
   {
     id: 'qqSessions', cell: [1, 7], needs: 'qq', role: 'agent', title: 'QQ 群摘要', service: 'dsh', manage: 'claude-code-sessions', wired: 'partial',
@@ -60,15 +60,15 @@ export const NODES: readonly FlowNode[] = [
   },
   {
     id: 'amsGroup', cell: [1, 5], role: 'agent', title: '服务告警分组', service: 'dsh', manage: 'claude-code-sessions', wired: 'partial',
-    via: 'ga-watch journal Monitor', gap: '分组在 Monitor 的闸门里（新问题、12 小时后复发、抖动），不是 DSH 里的 Session。',
+    via: 'AMS service journal-gate (ams watch journal) → host.ams.finding', gap: '分组在 AMS 的闸门里（新问题、12 小时后复发、抖动），不是 DSH 里的 Session；闸门的每条结论作为事件进修复队列。',
   },
   {
-    id: 'repairQ', cell: [2, 4], role: 'cond', title: '自动修复？', wired: 'partial', via: 'skill ams-repair (the main agent judges)',
-    gap: '判断由主智能体按技能做，不是固定规则；技能随 setup-profile 链接进 DSH_HOME 之后才生效。',
+    id: 'repairQ', cell: [2, 4], role: 'cond', title: '自动修复？', wired: 'partial', via: 'skill ams-repair (the repair Session judges)',
+    gap: '判断由修复会话按技能做，不是固定规则；技能随 setup-profile 链接进 DSH_HOME 之后才生效。',
   },
   {
-    id: 'repair', cell: [3, 5], role: 'agent', title: '自动修复', manage: 'claude-code-sessions', wired: 'partial', via: 'cc_start · cc-bridge · skill ams-repair',
-    gap: '只修到分支为止，测试通过后汇报；部署和重启要主人点头。',
+    id: 'repair', cell: [3, 5], tracks: { subscriptions: ['repair'] }, role: 'agent', title: '自动修复', manage: 'event-subscriptions', wired: 'partial', via: 'subscription repair · skill ams-repair',
+    gap: '每批发现一个新会话，修到上线并复查，结论记进台账；要主人动手的和回滚的才经通知台上报。CI 的失败还没有接进这个队列。',
   },
   {
     id: 'qqMain', cell: [2, 8], tracks: { subscriptions: ['qq-main'] }, needs: 'qq', role: 'agent', title: 'QQ 主会话', manage: 'event-subscriptions', wired: 'partial',

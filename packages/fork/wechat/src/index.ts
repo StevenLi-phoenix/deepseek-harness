@@ -19,10 +19,9 @@ import { turnOrigin, untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/orig
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
-import { BackgroundWork, joinRelay } from '@deepseek-ai/dsh-service-kit'
+import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
 import type { ChannelStatus } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
 import { ChatSessions } from './chat.ts'
-import { errorText } from './errors.ts'
 import { InboundMessages } from './inbound.ts'
 import { AccountLink } from './link.ts'
 import { accountFilePath } from './login.ts'
@@ -157,11 +156,7 @@ function assertConfig(config: Config): void {
   if (cdn === null || !(cdn.protocol === 'https:' || (cdn.protocol === 'http:' && loopback))) {
     throw new Error('wechat: cdnBaseUrl must be an HTTPS URL (HTTP only on loopback)')
   }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.chat.timeZone })
-  } catch {
-    throw new Error(`wechat: chat.timeZone "${config.chat.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('wechat: chat.timeZone', config.chat.timeZone)
 }
 
 /**

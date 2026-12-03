@@ -18,6 +18,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 // Type-only: the ctx.ownerNotifier service the channel provides.
 import type {} from '@deepseek-ai/dsh-event-bus'
+import { renderJson } from '@deepseek-ai/dsh-service-kit'
 import type { HoldResult, SendFileResult, SendTextResult, WechatChannel } from '@deepseek-ai/dsh-wechat'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
@@ -180,7 +181,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             { type: 'object', additionalProperties: false, properties: { queued: { type: 'boolean', required: true, const: true } } },
             { type: 'object', additionalProperties: false, properties: { notQueued: { type: 'string', required: true } } },
           ] },
-          render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+          render: renderJson,
         },
         execute: (args, exec) => tell(exec.agent?.session, args.text, exec.signal),
         presentCall: () => ({ card: 'generic', title: 'Message the job lead', kind: 'other' }),
@@ -201,7 +202,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           text: { type: 'string', required: true, description: 'What to tell the owner, as you would write it in a message: plain text, no Markdown.' },
           urgent: { type: 'boolean', description: 'Pass the owner\'s sleep (do-not-disturb). Only for something that cannot wait.' },
         },
-        output: { schema: SEND_OUTPUT_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+        output: { schema: SEND_OUTPUT_SCHEMA, render: renderJson },
         async execute(args, exec): Promise<SendOutput> {
           if (typeof channel.sendText !== 'function') return { notSent: 'the WeChat channel is not mounted' }
           return sendOutput(await channel.sendText(exec.agent?.session.id, args.text, { urgent: args.urgent === true }))
@@ -215,7 +216,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       parameters: {
         path: { type: 'string', required: true, description: 'Absolute path of a regular file on this computer, at most 25 MiB.' },
       },
-      output: { schema: OUTPUT_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: OUTPUT_SCHEMA, render: renderJson },
       async execute(args, exec): Promise<SendFileResult> {
         if (typeof channel.sendFile !== 'function') return { notSent: 'the WeChat channel is not mounted' }
         // The Session is passed so a markdown image of the same file in this turn's answer is not sent twice.
@@ -230,7 +231,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         text: { type: 'string', required: true, description: 'What to tell the owner, as you would write it in a message.' },
         until: { type: 'string', description: 'When to send it: ISO 8601 with a UTC offset, at most 7 days ahead. Leave it out to wait for the owner to wake.' },
       },
-      output: { schema: DEFER_OUTPUT_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: DEFER_OUTPUT_SCHEMA, render: renderJson },
       async execute(args): Promise<DeferOutput> {
         if (typeof channel.holdDelivery !== 'function') return { notHeld: 'the WeChat channel is not mounted' }
         const until = parseUntil(args.until)

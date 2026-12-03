@@ -143,14 +143,15 @@ describe('POST /api/gmail', () => {
 
   it('refuses a body that is not JSON or not an action', async () => {
     const { post } = await mount()
-    expect(await (await post('{')).json()).toEqual({ error: 'the body is not JSON' })
+    expect(await (await post('{')).json()).toEqual({ error: 'body is not JSON' })
     const unknown = await post({ action: 'send', code: 'ABC234' })
     expect(unknown.status).toBe(400)
-    expect(((await unknown.json()) as { error: string }).error).toMatch(/^not an action: action /u)
+    expect(await unknown.json()).toEqual({ error: 'not a Gmail action' })
     const extra = await post({ action: 'remove', account: 'personal', force: true })
     expect(extra.status).toBe(400)
     const policy = await post({ action: 'policy', account: 'personal', policy: 'yolo' })
-    expect(((await policy.json()) as { error: string }).error).toContain('policy')
+    expect(policy.status).toBe(400)
+    expect(await policy.json()).toEqual({ error: 'not a Gmail action' })
   })
 
   it('stores the OAuth client and answers the new status', async () => {

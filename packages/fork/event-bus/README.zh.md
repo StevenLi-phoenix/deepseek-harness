@@ -73,7 +73,7 @@ kind: "package-reference"
 | `subscriptions[].session.persistent.maxSeedChars` | `20000` | 带过去的摘要的字符上限 |
 | `subscriptions[].session.persistent.key` | `subscription` | `subscription` 为订阅保留一个 Session；`subject` 为每个事件对象（一个仓库、一个视频）各保留一个，标题为 `<titlePrefix>: <subject>`，并把一批按对象拆开 |
 | `subscriptions[].session.project` | 未设置 | `workspacePath` 在 Web UI 里的项目标题：Session 在那里启动之前，总线建好目录并把它登记为项目，已有项目则不动（已有项目保留原标题） |
-| `suppress.actors` / `suppress.markers` | `[]` | agent 的身份与输出标记，命中的事件被丢弃；优先用身份（由宿主设定），不要依赖标记（取决于模型写了什么）；fork 事件 bundle 把 `actors` 设为 GitHub App 登录名 `dsh-events[bot]` |
+| `suppress.actors` / `suppress.markers` | `[]` | agent 的身份与输出标记，命中的事件被丢弃；优先用身份（由宿主设定），不要依赖标记（取决于模型写了什么）；fork 事件 bundle 把 `actors` 设为 GitHub App 登录名 `dsh-shuangge[bot]` |
 | `retainEvents` / `retainBatches` | `5000` / `1000` | 保留的历史；最旧的已结算记录先被清理 |
 | `flowChangesKept` | `200` | 为 `flow_read` 和消息流页面保留的通知流程改动条数 |
 | `maxTextChars` | `4000` | 每个事件不可信正文的存储字符上限 |
@@ -115,7 +115,7 @@ kind: "package-reference"
 - **暂不可用**——Session 此刻接不了新一轮（写入者被占用、没有 controller）时，这一批得到一个一次性 Session（`detached`），存储的那个保留。
 - **轮换**——存储的 Session 满 `rolloverDays` 天后，下一批开一个新 Session，它的第一条消息以 `previous_summary_json` 带上最后一次压缩摘要，并标为由不可信数据派生。这个 Session 的第一条消息到达后，它成为订阅的 Session，旧的用 `ctx.workspaceRegistry.archiveSession()` 归档：DSH 没有删除 Session 的功能，归档保留日志可读，并阻止它再跑模型步骤。
 
-设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。`ensureProject(path, name)` 创建项目目录并在 Web UI 里登记一次；总线为 `session.project` 调用它，其他插件也可以通过 `ctx.eventBus.ensureProject()` 调用。
+设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。对于 `session.project`，总线创建项目目录，并在 Web UI 里按路径登记一次。
 
 `persistentSessions()` 列出每个订阅的 Session（id、开始时间、批次数、压缩次数、它替换的 Session），`persistentSubscriptionOf(sessionId)` 说出这是哪个订阅当前的 Session；tool-up 在写频道笔记或查证据前会问它。每个批次记录带有 `delivery`：`fresh`、`persistent-new`、`persistent`、`rollover` 或 `detached`。
 

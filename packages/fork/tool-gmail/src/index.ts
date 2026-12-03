@@ -7,6 +7,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Gmail } from '@deepseek-ai/dsh-gmail'
+import { assertTimeZone } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { gmailTools, registerTool } from './tools.ts'
 import { registerVerificationTools } from './verification.ts'
@@ -23,15 +24,15 @@ export const inject = ['tools']
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, mail triage reads only, or triage reads plus reply drafts. */
-  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft'
+  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
 }
 
 /** Configuration schema. */
 export const Config: z<Config> = z.object({
   timeZone: z.string().default('America/New_York').description('IANA zone dates are shown in.'),
-  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft')]).default('full')
-    .description('Expose owner tools, live-tab verification, inbox triage reads, or triage reads plus unsent reply drafts.'),
+  mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft'), z.const('inbox-triage')]).default('full')
+    .description('Expose owner tools, live-tab verification, inbox triage reads, triage reads plus unsent reply drafts, or those plus putting a thread back in the inbox, starring it, or labeling it.'),
 })
 
 /**
@@ -40,20 +41,16 @@ export const Config: z<Config> = z.object({
  * @param config - the time zone.
  */
 export function apply(ctx: Context, config: Config): void {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch {
-    // RangeError: an unknown zone is a configuration error, reported at load.
-    throw new Error(`tool-gmail: timeZone "${config.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('tool-gmail: timeZone', config.timeZone)
   ctx.inject(['gmail'], (scoped) => {
     const gmail: Gmail = scoped.gmail
     if (config.mode === 'verification-only') {
       registerVerificationTools(scoped, gmail)
       return
     }
-    const inbox = config.mode === 'inbox-only' || config.mode === 'inbox-draft'
-    const specs = gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: inbox, inboxDrafts: config.mode === 'inbox-draft' })
+    const triage = config.mode === 'inbox-triage'
+    const drafts = triage || config.mode === 'inbox-draft'
+    const specs = gmailTools({ ctx: scoped, gmail, timeZone: config.timeZone, inboxOnly: drafts || config.mode === 'inbox-only', inboxDrafts: drafts, inboxTriage: triage })
     for (const spec of specs) registerTool(scoped, spec)
   })
 }

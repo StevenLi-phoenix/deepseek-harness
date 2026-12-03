@@ -25,6 +25,9 @@
     },
     {
       "path": "../service-kit"
+    },
+    {
+      "path": "../../util/atomic-write"
     }
   ]
 }

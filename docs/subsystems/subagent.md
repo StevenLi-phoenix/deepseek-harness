@@ -522,6 +522,13 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
 rootOf(caller: Agent): Agent
 
 /**
+ * Name the root of a subagent tree.
+ * @param root - exact live tree root, as returned by {@link SubagentRuntime.rootOf}.
+ * @returns the Config `rootNames` entry for the root's agent preset, otherwise `lead`.
+ */
+rootNameOf(root: Agent): string
+
+/**
  * Observe the shared concurrency capacity of the caller's subagent tree.
  * @param caller - exact live root or resident tree member.
  * @returns occupied slots and the current limit; this observation reserves no capacity.
@@ -547,7 +554,7 @@ namesOf(agent: Agent): SubagentMemberNames
  * reaching a member lookup as an unknown id. Resolution grants no authority:
  * messaging, interruption, and assignment authorize the result.
  * @param caller - exact live Agent whose tree root anchors the lookup.
- * @param name - `lead`, a full name from the root, or a Session id.
+ * @param name - the root's name (`lead` unless its preset configures another), a full name from the root, or a Session id.
  * @param signal - cancellation forwarded to each catalog read.
  * @returns the referenced Session id.
  * @throws {@link SubagentError} `AGENT_NAME_NOT_FOUND` when a path names no member;

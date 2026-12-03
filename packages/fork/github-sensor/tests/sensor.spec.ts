@@ -3,6 +3,8 @@ import type { BusEventInput } from '@deepseek-ai/dsh-event-bus'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import GithubSensor from '../src/index.ts'
+import type { sensorDomain } from '../src/storage.ts'
+import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { FakeGitHub, commit, release, thread } from './fake-github.ts'
 import { COMMITS, NOTIFICATIONS, REL, TAGS, baseConfig, disposeAll, harness } from './harness.ts'
 
@@ -298,6 +300,21 @@ describe('GithubSensor failure handling', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     await ctx.fiber.dispose()
     expect(gh.requestsTo(REL)).toHaveLength(1)
+  })
+
+  it('logs a tick whose storage write fails and still closes the domain on disposal', async () => {
+    const gh = new FakeGitHub()
+    gh.set(REL, [release(1)])
+    const { ctx, sensor } = await harness(gh)
+    const domain = Reflect.get(sensor, 'domain') as Domain<typeof sensorDomain>
+    vi.spyOn(domain.table('cursors'), 'put').mockRejectedValue(new Error('disk full'))
+    const warnings: string[] = []
+    vi.spyOn(ctx.logger, 'warn').mockImplementation((message: unknown) => { warnings.push(String(message)) })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(warnings).toEqual(['github-sensor: tick failed: disk full'])
+    const close = vi.spyOn(domain, 'close')
+    await expect(ctx.fiber.dispose()).resolves.toBeUndefined()
+    expect(close).toHaveBeenCalledOnce()
   })
 
   it('polls the default branch when no branch is configured', async () => {

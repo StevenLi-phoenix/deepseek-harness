@@ -5,10 +5,11 @@
  * followed. The model gets counts and failure reasons, never page text.
  */
 
-import { randomBytes } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { renderJson } from '@deepseek-ai/dsh-service-kit'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { captureExpression } from './capture-script.ts'
@@ -243,7 +244,6 @@ function capturePath(dir: string, request: CaptureRequest): string {
  * @param capturedAt - when the capture held.
  */
 export async function writeCapture(dir: string, request: CaptureRequest, settled: SettledCapture, capturedAt: Date): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 })
   const body = {
     schema_version: CAPTURE_SCHEMA_VERSION,
     area: request.area,
@@ -253,15 +253,7 @@ export async function writeCapture(dir: string, request: CaptureRequest, settled
     captured_at: capturedAt.toISOString(),
     capture: settled.capture,
   }
-  const target = capturePath(dir, request)
-  const temporary = join(dir, `.${request.area}-${request.ou}.${randomBytes(6).toString('hex')}.tmp`)
-  try {
-    await writeFile(temporary, `${JSON.stringify(body)}\n`, { mode: 0o600, flag: 'wx' })
-    await rename(temporary, target)
-  } catch (error: unknown) {
-    await rm(temporary, { force: true })
-    throw error
-  }
+  await writeFileAtomic(capturePath(dir, request), `${JSON.stringify(body)}\n`, { mode: 0o600, dirMode: 0o700 })
 }
 
 /** The short reason a page failed, without page text. */
@@ -345,7 +337,7 @@ export function registerCapture(scoped: Context, open: () => Promise<CapturePage
         },
       },
     },
-    output: { schema: { type: 'json' }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+    output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {
       let requests: CaptureRequest[]
       try {

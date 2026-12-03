@@ -1,7 +1,6 @@
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
 import { createDelivery, SOURCE_KIND, type DeliveryContext, type MonitorEvent } from '../src/delivery.ts'
-import { errorText } from '../src/error-text.ts'
 import type { MonitorNotice, MonitorView } from '../src/monitor.ts'
 
 const VIEW: MonitorView = { id: 'm1', description: 'globe errors', command: 'tail -F app.log', status: 'running', startedAt: 0, lines: 0, notices: 0 }
@@ -117,14 +116,6 @@ describe('delivery', () => {
     expect(await failing.delivery.alive('s1')).toBe(true)
     expect(failing.warnings.join('\n')).toMatch(/cannot tell whether session .* index offline/u)
     expect(await fixture({ stored: 'missing', stopped: true }).delivery.alive('s1')).toBe(true)
-  })
-})
-
-describe('errorText', () => {
-  it('reads the message of an Error and the string form of anything else', () => {
-    expect(errorText(new Error('boom'))).toBe('boom')
-    expect(errorText('plain')).toBe('plain')
-    expect(errorText(42)).toBe('42')
   })
 })
 

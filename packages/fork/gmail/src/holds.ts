@@ -6,9 +6,10 @@
 
 import { randomInt } from 'node:crypto'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { ActivityLog } from './activity.ts'
 import type { GmailApi } from './api.ts'
-import { errorText, GmailError } from './errors.ts'
+import { GmailError } from './errors.ts'
 import { ownerConfirms, type TurnFacts } from './gate.ts'
 import { heldNotice, notePreview, type OwnerNotices } from './notices.ts'
 import type { DraftFacts } from './outgoing.ts'

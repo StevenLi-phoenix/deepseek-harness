@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Courses } from '@deepseek-ai/dsh-courses'
+import { renderJson, renderWrapped } from '@deepseek-ai/dsh-service-kit'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { dataBlock } from './format.ts'
@@ -22,11 +23,8 @@ export function registerRead(scoped: Context, spec: ReadSpec): void {
     parameters: spec.parameters,
     output: {
       schema: { type: 'json' },
-      render: (_args: unknown, value: unknown) => {
-        const record = value as { text?: unknown; error?: unknown }
-        const body = typeof record.text === 'string' ? record.text : ''
-        return [{ type: 'text' as const, text: typeof record.error === 'string' ? JSON.stringify({ error: record.error }) : dataBlock(body) }]
-      },
+      // The execute below answers `{ text }` or `{ error }`; renderWrapped shows the error and wraps the text.
+      render: renderWrapped(value => dataBlock((value as { text: string }).text)),
     },
     async execute(args, exec): Promise<JsonValue> {
       try {
@@ -53,7 +51,7 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,
-    output: { schema: { type: 'json' }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+    output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {
       try {
         const body = spec.build(args as Record<string, unknown>)

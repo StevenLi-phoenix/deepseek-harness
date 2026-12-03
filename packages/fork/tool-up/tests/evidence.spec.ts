@@ -124,6 +124,17 @@ describe('bili evidence verifier', () => {
     expect(await evidence.evidenceOf(['5'], { sessionId: 'up-1' })).toEqual([])
   })
 
+  it('reads the salt file again after a failed load instead of replaying the failure until restart', async () => {
+    biliSvc()
+    const { read, evidence, dir } = await mount({ callsPerTurn: 5 })
+    await read('up_comments', {})
+    await writeFile(join(dir, 'salt'), 'short\n')
+    await expect(evidence.evidenceOf(['1'], { sessionId: 'up-1' })).rejects.toThrow(/shorter than 32/)
+    await rm(join(dir, 'salt'))
+    const items = await evidence.evidenceOf(['1'], { sessionId: 'up-1' })
+    expect(items.map(item => item.id)).toEqual(['1'])
+  })
+
   it('keeps nothing while the creator\'s own accounts are unknown', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.includes('/v1/comments?') ? { comments: [comment(1, 7, 'x')] } : { error: 'down' }), { status: url.includes('/v1/comments?') ? 200 : 503 })))
     const { read, evidence } = await mount()

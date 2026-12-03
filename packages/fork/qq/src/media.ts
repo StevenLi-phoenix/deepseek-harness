@@ -1,5 +1,5 @@
 /** Downloading what a message carried: address checks, size caps, type detection, and content-addressed files. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -101,7 +101,8 @@ export async function saveMedia(
   const path = join(folder, `${sha256}${extension}`)
   const exists = await stat(path).then(() => true, () => false)
   if (!exists) {
-    const temporary = `${path}.part`
+    // A name of its own: two downloads of the same bytes run at once and must not rename each other's temporary file.
+    const temporary = `${path}.${randomUUID()}.part`
     await writeFile(temporary, bytes, { mode: 0o600 })
     await chmod(temporary, 0o600)
     await rename(temporary, path)

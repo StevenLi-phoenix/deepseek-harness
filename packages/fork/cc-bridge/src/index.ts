@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { homedir } from 'node:os'
-import { ERROR_SCHEMA, renderJson } from '@deepseek-ai/dsh-service-kit'
+import { ERROR_SCHEMA, errorText, pause, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { PeerHub, type InboundMessage } from './hub.ts'
 import type { SessionView } from './registry.ts'
 import { plain, resolveSessionsDir, senderLabel, sessionForModel } from './session-text.ts'
@@ -176,7 +176,7 @@ export function apply(ctx: Context, config: Config): void {
     tmux: config.tmux, command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
   })
   const ready = hub.start().then(() => true, (error: unknown) => {
-    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${error instanceof Error ? error.message : String(error)}`)
+    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${errorText(error)}`)
     return false
   })
   ctx.effect(() => async () => { await ready; await hub.stop() }, 'cc-bridge: close the inbox')
@@ -256,9 +256,13 @@ export function apply(ctx: Context, config: Config): void {
       // The session registers itself once Claude Code is up; the first message waits for that.
       const deadline = Date.now() + STARTUP_WAIT_MS
       let session: SessionView | undefined
-      while (session === undefined && Date.now() < deadline) {
+      while (session === undefined && Date.now() < deadline && !exec.signal.aborted) {
         session = (await hub.list()).find(candidate => candidate.name === args.name)
-        if (session === undefined) await new Promise((resolve) => { setTimeout(resolve, 1000) })
+        if (session === undefined) await pause(1000, exec.signal)
+      }
+      if (session === undefined && exec.signal.aborted) {
+        ctx.logger.info(`cc-bridge: cc_start "${args.name}" was cancelled before the session registered`)
+        return { error: `cc_start was cancelled before session ${args.name} registered; it was started, so check cc_list_sessions, or stop it with cc_stop` }
       }
       if (session === undefined) return { error: `session ${args.name} was started but did not register within ${String(STARTUP_WAIT_MS / 1000)} s; check cc_list_sessions, or stop it with cc_stop` }
       ctx.logger.info(`cc-bridge: cc_start "${args.name}" is up as pid ${String(session.pid)}`)

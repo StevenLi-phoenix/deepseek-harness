@@ -17,12 +17,13 @@ import type {} from '@deepseek-ai/dsh-credentials'
 import type { OwnerNote } from '@deepseek-ai/dsh-event-bus'
 // Type-only: ctx.presence.
 import type {} from '@deepseek-ai/dsh-presence'
+import { assertTimeZone, errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { CoursesApi, CoursesApiError } from './api.ts'
 import {
   planReminders, planSyncNotice, renderReminders, renderSyncFailing, renderSyncRecovered, upcoming,
-  type CoursesNote, type ReminderRules, type UpcomingReminder,
+  type CoursesNote, type PlannedReminder, type ReminderRules, type UpcomingReminder,
 } from './plan.ts'
 import { failureReason, parseHealth, parseTasks, type SyncHealth, type TaskSummary } from './records.ts'
 import { coursesDomain, type NoteRecord, type OutageRecord, type PollRecord, type SyncRecord } from './storage.ts'
@@ -124,18 +125,9 @@ export interface CoursesStatus {
   readonly notes: readonly NoteRecord[]
 }
 
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** Fail at load on configuration that cannot work. */
 function assertConfig(config: Config): void {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch {
-    throw new Error(`courses: timeZone "${config.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('courses: timeZone', config.timeZone)
   if (!/^https?:\/\/[^\s]+[^/]$/u.test(config.baseUrl)) throw new Error('courses: baseUrl must be an http(s) URL without a trailing slash')
   if (config.beforeHours.length === 0) throw new Error('courses: beforeHours needs at least one checkpoint')
   const largest = Math.max(...config.beforeHours, ...config.lateBeforeHours)
@@ -312,14 +304,8 @@ export class Courses extends Service {
         if (this.isQuiet(started) && !note.urgent) {
           outcome = 'held'
           this.ctx.logger.info(`courses: held ${planned.length} reminder(s) for quiet hours (${planned.map(reminder => reminder.key).join(', ')})`)
-        } else if (await this.deliver(domain, note)) {
+        } else if (await this.sendReminders(domain, note, planned, started)) {
           outcome = 'sent'
-          for (const reminder of planned) {
-            await sent.put(reminder.key, {
-              at: started, taskId: reminder.task.id, title: reminder.task.title,
-              phase: reminder.phase, checkpoint: reminder.checkpoint, deadline: reminder.deadline,
-            })
-          }
           this.ctx.logger.info(`courses: sent ${planned.length} reminder(s)${note.urgent ? ' (urgent)' : ''}: ${planned.map(reminder => reminder.key).join(', ')}`)
         } else {
           outcome = 'failed'
@@ -353,6 +339,40 @@ export class Courses extends Service {
     }
     /* v8 ignore next -- the page loop runs at least once and sets health; ?? only satisfies the type. */
     return { tasks, health: health ?? parseHealth(undefined) }
+  }
+
+  /**
+   * Send the reminders of one poll, each at most once. The keys are stored before the message goes out: a storage
+   * failure after the owner was messaged then cannot make the next poll send the same reminders again. When the
+   * channel does not take the message, the keys are removed again so the next poll retries; a failure while storing
+   * (nothing was sent yet) removes the keys stored so far and rethrows. A removal that fails leaves the keys, so those
+   * reminders are not retried.
+   * @param domain - the storage domain.
+   * @param note - the rendered message.
+   * @param planned - the reminders the message tells.
+   * @param at - the poll's start, stored with each key.
+   * @returns whether the channel took the message.
+   */
+  private async sendReminders(
+    domain: Domain<typeof coursesDomain>, note: CoursesNote, planned: readonly PlannedReminder[], at: number,
+  ): Promise<boolean> {
+    const sent = domain.table('sent')
+    const stored: string[] = []
+    try {
+      for (const reminder of planned) {
+        await sent.put(reminder.key, {
+          at, taskId: reminder.task.id, title: reminder.task.title,
+          phase: reminder.phase, checkpoint: reminder.checkpoint, deadline: reminder.deadline,
+        })
+        stored.push(reminder.key)
+      }
+    } catch (error: unknown) {
+      await sent.deleteMany(stored)
+      throw error
+    }
+    const delivered = await this.deliver(domain, note)
+    if (!delivered) await sent.deleteMany(stored)
+    return delivered
   }
 
   /** Send one message to the owner's channel; false (and a warning) when it could not be handed over. */

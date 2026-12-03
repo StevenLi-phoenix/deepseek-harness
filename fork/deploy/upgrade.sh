@@ -43,6 +43,7 @@ elif [ ! -d "$DIST/dsh" ]; then
   mv "$DIST/dsh.partial" "$DIST/dsh"
 fi
 "$ROOT/fork/deploy/check-prune-builds.sh"
+"$ROOT/fork/deploy/check-journal-gate.sh"
 # Only this commit's tarballs stay: every deploy adds a directory, and any commit rebuilds from git.
 "$ROOT/fork/deploy/prune-builds.sh" --dist "${DIST%/*}" "$SHA"
 if [ -z "$BUILD_ONLY" ]; then
@@ -53,6 +54,7 @@ if [ -z "$BUILD_ONLY" ]; then
   fi
   # The profile layout must hold in throwaway homes before current points at this build.
   "$ROOT/fork/deploy/check-setup-profile.sh" "$PREFIX"
+  /usr/bin/python3 "$ROOT/fork/deploy/check-github-identity.py"
   PREVIOUS=$(readlink "$APPS/current" || true)
   ln -sfn "$PREFIX" "$APPS/current"
   echo "upgrade: $APPS/current -> $PREFIX"
