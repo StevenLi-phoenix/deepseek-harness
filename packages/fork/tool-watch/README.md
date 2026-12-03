@@ -78,7 +78,10 @@ The plugin registers three `defineTool` definitions once the mounting scope reso
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: the watch tool registrations, argument validation, and the view projection |
+| [`src/index.ts`](src/index.ts) | Plugin entry: the watch tool registrations and argument validation |
+| [`src/schemas.ts`](src/schemas.ts) | The output schemas, descriptions, and refusal codes of the watch tools |
+| [`src/views.ts`](src/views.ts) | The projection of a subscription and its sensor state, and the lines of an audit note |
+| [`src/common.ts`](src/common.ts) | What the watch and flow tools share: refusal schema, pending card, owner audit note, new-row limits and Session settings |
 | [`src/flow.ts`](src/flow.ts) | `flow_read` and `flow_edit`: the route views and the mapping from call fields to a route change |
 | [`src/limits.ts`](src/limits.ts) | Bounds on what a tool call may ask for |
 

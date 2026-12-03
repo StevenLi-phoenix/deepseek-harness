@@ -210,6 +210,6 @@ describe('flow tools presentation and failures', () => {
     notifier.send = async () => { throw new Error('wechat down') }
     expect((await call('flow_edit', { op: 'pause', id: 'config-releases', note: 'x' }) as { isError: boolean }).isError).toBe(false)
     await vi.advanceTimersByTimeAsync(0)
-    expect(warn.mock.calls.map(([message]) => String(message))).toEqual(['tool-watch: audit note for config-releases failed: Error: wechat down'])
+    expect(warn.mock.calls.map(([message]) => String(message))).toEqual(['tool-watch: audit note for config-releases failed: wechat down'])
   })
 })
