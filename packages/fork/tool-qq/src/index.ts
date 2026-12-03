@@ -5,6 +5,7 @@
  * to a fixed length. Nothing here sends, joins, or changes anything on QQ.
  */
 
+import { constants } from 'node:fs'
 import { mkdir, open, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -12,6 +13,7 @@ import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import z from '@deepseek-ai/schemastery'
 import { ImageNotSaved, RecorderUnavailable, type QqObserver } from '@deepseek-ai/dsh-qq'
+import { errorText as messageOf, renderJson, renderWrapped } from '@deepseek-ai/dsh-service-kit'
 import { defineTool, type ParameterSchemaSpec, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { TAG, ToolProblem, digestBlock, groupLine, messageLine, resolveGroup, untrustedBlock } from './format.ts'
@@ -46,7 +48,7 @@ function clamp(value: unknown, fallback: number, min: number, max: number): numb
   return Math.min(max, Math.max(min, number))
 }
 
-/** Human-readable error text. */
+/** What a failed tool call tells the model: the observer's own refusals in their words, any other failure by its message. */
 function errorText(error: unknown): string {
   if (error instanceof ImageNotSaved) return `The picture is not available: ${error.message}.`
   if (error instanceof RecorderUnavailable) {
@@ -54,7 +56,7 @@ function errorText(error: unknown): string {
       ? 'The QQ recorder speaks another protocol version than this DSH, so QQ data cannot be read until they match. Tell the owner; do not retry.'
       : 'The QQ recorder is not running right now, so QQ data cannot be read. Tell the owner; do not retry in a loop.'
   }
-  return error instanceof Error ? error.message : String(error)
+  return messageOf(error)
 }
 
 /**
@@ -85,10 +87,10 @@ export function apply(ctx: Context, config: Config = { mode: 'read' }): void {
         parameters: spec.parameters,
         output: {
           schema: { type: 'json' },
-          render: (_args: unknown, value: unknown) => {
-            const record = value as { text?: unknown; error?: unknown }
-            return [{ type: 'text' as const, text: typeof record.error === 'string' ? JSON.stringify({ error: record.error }) : untrustedBlock(spec.label, (typeof record.text === 'string' ? record.text : '')) }]
-          },
+          render: renderWrapped((value) => {
+            const record = value as { text?: unknown }
+            return untrustedBlock(spec.label, typeof record.text === 'string' ? record.text : '')
+          }),
         },
         async execute(args): Promise<JsonValue> {
           try {
@@ -183,7 +185,7 @@ export function apply(ctx: Context, config: Config = { mode: 'read' }): void {
         group: { type: 'string', description: 'Group number, or part of a recorded group\'s name.' },
         older_than_days: { type: 'integer', description: 'Only digests made more than this many days ago (1 to 3650).' },
       },
-      output: { schema: { type: 'json' }, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: { type: 'json' }, render: renderJson },
       async execute(args): Promise<JsonValue> {
         try {
           const group = str(args['group']) === '' ? undefined : resolveGroup(str(args['group']), await observer.groupOverview())
@@ -211,7 +213,6 @@ function asText(value: unknown): string {
 
 /** The tools of the `qq-digest` preset: write the digest and the notes of the group the Session is digesting. */
 function registerDigestTools(scoped: Context, observer: QqObserver): void {
-  const answer = (value: unknown): Array<{ type: 'text'; text: string }> => [{ type: 'text' as const, text: JSON.stringify(value) }]
   const outcome = (result: { ok: boolean; message?: string; error?: string }): JsonValue => (result.ok ? { ok: true, message: result.message ?? '' } : { ok: false, error: result.error ?? '' })
 
   scoped.tools.register(defineTool({
@@ -221,7 +222,7 @@ function registerDigestTools(scoped: Context, observer: QqObserver): void {
       groupId: { type: 'string', required: true, description: 'The group number the user message names.' },
       text: { type: 'string', required: true, description: 'The digest.' },
     },
-    output: { schema: { type: 'json' }, render: (_args: unknown, value: unknown) => answer(value) },
+    output: { schema: { type: 'json' }, render: renderJson },
     execute(args, exec): Promise<JsonValue> {
       return Promise.resolve(outcome(observer.digestWrite(exec.agent?.session.id, asText(args['groupId']), asText(args['text']))))
     },
@@ -236,7 +237,7 @@ function registerDigestTools(scoped: Context, observer: QqObserver): void {
       op: { type: 'string', required: true, enum: ['add', 'remove'], description: 'add or remove.' },
       text: { type: 'string', required: true, description: 'The note to add; for remove, its #id or exact text.' },
     },
-    output: { schema: { type: 'json' }, render: (_args: unknown, value: unknown) => answer(value) },
+    output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {
       return outcome(await observer.groupNote(exec.agent?.session.id, asText(args['groupId']), asText(args['op']), asText(args['text'])))
     },
@@ -294,7 +295,12 @@ function registerImageTool(scoped: Context, observer: QqObserver): void {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
         })
         const path = join(directory, `${ref}${EXTENSION[file.mediaType]}`)
-        const handle = await open(path, 'w', 0o600)
+        // A symlink planted at the path would send the write elsewhere: refuse it.
+        const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW
+        const handle = await open(path, flags, 0o600).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code === 'ELOOP') throw new ToolProblem(`${path} is a symbolic link, so the picture was not written there`)
+          throw error
+        })
         try {
           await handle.writeFile(file.bytes)
         } finally {
