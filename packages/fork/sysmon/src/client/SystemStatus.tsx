@@ -6,7 +6,7 @@
  * refresh keeps the last reading and says so quietly in the status line.
  */
 
-import { Card, startPolling, StatusHeader } from '@deepseek-ai/dsh-settings-kit/client'
+import { Card, startPolling, StatusHeader, type ResourceState } from '@deepseek-ai/dsh-settings-kit/client'
 import { useEffect, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -19,14 +19,15 @@ import type {} from './locales.ts'
 import {
   INSTALL_MACMON, cpuCard, formatDuration, memoryCard, powerCard, statusLine, storageRows, type Meter, type Translate,
 } from './cards.ts'
-import { POLL_INTERVAL_MS, type SysmonState } from './sysmon.ts'
+import type { SysmonSnapshot } from '../snapshot.ts'
+import { POLL_INTERVAL_MS } from './sysmon.ts'
 import css from './SystemStatus.module.css'
 
 /** The section's injected face (slot `inject`). */
 export interface SystemStatusInjected {
   hooks: {
     /** The shared system status store. */
-    sysmon: ObservableSnapshot<SysmonState>
+    sysmon: ObservableSnapshot<ResourceState<SysmonSnapshot>>
   }
   /** One refresh; a request in flight is shared. */
   refresh: () => void
@@ -65,7 +66,7 @@ export function SystemStatusSection({ useSysmon, refresh, renderFactorySlot, t }
 
   const translate = t as Translate
   const status = statusLine(state, translate)
-  const { snapshot } = state
+  const snapshot = state.data
   const cpu = snapshot === null ? undefined : cpuCard(snapshot, translate)
   const memory = snapshot === null ? undefined : memoryCard(snapshot, translate)
   const power = snapshot === null ? undefined : powerCard(snapshot, translate)

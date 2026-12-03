@@ -5,10 +5,10 @@
  * Activity Monitor and `df -h` count them.
  */
 
-import { statusLine as kitStatusLine, type StatusLine } from '@deepseek-ai/dsh-settings-kit/client'
+import { statusLine as kitStatusLine, type ResourceState, type StatusLine } from '@deepseek-ai/dsh-settings-kit/client'
 import type { SysmonSnapshot } from '../snapshot.ts'
 import type { SysmonKey } from './locales.ts'
-import type { SysmonState } from './sysmon.ts'
+
 
 /** The translate seat this module formats with. */
 export type Translate = (key: SysmonKey, params?: Record<string, string | number>) => string
@@ -254,6 +254,6 @@ export function storageRows(snapshot: SysmonSnapshot, t: Translate): StorageRow[
  * @param t - translate seat.
  * @returns when the shown reading was taken, and whether it is current.
  */
-export function statusLine(state: SysmonState, t: Translate): StatusLine {
-  return kitStatusLine(state.snapshot === null ? null : state.snapshot.sampledAt, state.stale, t, { time: clock, waiting: 'loading' })
+export function statusLine(state: ResourceState<SysmonSnapshot>, t: Translate): StatusLine {
+  return kitStatusLine(state.data === null ? null : state.data.sampledAt, state.stale, t, { time: clock, waiting: 'loading' })
 }

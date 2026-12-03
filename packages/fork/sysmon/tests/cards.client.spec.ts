@@ -98,10 +98,10 @@ describe('cards', () => {
   })
 
   it('says whether the reading is live, stale, or not there yet', () => {
-    const base = { snapshot: null, checkedAt: null, stale: false, refreshing: true }
+    const base = { data: null, checkedAt: null, stale: false, refreshing: true, busy: {}, notice: null }
     expect(statusLine(base, t)).toEqual({ text: '正在读取…', tone: 'loading' })
     expect(statusLine({ ...base, stale: true }, t)).toEqual({ text: '暂时读不到系统状态，稍后自动重试。', tone: 'stale' })
-    expect(statusLine({ ...base, snapshot: SNAPSHOT }, t)).toEqual({ text: '06:05:09 更新', tone: 'live' })
-    expect(statusLine({ ...base, snapshot: SNAPSHOT, stale: true }, tEn)).toEqual({ text: 'Not refreshing · showing 06:05:09', tone: 'stale' })
+    expect(statusLine({ ...base, data: SNAPSHOT }, t)).toEqual({ text: '06:05:09 更新', tone: 'live' })
+    expect(statusLine({ ...base, data: SNAPSHOT, stale: true }, tEn)).toEqual({ text: 'Not refreshing · showing 06:05:09', tone: 'stale' })
   })
 })

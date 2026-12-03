@@ -4,7 +4,7 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindSnapshotSelector, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SysmonSnapshot } from '../src/snapshot.ts'
-import { createSysmonStore, type SysmonState } from '../src/client/sysmon.ts'
+import { createResourceStore, type ResourceState } from '@deepseek-ai/dsh-settings-kit/client'
 import { SystemStatusSection, type SystemStatusProps } from '../src/client/SystemStatus.tsx'
 import { zh } from '../src/client/locales.ts'
 
@@ -26,8 +26,8 @@ const SNAPSHOT: SysmonSnapshot = {
   sources: { macmon: 'ok' },
 }
 
-function mount(state: Partial<SysmonState>) {
-  const store = createSysmonStore()
+function mount(state: Partial<ResourceState<SysmonSnapshot>>) {
+  const store = createResourceStore<SysmonSnapshot>()
   store.update((draft) => { Object.assign(draft, state) })
   const refresh = vi.fn()
   // The shell's global standard hooks are not read by this section.
@@ -44,8 +44,8 @@ afterEach(() => {
 
 describe('SystemStatusSection', () => {
   it('ends with the All settings card for the sysmon entry, and renders without the card factory', () => {
-    const store = createSysmonStore()
-    store.update((draft) => { Object.assign(draft, { snapshot: SNAPSHOT, checkedAt: 1 }) })
+    const store = createResourceStore<SysmonSnapshot>()
+    store.update((draft) => { Object.assign(draft, { data: SNAPSHOT, checkedAt: 1 }) })
     const renderFactorySlot = vi.fn((_name: string, _props: object) => <div data-testid="plugin-config" />)
     const props = {
       close: () => {}, useSysmon: bindSnapshotSelector(store), refresh: vi.fn(), t, renderFactorySlot,
@@ -54,7 +54,7 @@ describe('SystemStatusSection', () => {
     expect(renderFactorySlot).toHaveBeenCalledWith('settings.plugin-config', { entries: ['sysmon'] })
     expect(container.querySelector('section')?.lastElementChild).toBe(screen.getByTestId('plugin-config'))
     cleanup()
-    mount({ snapshot: SNAPSHOT, checkedAt: 1 })
+    mount({ data: SNAPSHOT, checkedAt: 1 })
     expect(screen.queryByTestId('plugin-config')).toBeNull()
   })
 
@@ -66,7 +66,7 @@ describe('SystemStatusSection', () => {
     act(() => { vi.advanceTimersByTime(5_000) })
     expect(refresh).toHaveBeenCalledTimes(2)
     // A store update re-renders without restarting the poller.
-    act(() => { store.update((draft) => { draft.snapshot = SNAPSHOT }) })
+    act(() => { store.update((draft) => { draft.data = SNAPSHOT }) })
     rerender()
     expect(refresh).toHaveBeenCalledTimes(2)
     view.unmount()
@@ -75,7 +75,7 @@ describe('SystemStatusSection', () => {
   })
 
   it('shows CPU, Memory, Power, and one bar per volume', () => {
-    mount({ snapshot: SNAPSHOT, checkedAt: 1 })
+    mount({ data: SNAPSHOT, checkedAt: 1 })
     expect(screen.getByRole('status').textContent).toBe('06:05:09 更新')
     expect(screen.getByText('已运行 1 天 1 小时')).toBeTruthy()
     const cpu = screen.getByRole('region', { name: 'CPU' })
@@ -95,7 +95,7 @@ describe('SystemStatusSection', () => {
   })
 
   it('tells how to install macmon instead of showing zero watts', () => {
-    mount({ snapshot: { ...SNAPSHOT, power: null, temperature: null, sources: { macmon: 'missing' } }, checkedAt: 1 })
+    mount({ data: { ...SNAPSHOT, power: null, temperature: null, sources: { macmon: 'missing' } }, checkedAt: 1 })
     const power = screen.getByRole('region', { name: '功耗' })
     expect(power.textContent).toContain('安装 macmon 后显示功耗与温度：')
     expect(power.querySelector('code')!.textContent).toBe('brew install macmon')
@@ -104,7 +104,7 @@ describe('SystemStatusSection', () => {
 
   it('keeps the last reading with a quiet stale line, and lists a volume it could not read', () => {
     const { view } = mount({
-      snapshot: { ...SNAPSHOT, skippedMounts: [{ mount: '/Volumes/Backup', label: 'Backup', reason: 'not found' }] }, checkedAt: 2, stale: true,
+      data: { ...SNAPSHOT, skippedMounts: [{ mount: '/Volumes/Backup', label: 'Backup', reason: 'not found' }] }, checkedAt: 2, stale: true,
     })
     expect(screen.getByRole('status').textContent).toBe('未能刷新 · 显示 06:05:09 的数据')
     expect(view.container.querySelector('[data-stale]')).not.toBeNull()
@@ -120,7 +120,7 @@ describe('SystemStatusSection', () => {
 
   it('draws an empty bar without a CPU reading, names a failed macmon without the install command, and leaves out the storage card without volumes', () => {
     mount({
-      snapshot: { ...SNAPSHOT, cpu: { ...SNAPSHOT.cpu, usage: null }, power: null, temperature: null, disks: [], sources: { macmon: 'failed' } },
+      data: { ...SNAPSHOT, cpu: { ...SNAPSHOT.cpu, usage: null }, power: null, temperature: null, disks: [], sources: { macmon: 'failed' } },
       checkedAt: 1,
     })
     const cpuMeter = screen.getByRole('meter', { name: 'CPU' })

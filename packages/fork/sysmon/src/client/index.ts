@@ -10,8 +10,9 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { SYSMON_ROUTE } from '../snapshot.ts'
-import { SysmonLoader, createSysmonStore, parseSnapshot } from './sysmon.ts'
+import { ResourceLoader, createResourceStore, requestJson } from '@deepseek-ai/dsh-settings-kit/client'
+import { SYSMON_ROUTE, type SysmonSnapshot } from '../snapshot.ts'
+import { parseSnapshot } from './sysmon.ts'
 import { SystemStatusSection, type SystemStatusInjected } from './SystemStatus.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
@@ -34,13 +35,9 @@ export const inject = ['slots', 'locale']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'sysmon: dictionaries')
   const t = ctx.locale.bind(NS)
-  const store = createSysmonStore()
-  const loader = new SysmonLoader(store, async () => {
-    // Document-relative, so a served mount keeps working; the sign-in cookie rides along.
-    const response = await fetch(SYSMON_ROUTE, { credentials: 'same-origin', cache: 'no-store' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    return parseSnapshot(await response.json())
-  })
+  const store = createResourceStore<SysmonSnapshot>()
+  // Document-relative, so a served mount keeps working; the sign-in cookie rides along.
+  const loader = new ResourceLoader('[sysmon] system status', store, () => requestJson<unknown>(SYSMON_ROUTE).then(parseSnapshot))
   // One function for the registration's lifetime, so the section's polling effect never restarts on re-render.
   const refresh = (): void => { void loader.refresh() }
   const injected = (): SystemStatusInjected => ({ hooks: { sysmon: store }, refresh })

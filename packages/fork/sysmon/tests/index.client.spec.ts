@@ -48,7 +48,7 @@ function fakeContext() {
 async function refreshed(registered: Registration[]) {
   const face = registered[0]!.options.inject()
   face.refresh()
-  const store = face.hooks as { sysmon: { getSnapshot: () => { checkedAt: number | null; stale: boolean; snapshot: unknown } } }
+  const store = face.hooks as { sysmon: { getSnapshot: () => { checkedAt: number | null; stale: boolean; data: unknown } } }
   await vi.waitFor(() => { expect(store.sysmon.getSnapshot().checkedAt).not.toBeNull() })
   return store.sysmon.getSnapshot()
 }
@@ -84,7 +84,7 @@ describe('sysmon browser entry', () => {
     const state = await refreshed(registered)
     expect(calls).toHaveLength(1)
     expect(calls[0]![1]).toEqual({ credentials: 'same-origin', cache: 'no-store' })
-    expect(state.snapshot).toEqual(SNAPSHOT)
+    expect(state.data).toEqual(SNAPSHOT)
     expect(state.stale).toBe(false)
     expect(registered[0]!.options.inject().refresh).toBe(registered[0]!.options.inject().refresh)
   })
@@ -95,6 +95,6 @@ describe('sysmon browser entry', () => {
     const { ctx, registered } = fakeContext()
     apply(ctx as never)
     const state = await refreshed(registered)
-    expect(state).toMatchObject({ stale: true, snapshot: null })
+    expect(state).toMatchObject({ stale: true, data: null })
   })
 })
