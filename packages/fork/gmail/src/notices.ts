@@ -4,7 +4,7 @@
  */
 
 import type { OwnerNotifier } from '@deepseek-ai/dsh-event-bus'
-import { errorText } from './errors.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { PendingRecord } from './storage.ts'
 
 /** Who the copy of a notice in the owner's chat Session comes from; never shown to the owner. */

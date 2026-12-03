@@ -5,9 +5,10 @@
  */
 
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { ActivityLog } from './activity.ts'
 import { GmailApiError, type GmailApi } from './api.ts'
-import { errorText, GmailError } from './errors.ts'
+import { GmailError } from './errors.ts'
 import { SEND_POLICIES, type SendPolicy } from './gate.ts'
 import type { Holds } from './holds.ts'
 import { reconnectNotice, type OwnerNotices } from './notices.ts'
