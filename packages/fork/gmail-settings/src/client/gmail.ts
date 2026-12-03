@@ -5,6 +5,7 @@
  */
 
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { shareInFlight } from '@deepseek-ai/dsh-settings-kit/client'
 import { GMAIL_OAUTH_PATH, GMAIL_PRIVACY_PATH, type GmailAction, type GmailAnswer, type GmailView, type PendingRow, type PolicyView } from '../view.ts'
 import type { GmailKey } from './locales.ts'
 
@@ -110,7 +111,6 @@ function targetOf(action: GmailAction, view: GmailView | null): string {
 
 /** Reads the status into the store, and posts the owner's actions. */
 export class GmailLoader {
-  private inFlight: Promise<void> | undefined
   /** Bumped by each applied action answer, so a read that started before it never overwrites it. */
   private generation = 0
 
@@ -133,11 +133,7 @@ export class GmailLoader {
    * Read the status once.
    * @returns settlement after the answer is published; concurrent callers share the request in flight.
    */
-  refresh(): Promise<void> {
-    // `finally` runs in a later microtask, so the request is stored before it clears itself.
-    this.inFlight ??= this.query().finally(() => { this.inFlight = undefined })
-    return this.inFlight
-  }
+  readonly refresh: () => Promise<void> = shareInFlight(() => this.query())
 
   /**
    * Post one owner action and show the status it answers; a sign-in then opens Google's page. Nothing happens while
