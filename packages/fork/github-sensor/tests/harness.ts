@@ -37,6 +37,8 @@ const contexts: Context[] = []
 /** Options of {@link harness}. */
 export interface HarnessOptions {
   config?: Partial<Config>
+  /** Config fields removed after merging, for the fields the schema leaves unset. */
+  omit?: (keyof Config)[]
   pool?: MemoryMediaPool
   /** Credential values by reference; a function value throws on resolve. */
   tokens?: Record<string, string | (() => never)>
@@ -78,7 +80,9 @@ export async function harness(gh: FakeGitHub, options: HarnessOptions = {}) {
   const published: BusEventInput[] = []
   ctx.provide('eventBus', { publish: async (event: BusEventInput) => { published.push(event); return 'accepted' } } as never)
   options.beforeSensor?.(ctx)
-  await ctx.plugin(GithubSensor, Object.assign({}, baseConfig, options.config))
+  const config = Object.assign({}, baseConfig, options.config)
+  for (const key of options.omit ?? []) Reflect.deleteProperty(config, key)
+  await ctx.plugin(GithubSensor, config)
   await vi.advanceTimersByTimeAsync(0)
   return { ctx, sensor: ctx.githubSensor, published, pool }
 }

@@ -5,7 +5,7 @@ const policy: OwnerPolicy = { extra: [], refreshMs: 3_600_000, minRefreshMs: 60_
 const from = (login: string, name = 'push') => ({ name, payload: { repository: { full_name: `${login}/r`, owner: { login } } } })
 
 /** A gate over a scripted loader and a manual clock. */
-function setup(options: { policy?: Partial<OwnerPolicy>; accounts?: OwnerAccounts } = {}) {
+function setup(options: { policy?: Partial<OwnerPolicy>; accounts?: OwnerAccounts | Error } = {}) {
   const clock = { at: 1_000_000 }
   const accounts: { current: OwnerAccounts | Error } = { current: options.accounts ?? { login: 'Octo', adminOrgs: ['Admins'] } }
   const load = vi.fn(async () => {
@@ -123,7 +123,7 @@ describe('OwnerGate', () => {
   })
 
   it('reports a non-Error load failure by its text and forgets its drop counts at the tracking limit', async () => {
-    const { gate, lines } = setup({ accounts: undefined })
+    const { gate, lines } = setup()
     // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is the case under test.
     const failing = new OwnerGate(policy, () => Promise.reject('boom'), { info: () => {}, warn: (message) => { lines.push(message) } }, () => 0)
     await failing.admit(from('Octo'), 'd-0')

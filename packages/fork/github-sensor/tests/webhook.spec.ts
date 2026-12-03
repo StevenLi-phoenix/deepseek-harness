@@ -226,11 +226,11 @@ describe('webhook rule', () => {
     const { harness } = await import('./harness.ts')
     const register = vi.fn(() => () => {})
     await expect(harness(new FakeGitHub(), {
-      config: { webhookOwnersRefreshMs: undefined },
+      omit: ['webhookOwnersRefreshMs'],
       beforeSensor: (ctx) => { ctx.provide('webhookRuntime', { register } as never) },
     })).rejects.toThrow('webhookOwnersRefreshMs or webhookOwnersMinRefreshMs is not set')
     expect(register).not.toHaveBeenCalled()
-    const polling = await harness(new FakeGitHub(), { config: { webhookOwnersRefreshMs: undefined, webhookOwnersMinRefreshMs: undefined } })
+    const polling = await harness(new FakeGitHub(), { omit: ['webhookOwnersRefreshMs', 'webhookOwnersMinRefreshMs'] })
     expect(polling.sensor).toBeDefined()
   })
 
@@ -238,7 +238,7 @@ describe('webhook rule', () => {
     const { FakeGitHub } = await import('./fake-github.ts')
     const { harness } = await import('./harness.ts')
     const register = vi.fn(() => () => {})
-    const h = await harness(new FakeGitHub(), { config: { webhookOwnersMinRefreshMs: undefined } })
+    const h = await harness(new FakeGitHub(), { omit: ['webhookOwnersMinRefreshMs'] })
     h.ctx.provide('webhookRuntime', { register } as never)
     await vi.advanceTimersByTimeAsync(0)
     expect(register).not.toHaveBeenCalled()
