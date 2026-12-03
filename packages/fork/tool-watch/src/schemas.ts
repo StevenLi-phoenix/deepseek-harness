@@ -118,6 +118,7 @@ const TOKEN_SCHEMA = {
   },
 } as const
 
+/** The output schema of `watch_create`: the created watch, or a refusal. */
 export const CREATE_OUTPUT_SCHEMA = {
   oneOf: [
     {
@@ -129,6 +130,7 @@ export const CREATE_OUTPUT_SCHEMA = {
   ],
 } as const
 
+/** The output schema of `watch_list`: every watch with its status and the GitHub credential state, or a refusal. */
 export const LIST_OUTPUT_SCHEMA = {
   oneOf: [
     {
@@ -152,6 +154,7 @@ export const LIST_OUTPUT_SCHEMA = {
   ],
 } as const
 
+/** The output schema of `watch_delete`: the removed watch's id, or a refusal. */
 export const DELETE_OUTPUT_SCHEMA = {
   oneOf: [
     {
@@ -166,6 +169,7 @@ export const DELETE_OUTPUT_SCHEMA = {
   ],
 } as const
 
+/** The model-facing description of `watch_create`. */
 export const CREATE_DESCRIPTION =
   'Watch an external source and react when something new appears there. '
   + 'Give exactly one target: github_repo (owner/name, with streams releases, tags, and/or commits; default releases) '
@@ -177,10 +181,12 @@ export const CREATE_DESCRIPTION =
   + 'and a final answer of exactly NO_REPLY sends nothing. '
   + 'Watches persist across restarts until watch_delete. For time-based checks use schedule_create instead.'
 
+/** The model-facing description of `watch_list`. */
 export const LIST_DESCRIPTION =
   'List every watch, including ones defined in the deployment configuration, with its target, action, and status '
   + '(pending events, recent batches, whether each stream is polled and has its baseline), and whether the GitHub tokens are configured.'
 
+/** The model-facing description of `watch_delete`. */
 export const DELETE_DESCRIPTION =
   'Delete a watch created with watch_create: its repository stops being polled and its pending events are dropped. '
   + 'Watches defined in the deployment configuration cannot be deleted.'

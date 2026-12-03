@@ -4,8 +4,11 @@ import type { Subscription, SubscriptionView } from '@deepseek-ai/dsh-event-bus'
 import type { CredentialStatus, PollStatus, RepoStream, WatchedRepo } from '@deepseek-ai/dsh-github-sensor'
 import { REPO_STREAMS, streamId } from '@deepseek-ai/dsh-github-sensor/streams'
 
+/** An `owner/name` GitHub repository. */
 export const REPO_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
+/** The event kinds a GitHub notifications watch subscribes to. */
 export const NOTIFICATION_KINDS = ['github.notification.*']
+/** The event kind each polled repository stream publishes. */
 export const KIND_OF_STREAM: Record<RepoStream, string> = { releases: 'github.release', tags: 'github.tag', commits: 'github.commit' }
 /** Characters of session instructions quoted in an audit note. */
 const AUDIT_INSTRUCTION_CHARS = 200
@@ -79,7 +82,13 @@ function describeTarget(target: TargetView): string {
   }
 }
 
-/** Audit note lines naming a watch's target, action, and (bounded, single-line) instructions. */
+/**
+ * Audit note lines naming a watch's target, action, and (bounded, single-line) instructions.
+ * @param target - what the watch watches.
+ * @param action - what a matching event does.
+ * @param instructions - the Session instructions, if the action starts one.
+ * @returns one line per fact.
+ */
 export function auditLines(target: TargetView, action: string, instructions: string | undefined): string[] {
   const lines = [`target: ${describeTarget(target)}`, `action: ${action}`]
   if (instructions !== undefined) {
@@ -89,7 +98,12 @@ export function auditLines(target: TargetView, action: string, instructions: str
   return lines
 }
 
-/** Audit note lines of a watch that watch_delete just removed, from the state read before removal. */
+/**
+ * Audit note lines of a watch that watch_delete just removed, from the state read before removal.
+ * @param subscription - the bus subscription, if it existed.
+ * @param repoWatch - the sensor's repository watch, if it existed.
+ * @returns one line per fact; none when neither existed.
+ */
 export function deletedLines(subscription: SubscriptionView | undefined, repoWatch: WatchedRepo | undefined): string[] {
   if (subscription !== undefined) {
     const session = subscription.action === 'session' ? subscription.session : undefined
@@ -134,7 +148,12 @@ function pollingOf(target: TargetView, sensor: SensorSnapshot): PollingView[] | 
   })
 }
 
-/** Project one bus subscription and its sensor state into the model-facing view. */
+/**
+ * Project one bus subscription and its sensor state into the model-facing view.
+ * @param subscription - the bus subscription.
+ * @param sensor - the sensor's current state.
+ * @returns the view the model reads.
+ */
 export function viewOf(subscription: SubscriptionView, sensor: SensorSnapshot): WatchView {
   const watch = sensor.repos.find(repo => repo.origin === 'agent' && repo.ref === subscription.id)
   const target = targetOf(subscription, watch)

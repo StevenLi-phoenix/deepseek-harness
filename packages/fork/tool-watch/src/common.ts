@@ -8,12 +8,22 @@ import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { GenericCallView } from '@deepseek-ai/dsh-tools'
 import type { Config } from './index.ts'
 
+/** The output schema of a refused call whose code is one of `Codes`. */
+export interface ErrorSchema<Codes extends readonly string[]> {
+  readonly type: 'object'
+  readonly additionalProperties: false
+  readonly properties: {
+    readonly code: { readonly type: 'string'; readonly required: true; readonly enum: Codes }
+    readonly message: { readonly type: 'string'; readonly required: true }
+  }
+}
+
 /**
  * The output schema of a refused call: `{ code, message }`.
  * @param codes - the error codes the tool answers with.
  * @returns the object schema.
  */
-export function errorSchema<const Codes extends readonly string[]>(codes: Codes) {
+export function errorSchema<const Codes extends readonly string[]>(codes: Codes): ErrorSchema<Codes> {
   return {
     type: 'object',
     additionalProperties: false,
@@ -72,12 +82,21 @@ export function ownerAudit(ctx: Context): (sessionId: string | undefined, id: st
   }
 }
 
+/** The Session settings a new `session` watch or route starts with. */
+export interface SessionDefaults {
+  readonly workspacePath: Config['defaultWorkspacePath']
+  readonly agentPreset: Config['defaultAgentPreset']
+  readonly permissionPreset: Config['defaultPermissionPreset']
+  readonly maxPromptEvents: Config['defaultMaxPromptEvents']
+  readonly maxTextChars: Config['defaultMaxTextChars']
+}
+
 /**
  * The Session settings of a new `session` watch or route that a call does not give.
  * @param config - the plugin's defaults.
  * @returns workspace, agent preset, permission preset, and the prompt's event and character limits.
  */
-export function sessionDefaults(config: Config) {
+export function sessionDefaults(config: Config): SessionDefaults {
   return {
     workspacePath: config.defaultWorkspacePath,
     agentPreset: config.defaultAgentPreset,
