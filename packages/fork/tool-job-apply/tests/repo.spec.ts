@@ -157,6 +157,34 @@ describe('JobRepository.read', () => {
     await expect(repo.read(path)).resolves.toBe('fixture text\n')
   })
 
+  it('maps the clone-absolute path a worker copies from its context onto the clone', async () => {
+    await mkdir(join(root, '.agents/skills/job-apply/references'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/references/candidate.md'), 'candidate facts\n')
+    await symlink(root, join(fixture, 'clone-spelled'))
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('job-absolute'), agentOptions: { provider: 'mock', model: 'mock' },
+        setup: async (scope) => { await scope.plugin(JobTools, { root, mode: 'apply' }) },
+      })
+      const read = async (path: string) => (await ctx.tools.execute({
+        agent, signal, calls: [{ type: 'tool-call', id: ToolCallId('job-repo-read'), name: 'job_repo', arguments: JSON.stringify({ operation: 'read', path }) }],
+      })).results[0]?.result
+      const found = await read(`${root}/.agents/skills/job-apply/references/candidate.md`)
+      expect(found).toMatchObject({ isError: false })
+      expect(JSON.stringify(found)).toContain('candidate facts')
+      // A bare path the skill names is not a file of the clone, and another tree is not silently rewritten.
+      expect(await read('references/candidate.md')).toMatchObject({ isError: true })
+      expect(await read('/srv/elsewhere/TODO.md')).toMatchObject({ isError: true })
+      // The prefix only maps the configured clone: the same files behind another path stay unreachable.
+      expect(await read(`${join(fixture, 'clone-spelled')}/TODO.md`)).toMatchObject({ isError: true })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reads the specified line range of an allowlisted file', async () => {
     await mkdir(join(root, '.agents/skills/job-apply/references'), { recursive: true })
     await writeFile(join(root, '.agents/skills/job-apply/references/Guide v2.md'), 'one\n二\nthree\n')

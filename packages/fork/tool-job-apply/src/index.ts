@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -33,6 +34,11 @@ export const Config: z<Config> = z.object({
   root: z.string().required(), mode: z.union(['apply', 'inbox', 'lead']).default('apply'), batchRunbook: z.string(),
   screenWrites: z.boolean().default(false),
 })
+
+/** The slash form of the clone root: a worker that names the clone absolutely is naming these files, not another tree. */
+function clonePrefix(root: string): string {
+  return `${resolve(root)}/`
+}
 
 /** The slice of `ctx.contentGuard` the cover-letter check uses; the guard is a fork service this package does not import. */
 interface WriteGuard {
@@ -243,7 +249,10 @@ export function apply(ctx: Context, config: Config): void {
     async execute(raw, { signal }) {
       const { operation } = raw
       // Each operation reads only its own fields; see present().
-      const { path, text, oldText, start, limit, message, paths } = present(raw)
+      // Workers spell the clone absolutely, as the skill names it; the tool has one root, so strip that prefix.
+      const presented = present(raw)
+      if (presented.path?.startsWith(clonePrefix(config.root))) presented.path = presented.path.slice(clonePrefix(config.root).length)
+      const { path, text, oldText, start, limit, message, paths } = presented
       if (operation === 'read_runbook' || operation === 'write_runbook') {
         /* v8 ignore next -- the operation enum admits runbook operations only when batchRunbook is set, and execute validates it */
         if (batchRunbook === undefined) throw new Error('The fixed batch runbook is only available to job-lead.')
