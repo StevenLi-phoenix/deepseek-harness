@@ -8,7 +8,7 @@
   background-clip: padding-box;
   box-sizing: border-box;
   padding: 0 8px;
-  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px));
+  padding-inline-start: calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset) + var(--dsh-workspace-indent, 0px) + var(--dsh-session-indent, 0px));
   cursor: pointer;
   -webkit-user-select: none;
   user-select: none;
@@ -127,6 +127,20 @@
 
 .sessionRow .title {
   margin: 0 12px 0 var(--dsh-sidebar-label-gap);
+}
+
+.scheduledRow {
+  gap: var(--dsh-sidebar-label-gap);
+}
+
+.sessionRow.scheduledRow .title {
+  margin: 0;
+}
+
+@media (hover: hover) {
+  .scheduledRow:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .slot {

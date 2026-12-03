@@ -47,6 +47,8 @@ View options also choose a Session type: **All sessions** (the default), **Autom
 
 The selected blank **New Session** retains its provisional first slot and cannot be dragged; after its first prompt it becomes an ordinary draggable row, retaining that position in Manual or following its current timestamp in Last updated. A collapsed-group drag uses the target Session identity and keeps the source visible. Session display orders for real Workspaces, Ungrouped, and the flat list are browser-local; Workspace group drag order remains Host-durable.
 
+Repeated automated runs with titles ending exactly in ` · YYYY-MM-DD HH:mm` share one collapsed row when their base title, preset, origin, and Workspace match; unassigned runs also need the same working directory. The row shows the number of runs and the newest run's time and status. Expand it to open and manage individual runs in scheduled-minute order, newest first. These child rows can be dragged elsewhere as copies but are not reordered within the batch. Search still lists individual Sessions and expands the matching batch when a result opens. Sessions with a human prompt, unknown prompt history, or no matching run stay individual rows. The Session catalog does not expose a schedule ID, so separate schedules with identical grouping fields cannot be distinguished.
+
 Every non-blank, unarchived Session row in the tree and the single list also drags its Session id as `application/x-dsh-session`, whether or not it can be reordered. The drag allows `copy`, plus `move` while the row can be reordered. When a drop target outside the list accepts the copy, the pending reorder is discarded.
 
 ### Workspace hierarchy
