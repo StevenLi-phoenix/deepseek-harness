@@ -128,9 +128,14 @@ describe.skipIf(!hasPwsh)('persistent pwsh through a real cordis.yml Loader comp
       '    shellDialect: pwsh',
       '    pollIntervalMs: 10',
       '    exactProbeAfterMs: 20',
-      // The silence tier keeps its product default; the case body records each
-      // send's wait reason, which pins the controlled-prompt fast path directly
-      // instead of relying on how long silence would take to settle.
+      // The case body records each send's wait reason, which pins the
+      // controlled-prompt fast path directly instead of relying on how long
+      // silence would take to settle. The silence tier is twice its 3 s product
+      // default: pwsh's cold first command prints nothing for 2.6 to 3.4 s on a
+      // 4-vCPU hosted runner and settled as inferred_idle at the default.
+      // Startup advances on the same tier twice per session, so each of the
+      // two sessions here starts in about 13 s.
+      '    idleSilenceMs: 6000',
       '    handoffGraceMs: 300',
       // promptTailGraceMs keeps its product default (0): the self-hosted Windows failures of
       // 2026-09-25..27 settled at the plain silence bound with the tolerance present and absent

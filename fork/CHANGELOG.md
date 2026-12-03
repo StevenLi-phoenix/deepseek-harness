@@ -54,6 +54,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - Re-acknowledge the fork's four message-source roots after upstream's `2026-11-24-todo-reminder-source` (2026-12-01). Both histories had used the same predecessor; only the fork record's predecessor links changed, and both original schema snapshots remain.
 
 ### Fixed
+- The persistent pwsh composition spec waits 6 s of silence before inferring idle (2026-12-03): pwsh's cold first command is silent for about 3 s on hosted runners, the 3 s product default called the shell idle, and the spec's settle-reason check failed in 3 of about 70 Fork CI runs. A first attempt at 30 s stretched startup, which advances on the same bound, past the spec's limit and was reverted.
 - Job-apply guard lets salary fields such as `Desired Pay *`, `What is your desired pay?` and `Pay expectations:` take input instead of refusing them as payments.
 - A `job-mail` Session triages only the threads its events name (2026-12-03): the first three swept every unlabeled thread at once, so they overlapped, the Gmail per-minute quota refused 16 calls, one bulk-labeled 837 threads it had not read (course mail among them), and the owner heard about the same thread twice. The batch's worker keeps the sweep.
 - Fork services lose no data and leak no work on these paths (2026-12-03, from a review of `packages/fork`):
