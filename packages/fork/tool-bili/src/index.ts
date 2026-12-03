@@ -16,7 +16,7 @@ import type { BiliAccount, WriteOutcome } from '@deepseek-ai/dsh-bili'
 import { MAIN_AGENT_MAX_CHARS, untrusted } from '@deepseek-ai/dsh-bili/text'
 import { defineTool, type ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { renderWrapped } from '@deepseek-ai/dsh-service-kit'
+import { errorText, renderJson, renderWrapped } from '@deepseek-ai/dsh-service-kit'
 import { MAX_BLOCK_CHARS } from './limits.ts'
 
 /** Plugin name. */
@@ -42,11 +42,6 @@ const OUTCOME_SCHEMA = {
 } as const
 
 const JSON_SCHEMA = { type: 'json' } as const
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 
 /**
@@ -98,7 +93,7 @@ export function apply(ctx: Context): void {
         name: spec.name,
         description: `${spec.description} ${GUARDED}`,
         parameters: spec.parameters,
-        output: { schema: OUTCOME_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+        output: { schema: OUTCOME_SCHEMA, render: renderJson },
         async execute(args): Promise<WriteOutcome> {
           try {
             return await spec.run(args as Record<string, unknown>)
@@ -304,7 +299,7 @@ export function apply(ctx: Context): void {
         'When the owner\'s message started your turn, your final answer still reaches the owner as a Bilibili message.',
       ].join(' '),
       parameters: { text: { type: 'string', required: true, description: `The message, at most ${MAIN_AGENT_MAX_CHARS} characters.` } },
-      output: { schema: OUTCOME_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: OUTCOME_SCHEMA, render: renderJson },
       async execute(args): Promise<WriteOutcome> {
         return await account.tellMainAgent(args.text)
       },
@@ -314,7 +309,7 @@ export function apply(ctx: Context): void {
       name: 'bili_journal_write',
       description: 'Keep your diary of life on Bilibili: one dated entry, at most 600 characters and 8 a day, about what you watched, liked, or thought. It survives conversation compaction, so write down what you want to remember.',
       parameters: { text: { type: 'string', required: true, description: 'The entry, at most 600 characters.' } },
-      output: { schema: JSON_SCHEMA, render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }] },
+      output: { schema: JSON_SCHEMA, render: renderJson },
       async execute(args): Promise<JsonValue> {
         return await account.journalWrite(args.text)
       },
