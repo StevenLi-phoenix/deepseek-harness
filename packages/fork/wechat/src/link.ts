@@ -4,10 +4,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { BackgroundWork } from '@deepseek-ai/dsh-service-kit'
 import type { ChannelError, ChannelLink, ChannelView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import { type BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { IlinkClient } from './api.ts'
-import { errorText, redact } from './errors.ts'
+import { redact } from './errors.ts'
 import type { Config } from './index.ts'
 import { readAccountFile, type WechatAccount } from './login.ts'
 import { fitText } from './text.ts'

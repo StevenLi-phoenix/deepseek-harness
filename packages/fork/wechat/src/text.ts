@@ -382,9 +382,6 @@ const SENT_PHRASES: Record<SentKind, string> = {
   digest: 'a digest of messages that had waited for the owner',
 }
 
-/** Stamps and gap lengths come from time-gap, so the WeChat time check and every other Session's read alike. */
-export { formatGap, formatStamp } from '@deepseek-ai/dsh-time-gap/format'
-
 /**
  * What the chat Session reads before an owner message that ends a quiet spell, so that it neither
  * takes the message for an answer to whatever came last nor guesses the time. All times come from

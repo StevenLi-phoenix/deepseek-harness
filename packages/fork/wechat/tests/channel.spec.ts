@@ -1444,6 +1444,30 @@ describe('WechatChannel account', () => {
 })
 
 describe('WechatChannel long-poll', () => {
+  it('stops handling the batch without a warning when the channel is stopping as a message fails', async () => {
+    const h = await harness()
+    vi.spyOn(h.channel['window'], 'recordActivity').mockImplementationOnce(() => {
+      h.channel['stopping'] = true
+      return Promise.reject(new Error('storage closed'))
+    })
+    h.ilink.updates([textMessage(OWNER, 'first', 'ctx-first'), textMessage(OWNER, 'second', 'ctx-second')])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.logs.filter(line => line.type === 'warn')).toEqual([])
+    expect(h.sessions.prompts).toEqual([])
+  })
+
+  it('logs a message whose handling failed and goes on with the rest of the batch, without backing off', async () => {
+    const h = await harness()
+    vi.spyOn(h.channel['window'], 'recordActivity').mockRejectedValueOnce(new Error('disk full'))
+    h.ilink.updates([textMessage(OWNER, 'first', 'ctx-first'), textMessage(OWNER, 'second', 'ctx-second')])
+    await vi.advanceTimersByTimeAsync(0)
+    const warnings = h.logs.filter(line => line.type === 'warn').map(line => line.text)
+    expect(warnings).toEqual(['wechat: handling an owner message failed: disk full'])
+    expect(h.sessions.prompts).toHaveLength(1)
+    expect(JSON.stringify(h.sessions.prompts)).toContain('second')
+    expect(h.channel['link'].status().failures).toBe(0)
+  })
+
   it('backs off after failures and recovers', async () => {
     const h = await harness()
     h.ilink.reply('ilink/bot/getupdates', { status: 500 }, new TypeError('fetch failed'))

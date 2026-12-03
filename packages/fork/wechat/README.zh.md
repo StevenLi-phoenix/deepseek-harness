@@ -125,7 +125,7 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 | [`src/outbox.ts`](src/outbox.ts) | `deliver()`：拆分、为睡眠和为某个时间的暂缓、发出或排队，以及 `flushOutbox()` 的摘要 |
 | [`src/outgoing.ts`](src/outgoing.ts) | 用 `wechat_send_file` 发的文件，以及最终回答里的本地图片 |
 | [`src/window.ts`](src/window.ts) | 回复窗口：状态、每次发送及其计数、对话动态、供引用读回的已发文字，以及重启提示 |
-| [`src/errors.ts`](src/errors.ts) | 错误文字与 bot token 的遮挡 |
+| [`src/errors.ts`](src/errors.ts) | bot token 的遮挡 |
 | [`src/api.ts`](src/api.ts) | 最小的 iLink 客户端，每个请求有独立时限；错误信息从不包含 token |
 | [`src/login.ts`](src/login.ts) | 二维码登录状态机、终端登录命令、`saveLogin()`（两种登录共同写入的账号文件）、账号文件 |
 | [`src/login-session.ts`](src/login-session.ts) | 设置页驱动的那一个二维码登录：`waiting`、`scanned`、`needs-code`、`expired`、`done`、`failed`；转交验证数字；经 `saveLogin()` 写账号，并通知通道重读 |
