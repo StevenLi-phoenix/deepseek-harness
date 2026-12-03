@@ -273,11 +273,55 @@ function noCodeShape(subject: string, body: string): string {
 const VERIFY_PATH = new RegExp(String.raw`(?:^|[/_-])(?:verif(?:y|ication)|activate|confirm|validate|magic[-_]?link|sso|sign[-_]?in`
   + String.raw`|reset(?:[-_]?password)?|password[-_]?reset|forgot[-_]?password)(?:[/.?_&-]|$)`, 'iu')
 
+/** Run lengths of a Proofpoint v3 `**X` marker: A..Z, a..z, 0..9, -, _ stand for 2 through 65 replaced characters. */
+const PROOFPOINT_RUNS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+const PROOFPOINT_V3 = /^\/v3\/__(.+?)__;([A-Za-z0-9_-]*)!/su
+
+/**
+ * NYU's Proofpoint gateway rewrites every link in mail that reaches the job mailbox: Paradox.ai's verification link arrived
+ * as https://urldefense.proofpoint.com/v2/url?u=… (2026-12-03), so the sender check saw only the gateway's host and the
+ * worker got nothing. The original link is carried in the wrapper; it is decoded here and then judged like any other link.
+ * @param url - a parsed link from the message body.
+ * @returns the link the gateway wrapped, the link itself when it is not a Proofpoint wrapper, or null when a wrapper does
+ * not decode.
+ */
+export function unwrapProofpoint(url: URL): URL | null {
+  const host = url.hostname
+  if (host !== 'urldefense.proofpoint.com' && host !== 'urldefense.com') return url
+  if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/v2/')) {
+    const wrapped = url.searchParams.get('u')
+    if (wrapped === null) return null
+    try {
+      return URL.parse(decodeURIComponent((url.pathname.startsWith('/v2/') ? wrapped.replaceAll('-', '%').replaceAll('_', '/') : wrapped)))
+    } catch {
+      return null
+    }
+  }
+  const v3 = PROOFPOINT_V3.exec(url.href.slice(url.origin.length))
+  if (v3 === null) return null
+  const [, inner = '', encoded = ''] = v3
+  const replaced = Buffer.from(encoded, 'base64url').toString('utf8').match(/[\s\S]/gu) ?? []
+  const parts: string[] = []
+  let at = 0
+  let last = 0
+  for (const marker of inner.matchAll(/\*(\*.)?/gu)) {
+    const run = marker[1]
+    const length = run === undefined ? 1 : PROOFPOINT_RUNS.indexOf(run.slice(1)) + 2
+    if ((run !== undefined && length < 2) || at + length > replaced.length) return null
+    parts.push(inner.slice(last, marker.index), replaced.slice(at, at + length).join(''))
+    at += length
+    last = marker.index + marker[0].length
+  }
+  parts.push(inner.slice(last))
+  return URL.parse(parts.join(''))
+}
+
 function linkFrom(subject: string, body: string, lookup: VerificationLookup): string | undefined {
   const matches = [...body.matchAll(URL_TEXT)]
   for (const match of matches) {
     const raw = match[0].replace(/[.,;!]+$/u, '')
-    const url = URL.parse(raw)
+    const parsed = URL.parse(raw)
+    const url = parsed === null ? null : unwrapProofpoint(parsed)
     if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '' || !lookup.allowsLinkHost(url.hostname)) continue
     const before = body.slice(Math.max(0, match.index - 100), match.index)
     const worded = (text: string) => VERIFY.test(text) || RESET.test(text)

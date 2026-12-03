@@ -389,6 +389,43 @@ describe('verification-only mode', () => {
     expect(h.gmail.verificationCode).not.toHaveBeenCalled()
   })
 
+  it('accepts the employer\'s recruiting mail domain an Oracle page names, as Nabors mails from naborscloud.com', async () => {
+    // 2026-12-03 08:50 ET: Nabors' Oracle Cloud HCM site mailed its code from no-reply@naborscloud.com; its pages link nabors.com,
+    // and the worker's oraclecloud.com lookup found nothing.
+    const h = await mount('ekfz.fa.us2.oraclecloud.com', true, 'verification-only', ['www.nabors.com', 'www.linkedin.com'])
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup.domain).toBe('naborscloud.com')
+      expect(lookup.allowsLinkHost('ekfz.fa.us2.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('evil.example')).toBe(false)
+      return { ...RESULT, domain: 'naborscloud.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'naborscloud.com' })).value).toMatchObject({ found: true, from_domain: 'naborscloud.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s vouched by the %s page')
+    const short = await mount('ekfz.fa.us2.oraclecloud.com', true, 'verification-only', ['ab.com'])
+    expect((await short.invoke({ ...ARGS, sender_domain: 'abcloud.com' })).value).toMatchObject({ error: 'domain_mismatch' })
+    for (const sender_domain of ['naborsevil.com', 'nabors.evil.com', 'linkedincloud.com', 'naborscloud.net']) {
+      expect((await h.invoke({ ...ARGS, sender_domain })).value).toMatchObject({ error: 'domain_mismatch' })
+    }
+    h.gmail.verificationCode.mockResolvedValue(null)
+    expect((await h.invoke({ ...ARGS, sender_domain: 'oraclecloud.com' })).value)
+      .toEqual({ ...NO_CODE, hint: expect.stringContaining('employer\'s own domain') as string })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code found nothing from %s itself; pointed the worker at the employer domain')
+  })
+
+  it('accepts Amazon\'s A to Z code from its pinned amazon.dev mail host on the sign-in page', async () => {
+    // 2026-12-02 13:12 ET: atozpublic.idprism-auth.amazon.com sent its code from noreply@portal-na.idprism-auth.amazon.dev.
+    const h = await mount('atozpublic.idprism-auth.amazon.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'amazon.dev', senderHost: 'portal-na.idprism-auth.amazon.dev' })
+      return { ...RESULT, domain: 'amazon.dev' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'amazon.dev' })).value).toMatchObject({ found: true, from_domain: 'amazon.dev' })
+    h.gmail.verificationCode.mockResolvedValue(null)
+    expect((await h.invoke({ ...ARGS, sender_domain: 'amazon.com' })).value)
+      .toEqual({ ...NO_CODE, hint: 'This site mails its codes from portal-na.idprism-auth.amazon.dev: call again with sender_domain amazon.dev.' })
+    expect((await (await mount('careers.other.com')).invoke({ ...ARGS, sender_domain: 'amazon.dev' })).value).toEqual(MISMATCH)
+  })
+
   it('accepts the employer sender a Salesforce Site links to, as Sage mails from careers.sage.com', async () => {
     // Live Sage fRecruit form, 2026-11-27 20:15: the worker asked for the ATS domain and found nothing.
     const h = await mount('sagehr.my.salesforce-sites.com', true, 'verification-only', ['www.sage.com', 'www.sagepeople.com', 'www.linkedin.com'])

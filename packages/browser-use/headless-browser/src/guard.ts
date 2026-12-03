@@ -799,7 +799,7 @@ export class ActionGuard {
   #refuse(action: GuardAction, input: Omit<Refusal, 'hint'>): Decision {
     const hint = this.#jobApplyPolicy && input.rule === 'sensitive'
       ? 'Job-apply cannot act on this control. Do not retry with another selector, accessibility id, or point.'
-      : input.coveredBy !== undefined ? COVERED_HINT
+      : input.coveredBy !== undefined ? input.factors?.ariaHidden === 0 ? MODAL_HINT : COVERED_HINT
         : input.rule === 'visibility' && input.factors !== undefined && undrawn(input.factors) ? UNDRAWN_HINT : HINTS[input.rule]
     const refusal: Refusal = { ...input, hint }
     this.#emit({
@@ -825,6 +825,16 @@ export class ActionGuard {
  * What the agent should do when something on top covers the target: a person
  * closes a cookie banner or dialog first, with its own visible button.
  */
+/**
+ * A target that is both covered and hidden from assistive technology sits behind an open modal dialog, which hides the rest
+ * of the page while it is up: Staples' Oracle HCM terms dialog stayed open over the Next button (2026-12-02), and the worker
+ * read the refusal as a guard fault instead of closing the dialog.
+ */
+const MODAL_HINT = 'A dialog is open over the page (coveredBy names text inside it), and the page behind it, this element '
+  + 'included, is hidden until it closes. Finish that dialog first with its own visible button (Accept, Agree, I Agree, Done, '
+  + 'Close or the X), read the page again to see it is gone, then retry this action. Do not reach the covered element another '
+  + 'way (another selector or id for it, or its coordinates).'
+
 const COVERED_HINT = 'Something on top covers this element (coveredBy names it). If that is the box the page draws for this same control (a styled dropdown, picker or upload button over the real one), act on that box, since it is what a person clicks: click it, then type into the search box or pick the option it opens. If it is a cookie banner, consent prompt or dialog the owner would close first, close it with its own visible button (accept, reject or close), then retry this action. Do not reach the covered element itself another way (another selector or id for it, or its coordinates).'
 
 /**
