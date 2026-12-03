@@ -52,7 +52,7 @@ const want = ["[新问题] level=warn first", "[旧问题重现] level=error sec
 if (JSON.stringify(texts) !== JSON.stringify(want)) throw new Error(`events ${JSON.stringify(texts)}`)
 if (new Set(events.map(event => event.key)).size !== 3) throw new Error("event keys repeat")
 for (const event of events) {
-  if (event.kind !== "host.ams.warn" || event.subject !== "ams" || event.title !== event.text) throw new Error(`event ${JSON.stringify(event)}`)
+  if (event.kind !== "host.ams.finding" || event.subject !== "ams" || event.title !== event.text) throw new Error(`event ${JSON.stringify(event)}`)
 }
 ' "$WORK/received.jsonl" || fail "the route did not receive the three lines once each, in order"
 [ "$(grep -c '"push failed"' "$WORK/err.log")" -eq 1 ] || fail "one outage must log one push failure: $(cat "$WORK/err.log")"

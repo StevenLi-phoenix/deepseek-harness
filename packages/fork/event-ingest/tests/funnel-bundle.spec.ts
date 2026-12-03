@@ -83,4 +83,16 @@ describe('where each host and autocut event goes', () => {
   it('leaves a host kind outside both lists unmatched, so a new kind has to be named on purpose', () => {
     expect(routes('host', 'host.disk.low')).toEqual([])
   })
+
+  it('queues a service fault for the repair Session only, and the desk hears the repair\'s answer', () => {
+    expect(routes('host', 'host.ams.finding')).toEqual(['repair'])
+    expect(routes('host', 'host.dsh.finding')).toEqual(['repair'])
+    expect(routes('flow', 'flow.repair.result')).toEqual(['notify-funnel'])
+    const repair = subs.find(sub => sub.id === 'repair')!
+    expect(repair).toMatchObject({ action: 'session', coalesceMs: 600_000, maxPerHour: 2 })
+    expect(repair.session).toMatchObject({ workspacePath: '/Users/dsh-runtime/work/ci', project: 'CI', agentPreset: 'unattended', result: 'event' })
+    // A new Session per batch: a persistent one would carry every earlier repair's context into the next.
+    expect(repair.session?.persistent).toBeUndefined()
+    expect(repair.session?.instructions).toContain('ams-repair skill')
+  })
 })

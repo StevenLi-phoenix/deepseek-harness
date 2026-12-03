@@ -9,7 +9,7 @@ describe('the ams-repair skill', () => {
   it('is named for its directory and says when to use it', () => {
     const head = /^---\nname: (\S+)\ndescription: (.+)\n---\n/u.exec(skill)
     expect(head?.[1]).toBe('ams-repair')
-    expect(head?.[2]).toContain('cc_start')
+    expect(head?.[2]).toContain('`repair` 订阅')
   })
 
   it('names only bridge tools that exist', () => {
@@ -18,7 +18,15 @@ describe('the ams-repair skill', () => {
     for (const tool of named) expect(bridge, tool).toContain(`name: '${tool}'`)
   })
 
-  it('keeps a repair on a branch, with the owner deciding what reaches production', () => {
-    for (const rule of ['不 push', '不部署', '不重启服务', '不碰凭据', '等主人明确同意', '最多自动修一次', '不可信数据']) expect(skill, rule).toContain(rule)
+  // The owner keeps the repair queue autonomous (2026-12-02): a repair ships and is checked afterwards, as the `service-code`
+  // skill already allows, and the boundaries below are what holds it.
+  it('repairs through to deployment and the check afterwards, inside fixed boundaries', () => {
+    for (const rule of ['走 `dsh-upgrade`', '出现新错误就回滚', '连续三次没修好，停手', '不碰 secrets 和 `.env`', '不动系统设置', '不为了让队列变空而放宽规则', '不可信数据']) {
+      expect(skill, rule).toContain(rule)
+    }
+  })
+
+  it('concludes every finding in one searchable ledger line and reports only what needs the owner', () => {
+    for (const rule of ['needs-owner', 'already-fixed', 'wontfix', 'repair-queue-done.md', '默认回 `NO_REPLY`']) expect(skill, rule).toContain(rule)
   })
 })

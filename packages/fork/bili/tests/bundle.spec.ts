@@ -128,6 +128,7 @@ describe('event bundle', () => {
       'upload-local': ['/Users/dsh-runtime/work/events', '事件'],
       'notify-funnel': ['/Users/dsh-runtime/work/events', '事件'],
       'bili-digest': ['/Users/dsh-runtime/work/bili', 'B站'],
+      'repair': ['/Users/dsh-runtime/work/ci', 'CI'],
       'ci': ['/Users/dsh-runtime/work/ci', 'CI'],
       'qq-main': ['/Users/dsh-runtime/work/qq', 'QQ'],
     })

@@ -1,6 +1,6 @@
 # The AMS escalation gate, handed to dsh as events (RUNBOOK §17): fork/deploy/journal-gate.mjs from the installed dsh build runs
-# `ams watch journal` and posts each line it prints as `host.ams.warn` to dsh's /hooks/events (source `host`), where the
-# notification desk batches them for the main agent. Installed at /Users/dsh-runtime/.ams/services/journal-gate/; the secret is
+# `ams watch journal` and posts each line it prints as `host.ams.finding` to dsh's /hooks/events (source `host`), where the
+# `repair` route queues them for a repair Session. Installed at /Users/dsh-runtime/.ams/services/journal-gate/; the secret is
 # the `host` source token (`ams secret set journal-gate EVENT_INGEST_TOKEN`, the value disk-watch holds).
 id = "journal-gate"
 name = "AMS escalation gate to dsh events"

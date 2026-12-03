@@ -28,7 +28,7 @@ const subs = inserted.find(row => row.id === 'event-bus')!.config!.subscriptions
 const sources = inserted.find(row => row.id === 'event-ingest')!.config!.sources!
 
 describe('warnings no longer have a DSH source', () => {
-  it('has no warn source or subscription: warnings go to the AMS intake, and the findings of the gate reach the desk as host.ams.warn', () => {
+  it('has no warn source or subscription: warnings go to the AMS intake, and the findings of the gate reach the repair route as host.ams.finding', () => {
     expect(sources.map(source => source.id)).not.toContain('warn')
     expect(subs.map(sub => sub.id)).not.toContain('warn')
     expect(JSON.stringify(inserted)).not.toContain('EVENT_INGEST_TOKEN_WARN')

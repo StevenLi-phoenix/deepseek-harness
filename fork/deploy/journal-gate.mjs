@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Hands the AMS escalation gate's findings to dsh as events. It runs the command after `--` (on the mini:
 // `ams watch journal`, which prints one line per new cause, per cause back after 12 hours, per flapping cause, and
-// per service that is down or just restarted) and posts each stdout line as one `host.ams.warn` event to dsh's
-// event-ingest route (source `host`), where the notification desk batches them. No model runs unless a line
-// arrives. Runs as an AMS service (dsh-runtime), so AMS restarts it and the gate; no launchd job of its own.
+// per service that is down or just restarted) and posts each stdout line as one `host.ams.finding` event to dsh's
+// event-ingest route (source `host`), where the `repair` route queues them for a repair Session. No model runs
+// unless a line arrives. Runs as an AMS service (dsh-runtime), so AMS restarts it and the gate; no launchd job of its own.
 // A line that cannot be posted waits in memory (at most JOURNAL_GATE_QUEUE lines, oldest dropped) and is retried
 // every JOURNAL_GATE_RETRY_S seconds. One outage logs one "push failed" at level "error"; the AMS rules file must
 // ignore that message of this service, or the gate reports its own outage once.
@@ -16,7 +16,7 @@ import { createInterface } from 'node:readline'
 
 const URL = process.env.EVENT_INGEST_URL || 'http://127.0.0.1:3081/hooks/events'
 const TOKEN = (process.env.EVENT_INGEST_TOKEN || '').trim()
-const KIND = process.env.JOURNAL_GATE_KIND || 'host.ams.warn'
+const KIND = process.env.JOURNAL_GATE_KIND || 'host.ams.finding'
 const SUBJECT = process.env.JOURNAL_GATE_SUBJECT || 'ams'
 const QUEUE_MAX = Number(process.env.JOURNAL_GATE_QUEUE || '200')
 const RETRY_S = Number(process.env.JOURNAL_GATE_RETRY_S || '30')
