@@ -83,7 +83,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-每次调用返回一个 JSON 文本块：`{ "path", "format": "mp3" | "wav", "bytes", "provider", "sent"? , "notSent"? }`，其中 `sent` 是发出的类型，`notSent` 是没发出的原因（`reply window expired`、`the owner has not written yet`、`the WeChat channel is not mounted`，以及 `wechat_send_file` 报告的其他原因）；或者 `{ "error": "<原因>" }`，例如 `speech is turned off (voice tts.enabled is false)`、`the text is 300 characters; speech takes at most 200, so say it in parts`、`speech failed (feiyu: …; mac-mini: …)`。
+每次调用返回一个 JSON 文本块：`{ "path", "format": "mp3" | "wav", "bytes", "provider", "sent"? , "notSent"? }`，其中 `sent` 是发出的类型，`notSent` 是没发出的原因（`reply window expired`、`the owner has not written yet`、`the WeChat channel is not mounted`，以及 `wechat_send_file` 报告的其他原因）；或者 `{ "error": "<原因>" }`，例如 `speech is turned off (voice tts.enabled is false)`、`the text is 300 characters; speech takes at most 200, so say it in parts`、`speech failed (feiyu: …; mac-mini: …)`，或合成之后渠道的 `sendFile` 抛错时的 `the audio was saved to <path> but sending it failed: <原因>`。
 
 #### Token 影响
 

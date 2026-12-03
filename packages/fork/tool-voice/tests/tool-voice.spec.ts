@@ -41,8 +41,28 @@ describe('speak', () => {
     expect(ctx.tools.getAll().map(schema => schema.name)).toContain('speak')
     expect(await call({ text: '魔女大人，巡逻完毕。' })).toMatchObject({ value: { path: spoken.path, format: 'mp3', bytes: 1234, provider: 'feiyu', sent: 'file' } })
     expect(speak.mock.calls[0]![0]).toBe('魔女大人，巡逻完毕。')
-    expect(sendFile.mock.calls).toEqual([[spoken.path]])
+    expect(sendFile.mock.calls).toEqual([[spoken.path, undefined]])
     expect(logs.some(line => line.startsWith('info: tool-voice: spoke 10 chars'))).toBe(true)
+  })
+
+  it('passes the calling Session, so this turn\'s answer does not send the same file twice', async () => {
+    const sendFile = vi.fn(async (_path: string, _sessionId?: string) => ({ sent: 'file', name: 'a.mp3', bytes: 1234 }))
+    const { ctx } = await mount({ voice: { ttsEnabled: true, speak: async () => spoken }, notifier: { send: vi.fn(), sendFile } })
+    await ctx.tools.execute({
+      signal: new AbortController().signal,
+      agent: { session: { id: 'chat-1' } } as never,
+      calls: [{ type: 'tool-call', id: ToolCallId('speak-chat'), name: 'speak', arguments: JSON.stringify({ text: '你好' }) }],
+    })
+    expect(sendFile).toHaveBeenCalledWith(spoken.path, 'chat-1')
+  })
+
+  it('names the saved file and logs when sending it throws after the synthesis', async () => {
+    const { call, logs } = await mount({
+      voice: { ttsEnabled: true, speak: async () => spoken },
+      notifier: { send: vi.fn(), sendFile: async () => { throw new Error('socket closed') } },
+    })
+    expect(await call({ text: '你好' })).toMatchObject({ value: { error: `the audio was saved to ${spoken.path} but sending it failed: socket closed` } })
+    expect(logs).toContain(`warn: tool-voice: sending ${spoken.path} failed: socket closed`)
   })
 
   it('keeps the file and says why when the channel cannot send it', async () => {
