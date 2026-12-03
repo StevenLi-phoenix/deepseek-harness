@@ -167,7 +167,7 @@ describe('start and stop', () => {
     broken.catch(() => undefined)
     join(broken)
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.logs.some(line => line.type === 'warn' && line.text === 'bili: Sessions not claimed with the relay: storage offline')).toBe(true)
+    expect(h.logs.some(line => line.type === 'warn' && line.text === 'bili: chat Sessions not claimed with the relay: storage offline')).toBe(true)
   })
 })
 

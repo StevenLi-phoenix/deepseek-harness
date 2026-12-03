@@ -4,9 +4,10 @@
  * minute while the owner is messaging, and hands queued messages to the account's Session, oldest
  * first, while the Session is idle. It also stores the owner's main account set in Settings.
  */
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { ownerMessages, unreadMessages, type OwnerMessage } from './api.ts'
-import { errorText, type BiliCaller } from './client.ts'
+import type { BiliCaller } from './client.ts'
 import type { biliDomain } from './storage.ts'
 import { ownerPrompt } from './text.ts'
 import { formatStamp } from './time.ts'

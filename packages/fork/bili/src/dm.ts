@@ -10,7 +10,8 @@
 // Type-only: the ctx.ownerNotifier contract and the relay's channel contract.
 import type { OwnerNotifier } from '@deepseek-ai/dsh-event-bus'
 import type { RelayAnswer, RelayChannel, RelayDecision, RelayDelivery } from '@deepseek-ai/dsh-owner-relay'
-import { BiliTransportError, errorText, type RemoteBiliClient } from './client.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
+import { BiliTransportError, type RemoteBiliClient } from './client.ts'
 import { FALLBACK_TITLE, REPLY_CHARS, SHARE_FALLBACK_TITLE, codePoints, splitMessage } from './text.ts'
 import type { ShareOutcome } from './view.ts'
 

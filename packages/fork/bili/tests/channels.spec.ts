@@ -70,7 +70,7 @@ describe('the account\'s DM channel and the owner relay', () => {
 
     const again = await harness({ svc, credentials, sessions, pool: first.pool, workspace: dir })
     expect(again.ctx.ownerRelay.ownerOf('bili-1')).toBe('bili-dm')
-    expect(again.logs.some(line => line.text === 'bili: the relay carries 1 Session(s) through channel bili-dm')).toBe(true)
+    expect(again.logs.some(line => line.text === 'bili: the relay carries 1 chat Session(s) through channel bili-dm')).toBe(true)
   })
 
   it('forgets the reply mark when its turn sends nothing, so a later Web UI turn stays in the Session', async () => {
