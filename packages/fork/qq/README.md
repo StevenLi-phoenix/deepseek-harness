@@ -126,7 +126,18 @@ When `ctx.eventBus` is mounted, the observer claims each group's resident digest
 | [`src/pii.ts`](src/pii.ts) | The filter a group note passes: no person, number, address, school, or member name |
 | [`src/digest.ts`](src/digest.ts) | Transcript chunking, the digest prompt, and the model call through a Session; the `./digest` subpath, which `tool-qq` imports |
 | [`src/protocol.ts`](src/protocol.ts) | The wire protocol: zod DTOs, the version, the paths, and `FEATURE_MINOR` |
-| [`src/recorder.ts`](src/recorder.ts) | The recorder: connection, recording, backfill, media, retention, the login door, and the pushed settings |
+| [`src/recorder.ts`](src/recorder.ts) | The recorder: the connection loop and state, the pushed settings, and the public surface over the modules below |
+| [`src/recorder-ingest.ts`](src/recorder-ingest.ts) | Recording of group messages, the counters, and the unlisted-group tally |
+| [`src/recorder-reads.ts`](src/recorder-reads.ts) | The recorder's reads for the server: groups, messages, search, members, saved images, legacy state |
+| [`src/recorder-media.ts`](src/recorder-media.ts) | The download queue, the size budget, and image and voice fetching |
+| [`src/backfill.ts`](src/backfill.ts) | The gentle catch-up of missed history after a connection opens |
+| [`src/recorder-login.ts`](src/recorder-login.ts) | The login door's cached answers and the QR refresh |
+| [`src/recorder-events.ts`](src/recorder-events.ts) | The event stream's listeners and the merged per-group `messages` events |
+| [`src/recorder-config.ts`](src/recorder-config.ts) | `recorder-config.json`: load, save, and the address check |
+| [`src/connection-state.ts`](src/connection-state.ts) | `connection-state.json`: when the connection was last alive, listed groups, and backfilled |
+| [`src/retention.ts`](src/retention.ts) | Removal of expired downloads and old raw messages |
+| [`src/refs.ts`](src/refs.ts) | Message cursors, media references, and the protocol form of a stored message |
+| [`src/recorder-env.ts`](src/recorder-env.ts) | The recorder's log sink type and error text |
 | [`src/server.ts`](src/server.ts) | The recorder's socket API, event stream, and health listener |
 | [`src/client.ts`](src/client.ts) | DSH's client of that API: handshake, settings push, event stream, `recorder-down` |
 | [`src/digest-storage.ts`](src/digest-storage.ts) | DSH's storage domain `qq`: digests, notes, resident Sessions, alias salt, and the one-time takeover |

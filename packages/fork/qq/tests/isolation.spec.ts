@@ -12,7 +12,11 @@ const FORK = join(import.meta.dirname, '..', '..')
 const SRC = join(import.meta.dirname, '..', 'src')
 
 /** Modules only the recorder process may load. */
-const RECORDER_SIDE = ['store.ts', 'recorder.ts', 'server.ts', 'onebot.ts', 'media.ts', 'login.ts', 'text.ts'] as const
+const RECORDER_SIDE = [
+  'store.ts', 'recorder.ts', 'server.ts', 'onebot.ts', 'media.ts', 'login.ts', 'text.ts',
+  'backfill.ts', 'connection-state.ts', 'recorder-config.ts', 'recorder-env.ts', 'recorder-events.ts', 'recorder-ingest.ts',
+  'recorder-login.ts', 'recorder-media.ts', 'recorder-reads.ts', 'refs.ts', 'retention.ts',
+] as const
 
 /** Source without comments, so a sentence about a file is not mistaken for opening it. */
 function code(path: string): string {
@@ -61,7 +65,7 @@ describe('DSH never touches the recorder\'s data', () => {
       for (const file of sources(src)) {
         const text = code(file)
         const touches = new RegExp([
-          'dsh-qq/src/(store|recorder|server|onebot|media|login|text)\\.ts', '\\bQqStore\\b', '\\bQqRecorder\\b',
+          'dsh-qq/src/(store|recorder|server|onebot|media|login|text|backfill|connection-state|recorder-[a-z]+|refs|retention)\\.ts', '\\bQqStore\\b', '\\bQqRecorder\\b',
           'qq\\.db', 'recorder-config\\.json', 'qq/media',
         ].join('|'))
         if (touches.test(text)) offenders.push(relative(FORK, file))
