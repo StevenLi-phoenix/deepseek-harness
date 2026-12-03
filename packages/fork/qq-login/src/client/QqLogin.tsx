@@ -56,14 +56,14 @@ export type QqLoginUsedProps = Pick<
 >
 
 function QrCard({ matrix, state, translate, renewCode }: {
-  matrix: NonNullable<QqState['panel']>['login']['qr']
+  matrix: NonNullable<QqState['data']>['login']['qr']
   state: QqState
   translate: Translate
   renewCode: () => void
 }): ReactNode {
   const id = useId()
   const drawing = matrix === null ? null : qrPath(matrix)
-  const error = state.panel?.login.error ?? null
+  const error = state.data?.login.error ?? null
   return (
     <section className={css.card} aria-labelledby={id}>
       <span id={id} className={css.cardTitle}>{translate('qr.title')}</span>
@@ -77,11 +77,11 @@ function QrCard({ matrix, state, translate, renewCode }: {
             </svg>
           )}
         <div className={css.actions}>
-          <button type="button" className={css.secondary} disabled={state.codeRequested} onClick={renewCode}>
-            {translate(state.codeRequested ? 'qr.refreshing' : 'qr.refresh')}
+          <button type="button" className={css.secondary} disabled={state.busy.code === true} onClick={renewCode}>
+            {translate(state.busy.code === true ? 'qr.refreshing' : 'qr.refresh')}
           </button>
         </div>
-        {state.codeDeclined ? <p className={css.notice} role="status">{translate('qr.declined')}</p> : null}
+        {state.notice !== null ? <p className={css.notice} role="status">{translate('qr.declined')}</p> : null}
         {error === null ? null : <p className={css.notice}>{translate('qr.error', { error })}</p>}
         <p className={css.hint}>{translate('qr.auto')}</p>
         <p className={css.hint}>{translate('qr.phone')}</p>
@@ -102,12 +102,12 @@ export function QqLoginSection(
   const form = useGroupsForm(value => value)
   // Connected: read once a minute. Anything else (a scan to take, a link coming back): every few seconds.
   const calm = useRef(false)
-  calm.current = state.panel?.connection.state === 'connected'
+  calm.current = state.data?.connection.state === 'connected'
   useEffect(() => startPolling(refresh, () => (calm.current ? CALM_POLL_INTERVAL_MS : POLL_INTERVAL_MS)), [refresh])
 
   const translate = t as Translate
   const status = statusLine(state, translate)
-  const { panel } = state
+  const panel = state.data
   const now = state.checkedAt ?? Date.now()
   const verdict = panel === null ? undefined : headline(panel, now, translate)
   const rows = panel === null ? [] : detailRows(panel, now, translate)

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { startPolling, type PageVisibility as VisibilitySource } from '@deepseek-ai/dsh-settings-kit/client'
-import type { QqPanel, QqRefreshAnswer } from '../src/view.ts'
+import { createResourceStore } from '@deepseek-ai/dsh-settings-kit/client'
+import type { QqPanel } from '../src/view.ts'
 import { clock, detailRows, formatDuration, headline, qrPath, stamp, statusLine, type Translate } from '../src/client/cards.ts'
 import { de, en, es, fr, ja, pt, ru, zh, type QqKey } from '../src/client/locales.ts'
-import { CALM_POLL_INTERVAL_MS, POLL_INTERVAL_MS, QqLoader, createQqStore, parsePanel } from '../src/client/qq.ts'
+import { CALM_POLL_INTERVAL_MS, POLL_INTERVAL_MS, parsePanel } from '../src/client/qq.ts'
 
 const NOW = new Date(2026, 10, 1, 12, 0, 0).getTime()
 
@@ -144,57 +144,6 @@ describe('qrPath', () => {
   })
 })
 
-describe('QqLoader', () => {
-  it('publishes an answer with its time and shares one request between concurrent refreshes', async () => {
-    const store = createQqStore()
-    const read = vi.fn(() => Promise.resolve(panel()))
-    const loader = new QqLoader(store, read, vi.fn(), () => 42)
-    await Promise.all([loader.refresh(), loader.refresh()])
-    expect(read).toHaveBeenCalledTimes(1)
-    expect(store.getSnapshot()).toMatchObject({ panel: panel(), checkedAt: 42, stale: false })
-    await loader.refresh()
-    expect(read).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps the last answer through failures, marks it stale, and warns once per outage', async () => {
-    const store = createQqStore()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const read = vi.fn<() => Promise<QqPanel>>().mockResolvedValueOnce(panel()).mockRejectedValue(new Error('down'))
-    const loader = new QqLoader(store, read, vi.fn(), () => 1)
-    await loader.refresh()
-    await loader.refresh()
-    await loader.refresh()
-    expect(store.getSnapshot()).toMatchObject({ panel: panel(), stale: true })
-    expect(warn).toHaveBeenCalledTimes(1)
-    read.mockResolvedValue(panel({ connection: { attempt: 1 } }))
-    await loader.refresh()
-    expect(store.getSnapshot().stale).toBe(false)
-  })
-
-  it('asks for a fresh code once at a time, adopts the answer, and remembers a refusal', async () => {
-    const store = createQqStore()
-    let settle: (value: QqRefreshAnswer) => void = () => {}
-    const renew = vi.fn(() => new Promise<QqRefreshAnswer>((resolve) => { settle = resolve }))
-    const loader = new QqLoader(store, vi.fn(), renew, () => 5)
-    const first = loader.renewCode()
-    void loader.renewCode()
-    expect(store.getSnapshot().codeRequested).toBe(true)
-    expect(renew).toHaveBeenCalledTimes(1)
-    settle({ ...panel({ login: { state: 'qr', qr: QR } }), refreshed: false, reason: 'too-soon' })
-    await first
-    expect(store.getSnapshot()).toMatchObject({ codeRequested: false, codeDeclined: true, checkedAt: 5 })
-    expect(store.getSnapshot().panel?.login.qr).toEqual(QR)
-  })
-
-  it('treats a failed request for a fresh code as declined, not as a crash', async () => {
-    const store = createQqStore()
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const loader = new QqLoader(store, vi.fn(), () => Promise.reject(new Error('no')), () => 5)
-    await loader.renewCode()
-    expect(store.getSnapshot()).toMatchObject({ codeRequested: false, codeDeclined: true, panel: null })
-  })
-})
-
 describe('parsePanel', () => {
   it('accepts the Host shape and rejects anything else', () => {
     expect(parsePanel(panel())).toEqual(panel())
@@ -212,103 +161,17 @@ describe('headline account naming', () => {
 
 describe('statusLine', () => {
   it('reads loading, live, stale, and failed', () => {
-    const store = createQqStore()
+    const store = createResourceStore<QqPanel>()
     expect(statusLine(store.getSnapshot(), t).tone).toBe('loading')
     expect(statusLine({ ...store.getSnapshot(), stale: true }, t)).toMatchObject({ tone: 'stale', text: '暂时读不到 QQ 状态，稍后自动重试。' })
-    expect(statusLine({ ...store.getSnapshot(), panel: panel() }, t).tone).toBe('live')
-    expect(statusLine({ ...store.getSnapshot(), panel: panel(), stale: true }, t).tone).toBe('stale')
+    expect(statusLine({ ...store.getSnapshot(), data: panel() }, t).tone).toBe('live')
+    expect(statusLine({ ...store.getSnapshot(), data: panel(), stale: true }, t).tone).toBe('stale')
   })
 })
 
-/** A document double whose visibility the test flips. */
-function page(initial: DocumentVisibilityState): VisibilitySource & { show: (state: DocumentVisibilityState) => void; listeners: number } {
-  const listeners = new Set<() => void>()
-  const doc = {
-    visibilityState: initial,
-    addEventListener: (_type: 'visibilitychange', listener: () => void) => { listeners.add(listener) },
-    removeEventListener: (_type: 'visibilitychange', listener: () => void) => { listeners.delete(listener) },
-    show: (state: DocumentVisibilityState) => { doc.visibilityState = state; for (const listener of listeners) listener() },
-    get listeners() { return listeners.size },
-  }
-  return doc
-}
-
-describe('startPolling', () => {
-  it('refreshes at once and every interval, pauses while hidden, and stops cleanly', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('visible')
-    const stop = startPolling(refresh, POLL_INTERVAL_MS, doc)
-    expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(POLL_INTERVAL_MS * 2)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    doc.show('hidden')
-    vi.advanceTimersByTime(POLL_INTERVAL_MS * 5)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    doc.show('visible')
-    expect(refresh).toHaveBeenCalledTimes(4)
-    stop()
-    vi.advanceTimersByTime(POLL_INTERVAL_MS * 5)
-    expect(refresh).toHaveBeenCalledTimes(4)
-    expect(doc.listeners).toBe(0)
-  })
-
+describe('poll periods', () => {
   it('polls every 3 seconds while something needs attention, and once a minute while connected', () => {
     expect(POLL_INTERVAL_MS).toBe(3000)
     expect(CALM_POLL_INTERVAL_MS).toBe(60_000)
-  })
-
-  it('asks for the next period after every refresh', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    let calm = false
-    const stop = startPolling(refresh, () => (calm ? CALM_POLL_INTERVAL_MS : POLL_INTERVAL_MS), page('visible'))
-    vi.advanceTimersByTime(POLL_INTERVAL_MS)
-    expect(refresh).toHaveBeenCalledTimes(2)
-    calm = true
-    vi.advanceTimersByTime(POLL_INTERVAL_MS)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    vi.advanceTimersByTime(CALM_POLL_INTERVAL_MS - 1)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    vi.advanceTimersByTime(1)
-    expect(refresh).toHaveBeenCalledTimes(4)
-    stop()
-  })
-
-  it('polls without a visibility source outside a browser', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const stop = startPolling(refresh, 1000)
-    expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(2000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-    stop()
-    vi.advanceTimersByTime(5000)
-    expect(refresh).toHaveBeenCalledTimes(3)
-  })
-
-  it('does not refresh while the page starts hidden, and starts when it is shown', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('hidden')
-    const stop = startPolling(refresh, POLL_INTERVAL_MS, doc)
-    vi.advanceTimersByTime(POLL_INTERVAL_MS * 3)
-    expect(refresh).not.toHaveBeenCalled()
-    doc.show('visible')
-    expect(refresh).toHaveBeenCalledTimes(1)
-    stop()
-    expect(doc.listeners).toBe(0)
-  })
-
-  it('keeps one timer when the page is shown again while already polling', () => {
-    vi.useFakeTimers()
-    const refresh = vi.fn()
-    const doc = page('visible')
-    const stop = startPolling(refresh, POLL_INTERVAL_MS, doc)
-    doc.show('visible')
-    expect(refresh).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(POLL_INTERVAL_MS)
-    expect(refresh).toHaveBeenCalledTimes(2)
-    stop()
   })
 })
