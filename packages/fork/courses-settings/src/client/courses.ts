@@ -5,6 +5,7 @@
  */
 
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { shareInFlight } from '@deepseek-ai/dsh-settings-kit/client'
 import type { CoursesView, PollView, SyncView, UpcomingView } from '../view.ts'
 import type { CoursesKey } from './locales.ts'
 
@@ -43,8 +44,6 @@ export function parseView(body: unknown): CoursesView {
 
 /** Reads the status into the store, and runs a poll now. */
 export class CoursesLoader {
-  private inFlight: Promise<void> | undefined
-
   /**
    * @param store - the store the section renders.
    * @param read - `GET api/courses`.
@@ -60,12 +59,7 @@ export class CoursesLoader {
    * Read the status once.
    * @returns settlement after the answer is published; concurrent callers share the request in flight.
    */
-  refresh(): Promise<void> {
-    if (this.inFlight !== undefined) return this.inFlight
-    const request = this.apply(this.read).finally(() => { this.inFlight = undefined })
-    this.inFlight = request
-    return request
-  }
+  readonly refresh: () => Promise<void> = shareInFlight(() => this.apply(this.read))
 
   /**
    * Run one poll on the Host; a second call while one runs does nothing.
