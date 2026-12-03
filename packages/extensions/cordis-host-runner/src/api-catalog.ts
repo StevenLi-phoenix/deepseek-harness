@@ -10612,14 +10612,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type LogExporterOptions = Omit<OTLPExporterNodeConfigBase, \'selfObsMeterProvider\'> & {\n    url: string;\n};',
   },
   {
-    name: 'LoginState',
-    declaration: 'export type LoginState = typeof LOGIN_STATES[number];',
-  },
-  {
-    name: 'LoginView',
-    declaration: 'export interface LoginView {\n    readonly account: string;\n    readonly state: LoginState;\n    readonly qr: readonly string[] | null;\n    readonly expiresAt: number;\n    readonly message: string | null;\n}',
-  },
-  {
     name: 'LookupAnswer',
     declaration: 'export type LookupAnswer = {\n    readonly found: true;\n    readonly from: \'groups\' | \'hotwatch\';\n    readonly term: string;\n    readonly meaning: string;\n    readonly example?: string;\n    readonly related?: string[];\n    readonly source?: string;\n    readonly meaningSource?: string;\n} | {\n    readonly found: false;\n};',
   },

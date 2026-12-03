@@ -4410,7 +4410,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:33`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:24`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -8055,7 +8055,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:101`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:104`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
