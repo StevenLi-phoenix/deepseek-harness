@@ -2632,7 +2632,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-github-sensor`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `eventBus`
-- `source`: [`packages/fork/github-sensor/src/index.ts:90`](../packages/fork/github-sensor/src/index.ts)
+- `source`: [`packages/fork/github-sensor/src/index.ts:91`](../packages/fork/github-sensor/src/index.ts)
 
 ```ts config-catalog
 /** Sensor configuration. */
@@ -2658,12 +2658,21 @@ export interface Config {
   /** Seen ids remembered per stream. */
   maxSeenPerStream: number
   /**
-   * GitHub accounts or organizations (logins, case-insensitive) whose webhook deliveries are accepted.
-   * One App secret signs every installation's deliveries, so a stranger who installs a public App
-   * would otherwise feed the bus. Required, and must list at least one login, when a webhook runtime
-   * is mounted: the webhook rule refuses to register otherwise. Polling needs no entry.
+   * GitHub logins (case-insensitive) whose webhook deliveries are accepted in addition to the token's
+   * user and the organizations that user administers. Empty by default.
    */
   webhookOwners: string[]
+  /**
+   * Milliseconds after which the token's user and administered organizations are read again, at the next
+   * delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersRefreshMs?: number
+  /**
+   * Least milliseconds between two reads of the token's accounts; a delivery from an owner outside the
+   * known set triggers a read unless one ran more recently, so an organization joined or a role gained
+   * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersMinRefreshMs?: number
 }
 
 /** One watched repository. */

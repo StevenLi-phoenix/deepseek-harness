@@ -13,6 +13,8 @@ export const REL = '/repos/octo/repo/releases?per_page=20'
 export const TAGS = '/repos/octo/repo/tags?per_page=20'
 export const COMMITS = '/repos/octo/repo/commits?per_page=20&sha=main'
 export const NOTIFICATIONS = '/notifications?per_page=50'
+export const USER = '/user'
+export const MEMBERSHIPS = '/user/memberships/orgs?state=active&per_page=100'
 
 export const baseConfig: Config = {
   intervalMs: 60_000,
@@ -25,7 +27,9 @@ export const baseConfig: Config = {
   maxTextChars: 2000,
   perPage: 20,
   maxSeenPerStream: 200,
-  webhookOwners: ['octo'],
+  webhookOwners: [],
+  webhookOwnersRefreshMs: 3_600_000,
+  webhookOwnersMinRefreshMs: 60_000,
 }
 
 const contexts: Context[] = []
