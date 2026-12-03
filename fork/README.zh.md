@@ -33,7 +33,7 @@ pnpm run verify-config-catalog && pnpm run verify-cordis-catalog && pnpm run ver
 
 `tsconfig.host.json` 不包含 `*.client.spec.*` 测试；它们在 Client 聚合 `tsconfig.client.json` 里做类型检查。
 
-在 GitHub 上，[`.github/workflows/fork-ci.yml`](../.github/workflows/fork-ci.yml) 在每次推送 `main` 和每个 pull request 上用托管 runner 跑 `ci.yml` 的 pull request 门禁：静态门禁、fork 自己的脚本检查（主人姓名、部署脚本的离线检查、课程采集器的测试）、typecheck 与 lint、分九片的覆盖率（每个文件 100%）和构建。每个 job 报告全部失败的门禁。`main` 上正在跑的一轮不会被取消；失败的一轮经 `ci` 路由告诉主人。`sandbox.yml` 在每次推送时跑隔离验证，darwin 单元测试每晚跑一次（`gh workflow run Sandbox` 可手动启动）。仓库设置里停用了上游那些在这里跑不了的 workflow（`gh workflow enable <name>` 可重新启用）：`CI master`、`CI`、`CI Windows` 要等上游的 runner，`Issue policy`、`Issue lifecycle` 和几个 `weighted-approval` workflow 需要上游的 App、Project 和审阅者。每一项的原因见[上游台账](../packages/fork/UPSTREAM.md)。
+在 GitHub 上，[`.github/workflows/fork-ci.yml`](../.github/workflows/fork-ci.yml) 在每次推送 `main` 和每个 pull request 上用托管 runner 跑 `ci.yml` 的 pull request 门禁：静态门禁、fork 自己的脚本检查（主人姓名、部署脚本的离线检查、课程采集器的测试）、typecheck 与 lint、分九片的覆盖率（每个文件 100%）和构建。每个 job 报告全部失败的门禁。`main` 上正在跑的一轮不会被取消；失败的一轮经 `ci` 路由告诉主人。`sandbox.yml` 在每次推送时跑 Linux 的隔离验证，Seatbelt 验证和 darwin 单元测试每晚跑一次（`gh workflow run Sandbox` 可手动启动）：GitHub 的托管 macOS runner 有时一直分配不到。仓库设置里停用了上游那些在这里跑不了的 workflow（`gh workflow enable <name>` 可重新启用）：`CI master`、`CI`、`CI Windows` 要等上游的 runner，`Issue policy`、`Issue lifecycle` 和几个 `weighted-approval` workflow 需要上游的 App、Project 和审阅者。每一项的原因见[上游台账](../packages/fork/UPSTREAM.md)。
 
 ## 从源码运行事件 profile
 
