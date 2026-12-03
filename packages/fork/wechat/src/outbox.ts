@@ -12,7 +12,9 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import type { OutboxRecord, SentKind, wechatDomain } from './storage.ts'
-import { buildDigest, QUOTA_FOOTER, splitText, WECHAT_MAX_TEXT_BYTES } from './text.ts'
+import { buildDigest } from './digest.ts'
+import { QUOTA_FOOTER } from './owner-replies.ts'
+import { splitText, WECHAT_MAX_TEXT_BYTES } from './split.ts'
 import { seqKey, type ReplyWindow } from './window.ts'
 
 /** Longest wait an agent may ask {@link Outbox.holdDelivery} for. */

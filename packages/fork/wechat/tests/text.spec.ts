@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import {
-  agentMessageText, buildDigest, fitText, handoverNotice, handoverText, inboundText, markdownImages, quotedAt,
-  renderNote, sharedNoteText, splitText, timeGapNotice, withoutMarkdownImages,
-} from '../src/text.ts'
+import { buildDigest } from '../src/digest.ts'
+import { inboundText, quotedAt } from '../src/inbound-text.ts'
+import { handoverText, renderNote } from '../src/owner-replies.ts'
+import { agentMessageText, handoverNotice, sharedNoteText, timeGapNotice } from '../src/prompts.ts'
+import { fitText, markdownImages, splitText, withoutMarkdownImages } from '../src/split.ts'
 
 describe('fitText', () => {
   it('keeps short text and cuts long text to the code-point limit', () => {

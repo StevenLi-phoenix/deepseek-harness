@@ -131,7 +131,11 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 | [`src/login-session.ts`](src/login-session.ts) | 设置页驱动的那一个二维码登录：`waiting`、`scanned`、`needs-code`、`expired`、`done`、`failed`；转交验证数字；经 `saveLogin()` 写账号，并通知通道重读 |
 | [`src/view.ts`](src/view.ts) | 设置路由的线上类型和常量；`./view` 子路径，设置页从这里导入 |
 | [`src/settings.ts`](src/settings.ts) | 路由 `/api/wechat`：视图（绑定、通道健康、回复窗口、发件箱），经 schema 校验的 `login.start`、`login.poll`、`login.code`、`login.cancel`、`unbind`，每个都记录结果和耗时 |
-| [`src/text.ts`](src/text.ts) | 入站文本提取与引用时间、按 Markdown 结构拆分消息、摘要、时间戳、时间间隔提示与转来通知的文本、命令回复 |
+| [`src/split.ts`](src/split.ts) | 按字节和码点上限裁剪文本、按 Markdown 结构拆分消息，以及答案引用的图片 |
+| [`src/digest.ts`](src/digest.ts) | 把排队的 outbox 文本打包成一条摘要消息 |
+| [`src/inbound-text.ts`](src/inbound-text.ts) | 入站文本提取（引用前缀、语音转文字、媒体占位符）与引用时间 |
+| [`src/owner-replies.ts`](src/owner-replies.ts) | 给主人看的固定文本：命令回复、额度页脚、转移提示和通知文本 |
+| [`src/prompts.ts`](src/prompts.ts) | 聊天 Session 的模型读到的文本：时间间隔提示、转来的通知、其他 Session 的消息、转移通知 |
 | [`src/typing.ts`](src/typing.ts) | “正在输入”提示：带退避的 ticket 缓存、5 秒保活、一小时上限、失败从不影响回复 |
 | [`src/media.ts`](src/media.ts) | CDN 下载与解密、图片类型识别、inbox、附件说明（含音频文件的转写）；外发的加密与上传（`getuploadurl`、CDN POST、`x-encrypted-param`） |
 | [`src/storage.ts`](src/storage.ts) | 游标、回复窗口、对话 Session、outbox、对话动态与最近发出的文字的 storage-domain 表 |

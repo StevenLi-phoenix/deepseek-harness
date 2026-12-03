@@ -14,7 +14,7 @@ import type { Config } from './index.ts'
 import { STOP_NOTICE_TIMEOUT_MS, type AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
 import type { ActivityRecord, SentKind, wechatDomain, WindowRecord } from './storage.ts'
-import { RESTART_CUT_REPLY } from './text.ts'
+import { RESTART_CUT_REPLY } from './owner-replies.ts'
 
 /** Sent texts kept for reading back quotes, by count and by age. */
 const SENT_KEEP = 200

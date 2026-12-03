@@ -10,7 +10,7 @@ import type { ChatSessions } from './chat.ts'
 import type { Config } from './index.ts'
 import type { Outbox } from './outbox.ts'
 import type { OutgoingFiles } from './outgoing.ts'
-import { EARLIER_CHAT } from './text.ts'
+import { EARLIER_CHAT } from './prompts.ts'
 import type { ChatTurns } from './turns.ts'
 import type { ReplyWindow } from './window.ts'
 

@@ -131,7 +131,11 @@ When `ctx.eventBus` is mounted, the channel claims the owner's current chat Sess
 | [`src/login-session.ts`](src/login-session.ts) | The one QR login the Settings page drives: `waiting`, `scanned`, `needs-code`, `expired`, `done`, `failed`; hands over the verification number; writes the account through `saveLogin()` and tells the channel to reload |
 | [`src/view.ts`](src/view.ts) | The wire types and constants of the Settings route; the `./view` subpath, which the Settings page imports |
 | [`src/settings.ts`](src/settings.ts) | Route `/api/wechat`: the view (binding, channel health, reply window, outbox), schema-checked `login.start`, `login.poll`, `login.code`, `login.cancel`, and `unbind`, each logged with outcome and duration |
-| [`src/text.ts`](src/text.ts) | Inbound text extraction and quote times, Markdown-aware message splitting, digests, time stamps, time-gap and shared-note texts, command replies |
+| [`src/split.ts`](src/split.ts) | Fitting text to the byte and code-point limits, Markdown-aware message splitting, and the images an answer refers to |
+| [`src/digest.ts`](src/digest.ts) | Packing queued outbox texts into one digest message |
+| [`src/inbound-text.ts`](src/inbound-text.ts) | Inbound text extraction (quote prefix, speech-to-text, media placeholders) and quote times |
+| [`src/owner-replies.ts`](src/owner-replies.ts) | Fixed owner-facing texts: command replies, the quota footer, hand-over lines, and a note's text |
+| [`src/prompts.ts`](src/prompts.ts) | Texts the chat Session's model reads: the time-gap notice, shared notes, other Sessions' messages, the hand-over notice |
 | [`src/typing.ts`](src/typing.ts) | Typing indicator: ticket cache with backoff, 5 s keepalive, one-hour cap, failures that never reach a reply |
 | [`src/media.ts`](src/media.ts) | CDN download and decryption, image type detection, the inbox, and the attachment note (with the transcript of an audio file); outbound encryption and upload (`getuploadurl`, CDN POST, `x-encrypted-param`) |
 | [`src/storage.ts`](src/storage.ts) | Storage-domain tables for cursors, reply windows, chat Sessions, the outbox, chat activity, and recently sent texts |
