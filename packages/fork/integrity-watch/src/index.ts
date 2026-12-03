@@ -47,8 +47,8 @@ export interface Config {
   memoryFile?: string
 }
 
-/** Schemastery validation for {@link Config}. */
-export const Config: z<Config> = z.object({
+/** Schemastery validation for {@link Config}: every field with a default may be left out of the input. */
+export const Config: z<Partial<Config>, Config> = z.object({
   enabled: z.boolean().default(true),
   workspaces: z.array(z.string()).default([]),
   intervalSec: z.natural().min(5).default(300),

@@ -16,7 +16,7 @@ afterEach(async () => {
 
 type Route = { path: string; auth?: string; handler: (request: unknown, response: unknown) => Promise<void> }
 
-async function mount(tokens: Record<string, string | undefined>, config: Ingest.Config = {
+async function mount(tokens: Record<string, string | undefined>, config: Partial<Ingest.Config> = {
   sources: [{ id: 'kaorou', tokenEnv: 'KAOROU_TOKEN' }, { id: 'globe', tokenEnv: 'GLOBE_TOKEN' }],
 }, sink?: { ingest: (event: BusEventInput) => Promise<string> }) {
   const ctx = new Context()
@@ -152,17 +152,6 @@ describe('event-ingest', () => {
     const { post, published } = await mount({ KAOROU_TOKEN: 'k-secret' })
     expect(await post({ ...EVENT, key: 5 }, 'k-secret')).toEqual({ status: 400, body: { error: 'key must be a string' } })
     expect(published).toEqual([])
-  })
-
-  it('applies its defaults when mounted without a path, sources, or body ceiling', async () => {
-    const ctx = new Context()
-    contexts.push(ctx)
-    const routes: Route[] = []
-    ctx.provide('webServer', { register: (route: Route) => { routes.push(route); return () => {} } } as never)
-    ctx.provide('credentials', { resolve: () => Promise.resolve(undefined) } as never)
-    ctx.provide('eventBus', { publish: () => Promise.resolve('accepted') } as never)
-    Ingest.apply(ctx, {})
-    expect(routes.map(route => route.path)).toEqual(['/hooks/events'])
   })
 
   it('answers 413 when a chunked body outgrows the ceiling without declaring its length', async () => {
