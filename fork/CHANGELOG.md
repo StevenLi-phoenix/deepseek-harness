@@ -44,6 +44,8 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - Re-acknowledge the fork's four message-source roots after upstream's `2026-11-24-todo-reminder-source` (2026-12-01). Both histories had used the same predecessor; only the fork record's predecessor links changed, and both original schema snapshots remain.
 
 ### Fixed
+- `deploy-dsh.sh` counts a hot upgrade that kept the process as finished (2026-12-02): the log ends `done, still pid <n>` there, and the check for `done` reported every hot deploy as failed.
+- `ams-repair` leaves a reverted fix to the owner and answers only through the desk (2026-12-02): a repair Session re-applied a fix the operator had reverted without a ledger line and announced its start on WeChat; a finding that is no fault now ends as one `wontfix` line.
 - Claude Code sessions load the fork rules (2026-12-02): `.claude/rules/fork.md` names `fork/AGENTS.md` in every session and `fork/CLAUDE.md` symlinks it, since the root `AGENTS.md` kept only a two-word parenthetical after 2026-12-01 and Claude Code reads `CLAUDE.md`, not a nested `AGENTS.md`. The ledger rows for `AGENTS.md` and the budget manifest say what the files hold now.
 - The event bundle suppresses `dsh-shuangge[bot]` (2026-12-02): the GitHub App was renamed from `dsh-events` and keeps bot id 346633139, so `suppress.actors: ['dsh-events[bot]']` matched no event.
 - `headless_browser_type` commits Workday date segments with separate digit keys and verifies the displayed value. SmartRecruiters experience titles try Tab, then a matching résumé title suggestion, then native input/change events and report success only after readback; neither path advances the application.
