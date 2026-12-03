@@ -12,8 +12,9 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { ActionFailure, ResourceLoader, createResourceStore, requestJson } from '@deepseek-ai/dsh-settings-kit/client'
 import { STYLE_COLLECT_ROUTE, STYLE_EDIT_ROUTE, STYLE_ROUTE } from '../view.ts'
-import { StyleLoader, createStyleStore, parseEditAnswer, parsePanel } from './style.ts'
+import { applyEdit, editKey, parseEditAnswer, parsePanel, type StyleEdit, type StylePanel } from './style.ts'
 import { StyleSection, type StyleSectionInjected } from './StyleSection.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
@@ -36,22 +37,24 @@ export const inject = ['slots', 'locale']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'speaking-style: dictionaries')
   const t = ctx.locale.bind(NS)
-  const store = createStyleStore()
-  // Document-relative, so a served mount keeps working; the sign-in cookie rides along.
-  const call = async (route: string, init?: { method: 'POST'; body?: string }): Promise<unknown> => {
-    const response = await fetch(route, { credentials: 'same-origin', cache: 'no-store', ...init, ...init?.body === undefined ? {} : { headers: { 'content-type': 'application/json' } } })
+  const store = createResourceStore<StylePanel>()
+  // Document-relative routes, so a served mount keeps working; the sign-in cookie rides along.
+  const loader = new ResourceLoader('[speaking-style] panel', store, () => requestJson<unknown>(STYLE_ROUTE).then(parsePanel))
+  const sendEdit = async (change: StyleEdit): Promise<StylePanel> => {
+    const response = await fetch(STYLE_EDIT_ROUTE, {
+      credentials: 'same-origin', cache: 'no-store', method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change),
+    })
     // An edit the Host refused still answers JSON with the panel; only a body that is not JSON is a transport failure.
-    return await response.json()
+    const answer = parseEditAnswer(await response.json())
+    if (!answer.ok) throw new ActionFailure(answer.error)
+    return answer.panel
   }
-  const loader = new StyleLoader(store, {
-    read: async () => parsePanel(await call(STYLE_ROUTE)),
-    edit: async edit => parseEditAnswer(await call(STYLE_EDIT_ROUTE, { method: 'POST', body: JSON.stringify(edit) })),
-    collect: async () => parsePanel(await call(STYLE_COLLECT_ROUTE, { method: 'POST' })),
-  })
   // Functions stable for the registration's lifetime, so the section's polling effect never restarts on re-render.
   const refresh = (): void => { void loader.refresh() }
-  const edit = (change: Parameters<StyleLoader['edit']>[0]): Promise<boolean> => loader.edit(change)
-  const collect = (): void => { void loader.collect() }
+  const edit = (change: StyleEdit): Promise<boolean> => (
+    loader.act(editKey(change), () => sendEdit(change), panel => applyEdit(panel, change, Date.now()))
+  )
+  const collect = (): void => { void loader.act('collect', () => requestJson<unknown>(STYLE_COLLECT_ROUTE, { body: {} }).then(parsePanel)) }
   const injected = (): StyleSectionInjected => ({ hooks: { style: store }, refresh, edit, collect })
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section', id: 'speaking-style', order: SECTION_ORDER, label: () => t('nav'), locale: NS, inject: injected,
