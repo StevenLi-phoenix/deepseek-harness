@@ -4,7 +4,7 @@
  * the full card lives.
  */
 
-import { requestJson } from './resource.ts'
+import { requestJson } from '@deepseek-ai/dsh-settings-kit/client'
 import type { ServiceCard } from '../views.ts'
 
 /** The slice of a balance reading this summary uses. */

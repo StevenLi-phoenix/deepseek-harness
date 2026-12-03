@@ -11,9 +11,10 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import { ResourceLoader, failureOf, requestJson } from '@deepseek-ai/dsh-settings-kit/client'
 import {
   AGENTS_ROUTE, FLOW_ROUTE, OVERVIEW_ROUTE, SUBSCRIPTIONS_ROUTE,
-  type AgentsAction, type AgentsView, type FlowActivityView, type SubscriptionAction, type SubscriptionsView,
+  type ActionErrorCode, type AgentsAction, type AgentsView, type FlowActivityView, type SubscriptionAction, type SubscriptionsView,
 } from '../views.ts'
 import { AgentsSection, type AgentsInjected, type PreviewOutcome } from './Agents.tsx'
 import { readBalance } from './balance.ts'
@@ -22,7 +23,7 @@ import { FlowPanelIcon } from './FlowPanelIcon.tsx'
 import { OverviewSection, type OverviewInjected } from './Overview.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 import { parseAgents, parseFlowActivity, parseOverview, parseSubscriptions } from './parse.ts'
-import { ResourceLoader, createResourceStore, failureOf, requestJson } from './resource.ts'
+import { createResourceStore } from './resource.ts'
 import { optimisticPatch, requestKey } from './subs.ts'
 import { SubscriptionsSection, type SubscriptionsInjected } from './Subscriptions.tsx'
 
@@ -66,10 +67,10 @@ export function apply(ctx: ClientContext): void {
   const subscriptionsStore = createResourceStore<ReturnType<typeof parseSubscriptions>>()
   const agentsStore = createResourceStore<AgentsView>()
   // Document-relative routes, so a served mount keeps working; the sign-in cookie rides along.
-  const overview = new ResourceLoader('overview', overviewStore, () => requestJson<unknown>(OVERVIEW_ROUTE).then(parseOverview))
-  const balance = new ResourceLoader('balance', balanceStore, readBalance)
-  const subscriptions = new ResourceLoader('subscriptions', subscriptionsStore, () => requestJson<unknown>(SUBSCRIPTIONS_ROUTE).then(parseSubscriptions))
-  const agents = new ResourceLoader('agents', agentsStore, () => requestJson<unknown>(AGENTS_ROUTE).then(parseAgents))
+  const overview = new ResourceLoader('[event-console] overview', overviewStore, () => requestJson<unknown>(OVERVIEW_ROUTE).then(parseOverview))
+  const balance = new ResourceLoader('[event-console] balance', balanceStore, readBalance)
+  const subscriptions = new ResourceLoader('[event-console] subscriptions', subscriptionsStore, () => requestJson<unknown>(SUBSCRIPTIONS_ROUTE).then(parseSubscriptions))
+  const agents = new ResourceLoader('[event-console] agents', agentsStore, () => requestJson<unknown>(AGENTS_ROUTE).then(parseAgents))
 
   const hasSection = (id: string): boolean => ctx.slots.entries('settings.section').some(entry => entry.options.id === id)
 
@@ -120,7 +121,7 @@ export function apply(ctx: ClientContext): void {
       return { ok: false, code: 'network' }
     }
     if (!response.ok) {
-      const failure = await failureOf(response)
+      const failure = await failureOf<ActionErrorCode>(response)
       console.warn(`[event-console] voice.preview ${failure.code} (${Date.now() - started} ms)`)
       return { ok: false, code: failure.code, detail: failure.detail }
     }
@@ -151,7 +152,7 @@ export function apply(ctx: ClientContext): void {
   }, OverviewSection))
   // The picture reads the overview's cards, so it shares the overview's store and Manage check; the balance route stays the overview's.
   const flowStore = createResourceStore<FlowActivityView>()
-  const flow = new ResourceLoader('flow', flowStore, () => requestJson<unknown>(FLOW_ROUTE).then(parseFlowActivity))
+  const flow = new ResourceLoader('[event-console] flow', flowStore, () => requestJson<unknown>(FLOW_ROUTE).then(parseFlowActivity))
   const refreshFlow = (): void => { void overview.refresh(); void flow.refresh() }
   const openSettings = (section: string): void => {
     ;(ctx.get as (name: string) => SettingsNavigation | undefined)('settingsNavigation')?.openSection(section)
