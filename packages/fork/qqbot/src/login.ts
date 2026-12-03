@@ -5,10 +5,12 @@
  * `<DSH_HOME>/.env` and prints the AppID and the openid, never the AppSecret.
  */
 import { createDecipheriv, randomBytes } from 'node:crypto'
-import { chmod, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { deflateSync, crc32 } from 'node:zlib'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { encode, renderUnicodeCompact } from 'uqr'
 
 /** Origin of the Open Platform's bind service. */
@@ -36,11 +38,6 @@ export interface QqLogin {
 
 /** A login that did not finish; the message never contains the AppSecret. */
 export class LoginError extends Error {}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /** The `fetch` the login uses, replaceable in tests. */
 type Fetch = typeof fetch
@@ -279,10 +276,7 @@ export async function upsertEnvFile(path: string, entries: Record<string, string
   const names = Object.keys(entries)
   const kept = existing.split('\n').filter(line => line !== '' && !names.some(name => line.startsWith(`${name}=`)))
   const lines = [...names.map(name => `${name}=${entries[name]}`), ...kept]
-  const temporary = `${path}.new`
-  await writeFile(temporary, `${lines.join('\n')}\n`, { mode: 0o600 })
-  await chmod(temporary, 0o600)
-  await rename(temporary, path)
+  await writeFileAtomic(path, `${lines.join('\n')}\n`, { mode: 0o600 })
   return names
 }
 
