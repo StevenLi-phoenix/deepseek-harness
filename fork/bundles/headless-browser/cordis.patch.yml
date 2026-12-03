@@ -22,7 +22,9 @@
       name: '@deepseek-ai/dsh-headless-browser'
       # Apply and search workers share this browser through their scoped mounts; at 8 tabs they were refused a tab
       # seven times on 2026-11-30 while the mini had about 85% of its 16 GB free and Chromium used about 4 GB.
+      # 2026-12-03: six application workers plus two screening readers hit the 12-tab ceiling and waited instead of
+      # working; 20 leaves room for that fan-out while staying inside the memory the same machine showed free.
       config:
         screenReads: false
         screenWrites: false
-        maxTabs: 12
+        maxTabs: 20
