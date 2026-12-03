@@ -212,7 +212,7 @@ describe('deliveryOwner', () => {
 
 describe('OwnerGate', () => {
   const gate = (owners: string[]) => {
-    const warn = vi.fn()
+    const warn = vi.fn<(message: string) => void>()
     return { warn, gate: new OwnerGate(owners, { warn }) }
   }
 
