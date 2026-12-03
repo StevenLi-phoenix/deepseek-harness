@@ -647,3 +647,7 @@
     transition: none;
   }
 }
+
+.scheduledRuns {
+  --dsh-session-indent: 12px;
+}

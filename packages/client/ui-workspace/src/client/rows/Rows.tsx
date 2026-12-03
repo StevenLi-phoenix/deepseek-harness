@@ -24,6 +24,7 @@ import { abbreviateHomePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionDragType, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
+import type { ScheduledSessionGroup } from './scheduled-sessions.ts'
 import css from './Rows.module.css'
 
 /** Sidebar-owned layout values needed by row copies mounted outside the sidebar. */
@@ -366,6 +367,53 @@ function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ..
         <span className={css.visuallyHidden} key={status.label}>{status.label}</span>
       ))}
     </>
+  )
+}
+
+/**
+ * Toggle a batch without opening or mutating any of its Sessions.
+ * @param props - group, expansion, current-descendant state, and row presentation inputs.
+ * @returns the keyboard-focusable batch header.
+ */
+export function ScheduledSessionRow({ group, expanded, containsCurrent, onToggle, now, t }: {
+  group: ScheduledSessionGroup
+  expanded: boolean
+  containsCurrent: boolean
+  onToggle: (expanded: boolean) => void
+  now: number
+  t: RowTranslate
+}) {
+  const latest = group.runs[0]
+  const titleRef = useRef<HTMLSpanElement>(null)
+  const marquee = useHoverMarquee(titleRef)
+  const statuses = sessionStatuses(latest, t)
+  return (
+    <div
+      className={clsx(css.sessionRow, css.scheduledRow, !expanded && containsCurrent && css.selected)}
+      data-row-key={group.key}
+      role="treeitem"
+      aria-expanded={expanded}
+      aria-selected={!expanded && containsCurrent}
+      tabIndex={0}
+      onClick={() => { onToggle(!expanded) }}
+      onKeyDown={(event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        const { key } = event
+        if (key !== 'Enter' && key !== ' ' && key !== 'ArrowLeft' && key !== 'ArrowRight') return
+        event.preventDefault()
+        onToggle(key === 'ArrowRight' || (key !== 'ArrowLeft' && !expanded))
+      }}
+      onPointerEnter={marquee.onPointerEnter}
+      onPointerLeave={marquee.onPointerLeave}
+    >
+      <span className={css.slot}>
+        <IconTriangleRightFillRegular className={clsx(css.arrow, expanded && css.arrowOpen)} />
+      </span>
+      <MarqueeText ref={titleRef} className={css.title}>{group.title}</MarqueeText>
+      <span className={css.time}>×{group.runs.length}</span>
+      <span className={css.slot}><SessionStatusDots statuses={statuses} /></span>
+      <span className={css.time}>{timeLabel(latest.updatedAt, now, t)}</span>
+    </div>
   )
 }
 
