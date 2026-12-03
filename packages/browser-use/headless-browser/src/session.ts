@@ -2467,8 +2467,7 @@ export class HeadlessBrowserSession {
       const dateMenu = /(?:^|\.)myworkdayjobs\.com$/u.test(URL.parse(resolution.url)?.hostname ?? '') && await element.evaluate(isDateMenu)
       if (dateMenu && !inputCombobox) {
         const pageUrl = page.url()
-        const facts = resolution.facts[target.index]
-        this.#accept(this.#activeGuard().decideTarget({ action: 'click', url: resolution.url, ref: resolution.ref, candidates: facts === undefined ? [] : [facts], allowOrigin }))
+        this.#accept(this.#activeGuard().decideTarget({ action: 'click', url: resolution.url, ref: resolution.ref, candidates: resolution.facts.slice(target.index, target.index + 1), allowOrigin }))
         await element.click()
         const choices = await this.#comboboxOptions(page, element)
         const index = matchOption(choices, text)
@@ -4129,13 +4128,14 @@ function dateMatches(field: Element, text: string): boolean {
 function isExperienceTitleInput(field: Element): boolean {
   if (!(field instanceof HTMLInputElement) || !field.isConnected || field.type !== 'text' || field.readOnly || field.matches(':disabled')) return false
   if (!field.id.startsWith('spl-form-element_') || !field.classList.contains('c-spl-input')
-    || field.closest('.c-spl-input-wrapper') === null || field.getAttribute('aria-autocomplete') !== 'both') return false
+    || field.closest('.c-spl-input-wrapper') === null || field.getAttribute('aria-autocomplete') !== 'both' || field.labels === null) return false
   const root = field.getRootNode()
+  const scope = root instanceof ShadowRoot ? root : field.ownerDocument
   const labels = field.getAttribute('aria-labelledby')?.split(/\s+/u).flatMap((id) => {
-    const label = root instanceof ShadowRoot || root instanceof Document ? root.getElementById(id) : null
+    const label = scope.getElementById(id)
     return label === null ? [] : [label.textContent]
   }) ?? []
-  return [field.getAttribute('aria-label'), ...labels, ...Array.from(field.labels ?? [], label => label.textContent)]
+  return [field.getAttribute('aria-label'), ...labels, ...Array.from(field.labels, label => label.textContent)]
     .some(label => /^(?:experience\s+)?title\s*\*?$/iu.test(label?.trim() ?? ''))
 }
 

@@ -270,6 +270,72 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('Inbox').closest('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('true')
     expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByText(first.title!).closest('[role="treeitem"]'))
   })
+  it('toggles a batch by click, Enter, or Space, and leaves modified keys and other keys alone', () => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    const runs = [scheduledRun('first', 2, 'Inbox · 2026-12-02 18:00'), scheduledRun('second', 1, 'Inbox · 2026-12-02 18:30')]
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['first', 'second'])])),
+    })
+    const header = screen.getByText('Inbox').closest<HTMLElement>('[role="treeitem"]')!
+    const expanded = () => header.getAttribute('aria-expanded')
+    fireEvent.click(header)
+    expect(expanded()).toBe('true')
+    fireEvent.click(header)
+    expect(expanded()).toBe('false')
+    for (const modifier of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey'] as const) {
+      expect(fireEvent.keyDown(header, { key: 'Enter', [modifier]: true })).toBe(true)
+      expect(expanded()).toBe('false')
+    }
+    expect(fireEvent.keyDown(header, { key: 'a' })).toBe(true)
+    expect(expanded()).toBe('false')
+    expect(fireEvent.keyDown(header, { key: 'Enter' })).toBe(false)
+    expect(expanded()).toBe('true')
+    expect(fireEvent.keyDown(header, { key: ' ' })).toBe(false)
+    expect(expanded()).toBe('false')
+    fireEvent.keyDown(header, { key: 'ArrowLeft' })
+    expect(expanded()).toBe('false')
+  })
+
+  it('opens the runs of one scheduled minute by recency, then by Session id', () => {
+    const preferences = createWorkspaceViewStore().create()
+    preferences.actions.setGroupBy('workspace')
+    preferences.actions.setGroupExpanded('alpha', true)
+    preferences.actions.setSessionOrder('alpha', ['m', 'z', 'k', 'a', 'previous-minute', 'newest'], {})
+    const title = 'Inbox · 2026-12-02 18:00'
+    const runs = [
+      scheduledRun('m', 5, title), scheduledRun('k', 5, title), scheduledRun('z', 5, title), scheduledRun('a', 5, title),
+      scheduledRun('newest', 9, title), scheduledRun('previous-minute', 20, 'Inbox · 2026-12-02 17:30'),
+    ]
+    const open = vi.fn<(id: SessionId) => void>()
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([workspace('alpha', runs.map(run => run.id))])),
+      open,
+    })
+    fireEvent.keyDown(screen.getByText('Inbox').closest<HTMLElement>('[role="treeitem"]')!, { key: 'ArrowRight' })
+    for (const row of screen.getAllByRole('treeitem').filter(item => item.getAttribute('aria-expanded') === null)) fireEvent.click(row)
+    expect(open.mock.calls.map(([id]) => id)).toEqual(['newest', 'a', 'k', 'm', 'z', 'previous-minute'])
+  })
+
+  it('folds ungrouped runs only within one working directory', () => {
+    createWorkspaceViewStore().create().actions.setGroupBy('flat')
+    const runs = [
+      { ...scheduledRun('a-early', 1, 'Inbox · 2026-12-02 18:00'), cwd: '/projects/a' },
+      { ...scheduledRun('a-late', 2, 'Inbox · 2026-12-02 18:30'), cwd: '/projects/a' },
+      { ...scheduledRun('b-only', 3, 'Inbox · 2026-12-02 18:00'), cwd: '/projects/b' },
+    ]
+    mount({
+      useSessions: hook(sessionState(runs)),
+      useWorkspaces: hook(workspaceState([])),
+    })
+    expect(screen.getAllByRole('treeitem')).toHaveLength(2)
+    expect(screen.getByText('×2')).toBeTruthy()
+    expect(sessionRowTitles()).toEqual([runs[2]!.title])
+  })
+
   it.each(['workspace', 'flat', 'ungrouped'] as const)('passes the standard menu factory through the %s list', (mode) => {
     const preferences = createWorkspaceViewStore().create()
     preferences.actions.setGroupBy(mode === 'flat' ? 'flat' : 'workspace')

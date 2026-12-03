@@ -699,6 +699,15 @@ describe('page actions and control', () => {
     expect(fill).toHaveBeenLastCalledWith({ selector: '#school' }, 'New York University', undefined)
   })
 
+  it('hands the browser the résumé title for an experience title field, with or without Enter', async () => {
+    const fill = vi.fn(async (_request: unknown, _text: string, _tab?: string, _options?: unknown) => HIT)
+    const tools = bench(fakeBrowser({ fill }))
+    await tools.call('headless_browser_type', { selector: '#title', text: 'Application Engineer Intern', resumeTitle: 'Engineer Intern' })
+    expect(fill).toHaveBeenLastCalledWith({ selector: '#title' }, 'Application Engineer Intern', undefined, { resumeTitle: 'Engineer Intern' })
+    await tools.call('headless_browser_type', { selector: '#title', text: 'Application Engineer Intern', resumeTitle: 'Engineer Intern', enter: true })
+    expect(fill).toHaveBeenLastCalledWith({ selector: '#title' }, 'Application Engineer Intern', undefined, { enter: true, resumeTitle: 'Engineer Intern' })
+  })
+
   it('refuses a page action while the user holds the page, and hands back after it', async () => {
     const click = vi.fn(async () => HIT)
     const tools = bench(fakeBrowser({ click }))
