@@ -161,7 +161,7 @@ describe('headline account naming', () => {
 
 describe('statusLine', () => {
   it('reads loading, live, stale, and failed', () => {
-    const store = createResourceStore<QqPanel>()
+    const store = createResourceStore<QqPanel, 'declined'>()
     expect(statusLine(store.getSnapshot(), t).tone).toBe('loading')
     expect(statusLine({ ...store.getSnapshot(), stale: true }, t)).toMatchObject({ tone: 'stale', text: '暂时读不到 QQ 状态，稍后自动重试。' })
     expect(statusLine({ ...store.getSnapshot(), data: panel() }, t).tone).toBe('live')
