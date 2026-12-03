@@ -76,7 +76,7 @@ import { listDescendants as listSubagentDescendants, resolveAgentPath } from './
 import type { SubagentDescendantListEntry } from './list-children.ts'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition } from './projection.ts'
 import { subagentCatalogProjectionDefinition } from './catalog.ts'
-import { ROOT_AGENT_NAME } from './names.ts'
+import { NAME_PATTERN, ROOT_AGENT_NAME } from './names.ts'
 
 export type {} from './catalog.ts'
 export type {} from './projection.ts'
@@ -201,6 +201,11 @@ export interface Config {
    * the parent's route.
    */
   freshChildRoute?: FreshChildRoute | null
+  /**
+   * Model-facing name of a tree root by its agent preset id, for roots that are not `lead`; a preset without an entry
+   * keeps `lead`. A child cannot take its tree root's name.
+   */
+  rootNames?: Readonly<Record<string, string>>
 }
 
 /** Named provider registry with managed activations, durable discovery, and local child messaging. */
@@ -216,6 +221,7 @@ export class SubagentRuntime extends TypertRemoteService {
       }),
       z.const(null),
     ]).default(null),
+    rootNames: z.dict(z.string().pattern(NAME_PATTERN)).default({}),
   })
   static inject = ['workingDirectory', 'sessionProjections']
   private providers = new Map<string, SubagentProvider>()
@@ -243,6 +249,7 @@ export class SubagentRuntime extends TypertRemoteService {
         identityOf: session => identityProjection.stateOf(session).identity,
         catalogOf: session => subagentCatalogProjectionDefinition.wire.view(catalogProjection.stateOf(session)),
         emitLifecycle: this.emitLifecycle,
+        rootNameOf: root => this.rootNameOf(root),
       }, () => this.maxActiveSubagents)
       this.manager = manager
       childCtx.effect(() => () => {
@@ -329,6 +336,16 @@ export class SubagentRuntime extends TypertRemoteService {
   }
 
   /**
+   * Name the root of a subagent tree.
+   * @param root - exact live tree root, as returned by {@link SubagentRuntime.rootOf}.
+   * @returns the Config `rootNames` entry for the root's agent preset, otherwise `lead`.
+   */
+  rootNameOf(root: Agent): string {
+    const preset = root.session.header.agentPreset
+    return (preset === undefined ? undefined : this.config.rootNames?.[preset]) ?? ROOT_AGENT_NAME
+  }
+
+  /**
    * Observe the shared concurrency capacity of the caller's subagent tree.
    * @param caller - exact live root or resident tree member.
    * @returns occupied slots and the current limit; this observation reserves no capacity.
@@ -358,7 +375,7 @@ export class SubagentRuntime extends TypertRemoteService {
    * reaching a member lookup as an unknown id. Resolution grants no authority:
    * messaging, interruption, and assignment authorize the result.
    * @param caller - exact live Agent whose tree root anchors the lookup.
-   * @param name - `lead`, a full name from the root, or a Session id.
+   * @param name - the root's name (`lead` unless its preset configures another), a full name from the root, or a Session id.
    * @param signal - cancellation forwarded to each catalog read.
    * @returns the referenced Session id.
    * @throws {@link SubagentError} `AGENT_NAME_NOT_FOUND` when a path names no member;
@@ -366,7 +383,7 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId> {
     const root = this.rootOf(caller)
-    if (name === ROOT_AGENT_NAME) return root.id
+    if (name === this.rootNameOf(root)) return root.id
     const resolved = await resolveAgentPath(this.ctx, root.id, name, signal)
     if (resolved !== undefined) return resolved
     if (name.includes('/')) {

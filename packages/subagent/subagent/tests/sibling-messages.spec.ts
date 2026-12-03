@@ -60,7 +60,7 @@ afterEach(async () => {
 })
 
 /** Boot persistence, the Agent loop, one spawn provider, and the routed model. */
-async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16) {
+async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16, rootNames: Record<string, string> = {}) {
   const ctx = new Context()
   disposers.push(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
@@ -70,7 +70,7 @@ async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16) 
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TestSessionQuery)
   await mountWorkingDirectoryFixture(ctx)
-  await ctx.plugin(SubagentRuntime, { maxActiveSubagents })
+  await ctx.plugin(SubagentRuntime, { maxActiveSubagents, rootNames })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   const adapter = new RoutedAdapter(new Map(Object.entries(replies)))
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -417,6 +417,35 @@ describe('agent names', () => {
       ctx.subagents.interrupt(child.childId, { kind: 'ancestor', agent: parent })
       await settled(ctx, child.childId)
     }
+  })
+
+  it('maps a root preset to its configured name and keeps lead for any other', async () => {
+    const { ctx } = await setup({}, 16, { wechat: 'shuangge', 'job-lead': 'lead' })
+    const root = (agentPreset?: string) => ({ session: { header: { agentPreset } } }) as Agent
+    expect([root('wechat'), root('job-lead'), root('ptc'), root(undefined)].map(agent => ctx.subagents.rootNameOf(agent)))
+      .toEqual(['shuangge', 'lead', 'lead', 'lead'])
+  })
+
+  it('names the root by the configured name in addresses, resolution, framing, and reservation', async () => {
+    const { ctx, parent } = await setup({ branch: ['hang'] })
+    vi.spyOn(ctx.subagents, 'rootNameOf').mockReturnValue('shuangge')
+    expect(ctx.subagents.namesOf(parent)).toEqual({ self: 'shuangge' })
+    await expect(startNamed(ctx, parent, 'x', 'shuangge')).rejects.toMatchObject({
+      code: 'INVALID_AGENT_NAME', message: expect.stringContaining('other than "shuangge"'),
+    })
+    const branch = await startNamed(ctx, parent, 'branch', 'reviewer')
+    const branchAgent = await running(ctx, branch.childId)
+    expect(ctx.subagents.namesOf(branchAgent)).toEqual({ self: 'reviewer', parent: 'shuangge' })
+    expect(await ctx.subagents.resolveName(branchAgent, 'shuangge', signal)).toBe(parent.id)
+    // `lead` is an ordinary token in this tree: it resolves as a Session id, not as the root.
+    expect(await ctx.subagents.resolveName(branchAgent, 'lead', signal)).toBe('lead')
+    ctx.subagents.interrupt(branch.childId, { kind: 'ancestor', agent: parent })
+    await settled(ctx, branch.childId)
+  })
+
+  it('rejects a root name that is not a valid agent name', () => {
+    expect(() => SubagentRuntime.Config({ rootNames: { wechat: 'Shuang Ge' } })).toThrow()
+    expect(SubagentRuntime.Config({}).rootNames).toEqual({})
   })
 
   it('names nested members by path and resolves names without granting authority', async () => {

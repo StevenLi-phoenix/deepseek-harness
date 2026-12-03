@@ -6084,6 +6084,11 @@ export interface Config {
    * the parent's route.
    */
   freshChildRoute?: FreshChildRoute | null
+  /**
+   * Model-facing name of a tree root by its agent preset id, for roots that are not `lead`; a preset without an entry
+   * keeps `lead`. A child cannot take its tree root's name.
+   */
+  rootNames?: Readonly<Record<string, string>>
 }
 
 /** The route a fresh child runs on when nothing else names one. */
@@ -7315,7 +7320,7 @@ export interface PresetSelectionConfig {
 ## `@deepseek-ai/dsh-tool-subagent-control`
 
 - `inject`: `tools` · `subagents` · `agents` · `systemPrompt`
-- `source`: [`packages/subagent/tool-subagent-control/src/index.ts:25`](../packages/subagent/tool-subagent-control/src/index.ts)
+- `source`: [`packages/subagent/tool-subagent-control/src/index.ts:24`](../packages/subagent/tool-subagent-control/src/index.ts)
 
 ```ts config-catalog
 /** Optional subagent control tools. */
@@ -7326,8 +7331,7 @@ export interface Config {
   wait?: boolean
   /**
    * Noun phrase naming the role of this tree's root agent, such as `the job application lead`. The root's
-   * identity and every member's view of the root use it beside the reserved address `lead`; unset keeps the
-   * generic wording.
+   * identity and every member's view of the root use it beside the root's name; unset keeps the generic wording.
    */
   rootRole?: string
 }

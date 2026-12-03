@@ -5,7 +5,6 @@ import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
 import type { SubagentDescendantListEntry } from '@deepseek-ai/dsh-subagent'
 
 
@@ -143,7 +142,7 @@ export function registerListAgents(ctx: Context, rootRole?: string): ToolDefinit
         ...ctx.subagents.capacityOf(parent),
         ...omitted > 0 ? { omittedInactive: omitted } : {},
         agents: [
-          { name: ROOT_AGENT_NAME, status: statusOf(ctx.agents, root.id), description: rootRole ?? 'root agent' },
+          { name: ctx.subagents.rootNameOf(root), status: statusOf(ctx.agents, root.id), description: rootRole ?? 'root agent' },
           ...kept,
         ],
       }

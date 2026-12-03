@@ -301,6 +301,23 @@ describe('dsh-tool-subagent-control', () => {
     })
   })
 
+  it('shows the configured root name in the root identity, each member\'s view of the root, and list_agents', async () => {
+    const { ctx, parent } = await setup([])
+    vi.spyOn(ctx.subagents, 'rootNameOf').mockReturnValue('shuangge')
+    const { agent: child } = await ctx.agents.create({
+      sessionId: brandString<SessionId>('named-root-child'),
+      meta: { origin: 'subagent', parentSession: parent.id },
+      setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
+    })
+    const identity = async (agent: typeof parent) => (await ctx.systemPrompt.assemble({ agent, scope: agent }))
+      .contexts.find(context => context.name === 'subagent:identity')?.text
+
+    expect(await identity(parent)).toContain('You are the root agent. Your name is "shuangge".')
+    expect(await identity(child)).toContain('The root agent of your collaboration tree is "shuangge".')
+    const listed = await callTool(ctx, 'list_agents', {}, parent)
+    expect(listed.isError ? undefined : listed.value).toMatchObject({ agents: [{ name: 'shuangge', description: 'root agent' }] })
+  })
+
   it.each([
     new Error('root lookup failed'),
     new SubagentError('root data is unreadable', 'PERSISTENCE_UNAVAILABLE'),
