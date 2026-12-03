@@ -138,6 +138,14 @@ describe('saveMedia', () => {
     expect(readFileSync(first.path, 'utf8')).toBe('marker')
   })
 
+  it('saves identical bytes written at the same time, each download with a temporary file of its own', async () => {
+    const bytes = Buffer.from('twin pictures')
+    const saves = await Promise.all([1, 2, 3, 4].map(() => saveMedia(dir, '123456', 0, bytes, '.png')))
+    expect(new Set(saves.map(saved => saved.path)).size).toBe(1)
+    expect(readFileSync(saves[0]!.path)).toEqual(bytes)
+    expect(readdirSync(join(dir, 'media', '123456', '197001'))).toEqual([`${saves[0]!.sha256}.png`])
+  })
+
   it('replaces a group id that is not 3 to 20 digits by a hash prefix, so it cannot name a path', async () => {
     const saved = await saveMedia(dir, '../../etc', 0, Buffer.from('x'), '.bin')
     const prefix = createHash('sha256').update('../../etc').digest('hex').slice(0, 16)

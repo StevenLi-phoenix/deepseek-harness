@@ -7,6 +7,7 @@
  */
 
 import { request, type IncomingMessage } from 'node:http'
+import { errorText, pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
 import { z } from 'zod'
 import {
   ConfigAppliedDto, ErrorDto, EventDto, FEATURE_MINOR, GroupDto, HelloDto, LegacyDigestStateDto, LoginDto, MEDIA_HEADER,
@@ -109,7 +110,8 @@ export class RecorderClient {
   private readonly abort = new AbortController()
   private loop: Promise<void> | undefined
   private stream: IncomingMessage | undefined
-  private wake: (() => void) | undefined
+  /** Holds the function that ends the retry wait early. */
+  private readonly wakeSlot: WakeSlot = { wake: undefined }
   private readonly listeners = new Set<ClientListener>()
   private readonly now: () => number
   private readonly timeoutMs: number
@@ -208,7 +210,7 @@ export class RecorderClient {
       try {
         listener.change?.()
       } catch (error: unknown) {
-        this.options.logger.debug(`qq: a recorder listener threw: ${error instanceof Error ? error.message : String(error)}`)
+        this.options.logger.debug(`qq: a recorder listener threw: ${errorText(error)}`)
       }
     }
   }
@@ -227,7 +229,6 @@ export class RecorderClient {
     this.stopped = true
     this.abort.abort()
     this.stream?.destroy()
-    this.wake?.()
     await this.loop
     await this.pushing
     this.listeners.clear()
@@ -252,7 +253,7 @@ export class RecorderClient {
         this.options.logger.info(`qq: pushed configuration ${applied.revision} to the recorder${applied.reconnect ? ' (it reconnected to QQ)' : ''}`)
       } catch (error: unknown) {
         if (error instanceof RecorderError && error.status === 422) this.rejectedRevision = config.revision
-        this.options.logger.warn(`qq: could not push the configuration to the recorder: ${error instanceof Error ? error.message : String(error)}`)
+        this.options.logger.warn(`qq: could not push the configuration to the recorder: ${errorText(error)}`)
       }
     }
     this.pushing = this.pushing.then(run, run)
@@ -260,11 +261,7 @@ export class RecorderClient {
   }
 
   private delay(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const done = (): void => { clearTimeout(timer); this.wake = undefined; resolve() }
-      const timer = setTimeout(done, ms)
-      this.wake = done
-    })
+    return pause(ms, this.abort.signal, this.wakeSlot)
   }
 
   private async run(): Promise<void> {
@@ -295,7 +292,7 @@ export class RecorderClient {
           wait = this.retry.max
         } else {
           this.attempt += 1
-          this.setState('recorder-down', error instanceof Error ? error.message : String(error))
+          this.setState('recorder-down', errorText(error))
           this.changedIfStillDown()
         }
       }
@@ -448,12 +445,11 @@ export class RecorderClient {
       req.end(payload)
     }).catch((error: unknown) => {
       const code = (error as { code?: string }).code
-      /* v8 ignore next -- a socket error is always an Error instance. */
-      const reason = code === 'ENOENT' || code === 'ECONNREFUSED' ? 'the recorder is not listening' : error instanceof Error ? error.message : String(error)
+      const reason = code === 'ENOENT' || code === 'ECONNREFUSED' ? 'the recorder is not listening' : errorText(error)
       if (options.link !== false && this.state === 'ok') {
         this.setState('recorder-down', reason)
         this.stream?.destroy()
-        this.wake?.()
+        this.wakeSlot.wake?.()
       }
       throw new RecorderUnavailable('recorder-down', reason)
     })

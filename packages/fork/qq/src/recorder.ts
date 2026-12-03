@@ -672,29 +672,28 @@ export class QqRecorder {
 
   /** The connection loop's wait; a login that turned out to be back, or a new configuration, ends it early. */
   private pause(ms: number): Promise<void> {
-    return new Promise((resolve) => {
-      const done = (): void => {
-        clearTimeout(timer)
-        this.abort.signal.removeEventListener('abort', done)
-        /* v8 ignore else -- `run()` waits on one pause at a time and `done` runs once, so `wakeRetry` is still this pause's `done` */
-        if (this.wakeRetry === done) this.wakeRetry = undefined
-        resolve()
-      }
-      const timer = setTimeout(done, ms)
-      this.wakeRetry = done
-      this.abort.signal.addEventListener('abort', done, { once: true })
-    })
+    return this.wait(ms, true)
   }
 
   /** A pause that ends early only when the recorder stops. */
   private delay(ms: number): Promise<void> {
+    return this.wait(ms, false)
+  }
+
+  /**
+   * Wait `ms`, or until the recorder stops, or (for `wakeable` waits) until `wakeRetry` runs.
+   * This file runs in the recorder's own process, which loads no `@deepseek-ai/*` package, so it cannot use service-kit's `pause`.
+   */
+  private wait(ms: number, wakeable: boolean): Promise<void> {
     return new Promise((resolve) => {
       const done = (): void => {
         clearTimeout(timer)
         this.abort.signal.removeEventListener('abort', done)
+        if (this.wakeRetry === done) this.wakeRetry = undefined
         resolve()
       }
       const timer = setTimeout(done, ms)
+      if (wakeable) this.wakeRetry = done
       this.abort.signal.addEventListener('abort', done, { once: true })
     })
   }
@@ -1147,8 +1146,9 @@ export class QqRecorder {
     if (retainDays > 0) {
       const expired = this.store.expiredMedia(this.now() - retainDays * 86_400_000)
       for (const item of expired) {
-        await removeMedia(item.localPath)
         this.store.clearMediaFile(item.id)
+        // Rows with the same bytes share one file; it goes with the last of them.
+        if (this.store.unreferenced([item.localPath]).length > 0) await removeMedia(item.localPath)
       }
       if (expired.length > 0) this.deps.logger.info(`qq-recorder: removed ${expired.length} download(s) older than ${retainDays} day(s)`)
     }
