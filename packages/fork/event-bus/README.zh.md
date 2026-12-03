@@ -115,7 +115,7 @@ kind: "package-reference"
 - **暂不可用**——Session 此刻接不了新一轮（写入者被占用、没有 controller）时，这一批得到一个一次性 Session（`detached`），存储的那个保留。
 - **轮换**——存储的 Session 满 `rolloverDays` 天后，下一批开一个新 Session，它的第一条消息以 `previous_summary_json` 带上最后一次压缩摘要，并标为由不可信数据派生。这个 Session 的第一条消息到达后，它成为订阅的 Session，旧的用 `ctx.workspaceRegistry.archiveSession()` 归档：DSH 没有删除 Session 的功能，归档保留日志可读，并阻止它再跑模型步骤。
 
-设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。`ensureProject(path, name)` 创建项目目录并在 Web UI 里登记一次；总线为 `session.project` 调用它，其他插件也可以通过 `ctx.eventBus.ensureProject()` 调用。
+设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。对于 `session.project`，总线创建项目目录，并在 Web UI 里按路径登记一次。
 
 `persistentSessions()` 列出每个订阅的 Session（id、开始时间、批次数、压缩次数、它替换的 Session），`persistentSubscriptionOf(sessionId)` 说出这是哪个订阅当前的 Session；tool-up 在写频道笔记或查证据前会问它。每个批次记录带有 `delivery`：`fresh`、`persistent-new`、`persistent`、`rollover` 或 `detached`。
 

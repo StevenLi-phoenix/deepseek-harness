@@ -123,7 +123,7 @@ describe('EventBus batching', () => {
     const second = await harness({ pool, config: withConfig(baseConfig, { subscriptions: [] }) })
     await vi.advanceTimersByTimeAsync(120_000)
     expect(second.notes).toHaveLength(0)
-    expect(second.bus.pendingCount()).toBe(0)
+    expect(second.bus.stats().pending).toBe(0)
   })
 
   it('marks a notify batch failed when no notifier is mounted', async () => {
@@ -363,6 +363,6 @@ describe('EventBus edges', () => {
     await ctx.plugin(EventBus, baseConfig)
     expect(ctx.eventBus.events()).toEqual([])
     expect(ctx.eventBus.batches()).toEqual([])
-    expect(ctx.eventBus.pendingCount()).toBe(0)
+    expect(ctx.eventBus.stats().pending).toBe(0)
   })
 })

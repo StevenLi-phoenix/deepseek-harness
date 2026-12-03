@@ -1696,12 +1696,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'snapshot of the batches table.',
       },
       {
-        signature: 'pendingCount(): number',
-        description: 'Number of event/subscription pairs waiting for a batch.',
-        parameters: [],
-        returns: 'pending row count.',
-      },
-      {
         signature: 'persistentSessions(): PersistentSessionView[]',
         description: 'The persistent Sessions of subscriptions with `session.persistent.enabled`.',
         parameters: [],
@@ -1712,12 +1706,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The subscription whose current persistent Session this is. Tools that may run only in that Session (for example the `up` preset\'s note tool) ask this.',
         parameters: [{ name: 'sessionId', description: 'Session to check.' }],
         returns: 'the subscription id, or undefined when the Session is no subscription\'s current persistent Session.',
-      },
-      {
-        signature: 'ensureProject(path: string, name: string): Promise<void>',
-        description: 'ensureProject with this Host\'s Workspace registry, once per path and process.',
-        parameters: [{ name: 'path', description: 'absolute directory.' }, { name: 'name', description: 'title of a new project.' }],
-        returns: 'resolves once the directory exists and is a project; a registry failure is logged, not thrown.',
       },
       {
         signature: 'async subscribe(subscription: Subscription, meta: SubscriptionMeta = {}): Promise<SubscriptionView>',

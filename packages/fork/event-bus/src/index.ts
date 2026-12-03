@@ -5,7 +5,6 @@ import type {} from '@deepseek-ai/cordis-plugin-timer'
 // Type-only: ctx.sessionController, ctx.workspaceRegistry, and the `compaction/summary` Session event.
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type {} from '@deepseek-ai/dsh-compaction'
-import { BackgroundWork } from '@deepseek-ai/dsh-service-kit'
 import type { WebhookRule, WebhookRuleId } from '@deepseek-ai/dsh-webhook'
 import type {} from '@deepseek-ai/dsh-workspace'
 import z from '@deepseek-ai/schemastery'
@@ -20,7 +19,7 @@ import { ROUTE_RESULTS } from './flow.ts'
 import { FlowEditor } from './flow-edit.ts'
 import { SessionHandover } from './handover.ts'
 import { hostServices } from './host.ts'
-import { errorText } from './log.ts'
+import { BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { PersistentSessions } from './persistent.ts'
 import { EventQueue } from './queue.ts'
 import type { BusDomain, BusStore } from './records.ts'
@@ -206,7 +205,7 @@ export class EventBus extends Service {
     })
     this.projects = new ProjectDirectories(() => host.workspaceRegistry(), logger)
     this.dispatcher = new BatchDispatcher({
-      host, routes: this.routes, projects: { ensure: (path, name) => this.ensureProject(path, name) }, batches: this.queue,
+      host, routes: this.routes, projects: this.projects, batches: this.queue,
       deliverPersistent: (flushed, session) => this.persistent.deliver(flushed, session),
       maxNoteEvents: config.maxNoteEvents, logger,
     })
@@ -284,14 +283,6 @@ export class EventBus extends Service {
   }
 
   /**
-   * Number of event/subscription pairs waiting for a batch.
-   * @returns pending row count.
-   */
-  pendingCount(): number {
-    return this.status.pendingCount()
-  }
-
-  /**
    * The persistent Sessions of subscriptions with `session.persistent.enabled`.
    * @returns one row per subscription that has one; empty before the storage domain opens.
    */
@@ -307,16 +298,6 @@ export class EventBus extends Service {
    */
   persistentSubscriptionOf(sessionId: string): string | undefined {
     return this.persistent.subscriptionOf(sessionId)
-  }
-
-  /**
-   * {@link ensureProject} with this Host's Workspace registry, once per path and process.
-   * @param path - absolute directory.
-   * @param name - title of a new project.
-   * @returns resolves once the directory exists and is a project; a registry failure is logged, not thrown.
-   */
-  ensureProject(path: string, name: string): Promise<void> {
-    return this.projects.ensure(path, name)
   }
 
   /**
