@@ -14,7 +14,7 @@ mini() {
   case "$1" in
     commit) cat "$STATE/commit" ;;
     pid) cat "$STATE/pid" ;;
-    log) echo /fake/log; echo 'dsh-upgrade: done' ;;
+    log) echo /fake/log; echo "${FAKE_LOG_LAST:-dsh-upgrade: done}" ;;
     upgrade-status)
       local word
       word=$(cut -d' ' -f1 <"$STATE/status")
@@ -83,6 +83,10 @@ said "$(G rev-parse --short HEAD) runs" || fail "a deploy that took must say wha
 
 FAKE_STATUS='stopped running lost lost running stopped' deploy
 [ "$RC" = 0 ] || fail "losing the connection while waiting must keep waiting: $OUT"
+
+FAKE_LOG_LAST='dsh-upgrade: waiting for 1 running turn(s)' deploy
+[ "$RC" != 0 ] || fail "an upgrade stopped mid-wait must fail even when the mini's current build is the new commit"
+said 'without finishing' || fail "an upgrade stopped mid-wait must say so: $OUT"
 
 FAKE_NO_EFFECT=1 deploy
 [ "$RC" != 0 ] || fail "a deploy that ended with something else running must fail, not report success"
