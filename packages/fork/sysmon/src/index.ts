@@ -12,6 +12,7 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
+import { NO_STORE } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { DEFAULT_MOUNTS, SystemSampler, type SysmonMount } from './sampler.ts'
 import { SYSMON_PATH } from './snapshot.ts'
@@ -64,7 +65,7 @@ export function apply(ctx: Context, config: Config): void {
     requestBody: 'buffered',
     fetch: async (request) => {
       const fresh = new URL(request.url).searchParams.get('fresh') === '1'
-      return Response.json(await sampler.read(fresh), { headers: { 'cache-control': 'no-store' } })
+      return Response.json(await sampler.read(fresh), { headers: NO_STORE })
     },
   }), 'sysmon: /api/sysmon')
 }
