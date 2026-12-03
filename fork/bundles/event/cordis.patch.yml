@@ -32,6 +32,8 @@
 
 # The root of a subagent tree is `lead` unless its preset says otherwise. The main agent has a name of its own
 # (shuangge), so its subagents address it by that name and `lead` stays the job lead's, the job manager under it.
+# A `subagent` row in the profile patch replaces this config whole (docs/architecture.md), so the deployment's own row
+# restates `rootNames`: the mini's did not, and the main agent kept reading "lead" after the first deploy (2026-12-02).
 - id: subagent
   config:
     rootNames:
