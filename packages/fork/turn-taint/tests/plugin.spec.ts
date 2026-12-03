@@ -53,8 +53,6 @@ function turn(inputs: Source[], tools: string[] = [], id = 'chat'): Agent {
 }
 
 interface MountOptions {
-  /** Pass the configuration to `apply` as given, without the schema filling in defaults. */
-  raw?: boolean
   /** `none` registers no notifier; `fail` and `fail-text` register one whose send rejects with an Error or a bare string. */
   notifier?: 'none' | 'fail' | 'fail-text'
   /** Live Sessions the plugin may look a parent up in. */
@@ -88,8 +86,7 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
       presentCall: () => ({ card: 'generic', title: toolName, kind: 'other' }),
     }))
   }
-  if (options.raw === true) await ctx.plugin({ name: 'turn-taint-raw', apply: (inner: Context) => { Taint.apply(inner, config) } })
-  else await ctx.plugin(Taint, config)
+  await ctx.plugin(Taint, config)
   const call = async (toolName: string, agent: Agent, args: unknown = {}): Promise<string> => {
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, agent, calls: [{ type: 'tool-call', id: ToolCallId(`${toolName}-call`), name: toolName, arguments: JSON.stringify(args) }] })
     const result = batch.results[0]!.result
@@ -236,21 +233,6 @@ describe('audited tools', () => {
     await call('schedule_create', turn([PEER]))
     await vi.advanceTimersByTimeAsync(5 * 60_000 + 10)
     expect(notices).toHaveLength(1)
-  })
-})
-
-describe('defaults without a configuration', () => {
-  it('refuses the owner-only tools and audits the lingering ones when apply gets an empty configuration', async () => {
-    const { call, ran, notices, logs, endTurn } = await mount({}, { raw: true })
-    expect(logs[0]).toContain('enforce %s (%s)')
-    expect(logs[0]).toContain(' on ')
-    expect(logs[0]).toContain('cc_send, cc_start')
-    expect(await call('cc_send', turn([PEER]))).toContain('only available')
-    const agent = turn([PEER])
-    expect(await call('schedule_create', agent)).toContain('"ok":true')
-    endTurn(agent)
-    await vi.waitFor(() => { expect(notices).toHaveLength(1) })
-    expect(ran).toEqual(['schedule_create'])
   })
 })
 

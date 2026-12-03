@@ -33,13 +33,13 @@ export interface Config {
    * Refuse the owner-only tools outside a clean owner turn; off only logs what would have been refused.
    * `TURN_TAINT_ENFORCE=0` in the environment turns it off whatever the configuration says.
    */
-  enforce?: boolean
+  enforce: boolean
   /** Tools that act on other sessions or machines, refused outside a clean owner turn. */
-  ownerOnlyTools?: string[]
+  ownerOnlyTools: string[]
   /** Tools that outlive the turn, allowed everywhere but marked when a turn that is not clean uses them. */
-  auditedTools?: string[]
+  auditedTools: string[]
   /** Tell the owner on WeChat about an audited call that keeps running (a recurring reminder or a watch), one merged notice per turn. */
-  notify?: boolean
+  notify: boolean
 }
 
 /** Schemastery validation for {@link Config}. */
@@ -80,10 +80,10 @@ function isOneShot(name: string, args: unknown): boolean {
  */
 export function apply(ctx: Context, config: Config): void {
   // The environment switch works from `$DSH_HOME/.env` (restart needed), because a profile patch cannot reach a row inside a preset.
-  const enforce = process.env['TURN_TAINT_ENFORCE'] === '0' ? false : config.enforce ?? true
-  const ownerOnly = new Set(config.ownerOnlyTools ?? ['cc_send', 'cc_start'])
-  const audited = new Set(config.auditedTools ?? ['schedule_create', 'watch_create'])
-  const notify = config.notify ?? true
+  const enforce = process.env['TURN_TAINT_ENFORCE'] === '0' ? false : config.enforce
+  const ownerOnly = new Set(config.ownerOnlyTools)
+  const audited = new Set(config.auditedTools)
+  const { notify } = config
   ctx.logger.info('turn-taint: enforce %s (%s), audit notices %s', enforce ? 'on' : 'off (observing: log only)', [...ownerOnly].join(', '), notify ? 'on' : 'off')
   const queue = turnQueue<{ line: string; source: string }>(ctx, { lingerMs: LINGER_MS, label: 'turn-taint: drop queued notices' }, async (sessionId, items) => {
     const notifier = ctx.get('ownerNotifier')
