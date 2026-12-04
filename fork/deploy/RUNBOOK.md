@@ -650,7 +650,7 @@ The same event service runs on a Linux host as a docker compose project, so a co
 | Item | Where |
 |---|---|
 | Image | `ghcr.io/stevenli-phoenix/dsh-event:<full commit SHA>`, and `:main` for the newest build of `main`; the `Fork image` workflow builds `fork/deploy/container/Dockerfile` on every push |
-| Compose project | `/srv/dsh-event` (root, 0755): `compose.yaml`, `seccomp-chromium.json` and `searxng-settings.yml` from `fork/deploy/container/`, `host-events.env` (below), and an optional `.env` that sets only the variables below (never secrets) |
+| Compose project | `/srv/dsh-event` (root, 0755): `compose.yaml`, `compose.drill.yaml`, `seccomp-chromium.json` and `searxng-settings.yml` from `fork/deploy/container/`, `host-events.env` (below), `remote-services.env` ("Services on the mini"), and an optional `.env` that sets only the variables below (never secrets) |
 | Services | `dsh-event` (the event service), `searxng` (`web_search` backend), `disk-watch` (`fork/deploy/disk-watch.mjs` from the same image); idle on an empty home they use about 200 MB (no browser open), 90 MB and 11 MB |
 | State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was. `dsh-event_searxng-data` holds SearXNG's cache and its secret key |
 | Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
@@ -695,7 +695,7 @@ Install or update from a checkout of the deployed commit (`fork/deploy/container
 
 ```sh
 sudo install -d -o root -g root -m 0755 /srv/dsh-event /etc/dsh-event /usr/local/libexec/dsh-event
-sudo install -o root -g root -m 0644 compose.yaml seccomp-chromium.json searxng-settings.yml /srv/dsh-event/
+sudo install -o root -g root -m 0644 compose.yaml compose.drill.yaml seccomp-chromium.json searxng-settings.yml /srv/dsh-event/
 sudo install -o root -g root -m 0755 systemd/dsh-event-health.sh /usr/local/libexec/dsh-event/health.sh
 sudo install -o root -g root -m 0644 systemd/dsh-event.service systemd/dsh-event-health.service systemd/dsh-event-health.timer systemd/dsh-event-alert.service /etc/systemd/system/
 sudo systemctl daemon-reload
@@ -714,10 +714,28 @@ sudo systemctl enable --now dsh-event.service dsh-event-health.timer
 | Update the image | Set `DSH_IMAGE_TAG=<full sha>` in `/srv/dsh-event/.env`, `sudo docker compose pull`, `sudo systemctl restart dsh-event` |
 | Change a limit | Edit `/srv/dsh-event/.env`, then `sudo systemctl restart dsh-event` (recreates changed containers; the volumes stay) |
 | Shell as the service | `sudo docker compose exec dsh-event bash` |
-| Tailnet names | Add `--trusted-host <name>` to `command` in a `compose.override.yaml`, and point `tailscale serve` at `127.0.0.1:3081` |
+| Tailnet names | Add the name to `DSH_TRUSTED_HOSTS` in `remote-services.env`, and point the Tailscale Service at `127.0.0.1:3081` ("Cutover") |
 | Verify | `sudo docker compose ps` shows three `healthy` services; `docker port dsh-event-dsh-event-1` shows only `127.0.0.1:3081`; stopping a service for longer than `DOWN_AFTER_S` (lower it in `health.env` to test) logs `notice due` and one sent notice in `journalctl -u dsh-event-alert` |
 
-The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm` and `journal-gate` are AMS services on the mini and are not in this project.
+The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm` and `journal-gate` are AMS services on the mini and are not in this project; DSH reaches the mini's services as "Services on the mini" describes.
+
+### Services on the mini
+
+bili-svc, `digest-llm`, kaorou, `autocut-worker`, the AMS intake and the asr-service stay on the mini. DSH reaches each through its Tailscale Service name (`https://<name>.tailc2559b.ts.net`, port 443), named in `/srv/dsh-event/remote-services.env` (root, `0644`, from `fork/deploy/container/remote-services.env.example`). The file holds addresses only; the tokens and keys stay in `$DSH_HOME/.env` in the volume. Compose passes it to `dsh-event`, where it outranks `$DSH_HOME/.env`, so a copied home's loopback `VLLM_DIGEST_URL` no longer applies once the file sets it. An unset name keeps the mini's loopback default, which the container cannot reach. Restart after editing.
+
+| Variable | Service | Read by | Example |
+|---|---|---|---|
+| `DSH_TRUSTED_HOSTS` | Host names of the Web UI and API, space-separated; `dsh-event:3081` is always trusted | `entrypoint.sh` (`--trusted-host`) | `127.0.0.1:3081 localhost:3081 dsh.tailc2559b.ts.net` |
+| `BILI_SVC_URL` | bili-svc | `bili`, `tool-up`, `speaking-style`, the Service overview card | `https://bili.tailc2559b.ts.net` |
+| `VLLM_DIGEST_URL` | `digest-llm`, base including `/v1` | `tool-web` `fetchDigest` (`web_fetch` `prompt`) | `https://digest.tailc2559b.ts.net/v1` |
+| `KAOROU_API_URL` | kaorou-api | the `kaorou` subscription's instructions | `https://yt2bili.tailc2559b.ts.net` |
+| `AUTOCUT_WORKER_URL` | `autocut-worker` | `autocut-remote` in the agent's shell | `https://autocut.tailc2559b.ts.net` |
+| `AMS_INTAKE_URL` | the AMS intake | the Service overview card | `https://ams-intake.tailc2559b.ts.net` |
+| `VOICE_ASR_URL` | asr-service (`asr.enabled` stays `false`) | `voice` | `https://asr.tailc2559b.ts.net` |
+
+Every client sends to the URL as given (http or https, any host); none requires loopback. The agent's shell inherits these names, as it inherits every variable whose name has no `KEY`, `TOKEN`, `SECRET` or `PASSWORD`. Text-to-speech already names a tailnet address (`voice` `tts`), and so does `speaking-style` `hotwatch.url`; the access rules must let this host reach them too.
+
+Names: compose's project network answers DNS at `127.0.0.11` and forwards what it cannot answer to the host's resolver, `systemd-resolved`, which sends `tailc2559b.ts.net` to Tailscale's `100.100.100.100`. The containers therefore resolve `*.ts.net` names, public names, and the services on the project network alike. A `dns: [100.100.100.100]` entry breaks this: Tailscale's resolver does not answer public names for a container. Check from the container: `sudo docker compose exec dsh-event node -e "require('node:dns').promises.lookup('bili.tailc2559b.ts.net').then(console.log)"`.
 
 ### Linux overrides for the owner's profile patch
 
@@ -739,6 +757,7 @@ When the mini's home moves to this host, merge these rows into the owner's profi
   config:
     asr:
       enabled: false
+      baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'
     tts:
       ffmpegPath: /usr/bin/ffmpeg
 - id: sysmon
@@ -746,7 +765,62 @@ When the mini's home moves to this host, merge these rows into the owner's profi
     mounts:
       - { mount: /, label: Root }
       - { mount: /Users/dsh-runtime, label: Data }
+# QQ stays on the mini for now: no recorder runs on this host.
+- id: qq
+  disabled: true
+- id: qq-login
+  disabled: true
 ```
+
+### Copy the home from the mini
+
+`fork/deploy/container/migrate-home.sh` runs on a machine that reaches both hosts with ssh (`ssh mini`, `ssh server`), from a checkout of the deployed commit. The mini streams a tar of DSH's part of `/Users/dsh-runtime`, read as `dsh-runtime` through `sudo -n -u` from `cd /`, through this machine's pipe into root's `tar` on the server, which unpacks it into the volume `dsh-event_dsh-home`; nothing lands on this machine's disk except the two manifests (names, modes, sizes, SHA-256) in a private temporary directory removed on exit. Each entry lands owned by `10001:10001` with its permission bits (a `0600` key stays `0600`), symlinks stay links, and the volume root is `0700`. Then the script lists both sides and compares them, printing counts and each differing path, never contents. It only reads the mini: nothing deletes, moves or changes a file there. The copy is limited by this machine's links to both hosts; ssh compresses it. On the mini itself (with `ssh server` from its login user) `--source-host local` sends it directly.
+
+| Mode | Use | Source service | Differences |
+|---|---|---|---|
+| `drill` | Rehearsal while the mini serves | May run | Listed (files it wrote during the copy); exit 0 |
+| `final` | Cutover | Must be stopped: no `dsh-runtime` process runs `lib/bin.js event` and launchd is not running `app.lishuyu.dsh-events`, checked before and after; otherwise it refuses and copies nothing | Any difference fails |
+| `verify` | Compare an existing copy again | Either | Any difference fails |
+
+`drill` and `final` refuse a volume that holds anything or that a running container uses, so no earlier copy mixes in. `--dest-volume`, `--source-host` and the other options (`--help`) point it elsewhere for a test.
+
+| Copied (relative to `/Users/dsh-runtime`) | Why |
+|---|---|
+| `.dsh` | `DSH_HOME`: profiles, Sessions, storages, attachments, `.env`, `.credentials.yaml`, the channels' logins |
+| `.agents` | `DSH_AGENTS_HOME` |
+| `work`, `me`, `bili`, `qqbot` | Workspaces the bundles name (`work/events`, `work/cc`, `work/jobapplication`, ...) |
+| `src` | The agent's own clones (`service-code` skill) |
+| `bin/claude-dsh`, `.claude`, `.claude.json`, `.config/claude-code` | `cc-bridge`'s Claude Code launcher, settings and login |
+| `.config/gh`, `.config/git`, `.gitconfig`, `.ssh` | The service account's git and gh identity |
+| `logs/self-improve.md`, `logs/repair-queue-done.md`, `logs/repair-queue-done.archive-*.md`, `logs/github-identity.log` | Ledgers the skills append to |
+
+Left out: everything else in the home (`.ams`, `ams`, `opt` with the local models, `Library`, `.Trash`, `.local` with the macOS `claude` binary, `bin/macmon`, the other files in `logs`), and anywhere inside the copied entries `node_modules` (including the profile's links into the mini's build, which `setup-profile.sh` makes again), `.venv`, `__pycache__`, `.pnpm-store`, `.DS_Store`, `.dsh/run` (the old host's sockets and pid files), and sockets and FIFOs. The lists live in `migrate-home.py`.
+
+### Drill
+
+A drill starts a copy of the mini's home here with no outside network while the mini keeps serving: to see that the home loads, what its Sessions and settings look like, and what it costs in memory. The copy holds the channels' logins (WeChat, Gmail, GitHub, Bilibili); an instance that reached a channel with them could log the production one out. So a drill runs only through `compose.drill.yaml`, never through `dsh-event.service`. That file puts every service on an internal network (no gateway: no internet, no tailnet, no names outside the project) and adds `drill-port`, a TCP relay on the host's `127.0.0.1:3081` that connects only to `dsh-event:3081`.
+
+1. Keep `dsh-event.service` stopped and disabled (`systemctl is-enabled dsh-event` prints `disabled`), and install `compose.drill.yaml` beside `compose.yaml` (the install line under "systemd").
+2. `fork/deploy/container/migrate-home.sh drill` (from the machine with both ssh hosts).
+3. `cd /srv/dsh-event && sudo docker compose -f compose.yaml -f compose.drill.yaml up -d`.
+4. Check the isolation before anything else; each must fail: `sudo docker compose -f compose.yaml -f compose.drill.yaml exec dsh-event curl -sS -m 5 https://github.com`, the same with `https://100.76.20.88` (the mini's tailnet address) and with a Service name.
+5. Open the Web UI through `ssh -L 3081:127.0.0.1:3081 server`: the first-login URL is `sudo docker compose -f compose.yaml -f compose.drill.yaml logs dsh-event | grep -o 'http://[0-9.]*:3081/?token=[^ ]*' | tail -1`, with the host replaced by `127.0.0.1:3081`. Channels, models and the services on the mini fail in the logs; nothing reaches them.
+6. `searxng` and `disk-watch` run and stay healthy in this mode: SearXNG answers every search with no results (each engine reports `HTTP connection error`), and `disk-watch` reads the volume and posts to `dsh-event:3081` on the drill network as usual. `drill-port` is the one container with a route out, and it runs only the relay.
+7. End it: `sudo docker compose -f compose.yaml -f compose.drill.yaml down`, then `sudo docker volume rm dsh-event_dsh-home`. The volume holds the channels' logins, and the final copy needs it empty.
+
+### Cutover
+
+In order; each step names its check and the way back. Going back always means: the mini's DSH, stopped but never deleted, starts again, and the Tailscale Service names point at the mini again. What the server instance records after step 6 stays in the server's volume.
+
+1. **Reachability.** The tailnet's access rules let `server` reach every Service name in `remote-services.env` (and the TTS and `hotwatch` addresses), and let the mini's services reach `dsh.tailc2559b.ts.net` (step 8); each name serves its mini service on 443. Check from this host: `curl -sS -o /dev/null -w '%{http_code}\n' https://bili.tailc2559b.ts.net/healthz`, and likewise `https://digest.tailc2559b.ts.net/health`, `https://yt2bili.tailc2559b.ts.net/system`, `https://autocut.tailc2559b.ts.net/health` and the AMS intake: an HTTP status, not a connection error. Back: nothing has changed.
+2. **Host files.** `remote-services.env` from the example, with `dsh.tailc2559b.ts.net` in `DSH_TRUSTED_HOSTS`; `host-events.env`; `/etc/dsh-event/notify.env`; `DSH_IMAGE_TAG=<full sha>` in `.env`; then `sudo docker compose pull`. Check: `sudo docker compose config | grep -E 'BILI_SVC_URL|VLLM_DIGEST_URL|DSH_TRUSTED_HOSTS'` shows the values. Back: nothing runs yet.
+3. **Stop the mini's DSH, keep it.** On the mini: `sudo launchctl disable system/app.lishuyu.dsh-events` (so a reboot does not start it) and `sudo launchctl bootout system/app.lishuyu.dsh-events`; the plist, the build and the home stay. Check: `launchctl print system/app.lishuyu.dsh-events` cannot find the service and `pgrep -u dsh-runtime -f 'lib/bin.js event'` prints nothing. Back: `sudo launchctl enable system/app.lishuyu.dsh-events && sudo launchctl bootstrap system /Library/LaunchDaemons/app.lishuyu.dsh-events.plist`.
+4. **Copy.** Remove a drill volume (`sudo docker volume rm dsh-event_dsh-home`), then `fork/deploy/container/migrate-home.sh final`. Check: it ends with `final copy verified`. Back: step 3's way back; then remove the volume.
+5. **Linux overrides.** Merge the rows of "Linux overrides" into the copied owner patch: `sudoedit /var/lib/docker/volumes/dsh-event_dsh-home/_data/.dsh/profiles/event/cordis.patch.yml` (it keeps the file's owner). Check: after step 6, `sudo docker compose exec dsh-event node /opt/dsh/app/node_modules/@deepseek-ai/dsh/lib/bin.js event --dump-config | grep -A4 'web-search-searxng'` names the patch layer. Back: as step 4.
+6. **Start.** `sudo systemctl enable --now dsh-event.service dsh-event-health.timer`. Check: `sudo docker compose ps` shows three `healthy` services; `sudo docker compose logs dsh-event | grep 'web_fetch digest via https://'`; `sudo docker compose exec dsh-event sh -c 'curl -sS -o /dev/null -w "%{http_code}\n" "$BILI_SVC_URL/healthz"'`; Settings → Service overview shows bili-svc and the AMS intake up. Back: `sudo systemctl disable --now dsh-event.service dsh-event-health.timer`, then step 3's way back.
+7. **Move `dsh.tailc2559b.ts.net`.** The Tailscale Service `dsh` is served by this host to `http://127.0.0.1:3081` and no longer by the mini. Check: from another tailnet device, `https://dsh.tailc2559b.ts.net/` answers (401 without the cookie) and the first-login URL from `sudo docker compose logs dsh-event`, with that host, signs in. Back: serve the name from the mini again and stop serving it here.
+8. **Event senders on the mini.** Every mini service that posts to `/hooks/events` (kaorou, `autocut-worker`, bili-svc, presence, `journal-gate`, the mini's `disk-watch`, and any other holder of an `EVENT_INGEST_TOKEN_*`) posts to `https://dsh.tailc2559b.ts.net/hooks/events`; one that still posts to `127.0.0.1:3081` has reached nothing since step 3. Check: the message flow page counts each source's next event. Back: point them at `127.0.0.1:3081` again with step 3's way back.
+9. **Channels.** Send a WeChat message; the answer arrives, and `journalctl -u dsh-event` shows the turn. Back: steps 7, 6 and 3 backwards.
 
 ## Operate
 
