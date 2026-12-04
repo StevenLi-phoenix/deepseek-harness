@@ -71,6 +71,12 @@ for (const name of ['@deepseek-ai/dsh-webhook', '@deepseek-ai/dsh-webhook-github
   '@deepseek-ai/dsh-gmail', '@deepseek-ai/dsh-gmail-settings', '@deepseek-ai/dsh-tool-gmail', '@deepseek-ai/dsh-tool-job-apply', '@deepseek-ai/dsh-subagent-activity', '@deepseek-ai/dsh-web-search-searxng']) {
   link(name, join(prefix, 'node_modules', name))
 }
+// headless-browser is an upstream package the installed product does not resolve by itself, and the fork's headless-browser
+// bundle and job presets mount it. Link the build's copy unless the owner installed a registry version through the plugin
+// manager; a `file:` entry (this script's, or one dropped above as dead) points at a build and is refreshed.
+const BROWSER = '@deepseek-ai/dsh-headless-browser'
+const browserSpec = manifest.dependencies[BROWSER]
+if (browserSpec === undefined || (typeof browserSpec === 'string' && browserSpec.startsWith('file:'))) link(BROWSER, join(prefix, 'node_modules', BROWSER))
 // The fork bundles: one directory per layer under fork/bundles/, each declaring its own package name. The
 // profile composes them in the order fork/profiles/event/package.json lists them, so every bundle directory
 // must be named there, and every fork bundle named there must be linked here.

@@ -64,6 +64,8 @@ describe('deliveryEvents', () => {
       .toMatchObject({ title: 'comment on #4:', url: 'https://github.com/octo/repo/issues/4' })
     expect(events('pull_request_review', { action: 'dismissed' })[0]).toMatchObject({ title: 'review dismissed on PR #?:', url: 'https://github.com/octo/repo' })
     expect(events('pull_request_review', {})[0]).toMatchObject({ title: 'review  on PR #?:' })
+    expect(events('pull_request_review_comment', { action: 'created' })[0])
+      .toMatchObject({ title: 'review comment on PR #?:', url: 'https://github.com/octo/repo' })
     expect(events('pull_request_review', { action: 'submitted', pull_request: { html_url: 'https://github.com/octo/repo/pull/2' } })[0])
       .toMatchObject({ url: 'https://github.com/octo/repo/pull/2' })
     expect(events('workflow_run', { action: 'completed', workflow_run: { name: null, conclusion: 'success', head_branch: null } })[0])
@@ -117,6 +119,18 @@ describe('mentionEvent', () => {
     expect(mention('pull_request', { action: 'opened', number: 4, pull_request: { number: 4, title: 'P', body: '@dsh-shuangge review', html_url: 'p' } })?.title).toBe('@dsh-shuangge on PR #4: P')
     expect(mention('pull_request_review', { action: 'submitted', review: { state: 'commented', body: '@dsh-shuangge address these', html_url: 'r' }, pull_request: { number: 5, title: 'P' } })).toMatchObject({ title: '@dsh-shuangge on PR #5: P', url: 'r' })
     expect(mention('pull_request_review_comment', { action: 'created', comment: { body: '@dsh-shuangge rename', html_url: 'c', path: 'src/a.gd' }, pull_request: { number: 6, title: 'P' } })).toMatchObject({ title: '@dsh-shuangge on PR #6: P (src/a.gd)', url: 'c' })
+  })
+
+  it('falls back to the payload number, then to ?, and to an empty link and no actor when the payload names none', () => {
+    const bare = (payload: Record<string, unknown>) =>
+      mentionEvent({ name: 'issues', payload: { repository: { full_name: 'octo/repo' }, action: 'opened', ...payload } }, 'd-8',
+        ['dsh-shuangge'], 2000)
+    expect(bare({ number: 9, issue: { body: '@dsh-shuangge do it' } })).toEqual({
+      source: 'github', kind: 'github.mention', key: 'octo/repo:mention:d-8', subject: 'octo/repo',
+      title: '@dsh-shuangge on issue #9', url: '', text: '@dsh-shuangge do it',
+    })
+    expect(bare({ issue: { body: '@dsh-shuangge do it' } })?.title).toBe('@dsh-shuangge on issue #?')
+    expect(bare({ issue: 'not an issue' })).toBeUndefined()
   })
 
   it('ignores edits, deletions, bodies without the mention, empty login lists, and malformed payloads', () => {
@@ -216,6 +230,9 @@ describe('webhook rule', () => {
       'github.issue_comment.created', 'github.mention', 'github.issue_comment.created', 'github.mention', 'github.issue_comment.created',
     ])
     expect(logs).toContain('I github-sensor: webhook d-3: mention by stranger ignored (not a mention sender)')
+    const { sender: _omitted, ...anonymous } = comment('anyone')
+    await run('issue_comment', anonymous, 'd-4')
+    expect(logs).toContain('I github-sensor: webhook d-4: mention by (unknown) ignored (not a mention sender)')
   })
 
   it('publishes no mention events without a mentions list', async () => {
