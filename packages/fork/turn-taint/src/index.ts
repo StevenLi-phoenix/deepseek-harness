@@ -8,6 +8,10 @@
  * (`schedule_create`, `watch_create`): one that keeps running — a recurring schedule, a watch — also
  * earns one notice to the owner, while a one-shot reminder is only a log line.
  *
+ * One lever is refused in every turn, whoever started it: a shell command that resets the machine's
+ * privacy grants (`tccutil reset`). The reset needs no password, takes Full Disk Access away from
+ * every service on the machine at once, and only the owner at the screen can grant it back.
+ *
  * @module @deepseek-ai/dsh-turn-taint
  */
 
@@ -73,6 +77,28 @@ function isOneShot(name: string, args: unknown): boolean {
   return typeof rrule === 'string' && ONE_SHOT.test(rrule)
 }
 
+/** Tools that run a shell command, and the argument that carries it. */
+const SHELL_TOOLS: Readonly<Record<string, string>> = { bash: 'command', pwsh: 'command' }
+
+/**
+ * A shell command that resets macOS privacy grants: `tccutil … reset` inside one simple command.
+ * `tccutil help`, and text that only mentions the tool on another command line, do not match.
+ */
+const PRIVACY_RESET = /\btccutil\b[^\n;|&]*\breset\b/
+
+/**
+ * Whether a tool call would reset the machine's privacy grants.
+ * @param name - the tool's name.
+ * @param args - its parsed arguments.
+ * @returns whether the call is a shell command that runs `tccutil reset`.
+ */
+export function resetsPrivacyGrants(name: string, args: unknown): boolean {
+  const field = SHELL_TOOLS[name]
+  if (field === undefined) return false
+  const command = (args as Record<string, unknown> | null | undefined)?.[field]
+  return typeof command === 'string' && PRIVACY_RESET.test(command)
+}
+
 /**
  * Register the policy.
  * @param ctx - the preset scope's context.
@@ -105,7 +131,19 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
-    if (decision.kind !== 'allow' || exec.agent === undefined) return decision
+    if (decision.kind !== 'allow') return decision
+    // Refused in every turn and whatever `enforce` says: nothing here can undo it.
+    if (resetsPrivacyGrants(exec.name, exec.arguments)) {
+      ctx.logger.warn('turn-taint: %s refused, the command resets the machine\'s privacy grants (session %s)', exec.name, exec.agent?.session.id ?? 'none')
+      return {
+        kind: 'deny',
+        reason: 'This command resets the machine\'s privacy grants (`tccutil reset`). It was not run: a reset removes Full Disk Access from every service on this machine, and only the owner at the screen can grant it back. '
+          + 'A shell of yours that cannot read an external volume is normal (the grant belongs to the AMS launcher, not to you) and is no sign that a service lost access. '
+          + 'If a service really lost access, record it as needs-owner and name the one switch the owner turns on in System Settings → Privacy & Security → Full Disk Access.',
+        info: { name: exec.name, code: 'PRIVACY_RESET_REFUSED' },
+      }
+    }
+    if (exec.agent === undefined) return decision
     const guarded = ownerOnly.has(exec.name)
     const watched = audited.has(exec.name)
     if (!guarded && !watched) return decision

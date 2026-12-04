@@ -76,7 +76,7 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   const ran: string[] = []
-  for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create']) {
+  for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create', 'bash']) {
     ctx.tools.register(defineTool({
       name: toolName,
       description: toolName,
@@ -150,6 +150,47 @@ describe('owner-only tools', () => {
     expect(await call('cc_list_sessions', turn([PEER]))).toContain('only available')
     expect(await call('cc_send', turn([PEER]))).toContain('"ok":true')
     expect(ran).toEqual(['cc_send'])
+  })
+})
+
+describe('privacy grant reset', () => {
+  it.each([
+    ['the bare reset', 'tccutil reset All'],
+    ['a reset for one service and bundle', 'tccutil reset SystemPolicyAllFiles com.apple.python3 2>&1 | head -3'],
+    ['a reset behind other commands', 'tccutil help 2>&1 | head -20; echo ---; tccutil reset All 2>&1 | head -3'],
+    ['a reset by full path under sudo', 'sudo -n /usr/bin/tccutil reset Accessibility'],
+  ])('refuses %s in the owner\'s own turn, with enforcement off, and says what to do instead', async (_label, command) => {
+    const { call, ran, logs } = await mount({ enforce: false })
+    const text = await call('bash', turn([OWNER]), { command })
+    expect(text).toContain('resets the machine\'s privacy grants')
+    expect(text).toContain('needs-owner')
+    expect(ran).toEqual([])
+    expect(logs.some(line => line.includes('resets the machine\'s privacy grants') && line.endsWith('bash chat'))).toBe(true)
+  })
+
+  it('refuses the reset outside any Agent too', async () => {
+    const { ctx, ran } = await mount()
+    const batch = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('x'), name: 'bash', arguments: JSON.stringify({ command: 'tccutil reset All' }) }] })
+    expect(batch.results[0]!.result.content.map(block => (block.type === 'text' ? block.text : '')).join('\n')).toContain('It was not run')
+    expect(ran).toEqual([])
+  })
+
+  it.each([
+    ['its help', 'tccutil help 2>&1 | head -20'],
+    ['a search for the word', 'grep -rn tccutil fork/deploy; git reset --hard'],
+    ['an unrelated reset', 'git reset --soft HEAD~1'],
+    ['a command with no text', undefined],
+  ])('runs %s', async (_label, command) => {
+    const { call, ran } = await mount()
+    expect(await call('bash', turn([PEER]), command === undefined ? {} : { command })).toContain('"ok":true')
+    expect(ran).toEqual(['bash'])
+  })
+
+  it('looks only at tools that run a shell command', () => {
+    expect(Taint.resetsPrivacyGrants('bash', { command: 'tccutil reset All' })).toBe(true)
+    expect(Taint.resetsPrivacyGrants('pwsh', { command: 'tccutil reset All' })).toBe(true)
+    expect(Taint.resetsPrivacyGrants('cc_send', { command: 'tccutil reset All' })).toBe(false)
+    expect(Taint.resetsPrivacyGrants('bash', null)).toBe(false)
   })
 })
 
