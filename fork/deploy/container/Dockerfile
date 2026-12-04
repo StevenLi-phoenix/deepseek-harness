@@ -38,9 +38,10 @@ LABEL org.opencontainers.image.source="https://github.com/StevenLi-phoenix/deeps
       org.opencontainers.image.revision="${DSH_COMMIT}"
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # What the plugins and the agent's shell run: git and gh (job tools, github-identity.py with python3 and openssl), tmux
-# (cc-bridge), ffmpeg (voice), zstd, ps (headless-browser finds its Chromium), ripgrep, and CJK fonts for Chinese pages.
+# (cc-bridge), ffmpeg (voice), zstd, ps (headless-browser finds its Chromium), ripgrep, curl (the kaorou subscription's
+# and the skills' HTTP checks of the services on the mini), and CJK fonts for Chinese pages.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git gh tmux ffmpeg zstd python3 openssl procps ripgrep fonts-noto-cjk \
+ && apt-get install -y --no-install-recommends ca-certificates curl git gh tmux ffmpeg zstd python3 openssl procps ripgrep fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/dsh/app /opt/dsh/app
 # The Chromium build of the playwright-core that headless-browser pins, with its system libraries.

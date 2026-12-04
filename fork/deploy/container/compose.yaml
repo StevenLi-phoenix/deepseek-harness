@@ -1,7 +1,11 @@
 # The fork event service on a Linux container host (fork/deploy/RUNBOOK.md, "Linux container host").
 # Copy this file, seccomp-chromium.json and searxng-settings.yml into one directory on the host (/srv/dsh-event); the
 # systemd unit dsh-event.service runs `docker compose up` there. Every limit is a variable: set it in a .env file beside
-# this one (DSH_MEM_LIMIT=6g) or in the shell. host-events.env beside it holds the `host` event-ingest token (root, 0600).
+# this one (DSH_MEM_LIMIT=6g) or in the shell. host-events.env beside it holds the `host` event-ingest token (root, 0600);
+# remote-services.env (optional, no secrets) names the services DSH calls on other hosts and the trusted host names
+# (remote-services.env.example). compose.drill.yaml on top of this file runs the same project with no outside network.
+# Names: the project network's DNS (127.0.0.11) forwards to the host's resolver, so with systemd-resolved and Tailscale
+# the containers resolve *.ts.net names the way the host does; a `dns:` entry would bypass that.
 # The defaults fit an 8 GB host that also runs other services: about 5.6 GB for the three services, no swap beyond it.
 name: dsh-event
 
@@ -40,16 +44,20 @@ services:
     # The only port published on the host.
     ports:
       - "127.0.0.1:3081:3081"
-    # The `host` source token of /hooks/events (EVENT_INGEST_TOKEN_HOST), shared with disk-watch and the host's health check.
+    # The `host` source token of /hooks/events (EVENT_INGEST_TOKEN_HOST), shared with disk-watch and the host's health check;
+    # then the addresses of the services on other hosts and DSH_TRUSTED_HOSTS. These outrank $DSH_HOME/.env.
     env_file:
       - path: ./host-events.env
         required: true
+      - path: ./remote-services.env
+        required: false
     # The service account's whole home (DSH_HOME is its .dsh): the only state, and the only mount.
     volumes:
       - dsh-home:/Users/dsh-runtime
-    # Add the tailnet names that reach this host, as the mini's LaunchDaemon does (--trusted-host <name>).
-    # dsh-event:3081 is the name disk-watch posts to on the compose network.
-    command: ["--trusted-host", "127.0.0.1:3081", "--trusted-host", "localhost:3081", "--trusted-host", "dsh-event:3081"]
+    # dsh-event:3081 is the name disk-watch posts to on the compose network. The entrypoint adds one --trusted-host per
+    # name in DSH_TRUSTED_HOSTS (remote-services.env), by default 127.0.0.1:3081 and localhost:3081; add the tailnet
+    # names that reach this host there, as the mini's LaunchDaemon lists them.
+    command: ["--trusted-host", "dsh-event:3081"]
     healthcheck:
       test: ["CMD", "node", "/opt/dsh/container/healthcheck.mjs"]
       interval: 30s

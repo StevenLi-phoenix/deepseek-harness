@@ -37,6 +37,8 @@ kind: "package-bundle"
 
 `$DSH_HOME/.env` 里的飞语密钥 `FEIYU_API_KEY`，以及 `preset-unattended` 里给 `speak` 用的 `tool-voice` 行。
 
+语音识别服务在别的机器上时，服务环境里的 `VOICE_ASR_URL` 指定它的地址；未设置时这一行用 `http://127.0.0.1:8099`。
+
 -----
 
 <a id="understand-the-implementation"></a>

@@ -1,0 +1,54 @@
+# Drill mode (fork/deploy/RUNBOOK.md, "Drill"): the same project on a home copied from the mini, with no outside network.
+#   sudo docker compose -f compose.yaml -f compose.drill.yaml up -d
+# The copied home holds the channels' logins (WeChat, Gmail, GitHub, Bilibili tokens); an instance that reached a channel
+# could take over the production login. Every service here sits on `drill`, an internal network: no gateway, no route to
+# the internet or the tailnet, and no DNS for outside names. The one way in is `drill-port`, a TCP relay on the host's
+# 127.0.0.1:3081 that connects only to dsh-event:3081; it runs no other code and nothing else can use its second network.
+name: dsh-event
+
+services:
+  dsh-event:
+    networks: [drill]
+    ports: !reset []
+
+  searxng:
+    networks: [drill]
+
+  disk-watch:
+    networks: [drill]
+
+  drill-port:
+    image: ${DSH_IMAGE:-ghcr.io/stevenli-phoenix/dsh-event}:${DSH_IMAGE_TAG:-main}
+    user: "10001:10001"
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    pids_limit: 32
+    networks: [drill, drill-port]
+    ports:
+      - "127.0.0.1:3081:3081"
+    entrypoint:
+      - node
+      - -e
+      - |
+        const net = require('node:net')
+        net.createServer(client => {
+          const upstream = net.connect(3081, 'dsh-event')
+          client.pipe(upstream).pipe(client)
+          client.on('error', () => upstream.destroy())
+          upstream.on('error', () => client.destroy())
+        }).listen(3081, '0.0.0.0', () => console.log('drill-port: 0.0.0.0:3081 -> dsh-event:3081'))
+    depends_on: [dsh-event]
+    stop_grace_period: 5s
+
+networks:
+  drill:
+    internal: true
+  # Only drill-port is on it: the bridge the host's published port needs.
+  drill-port: {}

@@ -44,9 +44,7 @@ describe('event bundle', () => {
     expect(inPresets).toContain('@deepseek-ai/dsh-cc-bridge')
   })
 
-  it('works with its defaults, which probe only this Mac\'s loopback services', () => {
-    const row = inserted.find(entry => entry.id === 'event-console')!
-    expect(row.config ?? {}).toEqual({})
+  it('defaults to this Mac\'s loopback services; the bundle row names them from the environment (event-bus remote-addresses.spec.ts)', () => {
     const config = Config({} as never)
     expect(config.bili.url).toBe('http://127.0.0.1:8097')
     expect(config.ams.url).toBe('http://127.0.0.1:18090')
