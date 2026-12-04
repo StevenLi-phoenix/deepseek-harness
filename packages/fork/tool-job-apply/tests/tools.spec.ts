@@ -358,7 +358,7 @@ describe('git and gh lookup', () => {
     await writeFile(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$PATH" > '${seen}'\necho '[]'\n`, { mode: 0o755 })
     processes.real = true
     const commandPath = `${bin}:/usr/bin:/bin`
-    const { call } = await mount(scope => scope.plugin(JobTools, { root, mode: 'lead', commandPath }))
+    const { call } = await mount(async (scope) => { await scope.plugin(JobTools, { root, mode: 'lead', commandPath }) })
     expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false })
     expect(await readFile(seen, 'utf8')).toBe(`${join(bin, 'gh')}\n${commandPath}\n`)
   })
