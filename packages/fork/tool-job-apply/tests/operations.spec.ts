@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetTrackerRows, IssueItems, listTrackerRows, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
+import { forgetTrackerRows, IssueItems, listTrackerRows, storedTrackerRow, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
 /** The URL a fetch call was given, whichever of the three input forms it took. */
 function requestURL(input: Parameters<typeof fetch>[0]): string {
@@ -228,6 +228,39 @@ describe('narrow tracker calls', () => {
     await lookup()
     await listTrackerRows({ company: 'Shield AI' }, 'other-bearer', signal, request)
     expect(request).toHaveBeenCalledTimes(7)
+  })
+
+  it('reads the stored fields of the row an update names, and refuses one it cannot name', async () => {
+    const signal = new AbortController().signal
+    const id = 'abcdef00-0000-4000-8000-000000000001'
+    const request = vi.fn<typeof fetch>().mockResolvedValue(envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]))
+    await expect(storedTrackerRow(id.toUpperCase(), 'test-bearer', signal, request))
+      .resolves.toEqual({ company: 'Shield AI', role: 'Flight Software Intern', url: 'https://jobs.example.com/1', status: 'queued' })
+    // This process's own write keeps the shared read current, so the next update spends no read on it. A write whose
+    // answer is not a row drops that read instead, and the next lookup reads the tracker again.
+    const second = { ...stored(2, 'Row 2', 'Role', 'applied') }
+    const rowFor = (storedRow: typeof second) => ({
+      operation: 'update' as const, id: storedRow.id, company: storedRow.company, role: storedRow.role, url: storedRow.url, status: storedRow.status,
+    })
+    const write = (answer: () => Response) => (async () => answer()) as typeof fetch
+    await writeTrackerRow(rowFor(second), 'test-bearer', signal, write(() => new Response(JSON.stringify({ result: second }))))
+    await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request))
+      .resolves.toEqual({ company: 'Row 2', role: 'Role', url: 'https://jobs.example.com/2', status: 'applied' })
+    expect(request).toHaveBeenCalledOnce()
+    await writeTrackerRow(rowFor(second), 'test-bearer', signal, write(() => new Response('[]')))
+    request.mockResolvedValueOnce(new Response('busy', { status: 503 }))
+    await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request))
+      .rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(503\)\.$/u)
+    // An answer that is not a row list says to send the fields with the update rather than guessing them.
+    await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request)).rejects.toThrow(/unexpected list response/u)
+    await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request)).rejects.toThrow(/unexpected list response/u)
+    // A row without a URL keeps it absent rather than failing the update, and an unknown row or bad id yields nothing.
+    request.mockResolvedValueOnce(envelope([{ ...stored(3, 'No Link', 'Role', 'queued'), url: null }]))
+    await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000003', 'test-bearer', signal, request))
+      .resolves.toEqual({ company: 'No Link', role: 'Role', url: undefined, status: 'queued' })
+    await expect(storedTrackerRow(id, 'test-bearer', signal, request)).resolves.toBeUndefined()
+    await expect(storedTrackerRow('nope', 'test-bearer', signal, request)).resolves.toBeUndefined()
+    await expect(storedTrackerRow(undefined, 'test-bearer', signal, request)).resolves.toBeUndefined()
   })
 
   it('says when the tracker is at its request limit, with the wait it gives', async () => {

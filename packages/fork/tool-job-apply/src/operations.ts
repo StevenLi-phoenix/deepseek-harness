@@ -189,6 +189,46 @@ export async function writeTrackerRow(
   return text
 }
 
+/** The fields an update must send, taken from the row it names; undefined where the stored value cannot be used as is. */
+export interface StoredRow {
+  readonly company: string
+  readonly role: string
+  readonly url: string | undefined
+  readonly status: string
+}
+
+/**
+ * Read the stored fields of the row an update names, through the same shared read the listings use, so a call that
+ * names its row by id keeps what it does not restate.
+ * @param id The row UUID the update names.
+ * @param token Service-provisioned token, never supplied by the tool caller.
+ * @param signal Cancellation from tool execution.
+ * @param request HTTP transport.
+ * @returns The stored company, role, URL and status; undefined when the tracker has no such row.
+ */
+export async function storedTrackerRow(
+  id: string | undefined, token: string | undefined, signal: AbortSignal, request = fetch,
+): Promise<StoredRow | undefined> {
+  if (id === undefined || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(id)) return undefined
+  const now = Date.now()
+  const shared = sharedRead !== undefined && sharedRead.token === token && sharedRead.request === request
+    && now - sharedRead.at < SHARED_READ_MS ? sharedRead : undefined
+  let rows: readonly TrackerRow[]
+  if (shared === undefined) {
+    const text = await callTracker('list_applications', '{}', token, signal, request, TRACKER_LIST_MAX_RESPONSE)
+    try {
+      rows = TRACKER_LIST.parse(JSON.parse(text))
+    } catch {
+      throw new Error('Jobtracker returned an unexpected list response; give company, role, URL and status with the update.')
+    }
+    sharedRead = { token, request, at: Date.now(), rows }
+  } else {
+    rows = shared.rows
+  }
+  const row = rows.find(candidate => candidate.id.toLowerCase() === id.toLowerCase())
+  return row === undefined ? undefined : { company: row.company, role: row.role, url: row.url ?? undefined, status: row.status }
+}
+
 /** Optional list filters; company, role and URL search every status. */
 export interface TrackerFilter {
   status?: string | undefined

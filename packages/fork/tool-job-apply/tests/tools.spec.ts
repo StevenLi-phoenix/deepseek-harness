@@ -226,12 +226,37 @@ describe('jobtracker tool', () => {
     ])
   })
 
-  it('requires company, role, URL and status before writing', async () => {
+  it('fills an update from the row its id names', async () => {
+    const request = tracker()
+    const { call } = await mount('inbox')
+    const id = 'abcdef00-0000-4000-8000-000000000042'
+    // An update that names only its id reads the tracker itself, through the shared read the listings use.
+    request.mockResolvedValue(new Response(JSON.stringify([{ id, ...posting, status: 'queued', location: 'NYC', source: 'company_site' }])))
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Step 3 reached.' })).toMatchObject({ isError: false })
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      'https://mcp.lishuyu.app/api/jobtracker/list_applications', 'https://mcp.lishuyu.app/api/jobtracker/update_application',
+    ])
+    expect(body(request, 1)).toEqual({ ...posting, id, status: 'queued', notes: 'Step 3 reached.' })
+    // The write's stored row answers the next update, so a later one needs only the id and what changes.
+    request.mockImplementation(async input => new Response(String(input).endsWith('list_applications')
+      ? JSON.stringify([{ id, ...posting, status: 'queued' }])
+      : JSON.stringify({ result: { id, ...posting, status: 'queued', location: 'NYC', source: 'company_site' } })))
+    expect(await call('jobtracker', { operation: 'update', id, status: 'queued', note: 'Step 4 reached.' })).toMatchObject({ isError: false })
+    expect(body(request, 3)).toEqual({ ...posting, id, status: 'queued', notes: 'Step 4 reached.' })
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(await call('jobtracker', { operation: 'update', status: 'queued', note: 'No row named.' })).toMatchObject(failure(/^Tracker writes require/u))
+    expect(await call('jobtracker', { operation: 'update', id: 'not-a-uuid', note: 'Bad id.' })).toMatchObject(failure(/^Tracker writes require/u))
+  })
+
+  it('requires company, role, URL and status when no stored row supplies them', async () => {
     const request = tracker()
     const { call } = await mount('inbox')
     expect(await call('jobtracker', { operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042', company: 'Example Corp' }))
-      .toMatchObject(failure('Tracker writes require company, role, URL and status.'))
-    expect(request).not.toHaveBeenCalled()
+      .toMatchObject(failure('Tracker writes require company, role, URL and status (an update may omit those its stored row has).'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await call('jobtracker', { operation: 'append', company: 'Example Corp', role: 'Engineer', status: 'queued' }))
+      .toMatchObject(failure(/^Tracker writes require/u))
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('logs each tracker read and a refused request by its status, never by the response', async () => {
