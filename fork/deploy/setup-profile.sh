@@ -1,7 +1,9 @@
 #!/bin/bash
 # Lay out the event profile in a DSH home: link the fork plugins and every fork bundle from an installed
 # prefix, and create the owner's patch layer once.
-# usage: setup-profile.sh <DSH_HOME> <installed prefix>
+# usage: setup-profile.sh <DSH_HOME> <installed prefix> [<deployment layer directory>...]
+# A deployment layer is a bundle directory outside fork/bundles that one kind of host adds (the Linux container's
+# overrides, fork/deploy/container/linux-overrides.mjs); it is linked and named right after the shipped bundles.
 # Re-running refreshes the manifest and the links. The profile's cordis.patch.yml belongs to the owner
 # (Web UI settings save there) and is never replaced; a pre-bundle copy that still holds the composition
 # is moved aside once. Routing state lives in storage, not in files.
@@ -24,14 +26,16 @@ if [ ! -f "$PATCH" ]; then
   cp "$PROFILE_SRC/cordis.patch.yml" "$PATCH"
   echo "setup-profile: created the owner patch layer $PATCH"
 fi
-node - "$PROFILE_SRC/package.json" "$PROFILE/package.json" "$PREFIX" "$BUNDLES_SRC" <<'NODE'
+node - "$PROFILE_SRC/package.json" "$PROFILE/package.json" "$PREFIX" "$BUNDLES_SRC" "${@:3}" <<'NODE'
 const { readFileSync, writeFileSync, symlinkSync, rmSync, existsSync, readdirSync } = require('node:fs')
-const { join } = require('node:path')
-const [source, target, prefix, bundlesDir] = process.argv.slice(2)
+const { join, resolve } = require('node:path')
+const [source, target, prefix, bundlesDir, ...layerDirs] = process.argv.slice(2)
 const shipped = JSON.parse(readFileSync(source, 'utf8'))
 // Keep what the owner added through the plugin manager; the shipped bundles and links always win.
 const current = existsSync(target) ? JSON.parse(readFileSync(target, 'utf8')) : {}
-const bundles = shipped.dsh.profile.bundles
+// Deployment layers mount right after the shipped bundles, ahead of anything the owner added.
+const layers = layerDirs.map(dir => ({ dir: resolve(dir), name: JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name }))
+const bundles = [...shipped.dsh.profile.bundles, ...layers.map(layer => layer.name)]
 const extraBundles = (current.dsh?.profile?.bundles ?? []).filter(name => !bundles.includes(name))
 const manifest = {
   ...current,
@@ -39,8 +43,10 @@ const manifest = {
   dependencies: { ...current.dependencies },
   dsh: { ...current.dsh, ...shipped.dsh, profile: { ...current.dsh?.profile, ...shipped.dsh.profile, bundles: [...bundles, ...extraBundles] } },
 }
-// A `file:` dependency whose directory no longer holds a package (renamed or removed since the last run) is dead:
-// drop it, its link, and its bundle entry, so a renamed bundle is not composed twice under its old name.
+// A `file:` dependency whose directory no longer holds a package is dead: renamed or removed since the last run, or
+// pointing into another host's build (a home copied from the mini). Drop it and its link; its bundle entry goes too
+// unless this run links the name again, so a renamed bundle is not composed twice under its old name, while a bundle
+// this build ships keeps its place in the list.
 const dropped = []
 for (const [name, spec] of Object.entries(manifest.dependencies)) {
   if (typeof spec !== 'string' || !spec.startsWith('file:') || existsSync(join(spec.slice('file:'.length), 'package.json'))) continue
@@ -48,8 +54,6 @@ for (const [name, spec] of Object.entries(manifest.dependencies)) {
   rmSync(join(target, '..', 'node_modules', name), { force: true, recursive: false })
   dropped.push(name)
 }
-manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => !dropped.includes(name))
-if (dropped.length > 0) console.log(`setup-profile: dropped ${dropped.length} dead link(s): ${dropped.join(' ')}`)
 const links = []
 function link(name, directory) {
   if (!existsSync(join(directory, 'package.json'))) throw new Error(`setup-profile: ${name} is not installed in ${directory}`)
@@ -89,8 +93,14 @@ for (const bundle of forkBundles) {
   if (!bundles.includes(bundle.name)) throw new Error(`setup-profile: ${bundle.name} (fork/bundles/${bundle.dir}) is not in the profile's bundle list ${source}`)
 }
 for (const bundle of forkBundles) link(bundle.name, join(bundlesDir, bundle.dir))
+for (const layer of layers) link(layer.name, layer.dir)
+const relinked = dropped.filter(name => links.includes(name))
+const removed = dropped.filter(name => !links.includes(name))
+manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(name => !removed.includes(name))
+if (relinked.length > 0) console.log(`setup-profile: ${relinked.length} dead link(s) relinked to this build: ${relinked.join(' ')}`)
+if (removed.length > 0) console.log(`setup-profile: dropped ${removed.length} dead link(s) and their bundle entries: ${removed.join(' ')}`)
 writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`)
-console.log(`setup-profile: ${links.length} link(s) in ${join(target, '..')}, ${forkBundles.length} of them fork bundles`)
+console.log(`setup-profile: ${links.length} link(s) in ${join(target, '..')}, ${forkBundles.length} of them fork bundles, ${layers.length} deployment layer(s); ${manifest.dsh.profile.bundles.length} bundle layers`)
 NODE
 # Owner skills shipped with the build (fork/skills/<name>): the skill-filesystem user root <DSH_HOME>/skills
 # picks them up live, so linking is enough (no restart). A plain directory left by a manual install is replaced.

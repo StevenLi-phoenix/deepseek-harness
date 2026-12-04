@@ -675,38 +675,160 @@ Media uses UDP straight to `ice.bindAddress`; if the macOS firewall blocks incom
 
 ## Linux container host
 
-The same event service runs on a Linux host as one container, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. docker compose's restart policy supervises it; nothing on the host builds it.
+The same event service runs on a Linux host as a docker compose project, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. Docker and systemd supervise it (this host has both; AMS stays on the mini): each container's restart policy restarts it, `dsh-event.service` starts the project at boot and puts its output in the journal, and a health timer reports a service that stays down. Nothing on the host builds it.
 
 | Item | Where |
 |---|---|
 | Image | `ghcr.io/stevenli-phoenix/dsh-event:<full commit SHA>`, and `:main` for the newest build of `main`; the `Fork image` workflow builds `fork/deploy/container/Dockerfile` on every push |
-| Compose project | A directory on the host (`/srv/dsh-event`) with `compose.yaml` and `seccomp-chromium.json` from `fork/deploy/container/`, and an optional `.env` that sets only the variables below (never secrets) |
-| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was |
+| Compose project | `/srv/dsh-event` (root, 0755): `compose.yaml`, `compose.drill.yaml`, `seccomp-chromium.json` and `searxng-settings.yml` from `fork/deploy/container/`, `host-events.env` (below), `remote-services.env` ("Services on the mini"), and an optional `.env` that sets only the variables below (never secrets) |
+| Services | `dsh-event` (the event service), `searxng` (`web_search` backend), `disk-watch` (`fork/deploy/disk-watch.mjs` from the same image); idle on an empty home they use about 200 MB (no browser open), 90 MB and 11 MB |
+| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was. `dsh-event_searxng-data` holds SearXNG's cache and its secret key |
 | Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
-| Logs | `docker compose logs`; json-file, 5 × 50 MB |
+| systemd | `dsh-event.service`, `dsh-event-health.timer` + `.service`, `dsh-event-alert.service` in `/etc/systemd/system`, from `fork/deploy/container/systemd/`; the check script at `/usr/local/libexec/dsh-event/health.sh`; settings in `/etc/dsh-event/health.env`; state in `/var/lib/dsh-event-health` |
+| Logs | `journalctl -u dsh-event` (every service's output, through the foreground `docker compose up`); `docker compose logs` (json-file, 5 × 50 MB per service); `journalctl -u dsh-event-health -u dsh-event-alert` for the checks and notices |
 
-Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. In this container Chromium started with its sandbox on reports "You are adequately sandboxed" on `chrome://sandbox`; `headless-browser` itself still launches it with `--no-sandbox` (its stealth flags, and Playwright adds the flag unless a launch passes `chromiumSandbox: true`), so its pages run without Chromium's sandbox until that package changes.
+Isolation, for every service: a non-root user (`10001` `dsh-runtime` for `dsh-event` and `disk-watch`, the image's `977` for `searxng`), `cap_drop: ALL`, `no-new-privileges`, a read-only root filesystem, `init`, a pids limit, a memory limit with no swap on top, a CPU limit. Only `dsh-event` publishes a port, `127.0.0.1:3081`; `searxng` and `disk-watch` are reachable only on the project network (`http://searxng:8080`, `http://dsh-event:3081`). `seccomp-chromium.json` (used by `dsh-event` alone) is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. With `headless-browser` `chromiumSandbox: true` (one of the Linux overrides below) the plugin launches Chromium without `--no-sandbox`, so its pages run inside Chromium's sandbox; the mini keeps the default `false`.
 
 | Variable (`.env` beside `compose.yaml`) | Default | Meaning |
 |---|---|---|
-| `DSH_IMAGE_TAG` | `main` | Image tag; pin a full commit SHA to run that build |
+| `DSH_IMAGE_TAG` | `main` | Image tag of `dsh-event` and `disk-watch`; pin a full commit SHA to run that build |
 | `DSH_MEM_LIMIT` | `5g` | Memory limit and memory+swap limit (no swap beyond it); Chromium's tabs, `/tmp` and `/dev/shm` count against it |
 | `DSH_CPUS` | `6` | CPUs |
 | `DSH_PIDS_LIMIT` | `2048` | Processes and threads |
 | `DSH_SHM_SIZE` | `1g` | `/dev/shm` for Chromium |
 | `DSH_TMP_SIZE` | `1g` | `/tmp` tmpfs |
+| `SEARXNG_IMAGE_TAG` | `2026.12.4-e734a72f5` | `docker.io/searxng/searxng` tag |
+| `SEARXNG_MEM_LIMIT`, `SEARXNG_CPUS`, `SEARXNG_PIDS_LIMIT` | `512m`, `1`, `128` | SearXNG's limits |
+| `DISK_WATCH_MEM_LIMIT` | `96m` | disk-watch's memory (its health check runs a second Node inside the same limit) |
+| `DISK_WATCH_THRESHOLD`, `DISK_WATCH_INTERVAL_S` | `0.95`, `300` | Used share of the disk that sends `host.disk.full`, and seconds between reads |
 
-| Task | Command (in the compose directory) |
+### Credentials files on the host
+
+Each file is `KEY=value` lines, owner root, mode `0600`, written in a root shell on the host; no value goes into the repository or a chat.
+
+| File | Holds | Read by |
+|---|---|---|
+| `/srv/dsh-event/host-events.env` | `EVENT_INGEST_TOKEN_HOST`: the `host` source token of `/hooks/events` | compose (`env_file` of `dsh-event`, whose event-ingest row reads it from the environment ahead of `$DSH_HOME/.env`, and of `disk-watch`), and `health.sh alert` for the other services' notices. Compose refuses to start without it |
+| `/etc/dsh-event/notify.env` | `NOTIFY_SEND_TOKEN`: a PAT with send authority on `https://api.lishuyu.app/notify/send` (an administrator or an M2M service identity) | `health.sh alert`, for DSH's own outage only. Missing, the alert unit fails and names the file |
+
+### SearXNG
+
+The official image with `searxng-settings.yml` (SearXNG defaults plus the JSON format, no limiter, a contact URL that Wikipedia, Wikidata and OpenStreetMap require, Qwant and the onion engines off). On its first start the service writes a random secret key to `/var/cache/searxng/secret_key` (mode `0600`, in the `searxng-data` volume) and passes it as `SEARXNG_SECRET`; deleting the volume makes a new one. DSH reaches it through the `web-search-searxng` row's `baseURL: http://searxng:8080` (below). Try it from the DSH container: `docker compose exec dsh-event node -e "fetch('http://searxng:8080/search?q=test&format=json').then(r => r.json()).then(j => console.log(j.results.length))"`.
+
+### disk-watch
+
+`disk-watch.mjs` reads the DSH volume, mounted read-only at `/watch/dsh-home` with the label `Server`; docker keeps its volumes on the root filesystem, so that is the whole disk. It posts `host.disk.full` to `http://dsh-event:3081/hooks/events` with `EVENT_INGEST_TOKEN_HOST` from `host-events.env`, and exits with status 66 when none of its mounts can be read. Try it: `docker compose run --rm -e DISK_WATCH_THRESHOLD=0.01 disk-watch --once` (a second run the same day is deduplicated by the bus).
+
+### systemd
+
+Install or update from a checkout of the deployed commit (`fork/deploy/container/`):
+
+```sh
+sudo install -d -o root -g root -m 0755 /srv/dsh-event /etc/dsh-event /usr/local/libexec/dsh-event
+sudo install -o root -g root -m 0644 compose.yaml compose.drill.yaml seccomp-chromium.json searxng-settings.yml /srv/dsh-event/
+sudo install -o root -g root -m 0755 systemd/dsh-event-health.sh /usr/local/libexec/dsh-event/health.sh
+sudo install -o root -g root -m 0644 systemd/dsh-event.service systemd/dsh-event-health.service systemd/dsh-event-health.timer systemd/dsh-event-alert.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dsh-event.service dsh-event-health.timer
+```
+
+`dsh-event.service` runs `docker compose up` in the foreground in `/srv/dsh-event` and requires `docker.service`, so restarting Docker restarts it and the project comes back. Enabling `dsh-event-health.timer` ties it to the service: it starts and stops with it. Every minute `health.sh check` reads each service's container (running and healthy, or what is wrong). A service that stays unhealthy for `DOWN_AFTER_S` (600 s) makes the check fail, and `OnFailure=` starts `dsh-event-alert.service` once: `dsh-event` itself goes past DSH to the notify API (level 7, idempotency key `dsh-event-<host>-<service>-<start epoch>`; an answer of 502 means delivery failed or is unknown and is not retried); `searxng` and `disk-watch` go to DSH's `/hooks/events` as `host.container.warn` (the notification desk). When a reported service is healthy again, one recovery follows (`<key>-recovered`; level 3, or `host.container.info`). A service that recovers within the threshold sends nothing. Any other failure leaves the notice due, and the next minute's check triggers the alert again with the same key.
+
+`/etc/dsh-event/health.env` (optional, root, `0644`; `systemd/health.env.example` lists every setting) changes `DOWN_AFTER_S`, `NOTIFY_URL`, `NOTIFY_LEVEL_DOWN`/`_UP`, `EVENT_URL`, the credentials paths, `HEALTH_SERVICES`, `DSH_SERVICE` and `HOST_LABEL`; it is read on every run. The interval is the timer's: `sudo systemctl edit dsh-event-health.timer` with `[Timer]` `OnUnitActiveSec=2min`.
+
+| Task | Command |
 |---|---|
-| First start, or update | `docker compose pull && docker compose up -d` |
-| Run one commit | `DSH_IMAGE_TAG=<full sha> docker compose up -d` (or set it in `.env`) |
-| Stop / start | `docker compose stop` / `docker compose start`; `docker compose down` removes the container and keeps the volume |
-| Logs and status | `docker compose logs -f --tail 200`; `docker compose ps` (health: the service answers on its port) |
-| Change a limit | Edit `.env`, then `docker compose up -d` (recreates the container; the volume stays) |
-| Shell as the service | `docker compose exec dsh-event bash` |
-| Tailnet names | Add `--trusted-host <name>` to `command` in a `compose.override.yaml`, and point `tailscale serve` at `127.0.0.1:3081` |
+| Start, stop, status | `sudo systemctl start` / `stop` / `status dsh-event`; stopping it stops the containers and the health timer |
+| Logs | `journalctl -u dsh-event -f`; `sudo docker compose logs -f --tail 200 <service>` in `/srv/dsh-event` |
+| Health and notices | `systemctl list-timers dsh-event-health.timer`; `journalctl -u dsh-event-health -u dsh-event-alert`; `sudo ls /var/lib/dsh-event-health` (one `<service>.state` per open outage) |
+| Update the image | Set `DSH_IMAGE_TAG=<full sha>` in `/srv/dsh-event/.env`, `sudo docker compose pull`, `sudo systemctl restart dsh-event` |
+| Change a limit | Edit `/srv/dsh-event/.env`, then `sudo systemctl restart dsh-event` (recreates changed containers; the volumes stay) |
+| Shell as the service | `sudo docker compose exec dsh-event bash` |
+| Tailnet names | Add the name to `DSH_TRUSTED_HOSTS` in `remote-services.env`, and point the Tailscale Service at `127.0.0.1:3081` ("Cutover") |
+| Verify | `sudo docker compose ps` shows three `healthy` services; `docker port dsh-event-dsh-event-1` shows only `127.0.0.1:3081`; stopping a service for longer than `DOWN_AFTER_S` (lower it in `health.env` to test) logs `notice due` and one sent notice in `journalctl -u dsh-event-alert` |
 
-The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. Linux values for plugin settings that default to macOS paths go into the owner's profile patch, in the row that already exists there: `voice` `tts.ffmpegPath: /usr/bin/ffmpeg`, and `sysmon` `mounts: [{ mount: /, label: Root }, { mount: /Users/dsh-runtime, label: Data }]` (without macmon the power card stays empty). `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm`, `journal-gate` and `disk-watch` are AMS services on the mini and are not in this image.
+The entrypoint runs `setup-profile.sh` on every start (the mini's switch step) with the image's Linux deployment layer, merges the Linux overrides into the owner's rows ("Linux overrides"), removes every Chromium `SingletonLock`, `SingletonCookie` and `SingletonSocket` under `.dsh/data` (no browser runs in a container that is starting, and a lock copied from the mini or left by an earlier container names a host and pid that are gone, so Chromium would refuse the profile; each removal is logged with what the lock named), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm` and `journal-gate` are AMS services on the mini and are not in this project; DSH reaches the mini's services as "Services on the mini" describes.
+
+### Services on the mini
+
+bili-svc, `digest-llm`, kaorou, `autocut-worker`, the AMS intake and the asr-service stay on the mini. DSH reaches each through its Tailscale Service name (`https://<name>.tailc2559b.ts.net`, port 443), named in `/srv/dsh-event/remote-services.env` (root, `0644`, from `fork/deploy/container/remote-services.env.example`). The file holds addresses only; the tokens and keys stay in `$DSH_HOME/.env` in the volume. Compose passes it to `dsh-event`, where it outranks `$DSH_HOME/.env`, so a copied home's loopback `VLLM_DIGEST_URL` no longer applies once the file sets it. An unset name keeps the mini's loopback default, which the container cannot reach. Restart after editing.
+
+| Variable | Service | Read by | Example |
+|---|---|---|---|
+| `DSH_TRUSTED_HOSTS` | Host names of the Web UI and API, space-separated; `dsh-event:3081` is always trusted | `entrypoint.sh` (`--trusted-host`) | `127.0.0.1:3081 localhost:3081 dsh.tailc2559b.ts.net` |
+| `BILI_SVC_URL` | bili-svc | `bili`, `tool-up`, `speaking-style`, the Service overview card | `https://bili.tailc2559b.ts.net` |
+| `VLLM_DIGEST_URL` | `digest-llm`, base including `/v1` | `tool-web` `fetchDigest` (`web_fetch` `prompt`) | `https://digest.tailc2559b.ts.net/v1` |
+| `KAOROU_API_URL` | kaorou-api | the `kaorou` subscription's instructions | `https://yt2bili.tailc2559b.ts.net` |
+| `AUTOCUT_WORKER_URL` | `autocut-worker` | `autocut-remote` in the agent's shell | `https://autocut.tailc2559b.ts.net` |
+| `AMS_INTAKE_URL` | the AMS intake | the Service overview card | `https://ams-intake.tailc2559b.ts.net` |
+| `VOICE_ASR_URL` | asr-service (`asr.enabled` stays `false`) | `voice` | `https://asr.tailc2559b.ts.net` |
+
+Every client sends to the URL as given (http or https, any host); none requires loopback. The agent's shell inherits these names, as it inherits every variable whose name has no `KEY`, `TOKEN`, `SECRET` or `PASSWORD`. Text-to-speech already names a tailnet address (`voice` `tts`), and so does `speaking-style` `hotwatch.url`; the access rules must let this host reach them too.
+
+Names: compose's project network answers DNS at `127.0.0.11` and forwards what it cannot answer to the host's resolver, `systemd-resolved`, which sends `tailc2559b.ts.net` to Tailscale's `100.100.100.100`. The containers therefore resolve `*.ts.net` names, public names, and the services on the project network alike. A `dns: [100.100.100.100]` entry breaks this: Tailscale's resolver does not answer public names for a container. Check from the container: `sudo docker compose exec dsh-event node -e "require('node:dns').promises.lookup('bili.tailc2559b.ts.net').then(console.log)"`.
+
+### Linux overrides
+
+`fork/deploy/container/linux-overrides.yml` lists what this host changes in the event profile, key by key: `headless-browser` `chromiumSandbox: true`, `web-search-searxng` `baseURL: http://searxng:8080`, `voice` `tts.ffmpegPath: /usr/bin/ffmpeg` and `asr.baseUrl` from `VOICE_ASR_URL`, `sysmon` `mounts` (`/` as Root, `/Users/dsh-runtime` as Data) with no `macmonPath` (no macmon on Linux, so the power card stays empty), and `qq` and `qq-login` disabled (the recorder stays on the mini). No one edits the owner's patch by hand for them; they reach the service in two places, and `linux-overrides.mjs` beside the file does both:
+
+- **The deployment layer `@deepseek-ai/linux-container`.** The image build writes it from the shipped composition (`dsh event --dump-default-config`): each listed row's composed config with the keys merged in, so it restates the bundle's other fields, and it fails the build when a row is gone or a value does not reach the composition. `setup-profile.sh` mounts it right after the shipped bundles and below the owner's patch, so a row the owner never touched gets the Linux values, and a Web UI save, which writes the row's whole effective config into the owner's patch, carries them along.
+- **The owner's rows of the same ids.** A patch row replaces the whole `config` of the row below it, so an owner row copied from the mini (`headless-browser` with `maxTabs: 12`, `voice` with the Homebrew ffmpeg) would hide the layer. On start the entrypoint merges the listed keys into such rows and keeps every other key and comment; a row without `config` stays without it. It does this once per version of `linux-overrides.yml` and records the version in `$DSH_HOME/profiles/event/linux-overrides.applied.json`, so a value the owner later saves for one of these keys stays; a new image with a changed file merges again. The log names each merged key (`linux-overrides: merged overrides version …`).
+
+Check which layer set a row: `sudo docker compose exec dsh-event node /opt/dsh/app/node_modules/@deepseek-ai/dsh/lib/bin.js event --dump-config`, where the row's header names `@deepseek-ai/linux-container` and, when the owner's row changes it further, the owner's patch. To change an override, edit `linux-overrides.yml` and deploy the image.
+
+### Copy the home from the mini
+
+`fork/deploy/container/migrate-home.sh` runs on a machine that reaches both hosts with ssh (`ssh mini`, `ssh server`), from a checkout of the deployed commit. The mini streams a tar of DSH's part of `/Users/dsh-runtime`, read as `dsh-runtime` through `sudo -n -u` from `cd /`, through this machine's pipe into root's `tar` on the server, which unpacks it into the volume `dsh-event_dsh-home`; nothing lands on this machine's disk except the two manifests (names, modes, sizes, SHA-256) and the path lists in a private temporary directory removed on exit. Each entry lands owned by `10001:10001` with its permission bits (a `0600` key stays `0600`), symlinks stay links, and the volume root is `0700`. Then the script lists both sides and compares them, printing counts and each differing path, never contents. It only reads the mini: nothing deletes, moves or changes a file there, and deletions happen only inside the volume.
+
+An empty volume gets the whole selection. A volume that holds an earlier copy (it has `.dsh`; anything else is refused) gets only the difference: from the two manifests the script deletes, inside the volume, every entry the source lacks (and the entries it replaces that are not directories), then sends only the missing and different entries, and compares the whole volume with the source as strictly as after a full copy. So a pre-copy made while the mini serves leaves the cutover only the files that changed since, plus what a drill run wrote into the volume, which is deleted.
+
+After a copy that compares clean (in `drill`, after any copy), `chromium-secrets.cjs` re-encrypts the copied browser profiles' secrets in a throwaway container of `--dest-image` (default `ghcr.io/stevenli-phoenix/dsh-event:main`; pass the deployed tag), with no network, as `10001`, on the volume alone. Both hosts run Chrome for Testing 153.0.8010.12 with `--use-mock-keychain --password-store=basic`, and both store a secret as `v10` + AES-128-CBC (IV of 16 spaces) over the same plaintext (a cookie's starts with the SHA-256 of its host); the key differs: on macOS PBKDF2-HMAC-SHA1 of the mock keychain's `mock_password` with salt `saltysalt` and 1003 iterations, on Linux the fixed PBKDF2 of `peanuts` with one iteration. Linux Chromium deletes every cookie it cannot decrypt, which logged the drill's copy out of every site. Every `v10` value in each profile's `Cookies`, `Login Data`, `Login Data For Account`, `Web Data` and `Account Web Data` is decrypted with the macOS key and encrypted with the Linux one, so cookies, saved passwords and their notes, autofill payment data and account tokens move; a value that already reads with the Linux key is left alone, so a second run changes nothing. It prints counts per database column, never a value. `verify` afterwards counts those databases as `re-encrypted` instead of different. The copy is limited by this machine's links to both hosts; ssh compresses it. On the mini itself (with `ssh server` from its login user) `--source-host local` sends it directly.
+
+| Mode | Use | Source service | Differences |
+|---|---|---|---|
+| `drill` | Rehearsal or pre-copy while the mini serves | May run | Listed (files it wrote during the copy); exit 0 |
+| `final` | Cutover, over the pre-copy or into an empty volume | Must be stopped: no `dsh-runtime` process runs `lib/bin.js event` and launchd is not running `app.lishuyu.dsh-events`, checked before and after; otherwise it refuses and copies nothing | Any difference fails |
+| `verify` | Compare an existing copy again | Either | Any difference fails, except the re-encrypted browser databases |
+
+All three refuse a volume that a running container uses. `--dest-volume`, `--source-host`, `--dest-image` and the other options (`--help`) point it elsewhere for a test. `fork/deploy/container/check-migrate-home.sh` checks the selection, the difference copy and the re-encryption offline; the image build runs it.
+
+| Copied (relative to `/Users/dsh-runtime`) | Why |
+|---|---|
+| `.dsh` | `DSH_HOME`: profiles, Sessions, storages, attachments, `.env`, `.credentials.yaml`, the channels' logins |
+| `.agents` | `DSH_AGENTS_HOME` |
+| `work`, `me`, `bili`, `qqbot` | Workspaces the bundles name (`work/events`, `work/cc`, `work/jobapplication`, ...) |
+| `src` | The agent's own clones (`service-code` skill) |
+| `bin/claude-dsh`, `.claude`, `.claude.json`, `.config/claude-code` | `cc-bridge`'s Claude Code launcher, settings and login |
+| `.config/gh`, `.config/git`, `.gitconfig`, `.ssh` | The service account's git and gh identity |
+| `logs/self-improve.md`, `logs/repair-queue-done.md`, `logs/repair-queue-done.archive-*.md`, `logs/github-identity.log` | Ledgers the skills append to |
+
+Left out: everything else in the home (`.ams`, `ams`, `opt` with the local models, `Library`, `.Trash`, `.local` with the macOS `claude` binary, `bin/macmon`, the other files in `logs`), and anywhere inside the copied entries `node_modules` (including the profile's links into the mini's build, which `setup-profile.sh` makes again), `.venv`, `__pycache__`, `.pnpm-store`, `.DS_Store`, `.dsh/run` (the old host's sockets and pid files), and sockets and FIFOs. In a Chromium user-data directory (a `Default` profile beside `Local State`, `Default/Preferences`, the cookie database or a `SingletonLock`, such as `.dsh/data/headless-browser/profile`) it also leaves out the old browser's `SingletonLock`, `SingletonCookie` and `SingletonSocket`, and the caches Chromium rebuilds: `ShaderCache`, `GrShaderCache`, `GraphiteDawnCache`, `component_crx_cache`, `extensions_crx_cache`, `Crashpad`, `BrowserMetrics` and `BrowserMetrics-spare.pma`, and in each profile (`Default`, `Profile N`) `Cache`, `Code Cache`, `GPUCache`, `DawnGraphiteCache`, `DawnWebGPUCache` and `blob_storage`. Cookies, Local and Session Storage, IndexedDB, Service Worker and Cache API storage, preferences, history and the other databases are copied. The lists live in `migrate-home.py`.
+
+### Drill
+
+A drill starts a copy of the mini's home here with no outside network while the mini keeps serving: to see that the home loads, what its Sessions and settings look like, and what it costs in memory. The copy holds the channels' logins (WeChat, Gmail, GitHub, Bilibili); an instance that reached a channel with them could log the production one out. So a drill runs only through `compose.drill.yaml`, never through `dsh-event.service`. That file puts every service on an internal network (no gateway: no internet, no tailnet, no names outside the project) and adds `drill-port`, a TCP relay on the host's `127.0.0.1:3081` that connects only to `dsh-event:3081`.
+
+1. Keep `dsh-event.service` stopped and disabled (`systemctl is-enabled dsh-event` prints `disabled`), and install `compose.drill.yaml` beside `compose.yaml` (the install line under "systemd").
+2. `fork/deploy/container/migrate-home.sh drill --dest-image ghcr.io/stevenli-phoenix/dsh-event:<full sha>` (from the machine with both ssh hosts). A volume left by an earlier drill is brought up to date; the copy ends with the browser secrets re-encrypted.
+3. `cd /srv/dsh-event && sudo docker compose -f compose.yaml -f compose.drill.yaml up -d`.
+4. Check the isolation before anything else; each must fail: `sudo docker compose -f compose.yaml -f compose.drill.yaml exec dsh-event curl -sS -m 5 https://github.com`, the same with `https://100.76.20.88` (the mini's tailnet address) and with a Service name.
+5. Open the Web UI through `ssh -L 3081:127.0.0.1:3081 server`: the first-login URL is `sudo docker compose -f compose.yaml -f compose.drill.yaml logs dsh-event | grep -o 'http://[0-9.]*:3081/?token=[^ ]*' | tail -1`, with the host replaced by `127.0.0.1:3081`. Channels, models and the services on the mini fail in the logs; nothing reaches them.
+6. `searxng` and `disk-watch` run and stay healthy in this mode: SearXNG answers every search with no results (each engine reports `HTTP connection error`), and `disk-watch` reads the volume and posts to `dsh-event:3081` on the drill network as usual. `drill-port` is the one container with a route out, and it runs only the relay.
+7. End it: `sudo docker compose -f compose.yaml -f compose.drill.yaml down`. The volume holds the channels' logins; keep it as the pre-copy for the cutover, whose final copy deletes what the drill run wrote, or remove it (`sudo docker volume rm dsh-event_dsh-home`).
+
+### Cutover
+
+In order; each step names its check and the way back. Going back always means: the mini's DSH, stopped but never deleted, starts again, and the Tailscale Service names point at the mini again. What the server instance records after step 6 stays in the server's volume. The service is down from step 4 to step 6: the difference copy and the compare, not the whole home.
+
+1. **Reachability.** The tailnet's access rules let `server` reach every Service name in `remote-services.env` (and the TTS and `hotwatch` addresses), and let the mini's services reach `dsh.tailc2559b.ts.net` (step 8); each name serves its mini service on 443. Check from this host: `curl -sS -o /dev/null -w '%{http_code}\n' https://bili.tailc2559b.ts.net/healthz`, and likewise `https://digest.tailc2559b.ts.net/health`, `https://yt2bili.tailc2559b.ts.net/system`, `https://autocut.tailc2559b.ts.net/health` and the AMS intake: an HTTP status, not a connection error. Back: nothing has changed.
+2. **Host files.** `remote-services.env` from the example, with `dsh.tailc2559b.ts.net` in `DSH_TRUSTED_HOSTS`; `host-events.env`; `/etc/dsh-event/notify.env`; `DSH_IMAGE_TAG=<full sha>` in `.env`; then `sudo docker compose pull`. Check: `sudo docker compose config | grep -E 'BILI_SVC_URL|VLLM_DIGEST_URL|DSH_TRUSTED_HOSTS'` shows the values. Back: nothing runs yet.
+3. **Pre-copy.** While the mini still serves: `fork/deploy/container/migrate-home.sh drill --dest-image ghcr.io/stevenli-phoenix/dsh-event:<full sha>` (or keep the drill's volume and run it again). Check: it ends with `drill copy verified`. Back: nothing runs yet; remove the volume.
+4. **Stop the mini's DSH, keep it.** On the mini: `sudo launchctl disable system/app.lishuyu.dsh-events` (so a reboot does not start it) and `sudo launchctl bootout system/app.lishuyu.dsh-events`; the plist, the build and the home stay. Check: `launchctl print system/app.lishuyu.dsh-events` cannot find the service and `pgrep -u dsh-runtime -f 'lib/bin.js event'` prints nothing. Back: `sudo launchctl enable system/app.lishuyu.dsh-events && sudo launchctl bootstrap system /Library/LaunchDaemons/app.lishuyu.dsh-events.plist`.
+5. **Copy the difference.** `fork/deploy/container/migrate-home.sh final --dest-image ghcr.io/stevenli-phoenix/dsh-event:<full sha>`: it lists both sides, deletes from the volume what the mini no longer has, sends only the missing and different files, compares everything, and re-encrypts the browser secrets. Check: `plan:` names how many entries it sent, the compare shows 0 missing, extra and different, and it ends with `final copy verified`. Back: step 4's way back; then remove the volume.
+6. **Start.** `sudo systemctl enable --now dsh-event.service dsh-event-health.timer`. Check: `sudo docker compose ps` shows three `healthy` services; `sudo docker compose logs dsh-event | grep -E 'setup-profile: .* bundle layers|linux-overrides'` shows the full bundle list (the shipped bundles, `@deepseek-ai/linux-container` and the owner's) and the merged keys; the `--dump-config` of "Linux overrides" names `@deepseek-ai/linux-container` on `web-search-searxng`; `sudo docker compose logs dsh-event | grep 'web_fetch digest via https://'`; `sudo docker compose exec dsh-event sh -c 'curl -sS -o /dev/null -w "%{http_code}\n" "$BILI_SVC_URL/healthz"'`; Settings → Service overview shows bili-svc and the AMS intake up; once the browser runs, `sudo docker compose exec dsh-event sh -c "ps -eo args | grep ^/opt/ms-playwright | grep -c -- --no-sandbox"` prints 0. Back: `sudo systemctl disable --now dsh-event.service dsh-event-health.timer`, then step 4's way back.
+7. **Move `dsh.tailc2559b.ts.net`.** The Tailscale Service `dsh` is served by this host to `http://127.0.0.1:3081` and no longer by the mini. Check: from another tailnet device, `https://dsh.tailc2559b.ts.net/` answers (401 without the cookie) and the first-login URL from `sudo docker compose logs dsh-event`, with that host, signs in. Back: serve the name from the mini again and stop serving it here.
+8. **Event senders on the mini.** Every mini service that posts to `/hooks/events` (kaorou, `autocut-worker`, bili-svc, presence, `journal-gate`, the mini's `disk-watch`, and any other holder of an `EVENT_INGEST_TOKEN_*`) posts to `https://dsh.tailc2559b.ts.net/hooks/events`; one that still posts to `127.0.0.1:3081` has reached nothing since step 4. Check: the message flow page counts each source's next event. Back: point them at `127.0.0.1:3081` again with step 4's way back.
+9. **Channels.** Send a WeChat message; the answer arrives, and `journalctl -u dsh-event` shows the turn. Back: steps 7, 6 and 4 backwards.
 
 ## Operate
 

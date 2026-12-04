@@ -37,6 +37,8 @@ The layer ships with this repository: `fork/deploy/setup-profile.sh` links every
 
 The Feiyu key `FEIYU_API_KEY` in `$DSH_HOME/.env`, and the `tool-voice` row inside `preset-unattended` for the `speak` tool.
 
+`VOICE_ASR_URL` in the service environment names the speech-to-text service for a host where it runs elsewhere; unset, the row uses `http://127.0.0.1:8099`.
+
 -----
 
 <a id="understand-the-implementation"></a>

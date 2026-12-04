@@ -1,0 +1,22 @@
+# The dsh-event compose project (fork/deploy/RUNBOOK.md, "Linux container host"): `docker compose up` in the foreground,
+# so every service's output reaches the journal (journalctl -u dsh-event). Docker's restart policy restarts a container
+# that exits; this unit restarts compose when it exits, and with docker.service, which it requires.
+[Unit]
+Description=DSH event service (docker compose project dsh-event)
+Documentation=https://github.com/StevenLi-phoenix/deepseek-harness/blob/main/fork/deploy/RUNBOOK.md#linux-container-host
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+WorkingDirectory=/srv/dsh-event
+ExecStart=/usr/bin/docker compose up --no-color --remove-orphans
+ExecStop=/usr/bin/docker compose stop
+TimeoutStartSec=infinity
+TimeoutStopSec=120
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

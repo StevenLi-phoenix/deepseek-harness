@@ -15363,6 +15363,9 @@ importers:
       '@deepseek-ai/dsh-workspace':
         specifier: workspace:*
         version: link:../../workspace/workspace
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
 
   packages/fork/event-console:
     dependencies:

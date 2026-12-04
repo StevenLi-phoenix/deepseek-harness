@@ -14,8 +14,11 @@
     #     config: { asr: { enabled: true } }
     # (every other field keeps its default; a patch entry's config replaces the whole config, so
     # restate any field changed here, and put asr into an existing voice row of the patch). It reads files only; it never opens a microphone.
+    # VOICE_ASR_URL in the service environment names the speech-to-text service when it runs on another host
+    # (a container host reaches the mini's asr-service through its tailnet name); unset, it is this Mac's.
     - id: voice
       name: '@deepseek-ai/dsh-voice'
       config:
         asr:
           enabled: false
+          baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'

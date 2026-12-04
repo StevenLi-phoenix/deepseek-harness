@@ -3772,8 +3772,10 @@ export class HeadlessBrowserSession {
     // One identity for the whole context: the launch settings, and later the
     // per-page overrides that keep the client hints in step with it.
     const stealth = this.#config.stealth ? stealthIdentity() : undefined
+    // Playwright adds `--no-sandbox` unless `chromiumSandbox` is true.
     const options: Record<string, unknown> = {
       headless: this.#config.headless,
+      chromiumSandbox: this.#config.chromiumSandbox === true,
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
       ...stealth === undefined ? {} : stealthLaunch(stealth),
     }

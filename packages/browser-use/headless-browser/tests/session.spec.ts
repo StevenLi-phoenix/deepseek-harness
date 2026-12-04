@@ -858,6 +858,20 @@ describe('launch and shutdown', () => {
     await expect(session.ensure()).rejects.toThrow('the browser plugin is shutting down')
   })
 
+  it('launches Chromium without its sandbox by default and with it when chromiumSandbox is on', async () => {
+    const launched: Record<string, unknown>[] = []
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      return new FakeContext().context
+    }
+    for (const config of [{}, { chromiumSandbox: true }]) {
+      const { session } = harness({ launch, config })
+      await session.ensure()
+      await session.close()
+    }
+    expect(launched.map(options => options['chromiumSandbox'])).toEqual([false, true])
+  })
+
   it('closes a session that never launched without starting a browser', async () => {
     const { session, contexts } = harness()
     await session.close()

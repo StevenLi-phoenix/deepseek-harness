@@ -101,6 +101,8 @@ describe('the stealth identity', () => {
     })
     expect(STEALTH_LAUNCH_ARGS).toContain('--disable-blink-features=AutomationControlled')
     expect(STEALTH_LAUNCH_ARGS).toContain('--lang=en-US')
+    // The sandbox is the chromiumSandbox setting's, so the identity never turns it off.
+    expect(STEALTH_LAUNCH_ARGS).not.toContain('--no-sandbox')
     expect(STEALTH_CHANNEL).toBe('chromium')
     // The flags are a copy, so a launch mutating its settings cannot change the
     // flags the next launch sends.

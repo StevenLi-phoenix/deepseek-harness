@@ -2,7 +2,8 @@
 # Regression check for setup-profile.sh against an installed prefix, in throwaway DSH homes:
 # a fresh home gets the owner layer and the event bundle; a pre-bundle composition copy is moved
 # aside; a re-run keeps the owner's settings and extra dependencies and drops links whose package is gone;
-# fresh and migrated homes compose the same profile.
+# a home copied from another host gets its whole bundle list on the first run; a deployment layer mounts after the
+# shipped bundles; fresh and migrated homes compose the same profile.
 # usage: check-setup-profile.sh <installed prefix>
 set -euo pipefail
 PREFIX=$(cd "${1:?installed prefix}" && pwd)
@@ -90,6 +91,30 @@ ln -s "$GONE" "$FRESH/profiles/event/node_modules/@deepseek-ai/dsh-renamed-away"
 ! /usr/bin/grep -q 'dsh-renamed-away' "$FRESH/profiles/event/package.json" || fail "re-run kept a dead link or its bundle"
 [ ! -L "$FRESH/profiles/event/node_modules/@deepseek-ai/dsh-renamed-away" ] || fail "re-run kept the dead symlink"
 /usr/bin/grep -q '"extra-plugin"' "$FRESH/profiles/event/package.json" || fail "pruning dropped an owner dependency"
+
+# A home copied from another host: every `file:` link points into that host's build, and the copy left the links out.
+# One run must give the full bundle list again (it once kept only the non-link bundles until a second start).
+MOVED="$WORK/moved/.dsh"; mkdir -p "$MOVED/profiles/event"
+cp "$PREFIX/fork/profiles/event/cordis.patch.yml" "$MOVED/profiles/event/cordis.patch.yml"
+node -e 'const fs=require("fs"),[from,to,prefix]=process.argv.slice(1),m=JSON.parse(fs.readFileSync(from,"utf8"));for(const[k,v]of Object.entries(m.dependencies))if(typeof v==="string"&&v.startsWith("file:"))m.dependencies[k]=v.split(prefix).join("/Users/Shared/dsh/builds.noindex/elsewhere");m.dsh.profile.bundles.push("@deepseek-ai/dsh-owner-added-bundle");fs.writeFileSync(to,JSON.stringify(m))' \
+  "$FRESH/profiles/event/package.json" "$MOVED/profiles/event/package.json" "$PREFIX"
+/usr/bin/grep -q '/Users/Shared/dsh/builds.noindex/elsewhere' "$MOVED/profiles/event/package.json" || fail "the moved-home fixture has no foreign links"
+"$SETUP" "$MOVED" "$PREFIX" > "$WORK/moved.log"
+node -e 'const fs=require("fs"),[fresh,moved]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,"utf8")).dsh.profile.bundles);const want=[...fresh,"@deepseek-ai/dsh-owner-added-bundle"];if(JSON.stringify(moved)!==JSON.stringify(want))throw new Error(`moved home bundles after one run: ${moved.length} (${moved.join(" ")}), want ${want.length}`)' \
+  "$FRESH/profiles/event/package.json" "$MOVED/profiles/event/package.json" || fail "a moved home lost bundles on its first run"
+/usr/bin/grep -q 'relinked to this build' "$WORK/moved.log" || fail "a moved home's dead links were not reported as relinked"
+# The owner-added name stands for a bundle the plugin manager installed; this prefix has none, so it leaves before composing.
+node -e 'const fs=require("fs"),f=process.argv[1],m=JSON.parse(fs.readFileSync(f,"utf8"));m.dsh.profile.bundles=m.dsh.profile.bundles.filter(n=>n!=="@deepseek-ai/dsh-owner-added-bundle");fs.writeFileSync(f,JSON.stringify(m))' "$MOVED/profiles/event/package.json"
+compose "$MOVED" > "$WORK/moved.yml"
+diff -q "$WORK/fresh.yml" "$WORK/moved.yml" >/dev/null || fail "a moved home composes differently from a fresh one after one run"
+
+# A deployment layer named on the command line mounts right after the shipped bundles, ahead of owner additions.
+LAYER="$WORK/layer"; mkdir -p "$LAYER"
+printf '%s\n' '{"name":"@deepseek-ai/check-deployment-layer","private":true,"dsh":{"bundle":{"patch":["./cordis.patch.yml"]}}}' > "$LAYER/package.json"
+printf '%s\n' '[]' > "$LAYER/cordis.patch.yml"
+"$SETUP" "$MOVED" "$PREFIX" "$LAYER" >/dev/null
+node -e 'const fs=require("fs"),[fresh,moved]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,"utf8")));const want=[...fresh.dsh.profile.bundles,"@deepseek-ai/check-deployment-layer"];if(JSON.stringify(moved.dsh.profile.bundles)!==JSON.stringify(want))throw new Error(`layer order: ${moved.dsh.profile.bundles.join(" ")}`);if(!String(moved.dependencies["@deepseek-ai/check-deployment-layer"]).startsWith("file:"))throw new Error("layer not linked")' \
+  "$FRESH/profiles/event/package.json" "$MOVED/profiles/event/package.json" || fail "the deployment layer is not linked right after the shipped bundles"
 
 # The GitHub identity layer: shims and credential helper link to the build, the map ships in the profile, and the
 # git config names the bot; the owner's gh login is not touched by setup.

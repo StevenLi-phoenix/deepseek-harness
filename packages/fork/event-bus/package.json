@@ -74,6 +74,7 @@
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
     "@deepseek-ai/dsh-webhook": "workspace:*",
     "@deepseek-ai/dsh-workspace": "workspace:*",
-    "@deepseek-ai/dsh-service-kit": "workspace:*"
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
+    "yaml": "^2.9.0"
   }
 }

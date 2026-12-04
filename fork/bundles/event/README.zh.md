@@ -57,7 +57,7 @@ insert 列表上面的九行覆盖 base 和 Web bundle 挂载的行：让这个�
 <a id="the-layers-and-their-order"></a>
 ## 各层与挂载顺序
 
-profile 按 `dsh.profile.bundles` 的顺序把各层的 patch 合成一个扁平列表来应用，`insert` 是追加。所以功能 bundle 的行落在骨架之后，这正是所有依赖需要的方向：它们可以用骨架挂载的总线、relay、ingest source 和预置。下表就是 `fork/profiles/event/package.json` 写的挂载顺序。
+profile 按 `dsh.profile.bundles` 的顺序把各层的 patch 合成一个扁平列表来应用，`insert` 是追加。所以功能 bundle 的行落在骨架之后，这正是所有依赖需要的方向：它们可以用骨架挂载的总线、relay、ingest source 和预置。下表就是 `fork/profiles/event/package.json` 写的挂载顺序。在 Linux 容器主机上，`setup-profile.sh` 在表中最后一层之后、主人的 patch 之前加上部署层 `@deepseek-ai/linux-container`，它带着该主机改动的行（[运行手册](../../deploy/RUNBOOK.md#linux-overrides)）。
 
 | 层 | 加入什么 | 依赖 |
 |---|---|---|

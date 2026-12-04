@@ -37,6 +37,7 @@ kind: "package-reference"
 | `profileDir` | `$DSH_HOME/data/headless-browser/profile` | Chromium profile 目录；cookie、登录状态和本地存储都在这里 |
 | `headless` | `true` | 不开窗口运行；`false` 需要已登录的桌面会话 |
 | `stealth` | `true` | 每个页面都报告一个 macOS Chrome 身份，让把「无头浏览器」认出来的站点正常返回页面 |
+| `chromiumSandbox` | `false` | 让 Chromium 带自身沙箱运行（不加 `--no-sandbox`）；宿主必须允许无特权进程创建 user namespace（例如 seccomp 配置放开了 `clone`、`unshare`、`chroot` 的容器），否则 Chromium 起不来 |
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
