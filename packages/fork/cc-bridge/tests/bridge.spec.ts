@@ -273,12 +273,13 @@ describe('cc_start', () => {
   })
 
   it('refuses a relative commandPath entry or tmux path before it mounts anything', () => {
-    const base: Bridge.Config = {
+    const config = (changed: Partial<Bridge.Config>): Bridge.Config => ({
       enabled: true, stateDir: '/s', sessionsDir: '', peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
-      spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command: '/c', workDir: '/w', model: 'sonnet', maxSessions: 3,
-    }
-    expect(() => { Bridge.apply(new Context(), { ...base, commandPath: '/usr/bin:bin' }) }).toThrow('cc-bridge: commandPath entry "bin" must be an absolute directory')
-    expect(() => { Bridge.apply(new Context(), { ...base, tmux: 'bin/tmux' }) }).toThrow('cc-bridge: tmux "bin/tmux" must be an absolute path or a bare name')
+      spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command: '/c', workDir: '/w', model: 'sonnet', maxSessions: 3, ...changed,
+    })
+    expect(() => { Bridge.apply(new Context(), config({ commandPath: '/usr/bin:bin' })) })
+      .toThrow('cc-bridge: commandPath entry "bin" must be an absolute directory')
+    expect(() => { Bridge.apply(new Context(), config({ tmux: 'bin/tmux' })) }).toThrow('cc-bridge: tmux "bin/tmux" must be an absolute path or a bare name')
   })
 
   it('sends the first task once the session is up', async () => {

@@ -655,7 +655,7 @@ The same event service runs on a Linux host as one container, so a command the a
 | Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
 | Logs | `docker compose logs`; json-file, 5 × 50 MB |
 
-Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container.
+Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. In this container Chromium started with its sandbox on reports "You are adequately sandboxed" on `chrome://sandbox`; `headless-browser` itself still launches it with `--no-sandbox` (its stealth flags, and Playwright adds the flag unless a launch passes `chromiumSandbox: true`), so its pages run without Chromium's sandbox until that package changes.
 
 | Variable (`.env` beside `compose.yaml`) | Default | Meaning |
 |---|---|---|
