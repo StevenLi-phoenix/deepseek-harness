@@ -294,7 +294,8 @@ export class GithubSensor extends Service {
           const mention = mentionEvent(delivery.event, delivery.deliveryId, this.config.mentions, this.config.maxTextChars)
           if (mention !== undefined) {
             const sender = mention.actor?.toLowerCase()
-            const trusted = new Set([gate.tokenLogin, ...this.config.mentionSenders].filter(login => login !== undefined).map(login => login.toLowerCase()))
+            const senders = [gate.tokenLogin, ...this.config.mentionSenders].filter(login => login !== undefined)
+            const trusted = new Set(senders.map(login => login.toLowerCase()))
             if (sender !== undefined && trusted.has(sender)) events.push(mention)
             else this.ctx.logger.info(`github-sensor: webhook ${delivery.deliveryId}: mention by ${mention.actor ?? '(unknown)'} ignored (not a mention sender)`)
           }

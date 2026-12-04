@@ -218,7 +218,12 @@ export function mentionedLogin(text: string, logins: readonly string[]): string 
  * @param maxTextChars - characters of the body kept.
  * @returns the event, or undefined when nothing mentions them.
  */
-export function mentionEvent(delivery: GithubDelivery, deliveryId: string, logins: readonly string[], maxTextChars: number): BusEventInput | undefined {
+export function mentionEvent(
+  delivery: GithubDelivery,
+  deliveryId: string,
+  logins: readonly string[],
+  maxTextChars: number,
+): BusEventInput | undefined {
   if (logins.length === 0) return undefined
   const head = envelope.safeParse(delivery.payload)
   if (!head.success || MENTION_ACTIONS[delivery.name] !== head.data.action) return undefined

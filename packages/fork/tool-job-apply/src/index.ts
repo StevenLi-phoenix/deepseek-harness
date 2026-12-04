@@ -149,7 +149,7 @@ export function apply(ctx: Context, config: Config): void {
       if (error instanceof TrackerHttpError) ctx.logger.warn(`tool-job-apply: jobtracker answered HTTP ${error.status}`)
       throw error
     })
-    last = next.catch(() => undefined) as Promise<unknown>
+    last = next.catch(() => undefined)
     return next
   }
 

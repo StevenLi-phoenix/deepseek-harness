@@ -238,7 +238,7 @@ describe('jobtracker tool', () => {
     ])
     expect(body(request, 1)).toEqual({ ...posting, id, status: 'queued', notes: 'Step 3 reached.' })
     // The write's stored row answers the next update, so a later one needs only the id and what changes.
-    request.mockImplementation(async input => new Response(String(input).endsWith('list_applications')
+    request.mockImplementation(async input => new Response((input instanceof Request ? input.url : input.toString()).endsWith('list_applications')
       ? JSON.stringify([{ id, ...posting, status: 'queued' }])
       : JSON.stringify({ result: { id, ...posting, status: 'queued', location: 'NYC', source: 'company_site' } })))
     expect(await call('jobtracker', { operation: 'update', id, status: 'queued', note: 'Step 4 reached.' })).toMatchObject({ isError: false })
