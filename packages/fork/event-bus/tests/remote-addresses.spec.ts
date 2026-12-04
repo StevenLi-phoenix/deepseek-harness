@@ -28,7 +28,8 @@ const config = (id: string): Record<string, unknown> => inserted.find(row => row
  */
 function evaluate(expression: unknown, env: Record<string, string>): unknown {
   expect(expression).toHaveProperty('__jsExpr')
-  return interpolate({ process: { env } }, expression) as unknown
+  const value: unknown = interpolate({ process: { env } }, expression)
+  return value
 }
 
 const KAOROU_TEXT = 'kaorou, the owner\'s YouTube-to-Bilibili pipeline on this Mac, reported the events below. Its API is'
