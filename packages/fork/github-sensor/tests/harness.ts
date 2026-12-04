@@ -30,6 +30,8 @@ export const baseConfig: Config = {
   webhookOwners: [],
   webhookOwnersRefreshMs: 3_600_000,
   webhookOwnersMinRefreshMs: 60_000,
+  mentions: [],
+  mentionSenders: [],
 }
 
 const contexts: Context[] = []
