@@ -30,3 +30,6 @@
       config:
         webhookOwnersRefreshMs: 3600000
         webhookOwnersMinRefreshMs: 60000
+        # An @-mention of the App's bot by the token's user becomes `github.mention` (subscription
+        # `github-mention` in the event bundle). Others' mentions stay plain comment events.
+        mentions: ['dsh-shuangge']

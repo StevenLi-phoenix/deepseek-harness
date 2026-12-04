@@ -62,6 +62,8 @@ The row needs no `config` at all when the agent creates every watch.
 | `webhookOwners` | `[]` | Extra GitHub logins (case-insensitive) whose webhook deliveries are accepted, beyond the token's user and the organizations that user administers |
 | `webhookOwnersRefreshMs` | none | Age in milliseconds after which the token's user and administered organizations are read again, at the next delivery; required when a webhook runtime is mounted (the sensor fails to load without it, and the rule refuses to register if the runtime arrives later), not for polling alone |
 | `webhookOwnersMinRefreshMs` | none | Least milliseconds between two such reads; a delivery from an owner outside the known set triggers a read unless one ran more recently; required together with `webhookOwnersRefreshMs` |
+| `mentions` | `[]` | Logins (the App's bot name) whose @-mention in a new comment, review, review comment, issue, or pull request also publishes `github.mention` |
+| `mentionSenders` | `[]` | Logins (case-insensitive) whose mentions count besides the token's user; anyone else's mention stays a plain comment event and is logged |
 | `timeoutMs` | `20000` | Per-request deadline |
 | `apiBase` | `https://api.github.com` | REST origin |
 
@@ -87,6 +89,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 | `github.commit` | `<repo>:commit:<sha>` | repository | GitHub login, else git author name |
 | `github.notification.<type>` | `notification:<thread>:<updated_at>` | repository | — |
 | `github.<event>.<action>` (webhooks only) | `<repo>:<event>:<delivery id>` | repository | sender login |
+| `github.mention` (webhooks only) | `<repo>:mention:<delivery id>` | repository | sender login (the token's user or a `mentionSenders` login) |
 
 ### Webhooks
 

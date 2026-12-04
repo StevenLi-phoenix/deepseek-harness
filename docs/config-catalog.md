@@ -2673,6 +2673,16 @@ export interface Config {
    * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
    */
   webhookOwnersMinRefreshMs?: number
+  /**
+   * Logins (the App's bot name, without `[bot]`) whose @-mention in a new comment, review, issue, or pull request
+   * becomes a `github.mention` event besides the delivery's own event. Empty by default: no mention events.
+   */
+  mentions: string[]
+  /**
+   * Logins (case-insensitive) whose @-mentions count, in addition to the token's user. A mention by anyone else
+   * stays an ordinary comment event: the event bus would hand it to an agent that acts on the repository.
+   */
+  mentionSenders: string[]
 }
 
 /** One watched repository. */

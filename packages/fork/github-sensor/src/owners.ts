@@ -40,6 +40,7 @@ const MAX_TRACKED_OWNERS = 1000
 export class OwnerGate {
   private readonly extra: ReadonlySet<string>
   private allowed: ReadonlySet<string> | undefined
+  private login: string | undefined
   private lastLoadAt: number | undefined
   private loading: Promise<void> | undefined
   private readonly dropped = new Map<string, number>()
@@ -80,6 +81,11 @@ export class OwnerGate {
     return false
   }
 
+  /** The token's user as last loaded, or undefined before a load succeeded. */
+  get tokenLogin(): string | undefined {
+    return this.login
+  }
+
   /** Wait for a running load, or start one when the last is at least `ms` old or none ran. */
   private async ensure(ms: number): Promise<void> {
     if (this.loading !== undefined || this.lastLoadAt === undefined || this.now() - this.lastLoadAt >= ms) await this.refresh()
@@ -96,6 +102,7 @@ export class OwnerGate {
     this.lastLoadAt = startedAt
     try {
       const accounts = await this.load()
+      this.login = accounts.login
       this.allowed = new Set([accounts.login, ...accounts.adminOrgs].map(owner => owner.toLowerCase()))
       this.log.info(`github-sensor: webhook owners: ${accounts.login} and ${accounts.adminOrgs.length} admin organization(s) (${this.now() - startedAt} ms)`)
     } catch (error: unknown) {
