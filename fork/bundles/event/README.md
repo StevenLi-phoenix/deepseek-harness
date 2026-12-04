@@ -57,7 +57,7 @@ Nine rows above the insert list override rows the base and Web bundles mount: th
 <a id="the-layers-and-their-order"></a>
 ## The layers and their order
 
-The profile applies every layer's patch as one flattened list in the order `dsh.profile.bundles` names them, and an `insert` appends. A feature bundle's rows therefore land after the skeleton's, which is the direction every dependency needs: they may use the bus, the relay, the ingest sources and the presets the skeleton mounts. The table is the mount order `fork/profiles/event/package.json` writes.
+The profile applies every layer's patch as one flattened list in the order `dsh.profile.bundles` names them, and an `insert` appends. A feature bundle's rows therefore land after the skeleton's, which is the direction every dependency needs: they may use the bus, the relay, the ingest sources and the presets the skeleton mounts. The table is the mount order `fork/profiles/event/package.json` writes. On the Linux container host, `setup-profile.sh` adds the deployment layer `@deepseek-ai/linux-container` right after the table's last layer and before the owner's patch; it carries that host's changed rows ([runbook](../../deploy/RUNBOOK.md#linux-overrides)).
 
 | Layer | What it adds | Depends on |
 |---|---|---|
