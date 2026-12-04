@@ -2838,6 +2838,14 @@ export interface Config {
    */
   stealth: boolean
   /**
+   * Run Chromium with its own sandbox: the launch passes Playwright's `chromiumSandbox: true`, so `--no-sandbox` is
+   * not on the command line. The host must let an unprivileged process create user namespaces (a Linux container
+   * needs a seccomp profile that allows `clone`, `unshare`, and `chroot`); otherwise Chromium does not start. Off,
+   * Chromium runs without its sandbox, which starts under any service account.
+   * @default false
+   */
+  chromiumSandbox?: boolean
+  /**
    * Whether the action guard refuses a click or type whose target's accessible
    * name or value matches the sensitive table: submit, pay, delete, and the rest
    * of `SENSITIVE_ACTIONS`. Off, that action runs and the skip is still recorded

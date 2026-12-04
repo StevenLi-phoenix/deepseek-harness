@@ -1,0 +1,27 @@
+# SearXNG settings of the compose service `searxng` (compose.yaml), mounted read-only at /etc/searxng/settings.yml.
+# Everything not set here keeps SearXNG's defaults. The secret key is not in this file: the service generates it on its
+# first start into its data volume and passes it as SEARXNG_SECRET.
+use_default_settings: true
+
+general:
+  instance_name: dsh-search
+
+server:
+  # Only the DSH container queries it, over the compose network: no bot limiter, no public-instance checks.
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  method: GET
+
+search:
+  # The web-search-searxng plugin reads the JSON format.
+  formats:
+    - html
+    - json
+  safe_search: 0
+  autocomplete: ""
+
+engines:
+  # Qwant refuses this kind of client; leave it out instead of letting every query wait for it.
+  - name: qwant
+    disabled: true

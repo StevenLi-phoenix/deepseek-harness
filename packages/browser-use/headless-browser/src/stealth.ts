@@ -52,12 +52,11 @@ const STEALTH_MAJOR_VERSION = STEALTH_FULL_VERSION.slice(0, STEALTH_FULL_VERSION
 const STEALTH_USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${STEALTH_MAJOR_VERSION}.0.0.0 Safari/537.36`
 
 /**
- * Chromium flags of the identity. `--no-sandbox` lets the browser start under a
- * service account, and the blink switch removes the automation feature that
- * reports `navigator.webdriver`.
+ * Chromium flags of the identity. The blink switch removes the automation
+ * feature that reports `navigator.webdriver`. Whether Chromium's own sandbox
+ * runs is the `chromiumSandbox` setting, not part of the identity.
  */
 export const STEALTH_LAUNCH_ARGS: readonly string[] = [
-  '--no-sandbox',
   '--disable-blink-features=AutomationControlled',
   '--lang=en-US',
 ]

@@ -1,0 +1,17 @@
+# Sends the notices the dsh-event health check found due (health.sh alert): DSH's own outage and recovery through the
+# notify API, past DSH; every other service's to DSH's /hooks/events. It fails, naming the file, when a credentials file
+# is missing or a notice could not be sent. Settings: /etc/dsh-event/health.env (see fork/deploy/RUNBOOK.md).
+[Unit]
+Description=Notices of the dsh-event health check
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/dsh-event/health.env
+ExecStart=/usr/local/libexec/dsh-event/health.sh alert
+StateDirectory=dsh-event-health
+StateDirectoryMode=0700
+TimeoutStartSec=2min
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

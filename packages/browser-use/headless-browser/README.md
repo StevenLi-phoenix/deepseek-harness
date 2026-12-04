@@ -37,6 +37,7 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `profileDir` | `$DSH_HOME/data/headless-browser/profile` | Chromium profile directory; cookies, sign-ins, and local storage live here |
 | `headless` | `true` | Run without a window; `false` needs a logged-in desktop session |
 | `stealth` | `true` | Report a macOS Chrome identity on every page, so a site that refuses a browser announcing itself as headless answers normally |
+| `chromiumSandbox` | `false` | Run Chromium with its own sandbox (no `--no-sandbox`); the host must let an unprivileged process create user namespaces, such as a container whose seccomp profile allows `clone`, `unshare`, and `chroot`, or Chromium does not start |
 | `sensitiveActions` | `true` | Refuse a target whose name or value matches the sensitive table; `false` lets it run and records the skip as a security event |
 | `screenReads` | `false` | Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a screenshot; a read or screenshot fails when the guard is missing or cannot screen the text |
 | `screenWrites` | `false` | Check text through `ctx.contentGuard.checkWrite` before it is typed; nothing is typed when the guard refuses it, is missing, or cannot check it |

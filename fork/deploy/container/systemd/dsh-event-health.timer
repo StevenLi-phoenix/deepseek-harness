@@ -1,0 +1,14 @@
+# Runs the dsh-event health check while dsh-event.service runs: enabling this timer starts it with the service, and
+# stopping the service stops it. Change the interval with `systemctl edit dsh-event-health.timer`.
+[Unit]
+Description=Periodic health check of the dsh-event compose project
+PartOf=dsh-event.service
+After=dsh-event.service
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=dsh-event.service
