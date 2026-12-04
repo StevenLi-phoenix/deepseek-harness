@@ -30,7 +30,9 @@ case "$1" in
     ams ctl start dsh-upgrade >/dev/null
     ;;
   log)
-    newest=$(ls -1t "$LOGS"/upgrade-*.log "$SERVICE_LOGS"/dsh-upgrade-*.log 2>/dev/null | head -1)
+    # Either directory may hold no log, or be unreadable over SSH; `ls` then fails though it listed the other, which must not end the deploy.
+    newest=$({ ls -1t "$LOGS"/upgrade-*.log "$SERVICE_LOGS"/dsh-upgrade-*.log 2>/dev/null || true; } | head -1)
+    [ -n "$newest" ] || { echo "no upgrade log under $LOGS or $SERVICE_LOGS"; exit 0; }
     echo "$newest"
     /usr/bin/grep -E '^[0-9-]+ [0-9:]+ dsh-upgrade:|^reconcile:' "$newest" | cut -c1-200 || tail -c 400 "$newest"
     ;;
