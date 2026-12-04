@@ -41,7 +41,8 @@ kind: "package-reference"
 | `mainAgentOnly` | `true` | 只有 owner 的微信对话 Session 能用这些工具；watch、提醒和事件 Session 会得到错误。 |
 | `inboundPerHour` | `30` | 每个滚动小时内交给主 agent 的 Claude Code 消息条数；超出的丢弃并记录日志。 |
 | `spawn` | `true` | 注册 `cc_start` 和 `cc_stop`。 |
-| `tmux`、`command`、`workDir`、`model`、`maxSessions` | `/opt/homebrew/bin/tmux`、`/Users/dsh-runtime/bin/claude-dsh`、`/Users/dsh-runtime/work/cc`、`sonnet`、`3` | 启动的会话如何运行。 |
+| `tmux`、`command`、`workDir`、`model`、`maxSessions` | `tmux`、`/Users/dsh-runtime/bin/claude-dsh`、`/Users/dsh-runtime/work/cc`、`sonnet`、`3` | 启动的会话如何运行。 |
+| `commandPath` | `/opt/homebrew/bin:/usr/bin:/bin` | tmux 及其会话唯一的 `PATH`；不带路径的 `tmux` 在其中查找（macOS 上是 Homebrew 的，Debian 上是 `/usr/bin/tmux`）。含相对目录或相对的 `tmux` 路径时挂载失败。 |
 
 -----
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { releaseEvent } from '../src/github.ts'
 import type { FakeGitHub } from './fake-github.ts'
-import { deliveryEvents, deliveryOwner } from '../src/webhook.ts'
+import { deliveryEvents, deliveryOwner, mentionedLogin, mentionEvent } from '../src/webhook.ts'
 
 const repository = { full_name: 'octo/repo', owner: { login: 'octo' }, default_branch: 'main', html_url: 'https://github.com/octo/repo' }
 const sender = { login: 'alice' }
@@ -86,6 +86,54 @@ describe('deliveryEvents', () => {
   })
 })
 
+describe('mentionEvent', () => {
+  const mention = (name: string, payload: Record<string, unknown>, who = sender) =>
+    mentionEvent({ name, payload: { repository, sender: who, ...payload } }, 'd-7', ['dsh-shuangge'], 2000)
+
+  it('matches a whole login, with or without [bot], in any case, and nothing else', () => {
+    expect(mentionedLogin('@dsh-shuangge fix merge conflict', ['dsh-shuangge'])).toBe('dsh-shuangge')
+    expect(mentionedLogin('cc @DSH-Shuangge[bot] please', ['dsh-shuangge[bot]'])).toBe('dsh-shuangge')
+    expect(mentionedLogin('see (@dsh-shuangge)', ['@dsh-shuangge'])).toBe('dsh-shuangge')
+    expect(mentionedLogin('@dsh-shuangge-two hi', ['dsh-shuangge'])).toBeUndefined()
+    expect(mentionedLogin('mail x@dsh-shuangge.dev', ['dsh-shuangge'])).toBeUndefined()
+    expect(mentionedLogin('dsh-shuangge without at', ['dsh-shuangge'])).toBeUndefined()
+    expect(mentionedLogin('@anything', ['', ' '])).toBeUndefined()
+  })
+
+  it('reports a new PR comment that mentions the bot as github.mention with the comment link', () => {
+    expect(mention('issue_comment', {
+      action: 'created',
+      issue: { number: 341, title: 'feat: minigames', html_url: 'https://github.com/octo/repo/pull/341', pull_request: { url: 'x' } },
+      comment: { body: '@dsh-shuangge fix merge conflict', html_url: 'https://github.com/octo/repo/pull/341#c9' },
+    })).toEqual({
+      source: 'github', kind: 'github.mention', key: 'octo/repo:mention:d-7', subject: 'octo/repo',
+      title: '@dsh-shuangge on PR #341: feat: minigames', url: 'https://github.com/octo/repo/pull/341#c9', actor: 'alice', text: '@dsh-shuangge fix merge conflict',
+    })
+  })
+
+  it('reads issues, opened PRs, reviews, and review comments, naming the file of a review comment', () => {
+    expect(mention('issue_comment', { action: 'created', issue: { number: 2, title: 'Bug' }, comment: { body: 'hey @dsh-shuangge' } })?.title).toBe('@dsh-shuangge on issue #2: Bug')
+    expect(mention('issues', { action: 'opened', issue: { number: 3, title: 'T', body: '@dsh-shuangge do it', html_url: 'i' } })).toMatchObject({ title: '@dsh-shuangge on issue #3: T', url: 'i' })
+    expect(mention('pull_request', { action: 'opened', number: 4, pull_request: { number: 4, title: 'P', body: '@dsh-shuangge review', html_url: 'p' } })?.title).toBe('@dsh-shuangge on PR #4: P')
+    expect(mention('pull_request_review', { action: 'submitted', review: { state: 'commented', body: '@dsh-shuangge address these', html_url: 'r' }, pull_request: { number: 5, title: 'P' } })).toMatchObject({ title: '@dsh-shuangge on PR #5: P', url: 'r' })
+    expect(mention('pull_request_review_comment', { action: 'created', comment: { body: '@dsh-shuangge rename', html_url: 'c', path: 'src/a.gd' }, pull_request: { number: 6, title: 'P' } })).toMatchObject({ title: '@dsh-shuangge on PR #6: P (src/a.gd)', url: 'c' })
+  })
+
+  it('ignores edits, deletions, bodies without the mention, empty login lists, and malformed payloads', () => {
+    expect(mention('issue_comment', { action: 'edited', issue: { number: 2 }, comment: { body: '@dsh-shuangge' } })).toBeUndefined()
+    expect(mention('issue_comment', { action: 'created', issue: { number: 2 }, comment: { body: 'thanks' } })).toBeUndefined()
+    expect(mention('issue_comment', { action: 'created', issue: { number: 2 }, comment: { body: null } })).toBeUndefined()
+    expect(mention('push', { action: 'created', comment: { body: '@dsh-shuangge' } })).toBeUndefined()
+    expect(mentionEvent({ name: 'issue_comment', payload: { repository, sender, action: 'created', comment: { body: '@dsh-shuangge' } } }, 'd', [], 2000)).toBeUndefined()
+    expect(mentionEvent({ name: 'issue_comment', payload: { action: 'created', comment: { body: '@dsh-shuangge' } } }, 'd', ['dsh-shuangge'], 2000)).toBeUndefined()
+  })
+
+  it('maps a review comment delivery with its body', () => {
+    expect(events('pull_request_review_comment', { action: 'created', comment: { body: 'nit', html_url: 'c' }, pull_request: { number: 6, title: 'P' } })[0])
+      .toMatchObject({ kind: 'github.pull_request_review_comment.created', title: 'review comment on PR #6: P', url: 'c', text: 'nit' })
+  })
+})
+
 describe('webhook rule', () => {
   type Rule = { id: string; kind: string; run: (delivery: unknown, signal: AbortSignal) => Promise<unknown> }
   const delivery = (name: string, payload: Record<string, unknown>, deliveryId: string) => ({ kind: 'github', source: 'github-app', deliveryId, receivedAt: 0, event: { name, payload } })
@@ -153,6 +201,27 @@ describe('webhook rule', () => {
       'W github-sensor: webhook dropped: create d-4 from unlisted owner evil',
       'W github-sensor: webhook dropped: unlisted owner evil installed the App (delivery d-5)',
     ])
+  })
+
+  it('adds github.mention for the token user and mentionSenders and logs the rest', async () => {
+    const { h, run, logs } = await mount({ config: { mentions: ['dsh-shuangge'], mentionSenders: ['Teammate'] } })
+    const comment = (login: string) => ({
+      action: 'created', repository, sender: { login },
+      issue: { number: 341, title: 'T', pull_request: {} }, comment: { body: '@dsh-shuangge fix merge conflict', html_url: 'c' },
+    })
+    await run('issue_comment', comment('OCTO'), 'd-1')
+    await run('issue_comment', comment('teammate'), 'd-2')
+    await run('issue_comment', comment('stranger'), 'd-3')
+    expect(h.published.map(event => event.kind)).toEqual([
+      'github.issue_comment.created', 'github.mention', 'github.issue_comment.created', 'github.mention', 'github.issue_comment.created',
+    ])
+    expect(logs).toContain('I github-sensor: webhook d-3: mention by stranger ignored (not a mention sender)')
+  })
+
+  it('publishes no mention events without a mentions list', async () => {
+    const { h, run } = await mount()
+    await run('issue_comment', { action: 'created', repository, sender: { login: 'octo' }, issue: { number: 1 }, comment: { body: '@dsh-shuangge hi' } }, 'd-1')
+    expect(h.published.map(event => event.kind)).toEqual(['github.issue_comment.created'])
   })
 
   it('admits webhookOwners without asking GitHub', async () => {

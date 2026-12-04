@@ -62,6 +62,8 @@ kind: "package-reference"
 | `webhookOwners` | `[]` | 在 token 所属用户和该用户担任 admin 的组织之外，额外允许其 webhook 投递的 GitHub login（不区分大小写） |
 | `webhookOwnersRefreshMs` | 无 | token 所属用户与所管理组织的读取结果超过这个毫秒数后，在下一次投递时重新读取；挂载了 webhook 运行时就必须配置（缺失时传感器加载失败，运行时晚于传感器出现则规则拒绝注册），只做轮询时不需要 |
 | `webhookOwnersMinRefreshMs` | 无 | 两次这类读取之间的最短毫秒数；来自已知集合之外的 owner 的投递会触发一次读取，除非更近的时候刚读过；与 `webhookOwnersRefreshMs` 一起必须配置 |
+| `mentions` | `[]` | 一组 login（App 的 bot 名）；新评论、review、review 评论、issue 或 PR 里 @ 到它们时，另外发布 `github.mention` |
+| `mentionSenders` | `[]` | 除 token 所属用户外，@ 也算数的 login（不分大小写）；其他人的 @ 只是普通评论事件，并记一行日志 |
 | `timeoutMs` | `20000` | 单次请求的截止时间 |
 | `apiBase` | `https://api.github.com` | REST 地址 |
 
@@ -87,6 +89,7 @@ kind: "package-reference"
 | `github.commit` | `<repo>:commit:<sha>` | 仓库 | GitHub 登录名，否则为 git 作者名 |
 | `github.notification.<type>` | `notification:<thread>:<updated_at>` | 仓库 | — |
 | `github.<event>.<action>`（仅 webhook） | `<repo>:<event>:<delivery id>` | 仓库 | 发送者 login |
+| `github.mention`（仅 webhook） | `<repo>:mention:<delivery id>` | 仓库 | 发送者 login（token 所属用户或 `mentionSenders` 里的 login） |
 
 ### Webhook
 

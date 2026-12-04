@@ -14,7 +14,7 @@ import { commitEvent, notificationEvent, parseAdminOrgs, parseCommits, parseRele
 import { sensorDomain, type StreamCursor, type WatchRecord } from './storage.ts'
 import { REPO_STREAMS, streamId, type RepoStream } from './streams.ts'
 import { OwnerGate, type OwnerAccounts, type OwnerPolicy } from './owners.ts'
-import { deliveryEvents } from './webhook.ts'
+import { deliveryEvents, mentionEvent } from './webhook.ts'
 
 export type * from './github.ts'
 export type * from './storage.ts'
@@ -126,6 +126,16 @@ export interface Config {
    * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
    */
   webhookOwnersMinRefreshMs?: number
+  /**
+   * Logins (the App's bot name, without `[bot]`) whose @-mention in a new comment, review, issue, or pull request
+   * becomes a `github.mention` event besides the delivery's own event. Empty by default: no mention events.
+   */
+  mentions: string[]
+  /**
+   * Logins (case-insensitive) whose @-mentions count, in addition to the token's user. A mention by anyone else
+   * stays an ordinary comment event: the event bus would hand it to an agent that acts on the repository.
+   */
+  mentionSenders: string[]
 }
 
 /** Webhook rule of this sensor; one per process. */
@@ -245,6 +255,8 @@ export class GithubSensor extends Service {
     webhookOwners: z.array(z.string()).default([]),
     webhookOwnersRefreshMs: z.natural().min(1000),
     webhookOwnersMinRefreshMs: z.natural().min(1000),
+    mentions: z.array(z.string()).default([]),
+    mentionSenders: z.array(z.string()).default([]),
   })
 
   private readonly ready: Promise<Domain<typeof sensorDomain>>
@@ -279,6 +291,14 @@ export class GithubSensor extends Service {
         run: async (delivery) => {
           if (!await gate.admit(delivery.event, delivery.deliveryId)) return null
           const events = deliveryEvents(delivery.event, delivery.deliveryId, this.config.maxTextChars)
+          const mention = mentionEvent(delivery.event, delivery.deliveryId, this.config.mentions, this.config.maxTextChars)
+          if (mention !== undefined) {
+            const sender = mention.actor?.toLowerCase()
+            const senders = [gate.tokenLogin, ...this.config.mentionSenders].filter(login => login !== undefined)
+            const trusted = new Set(senders.map(login => login.toLowerCase()))
+            if (sender !== undefined && trusted.has(sender)) events.push(mention)
+            else this.ctx.logger.info(`github-sensor: webhook ${delivery.deliveryId}: mention by ${mention.actor ?? '(unknown)'} ignored (not a mention sender)`)
+          }
           const counts = new Map<string, number>()
           for (const event of events) {
             const outcome = await this.ctx.eventBus.publish(event)

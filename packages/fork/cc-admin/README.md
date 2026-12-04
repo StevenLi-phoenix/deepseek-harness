@@ -36,7 +36,7 @@ Mount the row at the root of the composition, next to [`event-console`](../event
 |---|---|---|
 | `enabled` | `true` | Turn the service off; the Settings page then shows Claude Code as off |
 | `sessionsDir` | the bridge's (`~/.claude/sessions` of the Host's user) | Claude Code's session registry |
-| `tmux`, `command`, `workDir`, `model`, `maxSessions` | the bridge's | How started sessions run and how many may run at once |
+| `tmux`, `commandPath`, `command`, `workDir`, `model`, `maxSessions` | the bridge's | How started sessions run and how many may run at once |
 
 Every default is read from `cc-bridge`'s own configuration schema, so the two cannot drift; a test pins it. Set a field here only to give the page a different value than the tools use.
 

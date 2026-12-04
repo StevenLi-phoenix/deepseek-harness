@@ -10,7 +10,7 @@ function fake(sessions: string[] = []) {
     if (tmuxArgs[0] === 'new-session') sessions.push(tmuxArgs[tmuxArgs.indexOf('-s') + 1]!)
     return Promise.resolve({ code: 0, stdout: '' })
   }
-  const spawner = new Spawner({ tmux: '/opt/homebrew/bin/tmux', command: '/Users/dsh-runtime/bin/claude-dsh', workDir: '/Users/dsh-runtime/work/cc', model: 'sonnet', maxSessions: 2, home: '/Users/dsh-runtime', run })
+  const spawner = new Spawner({ tmux: 'tmux', commandPath: '/opt/homebrew/bin:/usr/bin:/bin', command: '/Users/dsh-runtime/bin/claude-dsh', workDir: '/Users/dsh-runtime/work/cc', model: 'sonnet', maxSessions: 2, home: '/Users/dsh-runtime', run })
   return { spawner, calls }
 }
 
@@ -20,7 +20,7 @@ describe('Spawner', () => {
     expect(await spawner.start('review-1')).toEqual({ ok: true })
     const call = calls.at(-1)!
     expect(call.slice(0, 5)).toEqual(['-i', 'HOME=/Users/dsh-runtime', 'PATH=/opt/homebrew/bin:/usr/bin:/bin', 'LANG=en_US.UTF-8', 'TERM=xterm-256color'])
-    expect(call).toContain('/opt/homebrew/bin/tmux')
+    expect(call[5]).toBe('tmux')
     expect(call.at(-1)).toBe('/Users/dsh-runtime/bin/claude-dsh --model sonnet --name review-1')
     expect(call[call.indexOf('-c') + 1]).toBe('/Users/dsh-runtime/work/cc')
   })
@@ -59,7 +59,7 @@ describe('Spawner', () => {
   it('refuses to start when the configured model name could carry shell syntax', async () => {
     const calls: string[][] = []
     const run: Run = (_file, args) => { calls.push(args); return Promise.resolve({ code: 0, stdout: '' }) }
-    const spawner = new Spawner({ tmux: 't', command: 'c', workDir: '/w', model: 'sonnet; id', maxSessions: 2, home: '/h', run })
+    const spawner = new Spawner({ tmux: 't', commandPath: '/p', command: 'c', workDir: '/w', model: 'sonnet; id', maxSessions: 2, home: '/h', run })
     expect(await spawner.start('review-1')).toEqual({ ok: false, error: 'the configured model name is not valid' })
     expect(calls).toEqual([])
   })
@@ -67,7 +67,7 @@ describe('Spawner', () => {
   it('reports tmux failing to create or kill a session', async () => {
     const run: Run = (_file, args) =>
       Promise.resolve(args.includes('list-sessions') ? { code: 0, stdout: 'one\n' } : { code: 1, stdout: '' })
-    const spawner = new Spawner({ tmux: 't', command: 'c', workDir: '/w', model: 'sonnet', maxSessions: 2, home: '/h', run })
+    const spawner = new Spawner({ tmux: 't', commandPath: '/p', command: 'c', workDir: '/w', model: 'sonnet', maxSessions: 2, home: '/h', run })
     expect(await spawner.start('two')).toEqual({ ok: false, error: 'tmux could not start the session' })
     expect(await spawner.stop('one')).toEqual({ ok: false, error: 'tmux could not stop the session' })
   })

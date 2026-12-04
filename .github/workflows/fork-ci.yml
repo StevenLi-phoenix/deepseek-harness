@@ -29,11 +29,14 @@ env:
   # DSH_GATE_FAIL_FAST stays unset: a run here is the only verdict a commit gets,
   # so each job reports every failing gate instead of stopping at the first.
 
+# Job time limits are two to three times the slowest passing run. Main runs queue
+# behind one another, so a runner that stops answering holds every later push
+# until its limit (a lint job hung for 26 minutes on 2026-12-03).
 jobs:
   static:
     name: static
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -94,7 +97,7 @@ jobs:
   lint:
     name: typecheck and lint
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -147,7 +150,7 @@ jobs:
   coverage:
     name: coverage ${{ matrix.shard }}/9
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -252,7 +255,7 @@ jobs:
     name: coverage report
     needs: coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -304,7 +307,7 @@ jobs:
   build:
     name: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"

@@ -321,7 +321,7 @@ Three plugins keep what the agent learns from steering it by accident or by a st
   | `feedback add` (JSON on stdin) / `feedback list [--scope up]` / `feedback forget <id>` | the owner's keep/delete verdicts on the `up` persona's replies (`feedback.jsonl`); bili-svc calls `feedback add`, the `up` preset reads its scope as examples of tone, and no agent tool writes it |
 
   A typical review after a notice: `recent --limit 5`, then `revert <id>` for the one that should not be there. Back up first when changing the store by hand: `ssh mini 'cd / && sudo -n -u dsh-runtime /bin/cp -p /Users/dsh-runtime/.dsh/owner-memory/memory.jsonl /Users/dsh-runtime/.dsh/owner-memory/.memory.jsonl.bak.$(date +%Y%m%d%H%M%S)'`.
-- **`turn-taint`** (in the `unattended` preset) reads from the Session log who started each turn. With `enforce: true` it refuses `cc_send` and `cc_start` outside a turn the owner started alone and reports the recurring reminders and watches made in other turns (a one-shot reminder, an rrule with `COUNT=1`, is only a log line). The log shows `turn-taint: cc_send refused …` or `would be refused` (`enforce: false`).
+- **`turn-taint`** (in the `unattended` preset) reads from the Session log who started each turn. With `enforce: true` it refuses `cc_send` and `cc_start` outside a turn the owner started alone and reports the recurring reminders and watches made in other turns (a one-shot reminder, an rrule with `COUNT=1`, is only a log line). The log shows `turn-taint: cc_send refused …` or `would be refused` (`enforce: false`). In every turn and with no switch, it also refuses a shell command that runs `tccutil reset` (`turn-taint: bash refused, the command resets the machine's privacy grants`): on 2026-12-03 a repair turn ran `tccutil reset All` to see what it does, which removed Full Disk Access from the AMS launcher, `chrome-cookie-proxy`, and `focus-watch`, and every service that reads the external volume failed until the owner turned the switches back on in System Settings → Privacy & Security → Full Disk Access.
 - **`integrity-watch`** (at the root) watches the profile patches, instruction files, skills, schedule, and memory file, and logs which one changed; its WeChat notice is off (`notify: false` in the bundle row). State is in `/Users/dsh-runtime/.dsh/integrity-watch/` (`baseline.json`, `persona.json`, `tics.json`). After a deliberate change, nothing needs resetting: the new state becomes the baseline on the next scan. Delete `baseline.json` to start over silently.
 - **`time-gap`** (at the root) puts a `Time check:` notice before an input that starts a turn after 5 minutes of silence in any Session; the owner's WeChat messages get wechat's own check instead. Each notice logs `time-gap: Session <id>, <owner|sender|event|reminder> input after <gap> of silence` (no text). Settings → 订阅与监控 → 时间间隔提示 changes the threshold, zone, and excluded presets, or sets `enabled: false`.
 
@@ -615,7 +615,7 @@ The send gate guards the tools, not the account: the tokens are readable by `dsh
 Mail to the job address forwards to the `nyu` account through Cloudflare Email Routing. A Gmail filter there (`to:cv@lishuyu.app` → skip the inbox, apply the label `cv`) keeps codes, receipts, and rejections out of the owner's inbox, so DSH is how the owner hears about an interview, an assessment, or a deadline:
 
 - **Triage is every unlabeled thread.** A `job-inbox` Session (`tool-gmail` in `inbox-triage` mode) works through `to:cv@lishuyu.app -label:cv-triaged` as the Inbox section of the job repository's skill says, moves tracker rows, puts a thread that needs the owner back in the inbox with a star and an `owner` issue, and labels each finished thread `cv/triaged`. The labels `cv` and `cv/triaged` must exist in the account; `gmail_modify` refuses a label it does not find.
-- **Two starts.** The job lead starts one at each batch, and the `job-mail` route starts one within about ten minutes of new mail: the `job` watch on the `gmail` row polls every five minutes with no model call and publishes `gmail.mail.job` events, leaving out code and account mail by subject. Its answer goes to the main agent, which tells the owner.
+- **Two starts.** The job lead starts one at each batch, and it sweeps every unlabeled thread. The `job-mail` route starts one within about ten minutes of new mail and handles only the threads its events name: the `job` watch on the `gmail` row polls every five minutes with no model call and publishes `gmail.mail.job` events, leaving out code and account mail by subject. The route's answer goes to the main agent, which tells the owner. A route Session that swept the whole mailbox overlapped the next one (2026-12-03: three Sessions, the Gmail per-minute quota refused 16 calls, the owner heard about the same thread twice).
 - **The watch is the owner's.** It names their account and address, so it lives in the profile patch (`$DSH_HOME/profiles/event/cordis.patch.yml`), not in the bundle:
 
   ```yaml
@@ -672,6 +672,41 @@ To enable it:
 6. Disable it again: set `disabled: true` (or remove the entry), delete the `VOICE_CALL_*` lines from `.env` and the `.p8` file, and revoke the key in the Apple Developer account if it leaked.
 
 Media uses UDP straight to `ice.bindAddress`; if the macOS firewall blocks incoming connections for `node`, allow it, or set `ice.minPort`/`ice.maxPort` to a range you allow. Speech runs on the phone by default (`speech.stt`/`speech.tts: device`); `server` uses `ctx.voice` of §13 Voice instead.
+
+## Linux container host
+
+The same event service runs on a Linux host as one container, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. docker compose's restart policy supervises it; nothing on the host builds it.
+
+| Item | Where |
+|---|---|
+| Image | `ghcr.io/stevenli-phoenix/dsh-event:<full commit SHA>`, and `:main` for the newest build of `main`; the `Fork image` workflow builds `fork/deploy/container/Dockerfile` on every push |
+| Compose project | A directory on the host (`/srv/dsh-event`) with `compose.yaml` and `seccomp-chromium.json` from `fork/deploy/container/`, and an optional `.env` that sets only the variables below (never secrets) |
+| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was |
+| Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
+| Logs | `docker compose logs`; json-file, 5 × 50 MB |
+
+Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container.
+
+| Variable (`.env` beside `compose.yaml`) | Default | Meaning |
+|---|---|---|
+| `DSH_IMAGE_TAG` | `main` | Image tag; pin a full commit SHA to run that build |
+| `DSH_MEM_LIMIT` | `5g` | Memory limit and memory+swap limit (no swap beyond it); Chromium's tabs, `/tmp` and `/dev/shm` count against it |
+| `DSH_CPUS` | `6` | CPUs |
+| `DSH_PIDS_LIMIT` | `2048` | Processes and threads |
+| `DSH_SHM_SIZE` | `1g` | `/dev/shm` for Chromium |
+| `DSH_TMP_SIZE` | `1g` | `/tmp` tmpfs |
+
+| Task | Command (in the compose directory) |
+|---|---|
+| First start, or update | `docker compose pull && docker compose up -d` |
+| Run one commit | `DSH_IMAGE_TAG=<full sha> docker compose up -d` (or set it in `.env`) |
+| Stop / start | `docker compose stop` / `docker compose start`; `docker compose down` removes the container and keeps the volume |
+| Logs and status | `docker compose logs -f --tail 200`; `docker compose ps` (health: the service answers on its port) |
+| Change a limit | Edit `.env`, then `docker compose up -d` (recreates the container; the volume stays) |
+| Shell as the service | `docker compose exec dsh-event bash` |
+| Tailnet names | Add `--trusted-host <name>` to `command` in a `compose.override.yaml`, and point `tailscale serve` at `127.0.0.1:3081` |
+
+The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. Linux values for plugin settings that default to macOS paths go into the owner's profile patch, in the row that already exists there: `voice` `tts.ffmpegPath: /usr/bin/ffmpeg`, and `sysmon` `mounts: [{ mount: /, label: Root }, { mount: /Users/dsh-runtime, label: Data }]` (without macmon the power card stays empty). `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm`, `journal-gate` and `disk-watch` are AMS services on the mini and are not in this image.
 
 ## Operate
 

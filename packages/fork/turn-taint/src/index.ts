@@ -8,6 +8,10 @@
  * (`schedule_create`, `watch_create`): one that keeps running — a recurring schedule, a watch — also
  * earns one notice to the owner, while a one-shot reminder is only a log line.
  *
+ * One lever is refused in every turn, whoever started it: a shell command that resets the machine's
+ * privacy grants (`tccutil reset`). The reset needs no password, takes Full Disk Access away from
+ * every service on the machine at once, and only the owner at the screen can grant it back.
+ *
  * @module @deepseek-ai/dsh-turn-taint
  */
 
@@ -17,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { describeOrigin, originZh, turnOrigin } from './origin.ts'
+import { resetsPrivacyGrants } from './privacy-reset.ts'
 import { turnQueue } from './turn-queue.ts'
 
 export type { TurnOrigin, TurnOriginOptions } from './origin.ts'
@@ -105,6 +110,17 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
+    // Refused in every turn and whatever `enforce` says: nothing here can undo it.
+    if (decision.kind === 'allow' && resetsPrivacyGrants(exec.name, exec.arguments)) {
+      ctx.logger.warn('turn-taint: %s refused, the command resets the machine\'s privacy grants (session %s)', exec.name, exec.agent?.session.id ?? 'none')
+      return {
+        kind: 'deny',
+        reason: 'This command resets the machine\'s privacy grants (`tccutil reset`). It was not run: a reset removes Full Disk Access from every service on this machine, and only the owner at the screen can grant it back. '
+          + 'A shell of yours that cannot read an external volume is normal (the grant belongs to the AMS launcher, not to you) and is no sign that a service lost access. '
+          + 'If a service really lost access, record it as needs-owner and name the one switch the owner turns on in System Settings → Privacy & Security → Full Disk Access.',
+        info: { name: exec.name, code: 'PRIVACY_RESET_REFUSED' },
+      }
+    }
     if (decision.kind !== 'allow' || exec.agent === undefined) return decision
     const guarded = ownerOnly.has(exec.name)
     const watched = audited.has(exec.name)

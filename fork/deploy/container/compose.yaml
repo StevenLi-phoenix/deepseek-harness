@@ -1,0 +1,51 @@
+# The fork event service on a Linux container host (fork/deploy/RUNBOOK.md, "Linux container host").
+# Copy this file and seccomp-chromium.json into one directory on the host, then `docker compose up -d`.
+# Every limit is a variable: set it in a .env file beside this one (DSH_MEM_LIMIT=6g) or in the shell.
+# The defaults fit an 8 GB host that also runs other services: 5 GB of memory and no swap beyond it.
+name: dsh-event
+
+services:
+  dsh-event:
+    # The tag is a full commit SHA, or `main` for the latest image built from main.
+    image: ${DSH_IMAGE:-ghcr.io/stevenli-phoenix/dsh-event}:${DSH_IMAGE_TAG:-main}
+    # docker compose's restart policy is the supervisor on this host (AMS is the mini's).
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=${DSH_TMP_SIZE:-1g},mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default profile plus clone, unshare and chroot, so Chromium's own sandbox can start (see the file).
+      - seccomp=./seccomp-chromium.json
+    mem_limit: ${DSH_MEM_LIMIT:-5g}
+    # Equal to mem_limit: no swap on top of the memory limit.
+    memswap_limit: ${DSH_MEM_LIMIT:-5g}
+    cpus: ${DSH_CPUS:-6}
+    pids_limit: ${DSH_PIDS_LIMIT:-2048}
+    # Chromium's shared memory; it counts against mem_limit.
+    shm_size: ${DSH_SHM_SIZE:-1g}
+    ports:
+      - "127.0.0.1:3081:3081"
+    # The service account's whole home (DSH_HOME is its .dsh): the only state, and the only mount.
+    volumes:
+      - dsh-home:/Users/dsh-runtime
+    # Add the tailnet names that reach this host, as the mini's LaunchDaemon does (--trusted-host <name>).
+    command: ["--trusted-host", "127.0.0.1:3081", "--trusted-host", "localhost:3081"]
+    healthcheck:
+      test: ["CMD", "node", "/opt/dsh/container/healthcheck.mjs"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      retries: 3
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 50m
+        max-file: "5"
+
+volumes:
+  dsh-home:

@@ -2,7 +2,8 @@
 # Install a packed fork dsh build into a self-contained prefix.
 # usage: install-app.sh <dist dir with vendor/ and dsh/> <prefix>
 # The prefix should be owned by the operator and only readable by the service user.
-# Optional dependencies stay on: koffi loads its macOS prebuild from one (@koromix/koffi-darwin-arm64).
+# Optional dependencies stay on: koffi loads its platform prebuild from one (@koromix/koffi-darwin-arm64 on the mini,
+# @koromix/koffi-linux-x64 in the container image), as does @deepseek-ai/node-addon-system.
 set -euo pipefail
 DIST=${1:?dist dir}
 PREFIX=${2:?install prefix}

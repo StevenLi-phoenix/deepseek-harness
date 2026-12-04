@@ -41,7 +41,8 @@ Provision Claude Code for the service user first ([RUNBOOK §14](../../../fork/d
 | `mainAgentOnly` | `true` | Only the owner's WeChat chat Sessions may use the tools; watch, reminder, and event Sessions get an error. |
 | `inboundPerHour` | `30` | Messages from Claude Code handed to the main agent per rolling hour; later ones are dropped and logged. |
 | `spawn` | `true` | Register `cc_start` and `cc_stop`. |
-| `tmux`, `command`, `workDir`, `model`, `maxSessions` | `/opt/homebrew/bin/tmux`, `/Users/dsh-runtime/bin/claude-dsh`, `/Users/dsh-runtime/work/cc`, `sonnet`, `3` | How started sessions run. |
+| `tmux`, `command`, `workDir`, `model`, `maxSessions` | `tmux`, `/Users/dsh-runtime/bin/claude-dsh`, `/Users/dsh-runtime/work/cc`, `sonnet`, `3` | How started sessions run. |
+| `commandPath` | `/opt/homebrew/bin:/usr/bin:/bin` | The only `PATH` tmux and its sessions get; a bare `tmux` is looked up in it (Homebrew's on macOS, `/usr/bin/tmux` on Debian). A relative entry or a relative `tmux` path fails the mount. |
 
 -----
 

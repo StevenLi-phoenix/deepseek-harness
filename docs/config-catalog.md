@@ -581,8 +581,10 @@ export interface Config {
   enabled: boolean
   /** Claude Code's session registry for this account; empty means `~/.claude/sessions`. */
   sessionsDir: string
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /** The only `PATH` tmux and its sessions get (colon-separated absolute directories). */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -620,8 +622,13 @@ export interface Config {
   inboundPerHour: number
   /** `cc_start` and `cc_stop`: sessions the agent starts for itself. */
   spawn: boolean
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /**
+   * The only `PATH` tmux and the sessions it starts get (colon-separated absolute directories); `tmux` is looked up in it
+   * when it is a bare name.
+   */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -2673,6 +2680,16 @@ export interface Config {
    * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
    */
   webhookOwnersMinRefreshMs?: number
+  /**
+   * Logins (the App's bot name, without `[bot]`) whose @-mention in a new comment, review, issue, or pull request
+   * becomes a `github.mention` event besides the delivery's own event. Empty by default: no mention events.
+   */
+  mentions: string[]
+  /**
+   * Logins (case-insensitive) whose @-mentions count, in addition to the token's user. A mention by anyone else
+   * stays an ordinary comment event: the event bus would hand it to an agent that acts on the repository.
+   */
+  mentionSenders: string[]
 }
 
 /** One watched repository. */
@@ -6999,6 +7016,12 @@ interface Config {
    * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
    */
   screenWrites?: boolean
+  /**
+   * The only `PATH` the fixed `git` and `gh` commands run with, and where both are looked up: colon-separated absolute
+   * directories, never the Host's own `PATH`. The default finds `/usr/bin/git` and Homebrew's `gh` on macOS, and both in
+   * `/usr/bin` on Debian.
+   */
+  commandPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->
@@ -7659,7 +7682,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-turn-taint`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/turn-taint/src/index.ts:31`](../packages/fork/turn-taint/src/index.ts)
+- `source`: [`packages/fork/turn-taint/src/index.ts:36`](../packages/fork/turn-taint/src/index.ts)
 
 ```ts config-catalog
 /** Settings. */
