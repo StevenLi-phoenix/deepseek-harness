@@ -133,6 +133,45 @@ describe('mentionEvent', () => {
     expect(bare({ issue: 'not an issue' })).toBeUndefined()
   })
 
+  it('drops a payload that is not an object before the detail schema reads it', () => {
+    expect(mentionEvent({ name: 'issue_comment', payload: null }, 'd', ['dsh-shuangge'], 2000)).toBeUndefined()
+    expect(mentionEvent({ name: 'issue_comment', payload: 'not a payload' }, 'd', ['dsh-shuangge'], 2000)).toBeUndefined()
+  })
+
+  it('drops a delivery whose detail fields do not fit the schema', () => {
+    expect(mention('issues', { action: 'opened', issue: { number: 2 }, review: 'not a review' })).toBeUndefined()
+  })
+
+  it('reads a pull request review and a review comment body', () => {
+    expect(mention('pull_request_review', { action: 'submitted', review: { body: '@dsh-shuangge address these' }, pull_request: { number: 5, title: 'P' } })?.text)
+      .toBe('@dsh-shuangge address these')
+    expect(mention('pull_request_review_comment', { action: 'created', comment: { body: '@dsh-shuangge rename' }, pull_request: { number: 6, title: 'P' } })?.text)
+      .toBe('@dsh-shuangge rename')
+  })
+
+  it('leaves the mention title and link to whatever the payload names', () => {
+    const withoutSender = (payload: Record<string, unknown>) =>
+      mentionEvent({ name: 'issue_comment', payload: { repository, ...payload } }, 'd-8', ['dsh-shuangge'], 2000)
+    expect(withoutSender({ action: 'created', comment: { body: '@dsh-shuangge look', html_url: 'c' } })).toEqual({
+      source: 'github', kind: 'github.mention', key: 'octo/repo:mention:d-8', subject: 'octo/repo',
+      title: '@dsh-shuangge on issue #?', url: 'c', text: '@dsh-shuangge look',
+    })
+    expect(mentionEvent({ name: 'issue_comment', payload: { repository: { full_name: 'octo/repo' }, action: 'created', comment: { body: '@dsh-shuangge look' } } }, 'd-9', ['dsh-shuangge'], 2000))
+      .toMatchObject({ title: '@dsh-shuangge on issue #?', url: '' })
+    expect(mention('issue_comment', { action: 'created', issue: { number: 8, html_url: 'https://github.com/octo/repo/issues/8' }, comment: { body: '@dsh-shuangge look' } }))
+      .toMatchObject({ title: '@dsh-shuangge on issue #8', url: 'https://github.com/octo/repo/issues/8' })
+    expect(mention('pull_request_review', { action: 'submitted', review: { body: '@dsh-shuangge check' }, pull_request: { html_url: 'https://github.com/octo/repo/pull/9' } }))
+      .toMatchObject({ title: '@dsh-shuangge on PR #?', url: 'https://github.com/octo/repo/pull/9' })
+    expect(mention('pull_request_review_comment', { action: 'created', comment: { body: '@dsh-shuangge rename' }, pull_request: { number: 6, title: 'P' } }))
+      .toMatchObject({ title: '@dsh-shuangge on PR #6: P', url: 'https://github.com/octo/repo' })
+    expect(mention('issue_comment', { action: 'created', issue: { number: 3, title: 'T', pull_request: {}, html_url: 'https://github.com/octo/repo/pull/3' }, comment: { body: '@dsh-shuangge look' } }))
+      .toMatchObject({ title: '@dsh-shuangge on PR #3: T', url: 'https://github.com/octo/repo/pull/3' })
+  })
+
+  it('drops a comment delivery with no repository to key the event on', () => {
+    expect(mentionEvent({ name: 'issue_comment', payload: { action: 'created', comment: { body: '@dsh-shuangge' } } }, 'd', ['dsh-shuangge'], 2000)).toBeUndefined()
+  })
+
   it('ignores edits, deletions, bodies without the mention, empty login lists, and malformed payloads', () => {
     expect(mention('issue_comment', { action: 'edited', issue: { number: 2 }, comment: { body: '@dsh-shuangge' } })).toBeUndefined()
     expect(mention('issue_comment', { action: 'created', issue: { number: 2 }, comment: { body: 'thanks' } })).toBeUndefined()
@@ -145,6 +184,24 @@ describe('mentionEvent', () => {
   it('maps a review comment delivery with its body', () => {
     expect(events('pull_request_review_comment', { action: 'created', comment: { body: 'nit', html_url: 'c' }, pull_request: { number: 6, title: 'P' } })[0])
       .toMatchObject({ kind: 'github.pull_request_review_comment.created', title: 'review comment on PR #6: P', url: 'c', text: 'nit' })
+  })
+
+  it('falls back from a comment link to the review, the item, then the repository, and leaves out a missing number or title', () => {
+    expect(events('pull_request', {})[0]).toMatchObject({ title: 'PR #? updated:' })
+    expect(events('issues', {})[0]).toMatchObject({ title: 'issue #? updated:' })
+    expect(events('issue_comment', { action: 'created' })[0]).toMatchObject({ title: 'comment on #?:' })
+    expect(events('pull_request_review_comment', { action: 'created' })[0]).toMatchObject({ title: 'review comment on PR #?:' })
+    expect(events('pull_request_review', { action: 'submitted' })[0]).toMatchObject({ title: 'review submitted on PR #?:' })
+    expect(events('issue_comment', { action: 'created', issue: { number: 4, html_url: 'https://github.com/octo/repo/issues/4' } })[0])
+      .toMatchObject({ title: 'comment on #4:', url: 'https://github.com/octo/repo/issues/4' })
+    expect(events('pull_request_review_comment', { action: 'created', comment: { body: 'nit' }, pull_request: { number: 6, title: 'P', html_url: 'https://github.com/octo/repo/pull/6' } })[0])
+      .toMatchObject({ title: 'review comment on PR #6: P', url: 'https://github.com/octo/repo/pull/6' })
+    expect(events('pull_request_review', { action: 'submitted', pull_request: { number: 6, title: 'P', html_url: 'https://github.com/octo/repo/pull/6' } })[0])
+      .toMatchObject({ title: 'review submitted on PR #6: P', url: 'https://github.com/octo/repo/pull/6' })
+    expect(events('pull_request', { action: 'opened', pull_request: { html_url: 'https://github.com/octo/repo/pull/1' } })[0])
+      .toMatchObject({ title: 'PR #? opened:', url: 'https://github.com/octo/repo/pull/1' })
+    expect(events('issues', { action: 'opened', issue: { number: 2 } })[0])
+      .toMatchObject({ title: 'issue #2 opened:', url: 'https://github.com/octo/repo' })
   })
 })
 
@@ -239,6 +296,18 @@ describe('webhook rule', () => {
     const { h, run } = await mount()
     await run('issue_comment', { action: 'created', repository, sender: { login: 'octo' }, issue: { number: 1 }, comment: { body: '@dsh-shuangge hi' } }, 'd-1')
     expect(h.published.map(event => event.kind)).toEqual(['github.issue_comment.created'])
+  })
+
+  it('drops a mention whose delivery names no sender and logs a delivery that maps to no event', async () => {
+    const { h, run, logs } = await mount({ config: { mentions: ['dsh-shuangge'] } })
+    await run('issue_comment', { action: 'created', repository, issue: { number: 341, title: 'T', pull_request: {} }, comment: { body: '@dsh-shuangge fix merge conflict', html_url: 'c' } }, 'd-1')
+    expect(h.published.map(event => event.kind)).toEqual(['github.issue_comment.created'])
+    expect(logs).toContain('I github-sensor: webhook d-1: mention by (unknown) ignored (not a mention sender)')
+    const { FakeGitHub } = await import('./fake-github.ts')
+    const quiet = await mount({ gh: new FakeGitHub(), config: { mentions: ['dsh-shuangge'] } })
+    expect(await quiet.run('ping', { repository }, 'd-2')).toBeNull()
+    expect(quiet.logs).toContain('I github-sensor: webhook ping d-2: 0 event(s)')
+    expect(quiet.h.published).toEqual([])
   })
 
   it('admits webhookOwners without asking GitHub', async () => {
