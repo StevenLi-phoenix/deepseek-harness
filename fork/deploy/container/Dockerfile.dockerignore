@@ -1,0 +1,24 @@
+# Build context of fork/deploy/container/Dockerfile (the repository root). The build stage starts from source, so build
+# outputs, installed dependencies, Git history, and local secrets stay out.
+.git
+**/node_modules
+**/lib
+**/*.tsbuildinfo
+coverage
+.local
+.cache
+.pnpm-store
+.artifacts
+.dsh-build
+.dsh-report
+tmp
+dist-exe
+/dist
+apps/web/dist
+.env
+**/.env
+apps/desktop/.env.macos
+apps/desktop/.env.windows
+apps/desktop/*.p12
+CLAUDE.local.md
+**/__pycache__

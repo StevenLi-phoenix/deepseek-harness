@@ -643,6 +643,41 @@ Mail to the job address forwards to the `nyu` account through Cloudflare Email R
 
 The fork's packages, services, storage domains, data directories, env names, and routes are named by what they do (fork/CHANGELOG.md has the list). A host that ran an older build moves its data once, with the service stopped: each data directory under `$DSH_HOME` and each storage file under `$DSH_HOME/storages/` gets its new name (a storage file also names its domain in its `"unit"` header, and the QQ store holds absolute paths into its directories), the env names in `.env` and the AMS secrets of `qq-recorder` and `disk-watch` are copied to their new names, the owner patch's row ids follow the bundle's, and `setup-profile.sh` then drops the profile's links to the old package names. While callers move, the old ingest path can stay served by an `event-ingest` row in the owner patch that lists it under `aliases`; because a patch row replaces the whole `config`, that row restates the bundle's `sources`. Once every caller posts to `/hooks/events`, delete the row, which leaves the bundle's row serving `/hooks/events` alone, and delete the old env names and AMS secret names, which nothing reads after the copy. The app directory is `/Users/Shared/dsh`; an installed LaunchDaemon that still names the old directory runs through a compat symlink there until the plist is reinstalled from `deploy/app.lishuyu.dsh-events.plist`. Sessions recorded before the rename keep their old source kinds as attributions; turn-taint and time-gap read the old spellings of `tool-monitor` and `untrusted:` like the new ones.
 
+## Linux container host
+
+The same event service runs on a Linux host as one container, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. docker compose's restart policy supervises it; nothing on the host builds it.
+
+| Item | Where |
+|---|---|
+| Image | `ghcr.io/stevenli-phoenix/dsh-event:<full commit SHA>`, and `:main` for the newest build of `main`; the `Fork image` workflow builds `fork/deploy/container/Dockerfile` on every push |
+| Compose project | A directory on the host (`/srv/dsh-event`) with `compose.yaml` and `seccomp-chromium.json` from `fork/deploy/container/`, and an optional `.env` that sets only the variables below (never secrets) |
+| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was |
+| Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
+| Logs | `docker compose logs`; json-file, 5 × 50 MB |
+
+Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container.
+
+| Variable (`.env` beside `compose.yaml`) | Default | Meaning |
+|---|---|---|
+| `DSH_IMAGE_TAG` | `main` | Image tag; pin a full commit SHA to run that build |
+| `DSH_MEM_LIMIT` | `5g` | Memory limit and memory+swap limit (no swap beyond it); Chromium's tabs, `/tmp` and `/dev/shm` count against it |
+| `DSH_CPUS` | `6` | CPUs |
+| `DSH_PIDS_LIMIT` | `2048` | Processes and threads |
+| `DSH_SHM_SIZE` | `1g` | `/dev/shm` for Chromium |
+| `DSH_TMP_SIZE` | `1g` | `/tmp` tmpfs |
+
+| Task | Command (in the compose directory) |
+|---|---|
+| First start, or update | `docker compose pull && docker compose up -d` |
+| Run one commit | `DSH_IMAGE_TAG=<full sha> docker compose up -d` (or set it in `.env`) |
+| Stop / start | `docker compose stop` / `docker compose start`; `docker compose down` removes the container and keeps the volume |
+| Logs and status | `docker compose logs -f --tail 200`; `docker compose ps` (health: the service answers on its port) |
+| Change a limit | Edit `.env`, then `docker compose up -d` (recreates the container; the volume stays) |
+| Shell as the service | `docker compose exec dsh-event bash` |
+| Tailnet names | Add `--trusted-host <name>` to `command` in a `compose.override.yaml`, and point `tailscale serve` at `127.0.0.1:3081` |
+
+The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. Linux values for plugin settings that default to macOS paths go into the owner's profile patch, in the row that already exists there: `voice` `tts.ffmpegPath: /usr/bin/ffmpeg`, and `sysmon` `mounts: [{ mount: /, label: Root }, { mount: /Users/dsh-runtime, label: Data }]` (without macmon the power card stays empty). `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm`, `journal-gate` and `disk-watch` are AMS services on the mini and are not in this image.
+
 ## Operate
 
 Patch edits (`$DSH_HOME/cordis.patch.yml`, the profile patch) reload live; `.env` edits need a restart; a new build hot-reloads or restarts as "DSH itself" describes. The composition is the fork bundle layers linked from the build (`@deepseek-ai/dsh-event-bundle` as the service skeleton, then one bundle per feature; `fork/bundles/event/README.md` has the mount order); the profile patch `profiles/event/cordis.patch.yml` is the owner's layer, where Web UI settings save, and upgrades keep it. A home patch entry replaces that entry's whole `config`, so override only entries whose config it restates in full, and the Web UI refuses to save an entry the home patch sets ("Configuration for … is overridden by a home patch").
