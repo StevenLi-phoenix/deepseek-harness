@@ -12,8 +12,9 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as JobTools from '../src/index.ts'
 
-const GIT = '/usr/bin/git'
-const GH = '/opt/homebrew/bin/gh'
+// The runner names both by their bare name; `commandPath` decides which binary that is.
+const GIT = 'git'
+const GH = 'gh'
 const origin = 'https://github.com/StevenLi-phoenix/jobapplication.git'
 
 interface Spawned {
@@ -26,13 +27,15 @@ interface Spawned {
 const processes = vi.hoisted(() => ({
   calls: [] as Spawned[],
   answer: undefined as ((call: Spawned) => Promise<string>) | undefined,
+  /** Run the real executable instead of answering, for the spec that proves the `commandPath` lookup. */
+  real: false,
 }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>()
   const { promisify } = await import('node:util')
   const real = promisify(actual.execFile)
   const custom = async (file: string, args: readonly string[], options: ExecFileOptions) => {
-    if (file !== GIT && file !== GH) return real(file, args, options)
+    if (processes.real || (file !== GIT && file !== GH)) return real(file, args, options)
     const call = { file, args, options }
     processes.calls.push(call)
     if (processes.answer === undefined) throw new Error(`Unexpected ${file} ${args.join(' ')}`)
@@ -56,6 +59,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   processes.answer = undefined
+  processes.real = false
   processes.calls.length = 0
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
@@ -304,7 +308,10 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false, value: expect.stringContaining(untrusted) as string })
     expect(processes.calls[0]).toMatchObject({
       file: GH, args: ['issue', 'list', '-R', 'StevenLi-phoenix/jobapplication', '--label', 'needs-approval', '--state', 'open', '--limit', '30', '--json', 'number,title,state,body,labels'],
-      options: { cwd: '/', shell: false, env: { GH_TOKEN: 'fake-gh-token', GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } },
+      options: {
+        cwd: '/', shell: false,
+        env: { GH_TOKEN: 'fake-gh-token', GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin' },
+      },
     })
     await call('job_issue', { operation: 'list', kind: 'approval', state: 'all', limit: 5 })
     expect(processes.calls[1]?.args).toEqual(expect.arrayContaining(['--state', 'all', '--limit', '5']))
@@ -340,6 +347,27 @@ describe('job_issue tool', () => {
     const { call } = await mount('inbox')
     expect(await call('job_issue', { operation: 'list', kind: 'approval' }))
       .toMatchObject(failure(`The fixed gh command did not succeed${suffix}; do not assume the action landed.`))
+  })
+})
+
+describe('git and gh lookup', () => {
+  it('runs the gh found in commandPath, with commandPath as its only PATH', async () => {
+    const bin = join(fixture, 'bin')
+    await mkdir(bin)
+    const seen = join(fixture, 'seen')
+    await writeFile(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$PATH" > '${seen}'\necho '[]'\n`, { mode: 0o755 })
+    processes.real = true
+    const commandPath = `${bin}:/usr/bin:/bin`
+    const { call } = await mount(scope => scope.plugin(JobTools, { root, mode: 'lead', commandPath }))
+    expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false })
+    expect(await readFile(seen, 'utf8')).toBe(`${join(bin, 'gh')}\n${commandPath}\n`)
+  })
+
+  it('refuses a commandPath entry that is not an absolute directory before mounting anything', () => {
+    for (const commandPath of ['bin:/usr/bin', '/usr/bin::/bin']) {
+      expect(() => { JobTools.apply(new Context(), { root, commandPath }) })
+        .toThrow(/^tool-job-apply: commandPath entry "(bin)?" must be an absolute directory$/u)
+    }
   })
 })
 

@@ -22,7 +22,7 @@ kind: "package-reference"
 
 <a id="use-this-package"></a>
 
-将此包挂载在预设内，而不是宿主根作用域。将 `root` 设为部署维护的正规求职仓库路径；`lead` 还接受一个已存在的可信 `job-apply-batch.md` 路径 `batchRunbook`。固定的进度表客户端从宿主读取 `JOBTRACKER_PAT`，Git 和 GitHub 沿用宿主凭证；不要把凭证放进仓库。设 `screenWrites: true` 时，`job_cover_convert` 在写任何东西之前先把求职信的 Markdown 交给 `ctx.contentGuard.checkWrite`（[content-guard](../content-guard/README.zh.md)）检查，照做了筛查删掉的句子的求职信不会被转换；工具报错就是守卫给的理由，只引用求职信自己的词。守卫不存在时拒绝转换。
+将此包挂载在预设内，而不是宿主根作用域。将 `root` 设为部署维护的正规求职仓库路径；`lead` 还接受一个已存在的可信 `job-apply-batch.md` 路径 `batchRunbook`。固定的进度表客户端从宿主读取 `JOBTRACKER_PAT`，Git 和 GitHub 沿用宿主凭证；不要把凭证放进仓库。`git` 和 `gh` 只在 `commandPath` 里查找（冒号分隔的绝对目录；默认 `/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin`，在装了 Homebrew 的 macOS 和 Debian 上都能找到两者），它也是两者运行时唯一的 `PATH`；含相对路径或空项时挂载失败。设 `screenWrites: true` 时，`job_cover_convert` 在写任何东西之前先把求职信的 Markdown 交给 `ctx.contentGuard.checkWrite`（[content-guard](../content-guard/README.zh.md)）检查，照做了筛查删掉的句子的求职信不会被转换；工具报错就是守卫给的理由，只引用求职信自己的词。守卫不存在时拒绝转换。
 
 <a id="model-experience"></a>
 ## 模型体验

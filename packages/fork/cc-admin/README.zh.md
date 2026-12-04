@@ -36,7 +36,7 @@ kind: "package-reference"
 |---|---|---|
 | `enabled` | `true` | 关闭这个服务；设置页随之显示 Claude Code 已关闭 |
 | `sessionsDir` | 与桥相同（Host 用户的 `~/.claude/sessions`） | Claude Code 的会话登记目录 |
-| `tmux`、`command`、`workDir`、`model`、`maxSessions` | 与桥相同 | 启动的会话怎样运行、最多同时运行几个 |
+| `tmux`、`commandPath`、`command`、`workDir`、`model`、`maxSessions` | 与桥相同 | 启动的会话怎样运行、最多同时运行几个 |
 
 每个默认值都读自 `cc-bridge` 自己的配置 schema，所以两边不会漂移，有测试固定这一点。只有想让页面用与工具不同的值时，才在这里设置字段。
 

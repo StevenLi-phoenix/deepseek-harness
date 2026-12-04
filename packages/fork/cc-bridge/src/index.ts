@@ -46,8 +46,13 @@ export interface Config {
   inboundPerHour: number
   /** `cc_start` and `cc_stop`: sessions the agent starts for itself. */
   spawn: boolean
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /**
+   * The only `PATH` tmux and the sessions it starts get (colon-separated absolute directories); `tmux` is looked up in it
+   * when it is a bare name.
+   */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -67,7 +72,8 @@ export const Config: z<Config> = z.object({
   mainAgentOnly: z.boolean().default(true),
   inboundPerHour: z.natural().min(1).max(200).default(30),
   spawn: z.boolean().default(true),
-  tmux: z.string().default('/opt/homebrew/bin/tmux'),
+  tmux: z.string().default('tmux'),
+  commandPath: z.string().default('/opt/homebrew/bin:/usr/bin:/bin'),
   command: z.string().default('/Users/dsh-runtime/bin/claude-dsh'),
   workDir: z.string().default('/Users/dsh-runtime/work/cc'),
   model: z.string().default('sonnet'),
@@ -173,7 +179,8 @@ export function apply(ctx: Context, config: Config): void {
     onMessage: take,
   })
   const spawner = new Spawner({
-    tmux: config.tmux, command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
+    tmux: config.tmux, commandPath: config.commandPath,
+    command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
   })
   const ready = hub.start().then(() => true, (error: unknown) => {
     ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${errorText(error)}`)

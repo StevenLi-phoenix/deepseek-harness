@@ -47,7 +47,7 @@ async function mount(options: Options = {}) {
   if (notifier !== null) ctx.provide('ownerNotifier', notifier as never)
   const config: Bridge.Config = {
     enabled: true, stateDir: dirs.stateDir, sessionsDir: dirs.sessionsDir, peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
-    spawn: true, tmux: '/nonexistent/tmux', command: '/nonexistent/claude', workDir: dirs.root, model: 'sonnet', maxSessions: 3, ...options.config,
+    spawn: true, tmux: '/nonexistent/tmux', commandPath: '/usr/bin:/bin', command: '/nonexistent/claude', workDir: dirs.root, model: 'sonnet', maxSessions: 3, ...options.config,
   }
   await ctx.plugin(Bridge, config)
   await until(() => logs.some(line => line.includes('inbox ')))
@@ -261,6 +261,24 @@ describe('cc_start', () => {
     expect(list).toHaveBeenCalledTimes(2)
     expect(tmux.sessions()).toEqual(['worker'])
     expect(logs).toContainEqual(expect.stringContaining(`cc_start "worker" is up as pid ${String(process.ppid)}`))
+  })
+
+  it('starts tmux by its bare name from commandPath', async () => {
+    const tmux = fakeTmux()
+    cleanups.push(() => { rmSync(tmux.root, { recursive: true, force: true }) })
+    const { call } = await mount({ config: { tmux: 'tmux', commandPath: `${tmux.root}:/usr/bin:/bin` } })
+    vi.spyOn(PeerHub.prototype, 'list').mockResolvedValueOnce([])
+    expect(await call(CHAT, 'cc_start', { name: 'worker' })).toEqual({ started: 'worker', pid: process.ppid, taskSent: false })
+    expect(tmux.sessions()).toEqual(['worker'])
+  })
+
+  it('refuses a relative commandPath entry or tmux path before it mounts anything', () => {
+    const base: Bridge.Config = {
+      enabled: true, stateDir: '/s', sessionsDir: '', peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
+      spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command: '/c', workDir: '/w', model: 'sonnet', maxSessions: 3,
+    }
+    expect(() => { Bridge.apply(new Context(), { ...base, commandPath: '/usr/bin:bin' }) }).toThrow('cc-bridge: commandPath entry "bin" must be an absolute directory')
+    expect(() => { Bridge.apply(new Context(), { ...base, tmux: 'bin/tmux' }) }).toThrow('cc-bridge: tmux "bin/tmux" must be an absolute path or a bare name')
   })
 
   it('sends the first task once the session is up', async () => {

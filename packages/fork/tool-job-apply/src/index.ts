@@ -27,13 +27,36 @@ interface Config {
    * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
    */
   screenWrites?: boolean
+  /**
+   * The only `PATH` the fixed `git` and `gh` commands run with, and where both are looked up: colon-separated absolute
+   * directories, never the Host's own `PATH`. The default finds `/usr/bin/git` and Homebrew's `gh` on macOS, and both in
+   * `/usr/bin` on Debian.
+   */
+  commandPath?: string
 }
+
+/** The `commandPath` default: system directories first, then Homebrew's on Apple silicon. */
+const DEFAULT_COMMAND_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin'
 
 /** Trusted clone and task-specific tool roster; neither depends on the Session's working directory. */
 export const Config: z<Config> = z.object({
   root: z.string().required(), mode: z.union(['apply', 'inbox', 'lead']).default('apply'), batchRunbook: z.string(),
   screenWrites: z.boolean().default(false),
+  commandPath: z.string().default(DEFAULT_COMMAND_PATH),
 })
+
+/**
+ * Check `commandPath` before anything mounts: a relative or empty entry would look commands up in the working directory.
+ * @param commandPath - the configured search path.
+ * @returns the same path.
+ * @throws Error - when an entry is empty or not absolute.
+ */
+function checkedCommandPath(commandPath: string): string {
+  for (const dir of commandPath.split(':')) {
+    if (!dir.startsWith('/')) throw new Error(`tool-job-apply: commandPath entry ${JSON.stringify(dir)} must be an absolute directory`)
+  }
+  return commandPath
+}
 
 /** The slash form of the clone root: a worker that names the clone absolutely is naming these files, not another tree. */
 function clonePrefix(root: string): string {
@@ -80,20 +103,20 @@ const INBOX = new Set([
 ])
 const LEAD = new Set([...COMMON, ...DELEGATION])
 
-function makeRunner(root: string): CommandRunner {
+function makeRunner(root: string, commandPath: string): CommandRunner {
   return async (file, args, signal) => {
     const git = file === 'git'
     if (git && await realpath(root) !== root) throw new Error('The configured job clone is not a canonical directory.')
-    const executable = git ? '/usr/bin/git' : '/opt/homebrew/bin/gh'
+    // execFile looks a bare name up in the `PATH` of the env it is given, so `commandPath` alone decides which binary runs.
     const env: NodeJS.ProcessEnv = {
-      HOME: process.env['HOME'], PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin',
+      HOME: process.env['HOME'], PATH: commandPath,
       LANG: 'en_US.UTF-8', GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1',
       GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1',
     }
     if (!git) env['GH_TOKEN'] = process.env['GH_TOKEN']
     try {
       // Each GitHub call supplies the fixed repository explicitly; it must not consult the job worktree.
-      const result = await exec(executable, [...args], { cwd: git ? root : '/', env, signal, shell: false, timeout: 75_000, maxBuffer: 1024 * 1024 })
+      const result = await exec(git ? 'git' : 'gh', [...args], { cwd: git ? root : '/', env, signal, shell: false, timeout: 75_000, maxBuffer: 1024 * 1024 })
       return result.stdout
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
@@ -123,6 +146,7 @@ function textOutput(source: string, result: string): string {
  * @param config - the trusted clone path.
  */
 export function apply(ctx: Context, config: Config): void {
+  const commandPath = checkedCommandPath(config.commandPath ?? DEFAULT_COMMAND_PATH)
   const mode = config.mode ?? 'apply'
   const check = config.screenWrites === true ? coverLetterCheck(ctx) : undefined
   const allowed = mode === 'lead' ? LEAD : mode === 'inbox' ? INBOX : APPLY
@@ -134,7 +158,7 @@ export function apply(ctx: Context, config: Config): void {
     reason: 'This job preset cannot run that tool. Use job_repo for allowlisted files and Git, job_log for logs, jobtracker for rows, job_issue for issues, and the final answer to report to the owner.',
     info: { name: 'JobToolNotAllowed', code: 'JOB_TOOL_NOT_ALLOWED' },
   })
-  const run = makeRunner(config.root)
+  const run = makeRunner(config.root, commandPath)
   const repo = new JobRepository(config.root, run)
   const issues = new IssueItems(run)
   registerJobSkill(ctx, repo, mode)

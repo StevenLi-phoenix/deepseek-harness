@@ -33,8 +33,10 @@ export interface Config {
   enabled: boolean
   /** Claude Code's session registry for this account; empty means `~/.claude/sessions`. */
   sessionsDir: string
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /** The only `PATH` tmux and its sessions get (colon-separated absolute directories). */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -64,6 +66,7 @@ export class ClaudeCodeAdmin extends Service {
     enabled: z.boolean().default(true),
     sessionsDir: z.string().default(BRIDGE.sessionsDir),
     tmux: z.string().default(BRIDGE.tmux),
+    commandPath: z.string().default(BRIDGE.commandPath),
     command: z.string().default(BRIDGE.command),
     workDir: z.string().default(BRIDGE.workDir),
     model: z.string().default(BRIDGE.model),
@@ -84,7 +87,8 @@ export class ClaudeCodeAdmin extends Service {
     const sessionsDir = config.sessionsDir === '' ? join(home, '.claude', 'sessions') : config.sessionsDir
     this.registry = new Registry(sessionsDir, process.pid)
     this.spawner = new Spawner({
-      tmux: config.tmux, command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
+      tmux: config.tmux, commandPath: config.commandPath,
+      command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
       ...run === undefined ? {} : { run },
     })
     ctx.logger.info(`cc-admin: Claude Code of ${home} ${config.enabled ? `listed from ${sessionsDir}, at most ${config.maxSessions} started here` : 'is turned off'}`)

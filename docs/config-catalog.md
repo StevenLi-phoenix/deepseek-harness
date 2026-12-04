@@ -581,8 +581,10 @@ export interface Config {
   enabled: boolean
   /** Claude Code's session registry for this account; empty means `~/.claude/sessions`. */
   sessionsDir: string
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /** The only `PATH` tmux and its sessions get (colon-separated absolute directories). */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -620,8 +622,13 @@ export interface Config {
   inboundPerHour: number
   /** `cc_start` and `cc_stop`: sessions the agent starts for itself. */
   spawn: boolean
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /**
+   * The only `PATH` tmux and the sessions it starts get (colon-separated absolute directories); `tmux` is looked up in it
+   * when it is a bare name.
+   */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -7009,6 +7016,12 @@ interface Config {
    * that carries out a sentence a screened page read removed is not converted. Fails when the guard is not mounted.
    */
   screenWrites?: boolean
+  /**
+   * The only `PATH` the fixed `git` and `gh` commands run with, and where both are looked up: colon-separated absolute
+   * directories, never the Host's own `PATH`. The default finds `/usr/bin/git` and Homebrew's `gh` on macOS, and both in
+   * `/usr/bin` on Debian.
+   */
+  commandPath?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

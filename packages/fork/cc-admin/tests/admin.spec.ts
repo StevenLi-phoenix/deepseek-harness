@@ -59,10 +59,11 @@ describe('configuration', () => {
   it('takes its defaults from the bridge\'s own schema, so the two cannot drift', () => {
     const bridge = BridgeConfig({} as never)
     expect(Config({} as never)).toEqual({
-      enabled: true, sessionsDir: bridge.sessionsDir, tmux: bridge.tmux, command: bridge.command, workDir: bridge.workDir,
+      enabled: true, sessionsDir: bridge.sessionsDir, tmux: bridge.tmux, commandPath: bridge.commandPath,
+      command: bridge.command, workDir: bridge.workDir,
       model: bridge.model, maxSessions: bridge.maxSessions,
     })
-    expect(Config({} as never)).toMatchObject({ tmux: '/opt/homebrew/bin/tmux', command: '/Users/dsh-runtime/bin/claude-dsh', maxSessions: 3 })
+    expect(Config({} as never)).toMatchObject({ tmux: 'tmux', commandPath: '/opt/homebrew/bin:/usr/bin:/bin', command: '/Users/dsh-runtime/bin/claude-dsh', maxSessions: 3 })
   })
 
   it('provides ctx.claudeCodeSessions when mounted as a plugin', async () => {
