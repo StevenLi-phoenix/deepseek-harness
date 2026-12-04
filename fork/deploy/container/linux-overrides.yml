@@ -1,0 +1,28 @@
+# What the Linux container host changes in the event profile (fork/deploy/RUNBOOK.md, "Linux container host"): Chromium's
+# own sandbox, SearXNG on the compose network, the image's ffmpeg, the container's disks, and no QQ (its recorder stays on
+# the mini). Each row names only the keys it changes; `null` removes a key. linux-overrides.mjs turns this file into the
+# image's deployment layer (each row's composed config with these keys merged in) and merges the same keys into the
+# owner's rows of the same id once per version of this file, keeping the owner's other keys.
+- id: headless-browser
+  config:
+    chromiumSandbox: true
+- id: web-search-searxng
+  config:
+    baseURL: http://searxng:8080
+- id: voice
+  config:
+    asr:
+      baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'
+    tts:
+      ffmpegPath: /usr/bin/ffmpeg
+# No macmon on Linux: the power and temperature card stays empty.
+- id: sysmon
+  config:
+    macmonPath: null
+    mounts:
+      - { mount: /, label: Root }
+      - { mount: /Users/dsh-runtime, label: Data }
+- id: qq
+  disabled: true
+- id: qq-login
+  disabled: true

@@ -2,11 +2,17 @@
 
 Subcommands:
   stream    On the source, as the service user: write the selected part of the home as a tar stream to stdout, every
-            entry owned by --uid:--gid, modes kept, symlinks as links, sockets and other special files left out.
+            entry owned by --uid:--gid, modes kept, symlinks as links, sockets and other special files left out. With
+            --paths-on-stdin only the listed entries (not their children) are sent: NUL-separated relative paths that
+            follow the program on stdin (see BOOTSTRAP in migrate-home.sh).
   manifest  One JSON line per entry under the root: path, type, permission bits, owner, size, and the SHA-256 of a
             file or the target of a link. --select applies the selection `stream` uses (the source); without it the
             whole tree is listed (the destination volume).
   compare   On the operator's machine: compare a source and a destination manifest; print counts and differing paths.
+            --plan DIR also writes what brings the destination to the source: DIR/remove (entries to delete first) and
+            DIR/transfer (entries to send), NUL-separated.
+  remove    On the destination, as root: delete the NUL-separated relative paths that follow the program on stdin from
+            under --root, never following a symbolic link and never leaving the root.
   check-stopped  On the source: exit 0 only when the event service is not running (no process whose command line holds
             the pattern, and launchd not running the label).
 
@@ -16,6 +22,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -49,6 +57,25 @@ INCLUDE_LOG_PREFIX = 'repair-queue-done.archive-'
 EXCLUDE_NAMES = {'node_modules', '.venv', '__pycache__', '.pnpm-store', '.DS_Store'}
 # Left out by path: the sockets and pid files of the running service on the old host.
 EXCLUDE_PATHS = {'.dsh/run'}
+# Left out of a Chromium user-data directory (one with a `Default` profile beside Chromium's own files, such as
+# .dsh/data/headless-browser/profile): the locks of the browser that ran on the old host, and the caches Chromium rebuilds.
+# Sign-ins, Local and Session Storage, IndexedDB, Service Worker and Cache API data, preferences and the databases stay.
+CHROMIUM_ROOT_EXCLUDES = {
+    'SingletonLock', 'SingletonCookie', 'SingletonSocket',   # the old host's browser: host-pid link, cookie, socket path
+    'ShaderCache', 'GrShaderCache', 'GraphiteDawnCache',     # GPU shader caches
+    'component_crx_cache', 'extensions_crx_cache',           # downloaded component and extension packages
+    'Crashpad', 'BrowserMetrics', 'BrowserMetrics-spare.pma',  # crash reports and metrics files
+}
+# ... and of each profile in it (Default, Profile N, Guest Profile, System Profile).
+CHROMIUM_PROFILE_EXCLUDES = {
+    'Cache', 'Code Cache', 'GPUCache',                       # HTTP cache, compiled script cache, GPU cache
+    'DawnGraphiteCache', 'DawnWebGPUCache',                  # WebGPU caches
+    'blob_storage',                                          # blobs of the last run's pages, cleared at the next start
+}
+CHROMIUM_MARKERS = ('Local State', 'Default/Preferences', 'Default/Cookies', 'Default/Network/Cookies', 'SingletonLock')
+# The databases chromium-secrets.cjs re-encrypts on the destination, relative to a user-data directory.
+REENCRYPTED = re.compile(r'(^|/)(Default|Profile [^/]+|Guest Profile|System Profile)/'
+                         r'(Cookies|Network/Cookies|Login Data|Login Data For Account|Web Data|Account Web Data)(-journal)?$')
 
 PROGRESS_BYTES = 512 * 1024 * 1024
 
@@ -63,6 +90,16 @@ def excluded(rel):
     if any(part in EXCLUDE_NAMES for part in parts):
         return True
     return any(rel == path or rel.startswith(path + '/') for path in EXCLUDE_PATHS)
+
+
+def is_user_data_dir(path):
+    if not os.path.isdir(os.path.join(path, 'Default')):
+        return False
+    return any(os.path.lexists(os.path.join(path, marker)) for marker in CHROMIUM_MARKERS)
+
+
+def is_profile_name(name):
+    return name in ('Default', 'Guest Profile', 'System Profile') or name.startswith('Profile ')
 
 
 def top_level(home):
@@ -97,10 +134,14 @@ def walk_selected(home):
                 yield item
 
 
-def walk_tree(root, rel, select=True):
+def walk_tree(root, rel, select=True, chromium=None):
     """Yield (relative path, lstat) for `rel` under root and, for a real directory, everything below it (not excluded,
-    when `select`)."""
+    when `select`). `chromium` is 'userdata' or 'profile' when `rel` is a child of a Chromium user-data directory or of
+    one of its profiles."""
     if select and excluded(rel):
+        return
+    name = rel.rsplit('/', 1)[-1]
+    if select and (chromium == 'userdata' and name in CHROMIUM_ROOT_EXCLUDES or chromium == 'profile' and name in CHROMIUM_PROFILE_EXCLUDES):
         return
     path = os.path.join(root, rel) if rel else root
     try:
@@ -115,8 +156,14 @@ def walk_tree(root, rel, select=True):
             names = sorted(os.listdir(path))
         except FileNotFoundError:
             return
-        for name in names:
-            for item in walk_tree(root, rel + '/' + name if rel else name, select):
+        if select and is_user_data_dir(path):
+            inner = 'userdata'
+        elif chromium == 'userdata' and is_profile_name(name):
+            inner = 'profile'
+        else:
+            inner = None
+        for child in names:
+            for item in walk_tree(root, rel + '/' + child if rel else child, select, inner):
                 yield item
 
 
@@ -150,13 +197,22 @@ class Exact(object):
         return data
 
 
+def stdin_paths():
+    """The NUL-separated relative paths that follow the program on stdin."""
+    data = sys.stdin.buffer.read()
+    return [part.decode('utf-8', 'surrogateescape') for part in data.split(b'\0') if part]
+
+
 def stream(args):
     home = args.home
+    only = set(stdin_paths()) if args.paths_on_stdin else None
     out = tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.PAX_FORMAT, encoding='utf-8')
     files = total = skipped = 0
     next_report = PROGRESS_BYTES
     started = time.time()
     for rel, st in walk_selected(home):
+        if only is not None and rel not in only:
+            continue
         path = os.path.join(home, rel)
         if kind(st.st_mode) == 'special':
             skipped += 1
@@ -185,7 +241,8 @@ def stream(args):
             out.addfile(info)
     out.close()
     sys.stdout.buffer.flush()
-    log('stream done: %d files, %.2f GiB, %d special files left out, %.0f s' % (files, total / 1024.0 ** 3, skipped, time.time() - started))
+    log('stream done: %d files, %.2f GiB, %d special files left out, %.0f s%s' % (
+        files, total / 1024.0 ** 3, skipped, time.time() - started, '' if only is None else ' (%d entries listed)' % len(only)))
 
 
 def digest(path):
@@ -233,15 +290,81 @@ def compare(args):
     differ = sorted(rel for rel in set(copied) & set(dest) if copied[rel][0:2] + copied[rel][3:] != dest[rel][0:2] + dest[rel][3:])
     foreign = sorted(rel for rel, row in dest.items() if row[2] != owner)
     special = sorted(rel for rel, row in source.items() if row[0] == 'special')
+    # After chromium-secrets.cjs, a browser database differs from the source by its re-encrypted values alone.
+    reencrypted = []
+    if args.reencrypted_ok:
+        reencrypted = [rel for rel in differ if REENCRYPTED.search(rel) and copied[rel][0:2] == dest[rel][0:2]]
+        reencrypted += [rel for rel in missing + extra if REENCRYPTED.search(rel) and rel.endswith('-journal')]
+        differ = [rel for rel in differ if rel not in reencrypted]
+        missing = [rel for rel in missing if rel not in reencrypted]
+        extra = [rel for rel in extra if rel not in reencrypted]
     print('compare: source %d entries (%d special files not copied), destination %d entries' % (len(source), len(special), len(dest)))
-    print('compare: identical %d, missing on the destination %d, extra on the destination %d, different %d, not owned by %s %d'
-          % (len(set(copied) & set(dest)) - len(differ), len(missing), len(extra), len(differ), owner, len(foreign)))
-    for label, paths in (('missing', missing), ('extra', extra), ('different', differ), ('owner', foreign)):
+    print('compare: identical %d, missing on the destination %d, extra on the destination %d, different %d, not owned by %s %d%s'
+          % (len(set(copied) & set(dest)) - len(differ) - len(reencrypted), len(missing), len(extra), len(differ), owner, len(foreign),
+             ', re-encrypted browser databases %d' % len(reencrypted) if args.reencrypted_ok else ''))
+    for label, paths in (('missing', missing), ('extra', extra), ('different', differ), ('owner', foreign), ('re-encrypted', reencrypted)):
         for rel in paths:
             print('  %s: %s' % (label, json.dumps(rel, ensure_ascii=False)))
+    if args.plan:
+        # Planning compares an earlier copy, whose differences are the point.
+        plan(args.plan, source, copied, dest, owner)
+        return 0
     if foreign:
         return 1
     return 1 if (missing or extra or differ) and not args.allow_changes else 0
+
+
+def plan(directory, source, copied, dest, owner):
+    """Write DIR/remove and DIR/transfer: the destination entries to delete (extra ones, and those to be replaced that
+    are not directories or change type), then the source entries to send (missing or different), parents first."""
+    def same(rel):
+        return copied[rel][0:2] + copied[rel][3:] == dest[rel][0:2] + dest[rel][3:] and dest[rel][2] == owner
+    transfer = [rel for rel in source if rel in copied and (rel not in dest or not same(rel))]
+    doomed = sorted(set(dest) - set(copied))
+    doomed += [rel for rel in transfer if rel in dest and (dest[rel][0] != 'dir' or copied[rel][0] != 'dir')]
+    remove = []
+    for rel in sorted(set(doomed)):
+        if not any(rel.startswith(parent + '/') for parent in remove[-1:]):
+            remove.append(rel)
+    for name, paths in (('remove', remove), ('transfer', transfer)):
+        with open(os.path.join(directory, name), 'wb') as handle:
+            handle.write(b'\0'.join(rel.encode('utf-8', 'surrogateescape') for rel in paths))
+    size = sum(copied[rel][3] for rel in transfer if copied[rel][0] == 'file')
+    print('plan: remove %d destination entr%s (with what is below them), then transfer %d entries (%d files, %.2f GiB)'
+          % (len(remove), 'y' if len(remove) == 1 else 'ies', len(transfer), sum(1 for rel in transfer if copied[rel][0] == 'file'), size / 1024.0 ** 3))
+
+
+def remove(args):
+    """Delete the listed entries under the root; a path through a symbolic link or outside the root is refused."""
+    root = os.path.realpath(args.root)
+    removed = refused = 0
+    for rel in stdin_paths():
+        parts = rel.split('/')
+        if rel.startswith('/') or any(part in ('', '.', '..') for part in parts):
+            log('refused to remove %s: not a plain relative path' % json.dumps(rel, ensure_ascii=False))
+            refused += 1
+            continue
+        # Every parent must be a real directory: a path through a link could lead out of the root.
+        parent = root
+        for part in parts[:-1]:
+            parent = os.path.join(parent, part)
+            if not os.path.lexists(parent) or not stat.S_ISDIR(os.lstat(parent).st_mode):
+                parent = None
+                break
+        if parent is None:
+            continue
+        path = os.path.join(parent, parts[-1])
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+        removed += 1
+    log('removed %d entr%s under %s%s' % (removed, 'y' if removed == 1 else 'ies', root, ', refused %d' % refused if refused else ''))
+    return 1 if refused else 0
 
 
 def check_stopped(args):
@@ -275,6 +398,7 @@ def main():
     p.add_argument('--home', required=True)
     p.add_argument('--uid', type=int, required=True)
     p.add_argument('--gid', type=int, required=True)
+    p.add_argument('--paths-on-stdin', action='store_true')
     p = sub.add_parser('manifest')
     p.add_argument('--root', required=True)
     p.add_argument('--select', action='store_true')
@@ -284,6 +408,10 @@ def main():
     p.add_argument('--uid', type=int, required=True)
     p.add_argument('--gid', type=int, required=True)
     p.add_argument('--allow-changes', action='store_true')
+    p.add_argument('--reencrypted-ok', action='store_true')
+    p.add_argument('--plan')
+    p = sub.add_parser('remove')
+    p.add_argument('--root', required=True)
     p = sub.add_parser('check-stopped')
     p.add_argument('--user', required=True)
     p.add_argument('--pattern-hex', required=True)
@@ -297,6 +425,8 @@ def main():
         return 0
     if args.command == 'compare':
         return compare(args)
+    if args.command == 'remove':
+        return remove(args)
     if args.command == 'check-stopped':
         return check_stopped(args)
     parser.error('a subcommand is required')

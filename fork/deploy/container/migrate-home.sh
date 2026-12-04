@@ -4,12 +4,18 @@
 #   fork/deploy/container/migrate-home.sh drill   # the service on the mini keeps running; files it writes meanwhile differ
 #   fork/deploy/container/migrate-home.sh final   # refuses unless the service on the mini is stopped; any difference fails
 #   fork/deploy/container/migrate-home.sh verify  # copies nothing: compares the volume with the source again, strictly
+# An empty (or absent: it is created with compose's labels) destination volume gets the whole selection. A volume that
+# holds an earlier copy (a drill, the pre-copy before the cutover) gets only what differs: the entries the source lacks
+# are deleted from the volume, then the missing and different ones are sent; either way the whole volume is compared
+# with the source afterwards. After a copy that verifies (drill: any copy), chromium-secrets.cjs re-encrypts the copied
+# browser profiles' cookies and other secrets for Linux, in a container of --dest-image with no network.
 # The data flows from the source's ssh through this machine's pipe into the destination's ssh; nothing of it is written
-# here. Only the two manifests (names, modes, sizes, SHA-256) land in a private temporary directory, removed on exit.
-# What is copied and what is left out: INCLUDE, EXCLUDE_NAMES and EXCLUDE_PATHS in migrate-home.py beside this script.
+# here. Only the two manifests (names, modes, sizes, SHA-256) and the path lists land in a private temporary directory,
+# removed on exit. What is copied and what is left out: INCLUDE, EXCLUDE_NAMES, EXCLUDE_PATHS and the CHROMIUM_*
+# excludes in migrate-home.py beside this script.
 # The source is only read: as the service user, through `sudo -n -u`, from `cd /`. Nothing here deletes, moves or
-# changes anything on the source. The destination volume must be empty (or absent: it is created with compose's labels);
-# every entry lands owned by the container user with the source's permission bits, and the volume root is 0700.
+# changes anything on the source; deletions happen only inside the destination volume. Every entry lands owned by the
+# container user with the source's permission bits, and the volume root is 0700.
 set -euo pipefail
 
 usage() {
@@ -24,6 +30,7 @@ usage: migrate-home.sh drill|final|verify [options]
   --dest-host HOST         ssh name of the container host                          (server)
   --dest-volume NAME       docker volume mounted at the container's home           (dsh-event_dsh-home)
   --uid N --gid N          owner of every copied entry in the volume               (10001 10001)
+  --dest-image IMAGE       image whose node re-encrypts the browser secrets       (ghcr.io/stevenli-phoenix/dsh-event:main)
 EOF
   exit 64
 }
@@ -42,6 +49,7 @@ DEST_HOST=server
 DEST_VOLUME=dsh-event_dsh-home
 OWNER_UID=10001
 OWNER_GID=10001
+DEST_IMAGE=ghcr.io/stevenli-phoenix/dsh-event:main
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
@@ -55,6 +63,7 @@ while [ $# -gt 0 ]; do
     --dest-volume) DEST_VOLUME=$2 ;;
     --uid) OWNER_UID=$2 ;;
     --gid) OWNER_GID=$2 ;;
+    --dest-image) DEST_IMAGE=$2 ;;
     *) usage ;;
   esac
   shift 2
@@ -62,8 +71,14 @@ done
 case "$OWNER_UID$OWNER_GID" in ''|*[!0-9]*) echo "migrate-home: --uid and --gid must be numbers" >&2; exit 64 ;; esac
 case "$DEST_VOLUME" in *_*) ;; *) echo "migrate-home: --dest-volume must be <compose project>_<volume>" >&2; exit 64 ;; esac
 
-HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/migrate-home.py"
-[ -f "$HELPER" ] || { echo "migrate-home: $HELPER is missing" >&2; exit 66; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HELPER="$HERE/migrate-home.py"
+CONVERTER="$HERE/chromium-secrets.cjs"
+for file in "$HELPER" "$CONVERTER"; do [ -f "$file" ] || { echo "migrate-home: $file is missing" >&2; exit 66; }; done
+# Python reads a program on stdin to its end, so a helper that also takes data reads its program through this: the byte
+# count on the first line, the program, then the data (NUL-separated paths).
+BOOT='import sys;n=int(sys.stdin.buffer.readline());exec(compile(sys.stdin.buffer.read(n),"migrate-home.py","exec"))'
+with_data() { printf '%s\n' "$(wc -c < "$HELPER" | tr -d ' ')"; cat "$HELPER" "$1"; }
 SSH=(ssh -o BatchMode=yes -o ServerAliveInterval=30 -o Compression=yes)
 STARTED=$(date +%s)
 
@@ -74,15 +89,18 @@ die() { log "$*"; exit 1; }
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # Run the helper on the source with the given arguments, the helper itself on stdin. `as_service` reads as the service user.
+# With a data file as the second argument, the helper reads its program through BOOT and the file after it.
 source_helper() {
-  local as=$1 cmd arg
-  shift
+  local as=$1 data=$2 cmd arg
+  shift 2
   cmd="cd / &&"
   if [ "$as" = as_service ] && [ -n "$SOURCE_USER" ]; then cmd+=" sudo -n -u $(q "$SOURCE_USER")"; fi
-  cmd+=" $(q "$SOURCE_PYTHON") -"
+  if [ -n "$data" ]; then cmd+=" $(q "$SOURCE_PYTHON") -c $(q "$BOOT")"; else cmd+=" $(q "$SOURCE_PYTHON") -"; fi
   for arg in "$@"; do cmd+=" $(q "$arg")"; done
   if [ "$SOURCE_HOST" = local ]; then
-    /bin/bash -c "$cmd" < "$HELPER"
+    if [ -n "$data" ]; then with_data "$data" | /bin/bash -c "$cmd"; else /bin/bash -c "$cmd" < "$HELPER"; fi
+  elif [ -n "$data" ]; then
+    with_data "$data" | "${SSH[@]}" "$SOURCE_HOST" "$cmd"
   else
     "${SSH[@]}" "$SOURCE_HOST" "$cmd" < "$HELPER"
   fi
@@ -102,7 +120,7 @@ else
   SERVICE_USER=$("${SSH[@]}" "$SOURCE_HOST" 'id -un')
 fi
 PATTERN_HEX=$(printf '%s' "$SERVICE_PATTERN" | od -An -tx1 | tr -d ' \n')
-service_stopped() { source_helper plain check-stopped --user "$SERVICE_USER" --pattern-hex "$PATTERN_HEX" --label "$SERVICE_LABEL"; }
+service_stopped() { source_helper plain '' check-stopped --user "$SERVICE_USER" --pattern-hex "$PATTERN_HEX" --label "$SERVICE_LABEL"; }
 if service_stopped; then
   SERVICE_STOPPED=yes
 else
@@ -113,8 +131,7 @@ if [ "$MODE" = final ] && [ "$SERVICE_STOPPED" = no ]; then
 fi
 [ "$SERVICE_STOPPED" = yes ] || log "$MODE: the source service is running; files it writes are listed as different"
 
-# The destination volume: created with compose's labels when absent, refused when a container uses it or, to copy, when it
-# holds anything.
+# The destination volume: created with compose's labels when absent, refused when a container uses it.
 dest "sudo -n true" || die "sudo -n fails on $DEST_HOST"
 if ! dest "sudo -n docker volume inspect $(q "$DEST_VOLUME") >/dev/null 2>&1"; then
   [ "$MODE" != verify ] || die "there is no volume $DEST_VOLUME to verify"
@@ -125,28 +142,45 @@ MOUNT=$(dest "sudo -n docker volume inspect -f '{{.Mountpoint}}' $(q "$DEST_VOLU
 [ -n "$MOUNT" ] || die "no mountpoint for $DEST_VOLUME"
 USERS=$(dest "sudo -n docker ps -q --filter volume=$(q "$DEST_VOLUME")")
 [ -z "$USERS" ] || die "a running container uses $DEST_VOLUME; stop the project first (sudo systemctl stop dsh-event, or docker compose down)"
-if [ "$MODE" != verify ]; then
-  FIRST=$(dest "sudo -n find $(q "$MOUNT") -mindepth 1 -maxdepth 1 -print -quit")
-  [ -z "$FIRST" ] || die "$DEST_VOLUME is not empty; remove it first (sudo docker volume rm $DEST_VOLUME) so no earlier copy mixes in"
-
-  # Copy: the source streams a tar of the selected entries, owned by uid:gid; root's tar on the destination keeps owners
-  # and modes. pipefail fails the step when either side fails.
-  log "copying"
-  source_helper as_service stream --home "$SOURCE_HOME" --uid "$OWNER_UID" --gid "$OWNER_GID" \
-    | dest "sudo -n tar -x -f - -C $(q "$MOUNT") --numeric-owner --same-owner --same-permissions"
-  dest "sudo -n chown $OWNER_UID:$OWNER_GID $(q "$MOUNT") && sudo -n chmod 0700 $(q "$MOUNT")"
-  log "copied"
-fi
-log "listing both sides"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/migrate-home.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 chmod 700 "$TMP"
-source_helper as_service manifest --root "$SOURCE_HOME" --select > "$TMP/source.jsonl"
-dest "sudo -n /usr/bin/python3 - manifest --root $(q "$MOUNT")" < "$HELPER" > "$TMP/dest.jsonl"
+untar="sudo -n tar -x -f - -C $(q "$MOUNT") --numeric-owner --same-owner --same-permissions"
+dest_manifest() { dest "sudo -n /usr/bin/python3 - manifest --root $(q "$MOUNT")" < "$HELPER" > "$TMP/dest.jsonl"; }
+log "listing the source"
+source_helper as_service '' manifest --root "$SOURCE_HOME" --select > "$TMP/source.jsonl"
+if [ "$MODE" != verify ]; then
+  FIRST=$(dest "sudo -n find $(q "$MOUNT") -mindepth 1 -maxdepth 1 -print -quit")
+  if [ -z "$FIRST" ]; then
+    # Copy: the source streams a tar of the selected entries, owned by uid:gid; root's tar on the destination keeps owners
+    # and modes. pipefail fails the step when either side fails.
+    log "copying everything: the volume is empty"
+    source_helper as_service '' stream --home "$SOURCE_HOME" --uid "$OWNER_UID" --gid "$OWNER_GID" | dest "$untar"
+  else
+    # Only an earlier copy of a DSH home is brought up to date; anything else is left to the operator.
+    dest "sudo -n test -d $(q "$MOUNT/.dsh")" \
+      || die "$DEST_VOLUME holds files but no .dsh, so it is no earlier copy of the home; remove it (sudo docker volume rm $DEST_VOLUME) and run again"
+    log "the volume holds an earlier copy: listing it to send only what differs"
+    dest_manifest
+    python3 "$HELPER" compare "$TMP/source.jsonl" "$TMP/dest.jsonl" --uid "$OWNER_UID" --gid "$OWNER_GID" --allow-changes --plan "$TMP" \
+      | /usr/bin/grep -E '^(compare|plan):' | sed 's/^/  before: /' >&2
+    if [ -s "$TMP/remove" ]; then
+      with_data "$TMP/remove" | dest "sudo -n /usr/bin/python3 -c $(q "$BOOT") remove --root $(q "$MOUNT")"
+    fi
+    if [ -s "$TMP/transfer" ]; then
+      source_helper as_service "$TMP/transfer" stream --home "$SOURCE_HOME" --uid "$OWNER_UID" --gid "$OWNER_GID" --paths-on-stdin | dest "$untar"
+    fi
+  fi
+  dest "sudo -n chown $OWNER_UID:$OWNER_GID $(q "$MOUNT") && sudo -n chmod 0700 $(q "$MOUNT")"
+  log "copied"
+fi
+log "listing the destination"
+dest_manifest
 
 ALLOW=()
 [ "$MODE" != drill ] || ALLOW=(--allow-changes)
+[ "$MODE" != verify ] || ALLOW=(--reencrypted-ok)
 if python3 "$HELPER" compare "$TMP/source.jsonl" "$TMP/dest.jsonl" --uid "$OWNER_UID" --gid "$OWNER_GID" ${ALLOW[@]+"${ALLOW[@]}"}; then
   RESULT=0
 else
@@ -155,6 +189,14 @@ fi
 
 if [ "$MODE" = final ]; then
   service_stopped || { log "the source service started during the copy"; RESULT=1; }
+fi
+# The copied Chromium profiles were encrypted with the mini's key; Linux Chromium deletes what it cannot decrypt.
+if [ "$RESULT" -eq 0 ] && [ "$MODE" != verify ]; then
+  log "re-encrypting the copied browser secrets for Linux in $DEST_IMAGE (no network, uid $OWNER_UID)"
+  if ! dest "sudo -n docker run --rm -i --network none --user $OWNER_UID:$OWNER_GID --read-only --cap-drop ALL --security-opt no-new-privileges -v $(q "$DEST_VOLUME"):/Users/dsh-runtime --entrypoint node $(q "$DEST_IMAGE") - --root /Users/dsh-runtime" < "$CONVERTER"; then
+    log "re-encrypting the browser secrets FAILED; the copy itself verified"
+    RESULT=1
+  fi
 fi
 if [ "$RESULT" -eq 0 ]; then
   log "$MODE copy verified in $(( $(date +%s) - STARTED )) s"
