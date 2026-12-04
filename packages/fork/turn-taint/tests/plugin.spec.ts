@@ -9,6 +9,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Taint from '../src/index.ts'
 import { untrustedRequestId } from '../src/origin.ts'
+import { resetsPrivacyGrants } from '../src/privacy-reset.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -187,10 +188,10 @@ describe('privacy grant reset', () => {
   })
 
   it('looks only at tools that run a shell command', () => {
-    expect(Taint.resetsPrivacyGrants('bash', { command: 'tccutil reset All' })).toBe(true)
-    expect(Taint.resetsPrivacyGrants('pwsh', { command: 'tccutil reset All' })).toBe(true)
-    expect(Taint.resetsPrivacyGrants('cc_send', { command: 'tccutil reset All' })).toBe(false)
-    expect(Taint.resetsPrivacyGrants('bash', null)).toBe(false)
+    expect(resetsPrivacyGrants('bash', { command: 'tccutil reset All' })).toBe(true)
+    expect(resetsPrivacyGrants('pwsh', { command: 'tccutil reset All' })).toBe(true)
+    expect(resetsPrivacyGrants('cc_send', { command: 'tccutil reset All' })).toBe(false)
+    expect(resetsPrivacyGrants('bash', null)).toBe(false)
   })
 })
 

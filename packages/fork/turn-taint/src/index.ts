@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { describeOrigin, originZh, turnOrigin } from './origin.ts'
+import { resetsPrivacyGrants } from './privacy-reset.ts'
 import { turnQueue } from './turn-queue.ts'
 
 export type { TurnOrigin, TurnOriginOptions } from './origin.ts'
@@ -77,28 +78,6 @@ function isOneShot(name: string, args: unknown): boolean {
   return typeof rrule === 'string' && ONE_SHOT.test(rrule)
 }
 
-/** Tools that run a shell command, and the argument that carries it. */
-const SHELL_TOOLS: Readonly<Record<string, string>> = { bash: 'command', pwsh: 'command' }
-
-/**
- * A shell command that resets macOS privacy grants: `tccutil … reset` inside one simple command.
- * `tccutil help`, and text that only mentions the tool on another command line, do not match.
- */
-const PRIVACY_RESET = /\btccutil\b[^\n;|&]*\breset\b/
-
-/**
- * Whether a tool call would reset the machine's privacy grants.
- * @param name - the tool's name.
- * @param args - its parsed arguments.
- * @returns whether the call is a shell command that runs `tccutil reset`.
- */
-export function resetsPrivacyGrants(name: string, args: unknown): boolean {
-  const field = SHELL_TOOLS[name]
-  if (field === undefined) return false
-  const command = (args as Record<string, unknown> | null | undefined)?.[field]
-  return typeof command === 'string' && PRIVACY_RESET.test(command)
-}
-
 /**
  * Register the policy.
  * @param ctx - the preset scope's context.
@@ -131,9 +110,8 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
-    if (decision.kind !== 'allow') return decision
     // Refused in every turn and whatever `enforce` says: nothing here can undo it.
-    if (resetsPrivacyGrants(exec.name, exec.arguments)) {
+    if (decision.kind === 'allow' && resetsPrivacyGrants(exec.name, exec.arguments)) {
       ctx.logger.warn('turn-taint: %s refused, the command resets the machine\'s privacy grants (session %s)', exec.name, exec.agent?.session.id ?? 'none')
       return {
         kind: 'deny',
@@ -143,7 +121,7 @@ export function apply(ctx: Context, config: Config): void {
         info: { name: exec.name, code: 'PRIVACY_RESET_REFUSED' },
       }
     }
-    if (exec.agent === undefined) return decision
+    if (decision.kind !== 'allow' || exec.agent === undefined) return decision
     const guarded = ownerOnly.has(exec.name)
     const watched = audited.has(exec.name)
     if (!guarded && !watched) return decision
