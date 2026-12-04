@@ -645,38 +645,108 @@ The fork's packages, services, storage domains, data directories, env names, and
 
 ## Linux container host
 
-The same event service runs on a Linux host as one container, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. docker compose's restart policy supervises it; nothing on the host builds it.
+The same event service runs on a Linux host as a docker compose project, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. Docker and systemd supervise it (this host has both; AMS stays on the mini): each container's restart policy restarts it, `dsh-event.service` starts the project at boot and puts its output in the journal, and a health timer reports a service that stays down. Nothing on the host builds it.
 
 | Item | Where |
 |---|---|
 | Image | `ghcr.io/stevenli-phoenix/dsh-event:<full commit SHA>`, and `:main` for the newest build of `main`; the `Fork image` workflow builds `fork/deploy/container/Dockerfile` on every push |
-| Compose project | A directory on the host (`/srv/dsh-event`) with `compose.yaml` and `seccomp-chromium.json` from `fork/deploy/container/`, and an optional `.env` that sets only the variables below (never secrets) |
-| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was |
+| Compose project | `/srv/dsh-event` (root, 0755): `compose.yaml`, `seccomp-chromium.json` and `searxng-settings.yml` from `fork/deploy/container/`, `host-events.env` (below), and an optional `.env` that sets only the variables below (never secrets) |
+| Services | `dsh-event` (the event service), `searxng` (`web_search` backend), `disk-watch` (`fork/deploy/disk-watch.mjs` from the same image); idle on an empty home they use about 200 MB (no browser open), 90 MB and 11 MB |
+| State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was. `dsh-event_searxng-data` holds SearXNG's cache and its secret key |
 | Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
-| Logs | `docker compose logs`; json-file, 5 × 50 MB |
+| systemd | `dsh-event.service`, `dsh-event-health.timer` + `.service`, `dsh-event-alert.service` in `/etc/systemd/system`, from `fork/deploy/container/systemd/`; the check script at `/usr/local/libexec/dsh-event/health.sh`; settings in `/etc/dsh-event/health.env`; state in `/var/lib/dsh-event-health` |
+| Logs | `journalctl -u dsh-event` (every service's output, through the foreground `docker compose up`); `docker compose logs` (json-file, 5 × 50 MB per service); `journalctl -u dsh-event-health -u dsh-event-alert` for the checks and notices |
 
-Isolation: user `10001` (`dsh-runtime`), `cap_drop: ALL`, `no-new-privileges`, read-only root filesystem with a 1 GB `/tmp` tmpfs, `init`, a pids limit, memory with no swap on top, a CPU limit, the port published on `127.0.0.1:3081` only. `seccomp-chromium.json` is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. In this container Chromium started with its sandbox on reports "You are adequately sandboxed" on `chrome://sandbox`; `headless-browser` itself still launches it with `--no-sandbox` (its stealth flags, and Playwright adds the flag unless a launch passes `chromiumSandbox: true`), so its pages run without Chromium's sandbox until that package changes.
+Isolation, for every service: a non-root user (`10001` `dsh-runtime` for `dsh-event` and `disk-watch`, the image's `977` for `searxng`), `cap_drop: ALL`, `no-new-privileges`, a read-only root filesystem, `init`, a pids limit, a memory limit with no swap on top, a CPU limit. Only `dsh-event` publishes a port, `127.0.0.1:3081`; `searxng` and `disk-watch` are reachable only on the project network (`http://searxng:8080`, `http://dsh-event:3081`). `seccomp-chromium.json` (used by `dsh-event` alone) is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. With `headless-browser` `chromiumSandbox: true` (the Linux overrides below) the plugin launches Chromium without `--no-sandbox`, so its pages run inside Chromium's sandbox; the mini keeps the default `false`.
 
 | Variable (`.env` beside `compose.yaml`) | Default | Meaning |
 |---|---|---|
-| `DSH_IMAGE_TAG` | `main` | Image tag; pin a full commit SHA to run that build |
+| `DSH_IMAGE_TAG` | `main` | Image tag of `dsh-event` and `disk-watch`; pin a full commit SHA to run that build |
 | `DSH_MEM_LIMIT` | `5g` | Memory limit and memory+swap limit (no swap beyond it); Chromium's tabs, `/tmp` and `/dev/shm` count against it |
 | `DSH_CPUS` | `6` | CPUs |
 | `DSH_PIDS_LIMIT` | `2048` | Processes and threads |
 | `DSH_SHM_SIZE` | `1g` | `/dev/shm` for Chromium |
 | `DSH_TMP_SIZE` | `1g` | `/tmp` tmpfs |
+| `SEARXNG_IMAGE_TAG` | `2026.12.4-e734a72f5` | `docker.io/searxng/searxng` tag |
+| `SEARXNG_MEM_LIMIT`, `SEARXNG_CPUS`, `SEARXNG_PIDS_LIMIT` | `512m`, `1`, `128` | SearXNG's limits |
+| `DISK_WATCH_MEM_LIMIT` | `96m` | disk-watch's memory (its health check runs a second Node inside the same limit) |
+| `DISK_WATCH_THRESHOLD`, `DISK_WATCH_INTERVAL_S` | `0.95`, `300` | Used share of the disk that sends `host.disk.full`, and seconds between reads |
 
-| Task | Command (in the compose directory) |
+### Credentials files on the host
+
+Each file is `KEY=value` lines, owner root, mode `0600`, written in a root shell on the host; no value goes into the repository or a chat.
+
+| File | Holds | Read by |
+|---|---|---|
+| `/srv/dsh-event/host-events.env` | `EVENT_INGEST_TOKEN_HOST`: the `host` source token of `/hooks/events` | compose (`env_file` of `dsh-event`, whose event-ingest row reads it from the environment ahead of `$DSH_HOME/.env`, and of `disk-watch`), and `health.sh alert` for the other services' notices. Compose refuses to start without it |
+| `/etc/dsh-event/notify.env` | `NOTIFY_SEND_TOKEN`: a PAT with send authority on `https://api.lishuyu.app/notify/send` (an administrator or an M2M service identity) | `health.sh alert`, for DSH's own outage only. Missing, the alert unit fails and names the file |
+
+### SearXNG
+
+The official image with `searxng-settings.yml` (SearXNG defaults plus the JSON format, no limiter, a contact URL that Wikipedia, Wikidata and OpenStreetMap require, Qwant and the onion engines off). On its first start the service writes a random secret key to `/var/cache/searxng/secret_key` (mode `0600`, in the `searxng-data` volume) and passes it as `SEARXNG_SECRET`; deleting the volume makes a new one. DSH reaches it through the `web-search-searxng` row's `baseURL: http://searxng:8080` (below). Try it from the DSH container: `docker compose exec dsh-event node -e "fetch('http://searxng:8080/search?q=test&format=json').then(r => r.json()).then(j => console.log(j.results.length))"`.
+
+### disk-watch
+
+`disk-watch.mjs` reads the DSH volume, mounted read-only at `/watch/dsh-home` with the label `Server`; docker keeps its volumes on the root filesystem, so that is the whole disk. It posts `host.disk.full` to `http://dsh-event:3081/hooks/events` with `EVENT_INGEST_TOKEN_HOST` from `host-events.env`, and exits with status 66 when none of its mounts can be read. Try it: `docker compose run --rm -e DISK_WATCH_THRESHOLD=0.01 disk-watch --once` (a second run the same day is deduplicated by the bus).
+
+### systemd
+
+Install or update from a checkout of the deployed commit (`fork/deploy/container/`):
+
+```sh
+sudo install -d -o root -g root -m 0755 /srv/dsh-event /etc/dsh-event /usr/local/libexec/dsh-event
+sudo install -o root -g root -m 0644 compose.yaml seccomp-chromium.json searxng-settings.yml /srv/dsh-event/
+sudo install -o root -g root -m 0755 systemd/dsh-event-health.sh /usr/local/libexec/dsh-event/health.sh
+sudo install -o root -g root -m 0644 systemd/dsh-event.service systemd/dsh-event-health.service systemd/dsh-event-health.timer systemd/dsh-event-alert.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dsh-event.service dsh-event-health.timer
+```
+
+`dsh-event.service` runs `docker compose up` in the foreground in `/srv/dsh-event` and requires `docker.service`, so restarting Docker restarts it and the project comes back. Enabling `dsh-event-health.timer` ties it to the service: it starts and stops with it. Every minute `health.sh check` reads each service's container (running and healthy, or what is wrong). A service that stays unhealthy for `DOWN_AFTER_S` (600 s) makes the check fail, and `OnFailure=` starts `dsh-event-alert.service` once: `dsh-event` itself goes past DSH to the notify API (level 7, idempotency key `dsh-event-<host>-<service>-<start epoch>`; an answer of 502 means delivery failed or is unknown and is not retried); `searxng` and `disk-watch` go to DSH's `/hooks/events` as `host.container.warn` (the notification desk). When a reported service is healthy again, one recovery follows (`<key>-recovered`; level 3, or `host.container.info`). A service that recovers within the threshold sends nothing. Any other failure leaves the notice due, and the next minute's check triggers the alert again with the same key.
+
+`/etc/dsh-event/health.env` (optional, root, `0644`; `systemd/health.env.example` lists every setting) changes `DOWN_AFTER_S`, `NOTIFY_URL`, `NOTIFY_LEVEL_DOWN`/`_UP`, `EVENT_URL`, the credentials paths, `HEALTH_SERVICES`, `DSH_SERVICE` and `HOST_LABEL`; it is read on every run. The interval is the timer's: `sudo systemctl edit dsh-event-health.timer` with `[Timer]` `OnUnitActiveSec=2min`.
+
+| Task | Command |
 |---|---|
-| First start, or update | `docker compose pull && docker compose up -d` |
-| Run one commit | `DSH_IMAGE_TAG=<full sha> docker compose up -d` (or set it in `.env`) |
-| Stop / start | `docker compose stop` / `docker compose start`; `docker compose down` removes the container and keeps the volume |
-| Logs and status | `docker compose logs -f --tail 200`; `docker compose ps` (health: the service answers on its port) |
-| Change a limit | Edit `.env`, then `docker compose up -d` (recreates the container; the volume stays) |
-| Shell as the service | `docker compose exec dsh-event bash` |
+| Start, stop, status | `sudo systemctl start` / `stop` / `status dsh-event`; stopping it stops the containers and the health timer |
+| Logs | `journalctl -u dsh-event -f`; `sudo docker compose logs -f --tail 200 <service>` in `/srv/dsh-event` |
+| Health and notices | `systemctl list-timers dsh-event-health.timer`; `journalctl -u dsh-event-health -u dsh-event-alert`; `sudo ls /var/lib/dsh-event-health` (one `<service>.state` per open outage) |
+| Update the image | Set `DSH_IMAGE_TAG=<full sha>` in `/srv/dsh-event/.env`, `sudo docker compose pull`, `sudo systemctl restart dsh-event` |
+| Change a limit | Edit `/srv/dsh-event/.env`, then `sudo systemctl restart dsh-event` (recreates changed containers; the volumes stay) |
+| Shell as the service | `sudo docker compose exec dsh-event bash` |
 | Tailnet names | Add `--trusted-host <name>` to `command` in a `compose.override.yaml`, and point `tailscale serve` at `127.0.0.1:3081` |
+| Verify | `sudo docker compose ps` shows three `healthy` services; `docker port dsh-event-dsh-event-1` shows only `127.0.0.1:3081`; stopping a service for longer than `DOWN_AFTER_S` (lower it in `health.env` to test) logs `notice due` and one sent notice in `journalctl -u dsh-event-alert` |
 
-The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. Linux values for plugin settings that default to macOS paths go into the owner's profile patch, in the row that already exists there: `voice` `tts.ffmpegPath: /usr/bin/ffmpeg`, and `sysmon` `mounts: [{ mount: /, label: Root }, { mount: /Users/dsh-runtime, label: Data }]` (without macmon the power card stays empty). `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm`, `journal-gate` and `disk-watch` are AMS services on the mini and are not in this image.
+The entrypoint runs `setup-profile.sh` on every start (the mini's switch step), places `fork/deploy/home.cordis.patch.yml` as the home patch when the volume has none, and binds the Web server to the container's own address, since it refuses a wildcard bind. `tool-job-apply` and `cc-bridge` find `git`, `gh` and `tmux` through `commandPath`, and the image sets `DSH_REAL_GH=/usr/bin/gh` for `github-identity.py`. The QQ recorder, `digest-llm` and `journal-gate` are AMS services on the mini and are not in this project.
+
+### Linux overrides for the owner's profile patch
+
+When the mini's home moves to this host, merge these rows into the owner's profile patch (`$DSH_HOME/profiles/event/cordis.patch.yml`). A patch row's `config` replaces the whole `config` of the row below it, so each row restates its bundle's fields; when the patch already has a row with that id, add these fields to it and keep its others (`check-profile-shadow.mjs` lists what a row shadows). `sysmon` keeps `macmonPath` unset: there is no macmon on Linux, so the power card stays empty.
+
+```yaml
+# Linux container host (RUNBOOK "Linux container host"): Chromium's own sandbox, SearXNG on the project network,
+# and Linux paths for the rows that default to macOS ones.
+- id: headless-browser
+  config:
+    screenReads: false
+    screenWrites: false
+    maxTabs: 20
+    chromiumSandbox: true
+- id: web-search-searxng
+  config:
+    baseURL: http://searxng:8080
+- id: voice
+  config:
+    asr:
+      enabled: false
+    tts:
+      ffmpegPath: /usr/bin/ffmpeg
+- id: sysmon
+  config:
+    mounts:
+      - { mount: /, label: Root }
+      - { mount: /Users/dsh-runtime, label: Data }
+```
 
 ## Operate
 

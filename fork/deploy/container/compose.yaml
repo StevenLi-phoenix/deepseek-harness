@@ -62,7 +62,7 @@ services:
   # the compose network; no port on the host.
   searxng:
     <<: *confined
-    image: ${SEARXNG_IMAGE:-docker.io/searxng/searxng}:${SEARXNG_IMAGE_TAG:-latest}
+    image: ${SEARXNG_IMAGE:-docker.io/searxng/searxng}:${SEARXNG_IMAGE_TAG:-2026.12.4-e734a72f5}
     user: "977:977"
     security_opt:
       - no-new-privileges:true

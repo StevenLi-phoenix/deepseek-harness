@@ -5,6 +5,8 @@ use_default_settings: true
 
 general:
   instance_name: dsh-search
+  # Wikipedia, Wikidata and OpenStreetMap refuse to load without a contact address for their API etiquette.
+  contact_url: https://github.com/StevenLi-phoenix/deepseek-harness
 
 server:
   # Only the DSH container queries it, over the compose network: no bot limiter, no public-instance checks.
@@ -25,3 +27,8 @@ engines:
   # Qwant refuses this kind of client; leave it out instead of letting every query wait for it.
   - name: qwant
     disabled: true
+  # Onion engines need a Tor proxy the container does not have.
+  - name: ahmia
+    inactive: true
+  - name: torch
+    inactive: true
