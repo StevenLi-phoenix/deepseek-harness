@@ -1951,6 +1951,7 @@ flowchart TD
   pkg_tool_courses --> pkg_headless_browser
   pkg_tool_courses --> pkg_home_paths
   pkg_tool_courses --> pkg_service_kit
+  pkg_tool_courses --> pkg_subprocess
   pkg_tool_courses --> pkg_tools
   pkg_tool_courses --> pkg_util_values
   pkg_wechat --> pkg_api_session_controller
@@ -1970,8 +1971,11 @@ flowchart TD
   pkg_wechat --> pkg_turn_taint
   pkg_wechat --> pkg_voice
   pkg_tool_wechat --> pkg_event_bus
+  pkg_tool_wechat --> pkg_llm
   pkg_tool_wechat --> pkg_service_kit
+  pkg_tool_wechat --> pkg_session
   pkg_tool_wechat --> pkg_tools
+  pkg_tool_wechat --> pkg_turn_taint
   pkg_tool_wechat --> pkg_wechat
 ```
 
@@ -2442,7 +2446,7 @@ flowchart TD
 | [`notify-learning`](../packages/fork/notify-learning) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`compaction`](../packages/compaction/compaction), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint) |
 | [`qqbot`](../packages/fork/qqbot) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain) |
 | [`time-gap`](../packages/fork/time-gap) | `fork` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`turn-taint`](../packages/fork/turn-taint) |
-| [`tool-courses`](../packages/fork/tool-courses) | `fork` | [`atomic-write`](../packages/util/atomic-write), [`courses`](../packages/fork/courses), [`headless-browser`](../packages/browser-use/headless-browser), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
+| [`tool-courses`](../packages/fork/tool-courses) | `fork` | [`atomic-write`](../packages/util/atomic-write), [`courses`](../packages/fork/courses), [`headless-browser`](../packages/browser-use/headless-browser), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit), [`subprocess`](../packages/subprocess/subprocess), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
 | [`wechat`](../packages/fork/wechat) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`owner-relay`](../packages/fork/owner-relay), [`permission-presets`](../packages/interaction/permission-presets), [`presence`](../packages/fork/presence), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`time-gap`](../packages/fork/time-gap), [`turn-taint`](../packages/fork/turn-taint), [`voice`](../packages/fork/voice) |
-| [`tool-wechat`](../packages/fork/tool-wechat) | `fork` | [`event-bus`](../packages/fork/event-bus), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`wechat`](../packages/fork/wechat) |
+| [`tool-wechat`](../packages/fork/tool-wechat) | `fork` | [`event-bus`](../packages/fork/event-bus), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint), [`wechat`](../packages/fork/wechat) |
 <!-- END GENERATED module-graph:packages -->
