@@ -459,7 +459,7 @@ describe('a held courses sync with the goal service and driver', () => {
     expect(final?.roundsStarted).toBe(0)
     expect(test.adapter.requests).toHaveLength(1)
     expect(answers).toEqual([
-      expect.objectContaining({ value: expect.objectContaining({ accepted: [], write_instead: ['nyu-ml-quiz-9'] }) as unknown }),
+      expect.objectContaining({ value: expect.objectContaining({ accepted: [], write_instead: ['nyu-ml-quiz-9'] }) as Record<string, string[]> }),
       expect.objectContaining({ value: { error: 'courses save_task_observation failed with HTTP 400' } }),
       expect.objectContaining({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } }),
     ])
