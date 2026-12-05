@@ -1,6 +1,7 @@
 /** Turn a read spec or a write spec into a registered tool: the output shape, the logging, and the failure answer. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Courses } from '@deepseek-ai/dsh-courses'
 import { renderJson, renderWrapped } from '@deepseek-ai/dsh-service-kit'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -43,14 +44,18 @@ export function registerRead(scoped: Context, spec: ReadSpec): void {
 /** Called with a write the courses service refused: its operation, request body and error text. */
 export type RefusalSink = (operation: string, body: Record<string, unknown>, error: string) => Promise<void>
 
+/** Checks a built write before it is sent: a problem to answer instead of sending, or undefined to send it. */
+export type WriteVet = (operation: string, body: Readonly<Record<string, unknown>>, agent: Agent | undefined) => string | undefined
+
 /**
  * Register a write tool: the request carries a request id, so an identical retry gets the first outcome again.
  * @param scoped - the context with the courses service.
  * @param courses - the courses service.
  * @param spec - the tool.
  * @param refused - told of each write the courses service refused (not of arguments the tool refused itself).
+ * @param vet - checks each built write before it is sent; its problem is the answer, and nothing is sent.
  */
-export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec, refused?: RefusalSink): void {
+export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec, refused?: RefusalSink, vet?: WriteVet): void {
   scoped.tools.register(defineTool({
     name: spec.name,
     description: spec.description,
@@ -60,6 +65,11 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
       let body: Record<string, unknown> | undefined
       try {
         body = spec.build(args as Record<string, unknown>, courses.timeZone)
+        const problem = vet?.(spec.operation, body, exec.agent)
+        if (problem !== undefined) {
+          scoped.logger.info(`tool-courses: ${spec.operation} ${String(body['id'])} not sent: ${problem}`)
+          return { error: problem }
+        }
         const given = text((args as Record<string, unknown>)['request_id'])
         const request = given === '' ? requestId(spec.operation, body) : given
         const outcome = writeOutcome(await courses.api.call(spec.operation, { ...body, request_id: request }, exec.signal))

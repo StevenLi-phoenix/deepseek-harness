@@ -22,6 +22,8 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { COLLECTOR_REPORTS } from './run-collector.ts'
 import { errorText } from './tool-args.ts'
 import { proposedWrite, type ProposedWrite } from './proposed-writes.ts'
+import type { WriteVet } from './register.ts'
+import { contradictions } from './report-guard.ts'
 
 /** The reports a held run can be judged by: the daily run's and the six-hour run's. */
 export const HELD_REPORTS = ['daily', 'assignments'] as const
@@ -623,4 +625,30 @@ export async function recordRefusal(reportsDir: string, body: Record<string, unk
   const urls = [str(body['url']), str(body['source_url'])].filter(url => url !== '')
   const refusals = [...readRefusals(path), { ...record === '' ? {} : { record }, urls, error: error.slice(0, 500), at: now.toISOString() }]
   await writeFileAtomic(path, `${JSON.stringify({ version: 1, refusals: refusals.slice(-MAX_REFUSALS) }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+}
+
+/**
+ * The write check of held runs: inside a run this plugin holds open, a task update that contradicts the run's
+ * collector report (a date, the requirements, the title or the submission status the platform does not show) is
+ * answered with the platform values instead of being sent.
+ * @param ctx - a context whose `goals` service, when present, says whether the calling agent runs a held run.
+ * @param reportsDir - directory of the reports.
+ * @returns the check for `registerWrite`.
+ */
+export function heldWriteVet(ctx: Context, reportsDir: string): WriteVet {
+  return (operation, body, agent) => {
+    if (operation !== 'save_task_observation' || agent === undefined) return undefined
+    const goal = ctx.get('goals')?.get(agent)
+    const report = goal === undefined || goal.phase !== 'active' ? undefined : heldReportOf(goal.objective)
+    if (report === undefined) return undefined
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(readFileSync(join(reportsDir, COLLECTOR_REPORTS[report]), 'utf8'))
+    } catch (error: unknown) {
+      ctx.logger.warn(`tool-courses: the write check could not read ${COLLECTOR_REPORTS[report]}: ${errorText(error)}; the write is sent unchecked`)
+      return undefined
+    }
+    const problems = contradictions(body, parsed)
+    return problems.length === 0 ? undefined : `Not saved: ${problems.join('; ')}.`
+  }
 }

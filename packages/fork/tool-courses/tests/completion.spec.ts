@@ -549,6 +549,38 @@ describe('a held courses sync with the goal service and driver', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not keep the refusal of save_task_observation'))
   })
 
+  it('answers a task update that contradicts the held run\'s report with the platform values, and sends one that agrees', async () => {
+    const item = { ...CHANGED, evidence: { due_at: '2026-12-06T23:59:00-05:00', opens_at: null } }
+    const answers: unknown[] = []
+    const test = await mount([
+      async () => {
+        await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'active')
+        const page = { id: 'nyu-ml-hw5', expected_version: 3, url: 'https://x', observed: 'page' }
+        answers.push(await test.observe({ ...page, due_at: '2026-11-29T23:59', opens_at: 'none' }))
+        answers.push(await test.observe({ ...page, due_at: '2026-12-06T23:59', opens_at: 'none' }))
+        await rm(join(dir, 'collector-report.json'))
+        answers.push(await test.observe({ ...page, due_at: '2026-01-01T00:00' }))
+        return 'done'
+      },
+    ], 1)
+    await writeReport(report('2026-12-04T11:00:00Z', [item]))
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    test.deliver(DAILY)
+    await vi.waitFor(() => {
+      expect(answers).toHaveLength(3)
+    })
+    expect(answers[0]).toMatchObject({ value: { error: 'Not saved: due_at "2026-11-29T23:59:00-05:00" is not what the platform shows in the collector report '
+      + 'of 2026-12-04T11:00:00Z ("2026-12-06T23:59:00-05:00"): send that value, or leave due_at out.' } })
+    expect(answers[1]).toMatchObject({ value: { id: 'saved' } })
+    expect(answers[2]).toMatchObject({ value: { id: 'saved' } })
+    expect(test.api).toHaveBeenCalledTimes(2)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('the write check could not read collector-report.json'))
+    // Outside a held run the check does not apply.
+    const bare = await mount([], 1)
+    await writeReport(report('2026-12-04T11:00:00Z', [item]))
+    await expect(bare.observe({ id: 'nyu-ml-hw5', expected_version: 3, url: 'https://x', observed: 'page', due_at: '2026-11-29T23:59' })).resolves.toMatchObject({ value: { id: 'saved' } })
+  })
+
   it('answers a failed acceptance as an error, and names the call', async () => {
     const test = await mount([], 1)
     await expect(test.accept({ items: [{ key: 'k', reason: 'r' }] })).resolves.toMatchObject({ value: { error: expect.stringContaining('collector-report.json') as string } })
