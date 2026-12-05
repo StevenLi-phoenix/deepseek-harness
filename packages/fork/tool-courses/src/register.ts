@@ -59,7 +59,7 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
     async execute(args, exec): Promise<JsonValue> {
       let body: Record<string, unknown> | undefined
       try {
-        body = spec.build(args as Record<string, unknown>)
+        body = spec.build(args as Record<string, unknown>, courses.timeZone)
         const given = text((args as Record<string, unknown>)['request_id'])
         const request = given === '' ? requestId(spec.operation, body) : given
         const outcome = writeOutcome(await courses.api.call(spec.operation, { ...body, request_id: request }, exec.signal))

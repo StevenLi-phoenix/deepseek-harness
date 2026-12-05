@@ -122,9 +122,14 @@ describe('course tools', () => {
     const url = 'https://brightspace.nyu.edu/d2l/home'
     await run('courses_observe', { id: 'hw5', expected_version: 2, url, observed: 'Late until Dec 1', late_at: '2026-12-01T23:59:00-05:00', course: 'ml' })
     expect(api.call.mock.calls[0]![1]).toMatchObject({ id: 'hw5', expected_version: 2, course_id: 'ml', late_at: '2026-12-01T23:59:00-05:00' })
-    // "none" clears the late window instead of reaching the service as a date it refuses.
-    await run('courses_observe', { id: 'hw5', expected_version: 3, url, observed: 'No late window', late_at: 'none' })
-    expect(api.call.mock.calls.at(-1)![1]).toMatchObject({ id: 'hw5', late_at: null })
+    // "none" clears the late window, and a time without an offset is read in the courses time zone.
+    await run('courses_observe', { id: 'hw5', expected_version: 3, url, observed: 'No late window', late_at: 'none', due_at: '2026-12-01T23:59' })
+    expect(api.call.mock.calls.at(-1)![1]).toMatchObject({ id: 'hw5', late_at: null, due_at: '2026-12-01T23:59:00-05:00' })
+    // A date the tool cannot read is refused before any request, saying what to send.
+    expect(await run('courses_observe', { id: 'hw5', expected_version: 3, url, observed: 'x', closes_at: '2026-12-01' }))
+      .toMatchObject({ value: { error: 'closes_at "2026-12-01" has no time of day: give the time the page shows, like 2026-11-28T23:59:00-05:00, or "none" when the page shows none' } })
+    expect(await run('courses_save_memo', { title: 'Plan', planned_at: 'none' }))
+      .toMatchObject({ value: { error: 'planned_at cannot be cleared: leave it out, or give a time like 2026-11-28T23:59:00-05:00' } })
     expect(api.call.mock.calls[0]![1]).not.toHaveProperty('source_url')
     expect(await run('courses_observe', { expected_version: 2, url, observed: 'x', late_at: '2026-12-01T23:59:00-05:00' }))
       .toMatchObject({ value: { error: 'give the task id to update, or expected_version 0 for a new task' } })
