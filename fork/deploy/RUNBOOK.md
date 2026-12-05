@@ -510,7 +510,7 @@ Deploy rsyncs use `-rlpc`, not `-a`: the copies hold files of both users, and on
 
 Only the `unattended` preset has a shell, so only the WeChat main agent can use this; `up`, `bili`, `qqbot`, and `qq-digest` cannot (`packages/fork/bili/tests/preset-isolation.spec.ts`). `turn-taint` guards `cc_send` and `cc_start` only: `tool-bash` also runs in turns that are not clean, where the skill's rule that strangers' words are data is an instruction, not an enforcement. The owner's own services (`chrome-cookie-proxy`, `claude-rc-launcher`) are outside the grant.
 
-**DSH itself.** The agent pushes to `main`, writes `main` or a commit into `/Users/dsh-runtime/.ams/services/dsh-upgrade/request`, and runs `ams ctl start dsh-upgrade`. From another machine `fork/deploy/deploy-dsh.sh [--plan] [<commit>]` does the same with a pinned commit, says the path beforehand, refuses a commit that is not on `origin/main`, a dirty checkout, or a deploy already running, waits, and exits 0 only when that commit runs (`deploy/check-deploy-dsh.sh`). A request `start.sh` cannot act on, such as a commit nobody pushed, says so on stderr, which AMS escalates, and deploys nothing. The service runs in AMS because the restart ends everything under DSH and because AMS holds the volume grant for the build directory `/Volumes/MiniSSD/dsh-self` (checkout `wt`, `dist`, `pnpm-store`, `logs`). On its restart path `deploy/self-upgrade.sh` runs `upgrade.sh`, including `vitest run packages/fork`, then `setup-profile.sh`, then TERMs the process, which launchd restarts because of `KeepAlive`, so no root is involved. A new process that does not answer and stay the same process for 60 s is rolled back, and a build that fails leaves `current` alone; the old build stays on disk only for that window, since the service runs from it until the restart, and goes once the new process is up. Only the build that runs stays, and only this commit's tarballs in `dist`. To go back, deploy the old commit: write it into `request` like any other. The outcome reaches the main agent as `operator.dsh-upgrade`, and a failure also exits non-zero for AMS. The recorder stays on its newer build through a rollback, which the protocol allows. One-time setup, in a session with the volume grant:
+**DSH itself.** The agent pushes to `main`, writes `main` or a commit into `/Users/dsh-runtime/.ams/services/dsh-upgrade/request`, and runs `ams ctl start dsh-upgrade`. From another machine `fork/deploy/deploy-dsh.sh [--plan] [<commit>]` does the same with a pinned commit, says the path beforehand, refuses a commit that is not on `origin/main`, a dirty checkout, or a deploy already running, waits, and exits 0 only when that commit runs (`deploy/check-deploy-dsh.sh`). A request `start.sh` cannot act on, such as a commit nobody pushed, says so on stderr, which AMS escalates, and deploys nothing. The service runs in AMS because the restart ends everything under DSH and because AMS holds the volume grant for the build directory `/Volumes/MiniSSD/dsh-self` (checkout `wt`, `dist`, `pnpm-store`, `logs`). On its restart path `deploy/self-upgrade.sh` runs `upgrade.sh`, including `vitest run packages/fork`, then `setup-profile.sh`, then TERMs the process, which launchd restarts because of `KeepAlive`, so no root is involved. A new process that does not answer and stay the same process for 60 s is rolled back, and a build that fails leaves `current` alone; the old build stays on disk only for that window, since the service runs from it until the restart, and goes once the new process is up. Only the build that runs stays, and only this commit's tarballs in `dist`. To go back, deploy the old commit: write it into `request` like any other. The outcome reaches the main agent as `operator.dsh-upgrade`, and a failure also exits non-zero for AMS. The Linux container host takes the same request at another path and runs the image CI built ("Upgrades" under "Linux container host"); both share `deploy/upgrade-common.sh` for the wait for turns and the report. The recorder stays on its newer build through a rollback, which the protocol allows. One-time setup, in a session with the volume grant:
 
 ```sh
 mkdir -p /Volumes/MiniSSD/dsh-self
@@ -654,7 +654,7 @@ The same event service runs on a Linux host as a docker compose project, so a co
 | Services | `dsh-event` (the event service), `searxng` (`web_search` backend), `disk-watch` (`fork/deploy/disk-watch.mjs` from the same image); idle on an empty home they use about 200 MB (no browser open), 90 MB and 11 MB |
 | State | Named volume `dsh-event_dsh-home`, mounted at `/Users/dsh-runtime`: `HOME`, `DSH_HOME` (`.dsh`, with its `.env` and `.credentials.yaml`), `work/`, `me/`. The mini's paths, so the bundles' workspace paths hold and a home copied from the mini lands where it was. `dsh-event_searxng-data` holds SearXNG's cache and its secret key |
 | Build | `/opt/dsh/app` in the image, read-only (the mini's `current`) |
-| systemd | `dsh-event.service`, `dsh-event-health.timer` + `.service`, `dsh-event-alert.service` in `/etc/systemd/system`, from `fork/deploy/container/systemd/`; the check script at `/usr/local/libexec/dsh-event/health.sh`; settings in `/etc/dsh-event/health.env`; state in `/var/lib/dsh-event-health` |
+| systemd | `dsh-event.service`, `dsh-event-health.timer` + `.service`, `dsh-event-alert.service` in `/etc/systemd/system`, from `fork/deploy/container/systemd/`; the check script at `/usr/local/libexec/dsh-event/health.sh`; settings in `/etc/dsh-event/health.env`; state in `/var/lib/dsh-event-health`. Upgrades: `dsh-event-upgrade.path` + `.service`, `/usr/local/libexec/dsh-event/upgrade.sh`, `/etc/dsh-event/upgrade.env` ("Upgrades") |
 | Logs | `journalctl -u dsh-event` (every service's output, through the foreground `docker compose up`); `docker compose logs` (json-file, 5 × 50 MB per service); `journalctl -u dsh-event-health -u dsh-event-alert` for the checks and notices |
 
 Isolation, for every service: a non-root user (`10001` `dsh-runtime` for `dsh-event` and `disk-watch`, the image's `977` for `searxng`), `cap_drop: ALL`, `no-new-privileges`, a read-only root filesystem, `init`, a pids limit, a memory limit with no swap on top, a CPU limit. Only `dsh-event` publishes a port, `127.0.0.1:3081`; `searxng` and `disk-watch` are reachable only on the project network (`http://searxng:8080`, `http://dsh-event:3081`). `seccomp-chromium.json` (used by `dsh-event` alone) is Docker's default profile (moby `docker-v29.1.3`) plus `clone`, `unshare` and `chroot`, which Chromium's own sandbox needs to create its user, PID and network namespaces without privileges; that also lets the agent's commands create user namespaces inside the container. With `headless-browser` `chromiumSandbox: true` (one of the Linux overrides below) the plugin launches Chromium without `--no-sandbox`, so its pages run inside Chromium's sandbox; the mini keeps the default `false`.
@@ -711,7 +711,7 @@ sudo systemctl enable --now dsh-event.service dsh-event-health.timer
 | Start, stop, status | `sudo systemctl start` / `stop` / `status dsh-event`; stopping it stops the containers and the health timer |
 | Logs | `journalctl -u dsh-event -f`; `sudo docker compose logs -f --tail 200 <service>` in `/srv/dsh-event` |
 | Health and notices | `systemctl list-timers dsh-event-health.timer`; `journalctl -u dsh-event-health -u dsh-event-alert`; `sudo ls /var/lib/dsh-event-health` (one `<service>.state` per open outage) |
-| Update the image | Set `DSH_IMAGE_TAG=<full sha>` in `/srv/dsh-event/.env`, `sudo docker compose pull`, `sudo systemctl restart dsh-event` |
+| Update the image | `ssh server sudo /usr/local/libexec/dsh-event/upgrade.sh request <full sha>` ("Upgrades") |
 | Change a limit | Edit `/srv/dsh-event/.env`, then `sudo systemctl restart dsh-event` (recreates changed containers; the volumes stay) |
 | Shell as the service | `sudo docker compose exec dsh-event bash` |
 | Tailnet names | Add the name to `DSH_TRUSTED_HOSTS` in `remote-services.env`, and point the Tailscale Service at `127.0.0.1:3081` ("Cutover") |
@@ -733,6 +733,53 @@ The agent's shell tool runs commands with the service's environment minus every 
 | Home | The volume: user-level tools go to `~/.local/bin`, the agent's scripts to `~/bin`, clones to `~/src`; the root filesystem is read-only, and nothing installed with `apt` survives |
 
 Out of reach from the container: the mini's files (`/Users/Shared/ams-src`, `/Users/Shared/ams-apps`), its AMS (`ams`, `~/.ams`) and the logs of its services; the agent reaches those services only through the addresses below, and has no shell on the mini. macOS-only tools have Linux counterparts here: `swift` and `textutil` for PDF page counts and document text → `pdfinfo` and `pandoc` (or `pdftotext`); `md5` → `md5sum`; `launchctl` → none (docker and systemd supervise this host, from outside the container); `mdfind` → `find` or `rg --files`. The `service-code`, `ams-repair` and `self-improve` skills tell the agent what it can finish in the container and what it hands to the owner.
+
+### Upgrades
+
+The container host's counterpart of `dsh-upgrade` (§21, "DSH itself"): a request in the volume, served by a root oneshot unit on the host, which runs the image `Fork image` built for that commit. Nothing builds on the host, so there is no hot path: every upgrade restarts the compose project. It is the one way `DSH_IMAGE_TAG` changes.
+
+| Item | Where |
+|---|---|
+| Request | `/Users/dsh-runtime/.dsh/upgrade/request` in the container (`$DSH_HOME/upgrade/request`), `/var/lib/docker/volumes/dsh-event_dsh-home/_data/.dsh/upgrade/request` on the host: one line, `main` or a full 40-hex commit SHA. Writers write `request.new` and rename it |
+| Result | `$DSH_HOME/upgrade/result`: `time=`, `request=`, `sha=`, `outcome=` (`deployed`, `already-running`, `rejected`, `image-timeout`, `rolled-back`, `rollback-failed`, `failed`) and `message=`, the text the main agent also gets as an `operator.dsh-upgrade` event |
+| Units | `dsh-event-upgrade.path` (watches the request; enabled, it starts and stops with `dsh-event.service`) and `dsh-event-upgrade.service` (oneshot `upgrade.sh serve`, at most 2 h) |
+| Script | `/usr/local/libexec/dsh-event/upgrade.sh` from `container/systemd/dsh-event-upgrade.sh`, with `upgrade-common.sh` from `fork/deploy/` beside it |
+| Settings | `/etc/dsh-event/upgrade.env` (optional, root, `0644`; `container/systemd/upgrade.env.example` lists every setting and its default) |
+| Log | `journalctl -u dsh-event-upgrade` |
+
+`upgrade.sh serve` treats the request as data from a process that reads strangers' content. It reaches the file from the volume root without following a link, accepts only a regular file of uid 10001 with one link and at most 64 bytes whose whole content is `main` or 40 lowercase hex digits (one trailing newline allowed), and removes it before acting, so each request is served once. It takes no path, tag, file or command from it and runs only `ghcr.io/stevenli-phoenix/dsh-event` at the resolved full SHA; a `DSH_IMAGE` in `.env` naming another repository stops it. Anything else is reported as `rejected` and changes nothing. One upgrade runs at a time (a lock in `/var/lib/dsh-event-upgrade`); a request written meanwhile is served after it.
+
+In order, each step reporting when it ends the run:
+
+1. `main` resolves to the `org.opencontainers.image.revision` label of a freshly pulled `:main`: the newest image CI finished, not the newest commit, so a commit still building needs its full SHA.
+2. When the `dsh-event` container already runs that revision: `already-running`, and nothing else happens.
+3. Pull `<repository>:<sha>` until it exists, at most `IMAGE_WAIT_S` (2700 s, one try per `IMAGE_POLL_S`, 60 s). A `Fork image` run takes 13–21 minutes, and up to 35 behind a queued one. GitHub keeps one pending run per concurrency group, so a commit pushed while two others queue may never get an image: `image-timeout`, and `.env` stays as it was. The pulled image's revision label must equal the SHA.
+4. Wait for turns as `self-upgrade.sh` does: `session/list` through the Remote API at `http://127.0.0.1:3081`, signed in with the first-login token from the `dsh-event` container's own log (read into a variable, never printed), up to `DRAIN_S` (600 s), then restart anyway and say what was cut. A token that cannot be read means no wait, so `DSH_TRUSTED_HOSTS` keeps `127.0.0.1:3081`.
+5. Set `DSH_IMAGE_TAG=<sha>` in `/srv/dsh-event/.env` by atomic rename, keeping every other line, the mode and the owner, then `systemctl restart dsh-event.service`; no container starts past that unit.
+6. `deployed` when `dsh-event` and `disk-watch` (`UPGRADE_SERVICES`) run, are healthy and carry the new revision within `HEALTH_WAIT_S` (300 s), and are the same containers, still healthy, after `SETTLE_S` (120 s).
+7. Otherwise the previous tag goes back (the revision that ran, when `.env` said `main` or nothing: `main` may already name the new image), the service restarts, and the same test runs: `rolled-back`, or `rollback-failed`. While DSH stays down the event cannot arrive; the health timer reports the outage past DSH after `DOWN_AFTER_S`.
+
+An unexpected error reports `failed` and, once the tag changed, rolls back. A restart ends every turn still running (a cut scheduled run is re-run by its next tick, and the job lead resumes from the job repo and tracker), background jobs and monitors, the agent's shells, terminals and browser, and Claude Code sessions started from DSH; the Sessions themselves stay. Going back is a request for the old commit.
+
+The operator uses the same path, from any checkout with `ssh server`, once the commit is on `origin/main`:
+
+```sh
+git fetch origin && ssh server sudo /usr/local/libexec/dsh-event/upgrade.sh request "$(git rev-parse origin/main)"
+```
+
+It writes the request as uid 10001, waits for its result up to the sum of the waits plus 10 minutes, prints the result file, and exits 0 only on `deployed` or `already-running`. A request still in `.dsh/upgrade` a minute after it was written, while no upgrade runs (`systemctl is-active dsh-event-upgrade.service` prints `inactive`), means nothing serves it: the path unit is not enabled, or `dsh-event.service` is stopped.
+
+Install (the units ship disabled), from a checkout of the deployed commit, in `fork/deploy/`:
+
+```sh
+sudo install -o root -g root -m 0755 container/systemd/dsh-event-upgrade.sh /usr/local/libexec/dsh-event/upgrade.sh
+sudo install -o root -g root -m 0644 upgrade-common.sh /usr/local/libexec/dsh-event/upgrade-common.sh
+sudo install -o root -g root -m 0644 container/systemd/dsh-event-upgrade.path container/systemd/dsh-event-upgrade.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dsh-event-upgrade.path
+```
+
+Check: `systemctl status dsh-event-upgrade.path` shows `active (waiting)`; a request for the commit that runs (`sudo docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' dsh-event-dsh-event-1`) prints `outcome=already-running`, and the main agent hears it. Way back: `sudo systemctl disable --now dsh-event-upgrade.path`; requests then stay unserved, and the image changes by hand (`DSH_IMAGE_TAG` in `.env`, `sudo docker compose pull`, `sudo systemctl restart dsh-event`). Update the script with the first two `install` lines. `fork/deploy/container/check-upgrade.sh` checks it offline with docker, systemctl and curl faked; Fork CI runs it.
 
 ### Services on the mini
 

@@ -42,6 +42,11 @@ The `event` profile composes the base and Web bundles, the service skeleton `@de
 - After editing a README and its `.zh.md`, run `pnpm run verify-translation-pairing <README.md> --write`.
 - Keep `TMPDIR` short: a tsx IPC socket path over 104 bytes fails with `listen EINVAL`.
 
-## Deployment (Mac mini)
+## Deployment
 
-Push to `main`, then from any checkout with `ssh mini` run `fork/deploy/deploy-dsh.sh --plan` (hot or restart, and why) and `fork/deploy/deploy-dsh.sh` (exits 0 only when that commit runs). This is the only deploy path; the [runbook](deploy/RUNBOOK.md) owns the service account, paths, the hot path (§21), and first installs. Service secrets live in `/Users/dsh-runtime/.dsh/.env` and `.credentials.yaml`; use them only through shell substitution, and redact the first-login token URL when reading `stdout.log`.
+Push to `main`, then run the host's one deploy path; it exits 0 only when that commit runs. The agent writes the same request.
+
+- **Mac mini**: `fork/deploy/deploy-dsh.sh --plan` (hot or restart), then `fork/deploy/deploy-dsh.sh` ([runbook](deploy/RUNBOOK.md) §21).
+- **Linux container host**: `ssh server sudo /usr/local/libexec/dsh-event/upgrade.sh request <full sha>` ([runbook](deploy/RUNBOOK.md#upgrades)).
+
+Secrets live in the service home's `.dsh/.env` and `.credentials.yaml`: use them only through shell substitution; never print the first-login token URL.
