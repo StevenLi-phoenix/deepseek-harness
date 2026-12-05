@@ -1,0 +1,213 @@
+# Fork upstream sync: the mechanical half of an upstream sync, on a sync pull request. The agent (or a developer)
+# merges an upstream tag into a branch `upstream-sync/<tag>` cut from main, resolves the conflicts, pushes, and opens a
+# pull request against main (fork/skills/upstream-sync). This workflow then runs fork/deploy/upstream-sync-finish.sh
+# (install, build, every regeneration, the fork manifests' version, the pairing records, the ledger's "Last sync") and
+# commits what it changed back to the branch, so the pull request holds the complete sync and Fork CI verifies it.
+#
+# Trigger: every push to a sync pull request, not a dispatch. Any push the agent makes (the merge, a fix after red CI)
+# can change what the generators write, so each one is finished again without the agent having to ask; the workflow's
+# own commit carries the trailer `Upstream-Sync-Regenerated:` and is not finished again, which ends the loop. Only
+# branches of this repository named `upstream-sync/dsh-v<version>` qualify.
+#
+# How Fork CI runs on the workflow's commit: the push job pushes with FORK_SYNC_PUSH_TOKEN, a fine-grained personal
+# access token for this repository alone with "Contents: read and write". A push made with GITHUB_TOKEN starts no
+# workflow, so Fork CI would never run on the commit that completes the sync; a push with this token is a normal
+# `synchronize` of the pull request: Fork CI runs on the new head as on any pull request (its archive gate gets the
+# pull request's base) and replaces the run on the unfinished merge. Without the secret, preflight fails at once and
+# names it; nothing is skipped silently.
+#
+# Permissions: GITHUB_TOKEN is read-only everywhere. The token is in the push job alone, which runs no code from the
+# branch: it applies the regenerate job's patch with git and pushes. The regenerate job runs the branch's code (install
+# scripts, the build, the generators) with no secret and no write access, and its patch may not touch .github/.
+name: Fork upstream sync
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PRIMARY_NODE_VERSION: '^24.22.3'
+  DSH_TELEMETRY_DISABLED: '1'
+  UPSTREAM_URL: https://github.com/deepseek-ai/deepseek-harness
+
+jobs:
+  preflight:
+    name: preflight
+    if: ${{ startsWith(github.head_ref, 'upstream-sync/') && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      finish: ${{ steps.check.outputs.finish }}
+    steps:
+      - name: Branch, token, and whether the head is this workflow's own commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HAS_PUSH_TOKEN: ${{ secrets.FORK_SYNC_PUSH_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+          tag=${BRANCH#upstream-sync/}
+          if ! [[ "$tag" =~ ^dsh-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::$BRANCH does not name an upstream tag: a sync branch is upstream-sync/dsh-v<version>"
+            exit 1
+          fi
+          if [ "$HAS_PUSH_TOKEN" != true ]; then
+            echo "::error::The repository secret FORK_SYNC_PUSH_TOKEN is missing. Add a fine-grained personal access token for this repository alone with Contents: read and write (Settings → Secrets and variables → Actions), then re-run this workflow. Without it the regenerated files cannot be pushed in a way that starts Fork CI."
+            exit 1
+          fi
+          message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq .commit.message)
+          if printf '%s\n' "$message" | grep -q '^Upstream-Sync-Regenerated: '; then
+            echo "The head is this workflow's own commit; Fork CI verifies it."
+            echo "finish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "finish=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  regenerate:
+    name: install, build, regenerate
+    needs: preflight
+    if: ${{ needs.preflight.outputs.finish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+
+      # The pairs step compares with the fork's side (the merge base with main) and with the tag, so it needs history.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the upstream tag
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+        run: git fetch --no-tags "$UPSTREAM_URL" "+refs/tags/$TAG:refs/tags/$TAG"
+
+      - name: Redirect Node compile cache to runner temp
+        run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+      - name: Configure pnpm store path
+        id: pnpm-store
+        run: |
+          store_root="$HOME/.local/share/pnpm/store"
+          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
+          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
+          echo "path=$store_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
+
+      - name: Finish the sync
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: fork/deploy/upstream-sync-finish.sh "$TAG" "$BASE_SHA"
+
+      - name: Patch of the changes
+        id: patch
+        run: |
+          set -euo pipefail
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing to change: the branch already holds the finished sync." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --cached --name-only | grep -q '^\.github/'; then
+            echo "::error::The finish step changed files under .github/, which this workflow never commits:"
+            git diff --cached --name-only -- .github
+            exit 1
+          fi
+          git diff --cached --binary > "$RUNNER_TEMP/upstream-sync.patch"
+          { echo '### Files the finish step changed'; echo '```'; git diff --cached --stat=200; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the patch
+        if: ${{ steps.patch.outputs.changed == 'true' }}
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: upstream-sync-patch
+          path: ${{ runner.temp }}/upstream-sync.patch
+          if-no-files-found: error
+          retention-days: 7
+
+  push:
+    name: commit and push
+    needs: [preflight, regenerate]
+    if: ${{ needs.regenerate.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require the push token
+        env:
+          HAS_PUSH_TOKEN: ${{ secrets.FORK_SYNC_PUSH_TOKEN != '' }}
+        run: |
+          [ "$HAS_PUSH_TOKEN" = true ] || { echo "::error::The repository secret FORK_SYNC_PUSH_TOKEN is missing (see preflight)."; exit 1; }
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          token: ${{ secrets.FORK_SYNC_PUSH_TOKEN }}
+
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: upstream-sync-patch
+          path: ${{ runner.temp }}/patch
+
+      # Only git runs here, with hooks off: nothing from the branch executes while the token is on disk.
+      - name: Commit and push to the branch
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          BRANCH: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git config core.hooksPath /dev/null
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git apply --index "$RUNNER_TEMP/patch/upstream-sync.patch"
+          if git diff --cached --name-only | grep -q '^\.github/'; then
+            echo "::error::The patch touches .github/; refusing to commit it."
+            exit 1
+          fi
+          git commit -q -F - <<EOF
+          chore(sync): regenerate after merging upstream $TAG
+
+          The install, build, regenerations, fork manifest versions, pairing records and ledger row of
+          fork/deploy/upstream-sync-finish.sh, on top of $HEAD_SHA.
+
+          Upstream-Sync-Regenerated: $GITHUB_RUN_ID
+          EOF
+          if ! git push origin "HEAD:refs/heads/$BRANCH"; then
+            echo "::error::$BRANCH moved after $HEAD_SHA; the newer push starts its own run of this workflow."
+            exit 1
+          fi
+          echo "Pushed $(git rev-parse HEAD) to $BRANCH; Fork CI runs on it." | tee -a "$GITHUB_STEP_SUMMARY"

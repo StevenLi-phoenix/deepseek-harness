@@ -83,8 +83,8 @@ jobs:
           DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: pnpm run check:ci:static
 
-      # The fork's own script checks: the public repository names no owner, and the deploy scripts and the
-      # courses collector keep their offline regression checks green between deploys.
+      # The fork's own script checks: the public repository names no owner, and the deploy scripts, the upstream
+      # sync's finish step and the courses collector keep their offline regression checks green between deploys.
       - name: Run the fork's script checks
         run: |
           node fork/deploy/check-owner-names.mjs
@@ -93,6 +93,7 @@ jobs:
           fork/deploy/check-self-upgrade.sh
           fork/deploy/container/check-upgrade.sh
           fork/deploy/check-prune-builds.sh
+          fork/deploy/check-upstream-sync.sh
           fork/deploy/check-journal-gate.sh
           fork/courses-collector/run-bs-tests.sh
 
