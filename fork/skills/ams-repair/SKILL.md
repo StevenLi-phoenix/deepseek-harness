@@ -49,6 +49,15 @@ description: 常驻服务故障的自动修复：`repair` 订阅把 AMS 告警�
 
 这一回合里你执行过的、会改变系统状态的命令（包括只为试探行为而执行的）都写进“提交或改动的文件”一栏；故障出现在你的命令之后时，先核对是不是它造成的，再下结论。
 
+## 在 server 的容器里
+
+`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里，告警说的服务大多仍在 mini 上。台账照旧在 `/Users/dsh-runtime/logs/`。读不到的是 mini 上的东西：AMS 状态（`ams ctl status`、`/Users/dsh-runtime/.ams`）、服务日志、`/Users/Shared/ams-src`；也部署、重启不了 mini 上的服务，`dsh-upgrade` 同样是 mini 的。
+
+- 证据只用这里拿得到的：事件正文，以及经服务地址查到的 health（地址和路径见 `service-code` 的“在 server 的容器里”）。
+- 能修的修到能做到的最远处：在有 GitHub 远程的克隆里改、补测试、推到默认分支。上线和复查要 mini 时，结论 `needs-owner`，台账那一行写清提交、证据和要在 mini 上做的那一步。
+- 这件事只报一次，一条消息写清服务、证据和 mini 上的那一步（第 5 节）。同一根因的发现再来，台账里已有这条 `needs-owner` 而 mini 那一步还没做时，不重试、不另记一行、不再报。
+- DSH 自身的上线按 `service-code` 的“部署 DSH 自己”。
+
 ## 5. 汇报
 
 你的回答交给通知台，再由主智能体决定告诉主人什么；不直接给主人发消息（不用 `wechat_send`、`wechat_send_file`），开工、进度、收尾都不发。默认回 `NO_REPLY`。只有两种情况写一两句话：有 `needs-owner`（写清哪个服务、卡在哪、主人要做的那一步；台账里七天内已经报过同一件事就不再报），或者上线后回滚了。

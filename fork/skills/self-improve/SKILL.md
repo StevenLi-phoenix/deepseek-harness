@@ -39,7 +39,7 @@ description: 自改进的方向规则：每日自改进任务开始时用；任�
 
 | 职责 | 归属 |
 |---|---|
-| 进程守护、重启 | AMS |
+| 进程守护、重启 | mini 上是 AMS；server 上是 docker compose 和 systemd |
 | 告警去重（新问题、复发、抖动） | AMS 的告警闸门（`journal-gate`） |
 | 排队、合批、限流、暂停 | 事件总线的订阅 |
 | 修复服务故障 | `repair` 订阅和 `ams-repair` 技能 |
@@ -65,7 +65,8 @@ description: 自改进的方向规则：每日自改进任务开始时用；任�
 ## 怎么改
 
 - 日程和订阅经 DSH 的工具或 API 改，不直接改 `~/.dsh/storages/` 下的文件：一条不合 schema 的记录会让整个服务起不来。
-- 仓库改动走 `main`，带测试和 `fork/CHANGELOG.md` 的一行，部署走 `dsh-upgrade`。
+- 仓库改动走 `main`，带测试和 `fork/CHANGELOG.md` 的一行，部署按 `service-code` 技能的“部署 DSH 自己”。
+- `uname -s` 打印 `Linux` 时你在 server 的容器里：mini 上的 AMS 状态、日志和 `/Users/Shared/ams-src` 读不到，量数和复测只用这里读得到的（Session、台账、事件、服务地址的 health）。要 mini 上的数才能下结论的改动不做，把要的数写给主人。
 - 本技能、`ams-repair`、人格文本和上面“不许用的省法”不在自改进的范围内。认为它们该改，就写给主人。
 
 ## 汇报

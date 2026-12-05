@@ -31,6 +31,17 @@ ams ctl status
 ams ctl restart <id>
 ```
 
+## 在 server 的容器里
+
+先看 `uname -s`：`Darwin` 是 mini，本技能照原样用；`Linux` 是 server 上的 docker 容器，DSH 现在跑在这里。上表的服务仍在 mini 上，由 mini 的 AMS 管，而容器里没有 mini 的文件：`/Users/Shared/ams-src`、`/Users/Shared/ams-apps`、`/Users/dsh-runtime/.ams`、`ams`、`launchctl` 和 mini 上的日志都不存在，你也没有到 mini 的 shell。`/Users/Shared/dsh/current` 在这里指向只读的镜像构建。
+
+容器里能做完的：
+
+- **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`、`global-awareness`）在这里拿不到源码。
+- **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`${VLLM_DIGEST_URL%/v1}/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
+
+做不到的：读 AMS 状态和服务日志，部署、重启或回滚 mini 上的服务。碰到这一步时，做完 = 能做的都做完（修复已推到默认分支、测试通过、health 现状查过），记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：一条消息写清服务、证据（health 的返回、告警的关键行、提交）和需要在 mini 上做的那一步（例如“在 mini 上部署 `<repo>` 的 `<commit>` 并重启 `<id>`”）。同一件事不重试、不重复报；之后同一原因的告警，台账里已有就不再报。要不要给容器开一条到 mini 的通道由主人决定，你不去找 ssh 密钥、改网络或给自己加权限。
+
 ## 流程
 
 1. **在自己的克隆里改**：`git clone /Users/Shared/ams-src/<repo> /Users/dsh-runtime/src/<repo>`。主人和其他会话也在用这些仓库，源码目录的工作树要保持干净，不然别人的 push 会被拒。
