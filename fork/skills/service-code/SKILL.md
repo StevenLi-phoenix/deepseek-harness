@@ -128,7 +128,7 @@ ams ctl start dsh-upgrade
 
 请求写进 `/Users/dsh-runtime/.dsh/upgrade/request`：一行，你刚推的提交的完整 40 位 SHA。先写到同目录的 `request.new` 再改名过去，免得主机读到半个文件。写 `main` 也行，它指 `origin/main` 的最新提交；主机只认这两种写法，别的内容、链接、超长文件都会被拒。
 
-主机几秒内就把请求取走（文件消失）。只有 `restart` 会打断回合：重启结束所有还在跑的回合（包括你的）、后台 job、monitor、shell、浏览器和 Claude Code 会话。重启前主机记下哪些会话的回合在跑，新版本（或回滚后的旧版本）健康后给每个会话发一条消息，让它从自己日志里的中断处接着做；父会话也被打断的子会话（subagent、job worker）不单独续，由父会话重新派发。这条消息来自部署主机，`turn-taint` 把续上的回合当作不是主人的，所以续上的回合做不了只有主人回合能做的事。收到它时先核对中断前做到哪一步、哪些外部操作已经做过，再接着做，别重做。会不会重启事先看不准，写完请求就尽快结束当前回合，别在之后开始长任务。
+主机几秒内就把请求取走（文件消失）。只有 `restart` 会打断回合：重启结束所有还在跑的回合（包括你的）、后台 job、monitor、shell、浏览器和 Claude Code 会话。重启前主机记下哪些会话的回合在跑，新版本（或回滚后的旧版本）健康后给每个会话发一条消息，让它从自己日志里的中断处接着做；父会话也被打断的子会话（subagent、job worker）不单独续，由父会话重新派发；父会话当时空闲的子会话（派完 worker 就结束回合的 job lead 下面的 worker）经子代理通道单独续。这条消息来自部署主机，`turn-taint` 把续上的根会话回合当作不是主人的，子会话的回合照旧随父会话，所以续上的回合做不了只有主人回合能做的事。收到它时先核对中断前做到哪一步、哪些外部操作已经做过，再接着做，别重做。会不会重启事先看不准，写完请求就尽快结束当前回合，别在之后开始长任务。
 
 结果除了事件，也写在 `/Users/dsh-runtime/.dsh/upgrade/result`（`outcome=` 一行说结局，`path=` 说走了哪条路，`message=` 是同一句话；重启打断了回合时还有 `cut=`、`resumed=`、`left-to-parent=`、`not-resumed=<会话>:<原因>`）：`deployed` 和 `already-running` 是成了；`rejected` 是请求写错了；`image-timeout` 是镜像没建出来，去看 `gh run list --workflow "Fork image"`；`failed` 且 `path=hot` 是插件包没通过校验，线上没动，去看 `gh run list --workflow "Fork hot plugins"`；`rolled-back` 是新版本没起来，旧版本还在跑，修好再推。`not-resumed` 里的会话没续上，按会话自己的日志判断要不要再做。主机上的日志你看不到，result 文件就是你能拿到的全部。
 
