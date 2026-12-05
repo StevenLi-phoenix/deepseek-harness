@@ -64,12 +64,19 @@ function messageText(content: readonly unknown[]): string | undefined {
   return text === '' ? undefined : text
 }
 
+/** The report label of a goal: its objective up to the first colon. */
+function goalLabel(objective: string): string {
+  return objective.replace(/:.*$/su, '').slice(0, 80)
+}
+
 /** Holds the followed turns by Session id until each one's `turn/end`. */
 export class TurnObserver {
   private readonly tracked = new Map<string, TrackedSession>()
   private readonly reminders = new Map<string, TrackedReminder>()
   /** Reminder turns that ended while their goal went on, by Session id: the outcome of the last one. */
   private readonly held = new Map<string, { outcome: string; detail: string | undefined }>()
+  /** The creation time of the goal whose stop was last reported, by Session id, so a later change of that goal is not reported again. */
+  private readonly reported = new Map<string, number | undefined>()
 
   /** @param deps - storage, deliveries, persistent Sessions, reports, and Host services. */
   constructor(private readonly deps: TurnObserverDeps) {}
@@ -93,7 +100,8 @@ export class TurnObserver {
     const { background, batches, logger, reporter } = this.deps
     switch (event.type) {
       case 'goal/change': {
-        this.settle(session.id)
+        const operation = event.data.operation
+        if (!this.settle(session.id) && (operation === 'block' || operation === 'complete')) this.goalStopped(session.id)
         return
       }
       case 'user/message': {
@@ -171,6 +179,12 @@ export class TurnObserver {
           logger.info(`event-bus: ${tracked.subscription} batch ${tracked.batchId} in Session ${session.id} (${tracked.delivery}) ended: ${ended}; context ${formatContext(tracked.usage)}; compaction ${tracked.compactions === 0 ? 'did not run' : `ran ${tracked.compactions} time(s)`}; tool calls ${formatToolCalls(tracked.toolCalls)}`)
           background.track(reporter.reportResult(tracked, outcome, detail, stoppedByOwner))
         } else if (reminder !== undefined) {
+          // A process shutdown cut the run of a goal a completion check owns: the restarted Host resumes it, and the
+          // report goes out when that goal stops.
+          if (event.data.reason.kind === 'aborted' && event.data.reason.reason.kind === 'disposed' && this.ownedGoalActive(session.id)) {
+            logger.info(`event-bus: reminder turn of Session ${session.id} was cut by shutdown while its goal goes on; the report waits for the goal to stop`)
+            return
+          }
           if (!stoppedByOwner && outcome === 'completed' && this.goalGoesOn(session.id)) {
             this.reminders.set(session.id, reminder)
             this.held.set(session.id, { outcome, detail })
@@ -191,11 +205,12 @@ export class TurnObserver {
    * Report a held reminder turn once its goal no longer goes on. Called on each durable goal change and each change of
    * a goal's automatic continuation.
    * @param sessionId - the Session whose goal changed.
+   * @returns whether a reminder turn was held for the Session.
    */
-  settle(sessionId: SessionId): void {
+  settle(sessionId: SessionId): boolean {
     const held = this.held.get(sessionId)
     const reminder = this.reminders.get(sessionId)
-    if (held === undefined || reminder === undefined) return
+    if (held === undefined || reminder === undefined) return false
     let goal: ReturnType<HostServices['goal']>
     try {
       goal = this.deps.host.goal(sessionId)
@@ -204,7 +219,7 @@ export class TurnObserver {
       goal = undefined
     }
     const view = goal?.view
-    if (view?.phase === 'active' && view.activation === 'armed') return
+    if (view?.phase === 'active' && view.activation === 'armed') return true
     this.held.delete(sessionId)
     this.reminders.delete(sessionId)
     let { outcome, detail } = held
@@ -215,8 +230,41 @@ export class TurnObserver {
       // The owner hears what a blocked goal left undone even when the last round answered the silent reply.
       if (isSilentReply(reminder.text)) reminder.text = undefined
     } else if (view.phase !== 'complete') outcome = `goal-${view.phase === 'paused' ? 'paused' : 'disarmed'}`
+    this.reported.set(sessionId, view?.createdAt)
     this.deps.logger.info(`event-bus: the goal of Session ${sessionId} stopped (${view?.phase ?? 'cleared'}); reporting its reminder turn as ${outcome}`)
     this.deps.background.track(this.deps.reporter.reportReminder(sessionId, reminder, outcome, detail, false))
+    return true
+  }
+
+  /**
+   * A goal a completion check owns completed or blocked while no reminder turn was held or running: after a restart,
+   * the resumed run reached its round limit or its check passed before another round started. It is reported once,
+   * labelled by the goal, as its held reminder turn would have been.
+   */
+  private goalStopped(sessionId: SessionId): void {
+    if (this.reminders.has(sessionId) || this.tracked.has(sessionId)) return
+    const goal = this.ownedGoal(sessionId)
+    if (goal === undefined || (this.reported.has(sessionId) && this.reported.get(sessionId) === goal.view.createdAt)) return
+    this.trackReminder(sessionId, () => goalLabel(goal.view.objective), '⏰')
+    if (!this.reminders.has(sessionId)) return
+    this.held.set(sessionId, { outcome: 'completed', detail: undefined })
+    this.settle(sessionId)
+  }
+
+  /** The Session's goal when a completion check owns it; a goal that cannot be read counts as not owned. */
+  private ownedGoal(sessionId: SessionId): NonNullable<ReturnType<HostServices['goal']>> | undefined {
+    try {
+      const goal = this.deps.host.goal(sessionId)
+      return goal?.owned() === true ? goal : undefined
+    } catch (error: unknown) {
+      this.deps.logger.warn(`event-bus: could not read the goal of Session ${sessionId}: ${errorText(error)}`)
+      return undefined
+    }
+  }
+
+  /** Whether a completion check owns the Session's goal and that goal is still active. */
+  private ownedGoalActive(sessionId: SessionId): boolean {
+    return this.ownedGoal(sessionId)?.view.phase === 'active'
   }
 
   /** Whether the Session's goal will run another automatic round after this turn. */
@@ -236,17 +284,9 @@ export class TurnObserver {
    */
   private goalRound(sessionId: SessionId): void {
     if (this.held.delete(sessionId) || this.reminders.has(sessionId) || this.tracked.has(sessionId)) return
-    let goal: ReturnType<HostServices['goal']>
-    try {
-      goal = this.deps.host.goal(sessionId)
-      if (goal?.owned() !== true) return
-    } catch (error: unknown) {
-      this.deps.logger.warn(`event-bus: could not read the goal of Session ${sessionId}: ${errorText(error)}; its goal round is not followed`)
-      return
-    }
-    const objective = goal.view.objective
-    const label = objective.replace(/:.*$/su, '').slice(0, 80)
-    this.trackReminder(sessionId, () => label, '⏰')
+    const goal = this.ownedGoal(sessionId)
+    if (goal === undefined) return
+    this.trackReminder(sessionId, () => goalLabel(goal.view.objective), '⏰')
   }
 
   /**
