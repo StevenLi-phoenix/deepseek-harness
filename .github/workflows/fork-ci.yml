@@ -88,6 +88,7 @@ jobs:
       - name: Run the fork's script checks
         run: |
           node fork/deploy/check-owner-names.mjs
+          python3 fork/deploy/check-github-identity.py
           fork/deploy/check-deploy-dsh.sh
           fork/deploy/check-self-upgrade.sh
           fork/deploy/check-prune-builds.sh

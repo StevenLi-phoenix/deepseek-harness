@@ -1,6 +1,7 @@
 #!/bin/bash
 # Offline regression check of migrate-home.py and chromium-secrets.cjs in throwaway directories (no ssh, no docker): a
-# full copy leaves out the Chromium locks and caches and keeps the profile data; a copy over an earlier one sends only
+# full copy leaves out the Chromium locks and caches, the macOS programs in bin and virtualenvs, and keeps the profile
+# data, the agent's scripts, the course repository, the collector and the ledgers; a copy over an earlier one sends only
 # the missing and different entries, deletes the extra ones, and then compares equal; `remove` never follows a link out
 # of the root; the re-encryption turns macOS mock-keychain values into Linux ones once, keeps the journal, and `verify`
 # accepts the re-encrypted databases. Needs python3, tar, and node with node:sqlite (22.13+).
@@ -32,6 +33,14 @@ for f in "$P/Default/Cache/Cache_Data/f" "$P/Default/Code Cache/js/f" "$P/Shader
   echo "$f" > "$f"
 done
 ln -s otherhost-123 "$P/SingletonLock"; ln -s 42 "$P/SingletonCookie"; ln -s /tmp/x/SingletonSocket "$P/SingletonSocket"
+# The agent's scripts, a course repository with its virtualenv, the collector beside the local models, and the ledgers.
+mkdir -p "$SRC/bin" "$SRC/Codes/course/.venv-tch/lib" "$SRC/opt/courses-collector" "$SRC/opt/models" "$SRC/logs/dsh-sync-conflict"
+for f in "$SRC/bin/claude-dsh" "$SRC/bin/agent-script" "$SRC/bin/macmon" "$SRC/Codes/course/notes.md" "$SRC/Codes/course/.venv-tch/pyvenv.cfg" \
+  "$SRC/Codes/course/.venv-tch/lib/f" "$SRC/opt/courses-collector/run.py" "$SRC/opt/models/weights" "$SRC/logs/repair-queue.md" \
+  "$SRC/logs/.self-improve-triage.json" "$SRC/logs/dsh-sync-conflict/a.txt" "$SRC/logs/repair-queue-done.archive-1.md" "$SRC/logs/stdout.log"; do
+  echo "$f" > "$f"
+done
+ln -s /Applications/Godot.app/Contents/MacOS/Godot "$SRC/bin/godot"
 
 # A full copy.
 helper stream --home "$SRC" --uid "$U" --gid "$G" | tar -x -f - -C "$DEST"
@@ -45,6 +54,13 @@ for kept in "Local State" Default/Preferences "Default/Local Storage/leveldb/000
   [ -f "$D/$kept" ] || fail "the copy lacks $kept"
 done
 [ ! -e "$DEST/work/node_modules" ] && [ ! -e "$DEST/.dsh/run" ] || fail "the copy holds node_modules or .dsh/run"
+for gone in bin/macmon bin/godot Codes/course/.venv-tch opt/models logs/stdout.log; do
+  [ ! -e "$DEST/$gone" ] && [ ! -L "$DEST/$gone" ] || fail "the copy holds $gone"
+done
+for kept in bin/claude-dsh bin/agent-script Codes/course/notes.md opt/courses-collector/run.py logs/repair-queue.md \
+  logs/.self-improve-triage.json logs/dsh-sync-conflict/a.txt logs/repair-queue-done.archive-1.md; do
+  [ -f "$DEST/$kept" ] || fail "the copy lacks $kept"
+done
 
 # A copy over the earlier one: the source changed, and a run on the destination left files behind.
 echo new > "$SRC/work/a/new"; echo changed >> "$SRC/work/a/change"; rm "$SRC/work/a/drop"; chmod 600 "$SRC/work/a/keep"

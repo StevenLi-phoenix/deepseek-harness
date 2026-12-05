@@ -11,6 +11,9 @@ One script, three entry points chosen by the name it is called under:
 
 Calls that carry no repository (`gh api graphql`, `gh search`, `gh auth`) act as the owner.
 
+The real gh is `DSH_REAL_GH` when set, else the first of `REAL_GH_CANDIDATES` that exists (Homebrew's on the mini,
+Debian's in the container image), never this script.
+
 The map is `<profile dir>/github-identity.json` (profile dir = `$DSH_PROFILE_DIR`, set by the host for shell calls,
 else `<DSH_HOME>/profiles/event`): `{"app": {"id": N, "privateKey": "<file under DSH_HOME>"}, "default": "owner",
 "bot": ["owner/repo", "org/*"]}`. A profile without the file acts as the owner everywhere. A repository the map
@@ -34,7 +37,9 @@ import urllib.error
 import urllib.request
 from typing import Optional
 
-REAL_GH = os.environ.get("DSH_REAL_GH", "/opt/homebrew/bin/gh")
+# Where the real gh lives: Homebrew on the mini, Debian's package in the container image. The host's shell tool passes
+# no `DSH_*` variable to the commands it runs, so the agent's shell cannot rely on `DSH_REAL_GH`.
+REAL_GH_CANDIDATES = ("/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh")
 REFRESH_MARGIN_S = 300
 API = "https://api.github.com"
 REPO_RE = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?"
@@ -42,6 +47,24 @@ REPO_RE = r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?"
 
 class IdentityError(Exception):
     """A bot repository could not get its token; the caller must stop rather than act as the owner."""
+
+
+def real_gh(env: Optional[dict] = None, candidates: tuple = REAL_GH_CANDIDATES, self_path: str = __file__) -> str:
+    """The real gh: `DSH_REAL_GH` when set, else the first existing executable of `candidates`; never this script.
+
+    Exits with a one-line message naming what was tried when there is none, or when `DSH_REAL_GH` names this script.
+    """
+    env = os.environ if env is None else env
+    own = os.path.realpath(self_path)
+    explicit = env.get("DSH_REAL_GH")
+    if explicit:
+        if os.path.realpath(explicit) == own:
+            sys.exit(f"github-identity: DSH_REAL_GH={explicit} is this shim; set it to the gh binary itself")
+        return explicit
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and os.path.realpath(candidate) != own:
+            return candidate
+    sys.exit(f"github-identity: no gh found at {', '.join(candidates)}; install gh there or set DSH_REAL_GH to its path")
 
 
 def dsh_home() -> str:
@@ -185,7 +208,8 @@ def run_gh(args: list) -> None:
         except IdentityError as error:
             sys.exit(f"github-identity: {repo} acts as the GitHub App bot, and no token could be minted: {error}")
         env.pop("GITHUB_TOKEN", None)
-    os.execve(REAL_GH, [REAL_GH, *args], env)
+    gh = real_gh()
+    os.execve(gh, [gh, *args], env)
 
 
 def run_credential(operation: str) -> None:
@@ -203,7 +227,7 @@ def run_credential(operation: str) -> None:
                 sys.exit(f"github-identity: {repo} acts as the GitHub App bot, and no token could be minted: {error}")
             sys.stdout.write(f"username=x-access-token\npassword={token}\n")
         return
-    delegated = subprocess.run([REAL_GH, "auth", "git-credential", operation], input=request, text=True, check=False)
+    delegated = subprocess.run([real_gh(), "auth", "git-credential", operation], input=request, text=True, check=False)
     sys.exit(delegated.returncode)
 
 

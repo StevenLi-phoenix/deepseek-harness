@@ -2,9 +2,9 @@
 # The fork event service as a Linux image (fork/deploy/RUNBOOK.md, "Linux container host").
 # The build stage runs the mini's install chain (fork/deploy/upgrade.sh): build, pack, install-app.sh into a fresh prefix,
 # install-fork-files.sh, check-setup-profile.sh; then the home copy's offline check and the Linux deployment layer. The
-# runtime stage holds only that prefix, the system tools the plugins run, and the Chromium the headless-browser plugin
-# launches. Fork image CI (.github/workflows/fork-image.yml) builds it from the
-# repository root:  docker build -f fork/deploy/container/Dockerfile --build-arg DSH_COMMIT=<full sha> .
+# runtime stage holds only that prefix, the system tools the plugins and the agent's shell run, and the Chromium the
+# headless-browser plugin launches. Fork image CI (.github/workflows/fork-image.yml) builds it from the repository root:
+#   docker build -f fork/deploy/container/Dockerfile --build-arg DSH_COMMIT=<full sha> .
 ARG NODE_VERSION=24.23.0
 ARG DEBIAN_RELEASE=trixie
 
@@ -49,13 +49,39 @@ ARG DSH_COMMIT
 LABEL org.opencontainers.image.source="https://github.com/StevenLi-phoenix/deepseek-harness" \
       org.opencontainers.image.description="DSH fork event service" \
       org.opencontainers.image.revision="${DSH_COMMIT}"
+ARG TARGETARCH
+ARG UV_VERSION=0.13.13
+ARG UV_SHA256_AMD64=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+ARG UV_SHA256_ARM64=0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-# What the plugins and the agent's shell run: git and gh (job tools, github-identity.py with python3 and openssl), tmux
-# (cc-bridge), ffmpeg (voice), zstd, ps (headless-browser finds its Chromium), ripgrep, curl (the kaorou subscription's
-# and the skills' HTTP checks of the services on the mini), and CJK fonts for Chinese pages.
+# What the plugins run: git and gh (job tools, github-identity.py with python3 and openssl), tmux (cc-bridge), ffmpeg
+# (voice), zstd, ps (headless-browser finds its Chromium), ripgrep, curl (the kaorou subscription's and the skills' HTTP
+# checks of the services on the mini), and CJK fonts for Chinese pages.
+# What the agent's shell runs in its tasks (check-agent-tools.sh, run below, fails the build without any of them): JSON,
+# archives and bytes (jq, unzip, zip, xxd, file, less), ssh and rsync, lsof, PDFs (poppler's pdftotext, pdfinfo and
+# pdftoppm; ghostscript; mupdf's mutool; pandoc), sqlite3, bc, dig and ping, and Python with pip, venv and the modules
+# its scripts import (lxml, pikepdf, PIL, pypdf, requests, yaml). Debian's pip refuses system-wide installs (PEP 668);
+# the agent installs more into a virtualenv or with uv.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git gh tmux ffmpeg zstd python3 openssl procps ripgrep fonts-noto-cjk \
+      jq unzip zip xxd file less openssh-client rsync lsof poppler-utils ghostscript mupdf-tools pandoc sqlite3 bc dnsutils iputils-ping \
+      python3-pip python3-venv python3-lxml python3-pikepdf python3-pil python3-pypdf python3-requests python3-yaml \
  && rm -rf /var/lib/apt/lists/*
+# pnpm: corepack's shims in /usr/local/bin, which download the pnpm a project's packageManager names (or corepack's
+# known-good version) into $HOME/.cache/node/corepack on first use, verified against the npm registry's signatures. A
+# version prepared in the image would sit on the read-only root filesystem, where corepack cannot add the other
+# versions projects pin; the home volume keeps each download across restarts.
+# uv and uvx: a pinned release, checked against its SHA-256 before it is unpacked.
+RUN corepack enable \
+ && case "${TARGETARCH:-amd64}" in \
+      amd64) uv_arch=x86_64; uv_sha=${UV_SHA256_AMD64} ;; \
+      arm64) uv_arch=aarch64; uv_sha=${UV_SHA256_ARM64} ;; \
+      *) echo "Dockerfile: no uv checksum for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSLo /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${uv_arch}-unknown-linux-gnu.tar.gz" \
+ && echo "${uv_sha}  /tmp/uv.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${uv_arch}-unknown-linux-gnu/uv" "uv-${uv_arch}-unknown-linux-gnu/uvx" \
+ && rm /tmp/uv.tar.gz
 COPY --from=build /opt/dsh/app /opt/dsh/app
 # The Chromium build of the playwright-core that headless-browser pins, with its system libraries.
 RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dirname, join } = require('node:path'); \
@@ -66,19 +92,31 @@ RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dir
  && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 # The service account keeps the mini's name, uid aside, and its home path: the fork bundles name /Users/dsh-runtime/...
 # workspaces, and a home copied from the mini lands at the same paths.
+# Scripts written on the mini load the build from /Users/Shared/dsh/current (its playwright-core, for one); here that
+# path is a link to the image's build.
 RUN groupadd --system --gid 10001 dsh-runtime \
  && useradd --system --uid 10001 --gid 10001 --home-dir /Users/dsh-runtime --no-create-home --shell /bin/bash dsh-runtime \
- && install -d -o 10001 -g 10001 -m 700 /Users/dsh-runtime
-COPY fork/deploy/container/entrypoint.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml /opt/dsh/container/
+ && install -d -o 10001 -g 10001 -m 700 /Users/dsh-runtime \
+ && install -d -m 755 /Users/Shared/dsh \
+ && ln -s /opt/dsh/app /Users/Shared/dsh/current
+COPY fork/deploy/container/entrypoint.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml fork/deploy/container/check-agent-tools.sh /opt/dsh/container/
 COPY --from=build /opt/dsh/container/linux-layer /opt/dsh/container/linux-layer
 COPY fork/deploy/home.cordis.patch.yml /opt/dsh/container/home.cordis.patch.yml
+# PATH: the gh shim in .dsh/bin, then the system directories, then the agent's own scripts (~/bin) and user-level tools
+# (~/.local/bin) last, so nothing placed in the home shadows a system tool or the shim.
 ENV HOME=/Users/dsh-runtime \
     DSH_HOME=/Users/dsh-runtime/.dsh \
     DSH_AGENTS_HOME=/Users/dsh-runtime/.agents \
     DSH_REAL_GH=/usr/bin/gh \
-    PATH=/Users/dsh-runtime/.dsh/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    PATH=/Users/dsh-runtime/.dsh/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/dsh-runtime/bin:/Users/dsh-runtime/.local/bin \
     LANG=C.UTF-8
 USER 10001:10001
+# The agent's tool list, as the service user with a throwaway HOME: anything written to /Users/dsh-runtime here would
+# be copied into a new home volume.
+RUN home=$(mktemp -d) \
+ && HOME="$home" /opt/dsh/container/check-agent-tools.sh \
+ && rm -rf "$home"
 WORKDIR /Users/dsh-runtime
 EXPOSE 3081
 ENTRYPOINT ["/opt/dsh/container/entrypoint.sh"]
