@@ -7,7 +7,7 @@ token 由脚本自己从 ~/.dsh/.env 的 SERVICE_OPS_TOKEN 取，不进命令行
 用法：
   service-ops <服务> status
   service-ops <服务> logs
-  service-ops <服务> restart
+  service-ops <服务> restart [dry-run]      dry-run 只报告会执行什么，不重启
   service-ops <服务> deploy <40 位 SHA>
 """
 import json
@@ -39,10 +39,13 @@ def out(obj, code):
 
 
 def main(argv):
-    if len(argv) < 2 or argv[1] not in TIMEOUT or (argv[1] == "deploy") != (len(argv) == 3) or len(argv) > 3:
+    verb = argv[1] if len(argv) >= 2 else ""
+    valid = (len(argv) == 2 and verb in ("status", "logs", "restart")) or (len(argv) == 3 and verb == "deploy") \
+        or (len(argv) == 3 and verb == "restart" and argv[2] == "dry-run")
+    if not valid:
         out({"ok": False, "outcome": "usage", "message": __doc__.strip()}, 2)
-    name, verb = argv[0], argv[1]
-    path = f"/v1/services/{name}/{verb}" + (f"/{argv[2]}" if verb == "deploy" else "")
+    name = argv[0]
+    path = f"/v1/services/{name}/{verb}" + (f"/{argv[2]}" if len(argv) == 3 else "")
     secret = token()
     if not secret:
         out({"ok": False, "outcome": "no-token", "message": f"{ENV_FILE} 里没有 SERVICE_OPS_TOKEN；告诉主人"}, 1)

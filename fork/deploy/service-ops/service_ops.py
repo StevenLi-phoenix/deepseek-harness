@@ -485,7 +485,9 @@ class Ops:
         remote = svc.remote
         assert remote is not None
         busy = self.ssh(remote, remote.busy, timeout=60)
-        turn_running = "BUSY" in busy.stdout.split()
+        words = busy.stdout.split()
+        # None: the check could not tell (container down, node failing); a restart then goes ahead, since that is the repair.
+        turn_running = True if "BUSY" in words else False if "IDLE" in words else None
         would_run = [f"ssh {remote.host}: {remote.restart.strip()}"]
         if dry_run:
             live = self.probe_remote(svc)
