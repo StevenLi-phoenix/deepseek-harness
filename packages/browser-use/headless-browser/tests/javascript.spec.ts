@@ -5,13 +5,33 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { isIllegalReturn, pinnedExpression, screenValue, scriptOutcome } from '../src/javascript.ts'
+import { isEmptyResult, isIllegalReturn, pinnedExpression, screenValue, scriptOutcome } from '../src/javascript.ts'
 
 describe('pinning a run to its page', () => {
   it('checks the origin of a web page and the whole address of any other, then runs the script in a labelled block', () => {
     expect(pinnedExpression('https://shop.example.com/cart?x=1', '_n1', 'document.title'))
       .toBe('if(location.origin!=="https://shop.example.com")throw"_n1";_n1:{document.title;break _n1}')
     expect(pinnedExpression('about:blank', '_n2', '1')).toBe('if(location.href!=="about:blank")throw"_n2";_n2:{1;break _n2}')
+  })
+})
+
+describe('telling an empty result from something', () => {
+  it('counts undefined, null, false, zero, not-a-number, blank text, [] and {} as empty, and anything else as something', () => {
+    const empties = [
+      undefined, { type: 'undefined' }, { type: 'object', subtype: 'null', value: null }, { type: 'boolean', value: false },
+      { type: 'number', value: 0 }, { type: 'number', unserializableValue: 'NaN' }, { type: 'number', unserializableValue: '-0' },
+      { type: 'bigint', unserializableValue: '0n' }, { type: 'string', value: '' }, { type: 'string', value: ' \n' },
+      { type: 'object', subtype: 'array', value: [] }, { type: 'object', value: {} },
+    ]
+    for (const result of empties) expect(isEmptyResult(result)).toBe(true)
+    const somethings = [
+      { type: 'boolean', value: true }, { type: 'number', value: 3 }, { type: 'number', unserializableValue: 'Infinity' },
+      { type: 'string', value: 'new message' }, { type: 'object', subtype: 'array', value: [0] }, { type: 'object', value: { a: 1 } },
+      { type: 'object', subtype: 'node', value: {} }, { type: 'function', description: 'f()' }, { type: 'object', description: 'Window' },
+    ]
+    for (const result of somethings) expect(isEmptyResult(result)).toBe(false)
+    expect(scriptOutcome({ result: { type: 'object', subtype: 'array', value: [] } }, '_n')).toEqual({ kind: 'value', text: '[]', empty: true })
+    expect(scriptOutcome({ result: { type: 'string', value: 'hi' } }, '_n')).toEqual({ kind: 'value', text: 'hi', empty: false })
   })
 })
 

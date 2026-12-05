@@ -148,9 +148,10 @@ export interface Config {
   tabIdleMinutes?: number
   /**
    * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
-   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
-   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
-   * action behind the guard. The job-application browser never offers it.
+   * does, and script checks in `headless_browser_wait`. A script runs as the page itself: it can press a control the
+   * action guard would refuse by name or visibility, and the guard only holds the site boundary for the URLs written in
+   * it. Turn it off to keep every page action behind the guard; the wait then checks by selector only. The
+   * job-application browser never offers it.
    * @default true
    */
   javascript?: boolean

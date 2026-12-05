@@ -24,6 +24,7 @@ import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
 import { registerInputTools } from './input-tools.ts'
+import { registerWaitTool } from './wait-tool.ts'
 import { BrowserSettings } from './settings.ts'
 import { AuditLog } from './audit.ts'
 import { mountAuditRoutes } from './audit-routes.ts'
@@ -220,6 +221,8 @@ export function apply(ctx: Context, config: Config): void {
   registerElementTools(ctx, { browser, takeover }, offer)
 
   registerInputTools(ctx, { browser, takeover }, offer)
+
+  registerWaitTool(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
   registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 

@@ -693,7 +693,7 @@ describe('the job-apply browser scope', () => {
     expect([...definitions.keys()].sort()).toEqual([
       'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
       'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
-      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'read_image',
+      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
     ])
     expect(Object.keys(tool('headless_browser_open').parameters['properties'] as object)).toEqual(['url'])
     expect(tool('headless_browser_open').parameters['required']).toEqual(['url'])
@@ -711,9 +711,30 @@ describe('the job-apply browser scope', () => {
     expect([...definitions.keys()].sort()).toEqual([
       'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
       'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
-      'read_image',
+      'headless_browser_wait', 'read_image',
     ])
-    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 10')
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 11')
+  })
+
+  it('lets a read-only worker wait on an owned tab by selector only, never by page script', async () => {
+    const { tool, call, browser } = await mount({ readOnly: true })
+    const waits: unknown[] = []
+    Object.assign(browser, {
+      waitForPage: async (request: unknown) => {
+        waits.push(request)
+        return { kind: 'met', url: 'https://app.joinhandshake.com/inbox', text: '["New message"]', waitedMs: 1_200 }
+      },
+    })
+    expect(Object.keys(tool('headless_browser_wait').parameters['properties'] as object).sort())
+      .toEqual(['interval', 'seconds', 'selector', 'tab', 'timeout', 'until'])
+    expect(tool('headless_browser_wait').parameters['required']).toEqual(['tab'])
+    expect(await call('headless_browser_wait', { tab: 't1', selector: '.thread' })).toEqual({
+      owner: 'worker',
+      result: { met: true, waited: 1.2, result: { untrusted: 'https://app.joinhandshake.com', content: '["New message"]' } },
+    })
+    expect(waits).toEqual([{ check: { kind: 'selector', selector: '.thread' }, until: 'non_empty', timeoutMs: 270_000, intervalMs: 1_000, allowOrigin: false, tabId: 't1' }])
+    expect(await call('headless_browser_wait', { tab: 't1', code: 'document.forms[0].submit()' })).toEqual({ error: 'unsupported job-apply browser arguments' })
+    expect(waits).toHaveLength(1)
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {

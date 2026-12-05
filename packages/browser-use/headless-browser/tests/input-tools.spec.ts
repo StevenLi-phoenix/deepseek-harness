@@ -81,7 +81,7 @@ function setup(overrides: Partial<InputToolBrowser> = {}) {
 describe('input tool registration', () => {
   it('registers the key tool with output schemas the pipeline accepts, and removes it on dispose', () => {
     const bench = setup()
-    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_wait', 'headless_browser_resize', 'headless_browser_focus_tab'])
+    expect([...bench.definitions.keys()]).toEqual(['headless_browser_key', 'headless_browser_hover', 'headless_browser_drag', 'headless_browser_resize', 'headless_browser_focus_tab'])
     for (const definition of bench.definitions.values()) expect(() => { assertSupportedJsonSchema(definition.output.schema) }).not.toThrow()
     expect(bench.definitions.get('headless_browser_key')?.presentCall?.({ text: 'ctrl+a' })).toEqual({ card: 'generic', title: 'Press ctrl+a', kind: 'execute' })
     const hover = bench.definitions.get('headless_browser_hover')
@@ -89,7 +89,6 @@ describe('input tool registration', () => {
       'Hover over #menu', 'Hover over ref_3', 'Hover over (10, 20)', 'Hover over (10, 0)', 'Hover over a point',
     ].map(title => ({ card: 'generic', title, kind: 'execute' })))
     expect(bench.definitions.get('headless_browser_drag')?.presentCall?.({ x: 1, y: 2, toX: 3, toY: 4 })).toEqual({ card: 'generic', title: 'Drag (1, 2) to (3, 4)', kind: 'execute' })
-    expect(bench.definitions.get('headless_browser_wait')?.presentCall?.({ seconds: 1.5 })).toEqual({ card: 'generic', title: 'Wait 1.5 s', kind: 'other' })
     const resize = bench.definitions.get('headless_browser_resize')
     expect(resize?.presentCall?.({ width: 390, height: 844 })).toEqual({ card: 'generic', title: 'Resize to 390x844', kind: 'execute' })
     expect(bench.definitions.get('headless_browser_focus_tab')?.presentCall?.({ tab: 't2' })).toEqual({ card: 'generic', title: 'Bring t2 to the front', kind: 'execute' })
@@ -202,29 +201,6 @@ describe('headless_browser_drag', () => {
       },
     })
     expect(await refused.call('headless_browser_drag', { x: 10, y: 20, toX: 300, toY: 20 })).toMatchObject({ blocked: { rule: 'sensitive' } })
-  })
-})
-
-describe('headless_browser_wait', () => {
-  it('waits the seconds it names, while the user holds control too, and refuses a wait out of range', async () => {
-    const bench = setup()
-    bench.takeover.take('sign in')
-    const started = Date.now()
-    expect(await bench.call('headless_browser_wait', { seconds: 0.05 })).toEqual({ waited: 0.05 })
-    expect(Date.now() - started).toBeGreaterThanOrEqual(40)
-    for (const seconds of [-1, 10.5]) {
-      expect(await bench.call('headless_browser_wait', { seconds })).toEqual({ error: 'seconds must be 0 to 10' })
-    }
-  })
-
-  it('stops waiting when the call is cancelled', async () => {
-    const bench = setup()
-    const definition = bench.definitions.get('headless_browser_wait')
-    if (definition === undefined) throw new Error('no wait tool')
-    const controller = new AbortController()
-    const waiting = definition.execute({ seconds: 10 }, { ...EXEC, signal: controller.signal })
-    controller.abort()
-    expect(await waiting).toMatchObject({ error: expect.stringContaining('waiting failed') as string })
   })
 })
 

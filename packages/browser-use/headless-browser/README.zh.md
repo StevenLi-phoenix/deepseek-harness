@@ -266,7 +266,9 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
 | [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
-| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
+| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
+| [`src/wait-tool.ts`](src/wait-tool.ts) | `headless_browser_wait`：选择器或脚本检查，或短暂停顿 |
+| [`src/wait.ts`](src/wait.ts) | 页面等待循环：等待何时满足、超时或停止，以及哪些失败的检查会重试 |
 | [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console`、`headless_browser_network` 和 `headless_browser_javascript` |
 | [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
@@ -413,11 +415,25 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_wait`（`seconds`，0 到 10，和 Claude in Chrome 的等待一样）不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`；调用被取消时停止等待。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`、`focusWindow`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；`focusWindow` 还会恢复并提起有界面浏览器的窗口，加上 `window: "raised"`，没有窗口时为 `window: "headless"`。未打开的标签页回答错误。
+`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`、`focusWindow`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；`focusWindow` 还会恢复并提起有界面浏览器的窗口，加上 `window: "raised"`，没有窗口时为 `window: "headless"`。未打开的标签页回答错误。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多六个工具定义；结果是一个短对象。
+挂载本包的作用域里，每次请求多五个工具定义；结果是一个短对象。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 等待工具
+
+#### 模型看到什么
+
+`headless_browser_wait` 用一次调用等待页面，所以模型在等新聊天消息、等上传或任务完成、等结果渲染时只花一轮，而不是每看一次花一轮。它的描述列出这些场景，并把可能要等几小时、或必须活过本轮的等待交给 `monitor_start` 或定时任务。给 `selector` 时，每次检查读取该选择器匹配元素去掉首尾空白的可见文本；给 `code` 时（只在提供 `headless_browser_javascript` 时出现），每次检查像那个工具一样运行脚本，页面固定和结果筛查也一样，守卫和写入检查在整个等待开始前只做一次。检查每 `interval` 秒运行一次（默认 1，0.2 到 300），最多等 `timeout` 秒（默认 270，最多 3300），在 `tab` 指定的标签页上，没给时用等待开始时的活动标签页。`until: "non_empty"`（默认）时，只要结果不是 `undefined`、`null`、`false`、0、非数值、空白文本、`[]` 或 `{}` 就返回；`until: "changed"` 时，结果和第一次不同就返回。它回答 `{ "met": true, "waited": 41.3, "result": { "untrusted": "<origin>", "content": "[\"ada: lunch?\"]" } }`；超时先到时回答 `{ "met": false, "waited": 270 }`，等待变化时带上 `last`，再调用一次就接着等。检查抛出异常时以 `{ "waited": 3, "threw": { … } }` 结束等待；页面被导航替换的检查会重试，最多连续三次；标签页一直停在别的站点，或某次检查超过 40 秒，以错误结束。调用被取消、标签页关闭、浏览器关闭或用户接管浏览器，都会停止检查。只给 `seconds`（0 到 10，和 Claude in Chrome 的等待一样）时只暂停、不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`。求职浏览器（包括只读的）只提供选择器形式。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义，`javascript` 打开时多出 `code` 和 `allowOrigin`。结果是检查的文本（上限 20000 个字符）和等待的秒数；等待本身不花 token。
 
 #### KV Cache 影响
 
@@ -504,6 +520,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **旁白需要安全页面和 key** —— 浏览器只给 HTTPS 或 localhost 页面麦克风权限；其他情况下录制只有动作、没有旁白。转写会把音频发到 `transcribeBaseUrl`；`transcribeKeyEnv` 里没有 key 时转写失败，设好 key 后用 `headless_browser_retranscribe_recording` 重新转写。
 - **示范捕获脚本留在页面里** —— 录制结束后，捕获脚本仍装在它到过的页面里，录制器丢弃它之后发来的内容；新页面或浏览器重启后就没有了。
 - **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
+- **取消等待时当前检查会先跑完** —— 取消页面等待后不再开始新的检查，但页面里正在运行的检查会先跑完，最多 40 秒。检查只读顶层页面，不读嵌入的 frame。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。
 - **守卫是保守的** —— 敏感名称表按词匹配，所以「Submit search」「Delete draft」也要主人确认；一次确认就是永不放过真实付款的代价。可见性评分读的是计算样式和几何，封闭 shadow root 里的元素无法做命中测试，会被拒绝。

@@ -63,8 +63,8 @@
   en: bb520d50e9ccf6c4
   zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: ffa42321248af4a6
-  zh: acf0c74c27ebe2da
+  en: d031ba2c7833114e
+  zh: 9914802b9aa4d766
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -147,12 +147,24 @@
   en: 4331c72f044923af
   zh: ecca58c3f4e35ce2
 /deepseek-ai-dsh-headless-browser/model-experience/input-tools/what-the-model-sees:
-  en: 87ed7d69cf403484
-  zh: 08d5041bace2ee4d
+  en: 88a2871a5f728de0
+  zh: f6402df4106e1885
 /deepseek-ai-dsh-headless-browser/model-experience/input-tools/token-effect:
-  en: eebe84759fbedb92
-  zh: fbdfa7267ef8ed82
+  en: f0767593adb9391b
+  zh: b394a4abe112027a
 /deepseek-ai-dsh-headless-browser/model-experience/input-tools/kv-cache-effect:
+  en: 7d4914dd8961ea36
+  zh: 5af2107448c78ee5
+/deepseek-ai-dsh-headless-browser/model-experience/wait-tool:
+  en: bf19128c8fb1d1b2
+  zh: 8eb6240cbb757974
+/deepseek-ai-dsh-headless-browser/model-experience/wait-tool/what-the-model-sees:
+  en: 4c8df6285e3e83a7
+  zh: 8e5ee3039836a133
+/deepseek-ai-dsh-headless-browser/model-experience/wait-tool/token-effect:
+  en: 7edfa31d4adeb9be
+  zh: a1c81c6d8e3326ca
+/deepseek-ai-dsh-headless-browser/model-experience/wait-tool/kv-cache-effect:
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/model-experience/debugging-tools:
@@ -216,8 +228,8 @@
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: 1b8c7bdb2271efde
-  zh: cf34380674713651
+  en: d5b09d270af521b1
+  zh: fd64890286f5bcea
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

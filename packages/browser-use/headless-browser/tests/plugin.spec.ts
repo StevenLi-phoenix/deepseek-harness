@@ -48,9 +48,9 @@ const TOOL_NAMES = [
   'headless_browser_key',
   'headless_browser_hover',
   'headless_browser_drag',
-  'headless_browser_wait',
   'headless_browser_resize',
   'headless_browser_focus_tab',
+  'headless_browser_wait',
   'headless_browser_console',
   'headless_browser_network',
   'headless_browser_javascript',
@@ -422,6 +422,17 @@ describe('headless-browser plugin', () => {
       stoppedAt: 3,
       skipped: 1,
     })
+  }, 120_000)
+
+  it.skipIf(!AVAILABLE)('waits in one call until a page shows a new message, and reports a timeout as not met', async () => {
+    const app = await mount({ web: false })
+    const page = 'data:text/html,<title>chat</title><ul id="m"></ul><script>setTimeout(() => { document.getElementById("m").innerHTML = "<li>ada: lunch?</li>" }, 700)</script>'
+    const { tab } = await app.call('headless_browser_open', { url: page }) as { tab: string }
+    expect(await app.call('headless_browser_wait', { selector: 'li', interval: 0.2, tab })).toMatchObject({
+      met: true, result: { content: '["ada: lunch?"]' },
+    })
+    expect(await app.call('headless_browser_wait', { code: 'document.querySelectorAll("li").length > 1', timeout: 0.5, interval: 0.2 }))
+      .toEqual({ met: false, waited: expect.any(Number) as number })
   }, 120_000)
 
   it.skipIf(!AVAILABLE)('uploads a screenshot the snapshot tool saved to a file input, and no other file', async () => {
