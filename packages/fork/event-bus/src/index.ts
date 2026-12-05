@@ -254,6 +254,8 @@ export class EventBus extends Service {
     })
 
     ctx.on('session/event', (session, event) => { this.turns.observe(session, event) })
+    // A goal whose automatic continuation stops without a durable change (an error, a restart edge) releases a held report.
+    ctx.on('goal/activation-changed', ({ sessionId }) => { this.turns.settle(sessionId) })
   }
 
   /**

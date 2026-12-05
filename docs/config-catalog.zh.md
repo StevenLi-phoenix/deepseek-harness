@@ -2778,7 +2778,7 @@ export interface MailWatch {
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/goal/goal/src/index.ts:169`](../packages/goal/goal/src/index.ts)
+- `source`: [`packages/goal/goal/src/index.ts:171`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
@@ -6908,7 +6908,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-courses`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-courses/src/index.ts:36`](../packages/fork/tool-courses/src/index.ts)
+- `source`: [`packages/fork/tool-courses/src/index.ts:40`](../packages/fork/tool-courses/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
@@ -6925,7 +6925,27 @@ export interface Config {
   collectorTimeoutMs: number
   /** Most bytes of the collector's printed output kept for the answer, per stream. */
   collectorOutputBytes: number
+  /** Course sync schedules whose runs are held open until the collector's report shows nothing left to do. */
+  completion: {
+    /** The schedules and the report that judges each one's runs; none holds no run open. */
+    schedules: HeldSchedule[]
+    /** Continuation rounds one run may take after its first turn before it ends with what is still outstanding. */
+    maxRounds: number
+    /** Most characters of the outstanding list one continuation carries, and of the final summary. */
+    listChars: number
+  }
 }
+
+/** One schedule whose runs are held open, and the report that judges them. */
+export interface HeldSchedule {
+  /** The schedule task id, `schedule-<uuid>`. */
+  readonly id: string
+  /** The collector report that judges its runs. */
+  readonly report: HeldReport
+}
+
+/** One report of {@link HELD_REPORTS}. */
+export type HeldReport = typeof HELD_REPORTS[number]
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->
 

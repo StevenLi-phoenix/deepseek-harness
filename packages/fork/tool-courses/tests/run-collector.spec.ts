@@ -363,7 +363,12 @@ describe('courses_run_collector tool', () => {
     await expect(mount({ collectorDir: 'collector' })).rejects.toThrow('collectorDir must be an absolute path')
     await expect(mount({ collectorDir, reportsDir: 'reports' })).rejects.toThrow('reportsDir must be an absolute path')
     expect(ToolCourses.Config({} as ToolCourses.Config))
-      .toEqual({ timeoutMs: 20_000, collectorTimeoutMs: 1_200_000, collectorOutputBytes: 65_536 })
+      .toEqual({
+        timeoutMs: 20_000,
+        collectorTimeoutMs: 1_200_000,
+        collectorOutputBytes: 65_536,
+        completion: { schedules: [], maxRounds: 8, listChars: 8000 },
+      })
     expect(() => ToolCourses.Config({ collectorTimeoutMs: 59_999 } as ToolCourses.Config)).toThrow()
     expect(() => ToolCourses.Config({ collectorOutputBytes: 1023 } as ToolCourses.Config)).toThrow()
   })
