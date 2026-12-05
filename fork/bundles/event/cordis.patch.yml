@@ -742,8 +742,12 @@
             name: '@deepseek-ai/dsh-tool-qq'
           # The owner's course records: what is due, a search, one task, and the owner's progress and memos
           # (courses_set_progress, courses_save_memo); the submission status stays the platform sync's.
+          # courses_run_collector runs the collector installed in collectorDir with the headless browser's
+          # Brightspace and Gradescope sessions, which never reach the model.
           - id: tool-courses
             name: '@deepseek-ai/dsh-tool-courses'
+            config:
+              collectorDir: /Users/dsh-runtime/opt/courses-collector
           # The owner's Gmail accounts: search, read (as untrusted data), attachments, drafts, sends behind the
           # send gate of gmail, and label changes. Reading mail counts as strangers' words (turn-taint), so a send
           # after it waits for the owner.

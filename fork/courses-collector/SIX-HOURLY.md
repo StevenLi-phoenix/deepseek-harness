@@ -10,14 +10,7 @@ Deadlines and instructions move between daily runs, and the owner must hear it t
 
 ## What the run must achieve
 
-Run the launcher with the task areas and a report of its own, so the daily report stays intact:
-
-```sh
-/Users/dsh-runtime/opt/courses-collector/courses-collector-daily.sh --areas assignments,quizzes,gradescope \
-  --report "${DSH_HOME:-$HOME/.dsh}/data/courses/collector-report-assignments.json"
-```
-
-with `BS_COOKIE` and `GS_COOKIE` from `headless_browser_cookies` as in the daily run. Exit 0 means only that the report is complete; exit 2 means read the platforms yourself and say so.
+Run the collector with the task areas and a report of its own, so the daily report stays intact: `courses_run_collector` with `report: "assignments"` and `areas: ["assignments", "quizzes", "gradescope"]`. It writes `$DSH_HOME/data/courses/collector-report-assignments.json`; the tool gives the collector the browser's sessions, as in the daily run, so you never handle a cookie. `exit_code: 0` means only that the report is complete; an `error` means read the platforms yourself and say so. A rerun after `courses_capture_pages` keeps `report: "assignments"` and adds `merge_report: true`.
 
 The run is done when:
 

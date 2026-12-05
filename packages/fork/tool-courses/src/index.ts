@@ -8,7 +8,8 @@
  * owner says goes to progress and notes; dates and the submission status come only from a platform page read, the
  * course sync's or the agent's own headless-browser read through `courses_observe`. When the shared headless browser
  * is mounted too, `courses_capture_pages` reads the Brightspace list pages the courses collector asks for and writes
- * them to capture files the collector parses.
+ * them to capture files the collector parses, and, with `collectorDir` configured, `courses_run_collector` runs the
+ * collector with the browser's Brightspace and Gradescope sessions, which never reach the model.
  */
 
 import { isAbsolute } from 'node:path'
@@ -16,11 +17,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Courses } from '@deepseek-ai/dsh-courses'
 // Type-only: ctx.headlessBrowserJobBridge.
 import type {} from '@deepseek-ai/dsh-headless-browser'
-import { dshPath } from '@deepseek-ai/dsh-home-paths'
+import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { registerCapture } from './capture-pages.ts'
 import { deadlinesTool, findTool, getTool, syncTool } from './read-tools.ts'
 import { registerRead, registerWrite } from './register.ts'
+import { COLLECTOR_KILL_GRACE_MS, registerCollector } from './run-collector.ts'
 import { memoTool, observeTool, progressTool, syncRunTool } from './write-tools.ts'
 
 
@@ -30,29 +32,45 @@ export const name = 'tool-courses'
 /** Mounted inside an agent preset's scope, like other tool plugins. */
 export const inject = ['tools']
 
-/** Plugin configuration; it only affects `courses_capture_pages`. */
+/** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
 export interface Config {
   /** Absolute directory of the capture files; defaults to `$DSH_HOME/data/courses/captures`. */
   capturesDir?: string
   /** Deadline of one page, from opening it to a stable capture, in milliseconds. */
   timeoutMs: number
+  /** Absolute install directory of the courses collector; `courses_run_collector` registers only when it is set. */
+  collectorDir?: string
+  /** Absolute directory of the collector's report files; defaults to `$DSH_HOME/data/courses`. */
+  reportsDir?: string
+  /** Longest collector run, in milliseconds; the run is stopped after it. */
+  collectorTimeoutMs: number
+  /** Most bytes of the collector's printed output kept for the answer, per stream. */
+  collectorOutputBytes: number
 }
 
 /** Configuration schema. */
 export const Config: z<Config> = z.object({
   capturesDir: z.string().description('Absolute directory the page captures are written to, owner-only. Default: <DSH_HOME>/data/courses/captures.'),
   timeoutMs: z.natural().min(1000).max(120_000).default(20_000).description('Deadline of one page capture, from opening the page to a stable capture, in milliseconds.'),
+  collectorDir: z.string().description('Absolute install directory of the courses collector (holding courses-collector-daily.sh). courses_run_collector registers only when it is set.'),
+  reportsDir: z.string().description('Absolute directory of the collector report files. Default: <DSH_HOME>/data/courses.'),
+  collectorTimeoutMs: z.natural().min(60_000).max(3_600_000).default(1_200_000).description('Longest collector run, in milliseconds; the run is stopped after it.'),
+  collectorOutputBytes: z.natural().min(1024).max(1_048_576).default(16_384).description('Most bytes of the collector\'s printed output kept for the answer, per stream.'),
 })
 
 /**
  * Register the course tools once `ctx.courses` is mounted, and `courses_capture_pages` once the shared headless
- * browser is mounted as well.
+ * browser is mounted as well; `courses_run_collector` joins it when `collectorDir` is set.
  * @param ctx - the preset scope's context.
  * @param config - validated configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  if (config.capturesDir !== undefined && !isAbsolute(config.capturesDir)) throw new Error('tool-courses: capturesDir must be an absolute path')
+  for (const key of ['capturesDir', 'collectorDir', 'reportsDir'] as const) {
+    const value = config[key]
+    if (value !== undefined && !isAbsolute(value)) throw new Error(`tool-courses: ${key} must be an absolute path`)
+  }
   const settings = { capturesDir: config.capturesDir ?? dshPath('data', 'courses', 'captures'), timeoutMs: config.timeoutMs }
+  const { collectorDir } = config
   ctx.inject(['courses'], (scoped) => {
     const courses: Courses = scoped.courses
     for (const spec of [deadlinesTool(courses), findTool(courses), getTool(courses), syncTool(courses)]) registerRead(scoped, spec)
@@ -61,5 +79,15 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['courses', 'headlessBrowserJobBridge'], (scoped) => {
     const { browser } = scoped.headlessBrowserJobBridge
     registerCapture(scoped, async () => await browser.keepalivePage(), settings)
+    if (collectorDir === undefined) return
+    registerCollector(scoped, async domain => await browser.cookies(domain), {
+      collectorDir,
+      reportsDir: config.reportsDir ?? dshPath('data', 'courses'),
+      capturesDir: settings.capturesDir,
+      dshHome: resolveDshHome(),
+      timeoutMs: config.collectorTimeoutMs,
+      outputBytes: config.collectorOutputBytes,
+      graceMs: COLLECTOR_KILL_GRACE_MS,
+    })
   })
 }

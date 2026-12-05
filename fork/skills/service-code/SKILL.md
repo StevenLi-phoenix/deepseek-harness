@@ -20,7 +20,7 @@ description: 修改并上线 mini 上服务和主人 App 的代码：发现或�
 | `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
 | `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
-| `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 推到 `main` 后把该目录的文件复制到 `/Users/dsh-runtime/opt/courses-collector`（覆盖同名文件，不删别的），再用 `courses-collector-daily.sh --dry-run --areas assignments --course <一门课> --report /tmp/collector-check.json` 跑一次确认报告完整（另给报告路径，免得覆盖当天的报告）；不重启 DSH |
+| `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 推到 `main` 后把该目录的文件复制到 `/Users/dsh-runtime/opt/courses-collector`（覆盖同名文件，不删别的），再用 `courses_run_collector`（`dry_run: true`、`areas: ["assignments"]`、`courses: ["<一门课>"]`、`report: "check"`）跑一次确认报告完整（`check` 写单独的报告，不覆盖当天的报告；工具自己把浏览器的登录会话交给采集器，不要在 shell 里读 Cookie 或直接跑启动脚本）；不重启 DSH |
 
 `service.toml` 在 `/Users/dsh-runtime/.ams/services/<id>/service.toml`，配置写这里，密钥用 `ams secret set`。各仓库 RUNBOOK 里的 `~/services/x`、`~/Codes/x` 对你来说就是 `/Users/Shared/ams-src/x`。
 

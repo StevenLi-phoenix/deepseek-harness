@@ -16650,6 +16650,9 @@ importers:
       '@deepseek-ai/dsh-service-kit':
         specifier: workspace:*
         version: link:../service-kit
+      '@deepseek-ai/dsh-subprocess':
+        specifier: workspace:*
+        version: link:../../subprocess/subprocess
       '@deepseek-ai/dsh-tool-registry-native':
         specifier: workspace:*
         version: link:../../core/tool-registry-native
@@ -16659,6 +16662,9 @@ importers:
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
 
   packages/fork/tool-gmail:
     dependencies:
