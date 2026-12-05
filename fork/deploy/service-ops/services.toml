@@ -55,6 +55,7 @@ rsync -rlpc --delete ${web_dist[@]+"${web_dist[@]}"} \
   --exclude .git --exclude .venv --exclude .env --exclude '.env.bak.*' --exclude 'cookies.json*' \
   --exclude message_token.txt --exclude qrcode.png --exclude download.log --exclude '*.bak.*' \
   --exclude web/node_modules --exclude tests --exclude __pycache__ --exclude '*.pyc' \
+  --exclude .DS_Store --exclude .pytest_cache --exclude .coverage --exclude /.claude --exclude /.playwright-mcp \
   "$SRC/" "$DEST/"
 cd "$DEST"
 UV_PYTHON_INSTALL_DIR=/Users/Shared/ams-apps/python UV_PYTHON_PREFERENCE=only-managed \
