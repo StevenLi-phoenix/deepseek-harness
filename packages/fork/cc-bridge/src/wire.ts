@@ -13,7 +13,7 @@
 
 import { createHash } from 'node:crypto'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** Element name of the peer-message wrapper. */
@@ -122,6 +122,28 @@ export function buildFrame(text: string, from: string, fromName: string): Record
  */
 export function keyPath(sessionsDir: string, pid: number, socketPath: string): string {
   return join(sessionsDir, `${String(pid)}.${createHash('sha256').update(socketPath).digest('hex')}.key`)
+}
+
+/**
+ * The `pidDomain` a peer record carries. Claude Code lists a record only when its `pidDomain` equals its own: on Linux
+ * `linux:<machine id>:<pid namespace>` (the trimmed `/etc/machine-id`, empty when absent as in a container, and the link
+ * text of `/proc/self/ns/pid`), on macOS `darwin`.
+ * @param platform - `process.platform`.
+ * @param read - reads `/etc/machine-id`; replaced in tests.
+ * @param link - reads the `/proc/self/ns/pid` link; replaced in tests.
+ * @returns the domain string.
+ */
+export async function pidDomain(
+  platform: NodeJS.Platform = process.platform,
+  read: (path: string) => Promise<string> = path => readFile(path, 'utf8'),
+  link: (path: string) => Promise<string> = readlink,
+): Promise<string> {
+  if (platform !== 'linux') return 'darwin'
+  const [machine, space] = await Promise.all([
+    read('/etc/machine-id').then(text => text.trim(), () => ''),
+    link('/proc/self/ns/pid').catch(() => ''),
+  ])
+  return `linux:${machine}:${space}`
 }
 
 /**

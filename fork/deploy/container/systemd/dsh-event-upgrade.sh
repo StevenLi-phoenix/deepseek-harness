@@ -10,10 +10,13 @@
 #       no-build  only docs, skills, deploy scripts or the courses collector changed: the commit's fork files, from git, go into
 #                 the live build and the profile setup runs again in the container. No image, no restart.
 #       hot       only hot-replaceable fork plugins changed as well: their built files come from the commit's artifact
-#                 HOT_REPO:<sha> (the `Fork hot plugins` workflow), verified, replace the changed plugins in the live build,
+#                 HOT_REPO:<sha> (the `Fork hot plugins` workflow), verified, replace in the live build the plugins whose
+#                 source changed (from git; builds are not compared),
 #                 and the plugin manager's reconcile reloads just those plugins. A plugin that does not load gets its previous
 #                 files back and is reloaded again; one an agent holds is restarted on the new files after the wait for turns.
-#       restart   anything else, or when the fast paths cannot be used: waits up to IMAGE_WAIT_S for IMAGE_REPO:<sha>, copies
+#       restart   anything else, or when the fast paths cannot be used: waits up to IMAGE_WAIT_S for IMAGE_REPO:<sha> or,
+#                 since a request means "at least this commit", for the newest descendant on origin/main with an image and
+#                 a hot artifact (pick_image), copies
 #                 its build into a new live build directory, waits up to DRAIN_S for running turns, sets DSH_IMAGE_TAG in the
 #                 compose project's .env, restarts dsh-event.service, and keeps the new image only when every
 #                 UPGRADE_SERVICES container is running, healthy and of that revision within HEALTH_WAIT_S and stays so for
@@ -22,7 +25,9 @@
 #     `state` names the image it was seeded from, its build directory, and the commit whose files that directory holds; the
 #     entrypoint (container/live-prefix.sh) starts from it only when it was seeded from the container's own image, so a
 #     restart or a reboot runs the last deployed commit's files, and a missing or foreign live build runs the image's build.
-#     Every outcome goes to the main agent as an `operator.dsh-upgrade` event and into `.dsh/upgrade/result`, with the path.
+#     After every settled deployment the cleanup removes the other images of IMAGE_REPO and HOT_REPO and live build
+#     directories, keeping the running and the previous (rollback) ones. Every outcome goes to the main agent as an
+#     `operator.dsh-upgrade` event and into `.dsh/upgrade/result`, with the path.
 #   upgrade.sh request <main|sha>  (the operator, through ssh)
 #     Writes the request as the agent would, then waits up to REQUEST_WAIT_S for its result, prints it, and exits 0 when that
 #     commit runs.
@@ -58,7 +63,9 @@ REQUEST_SETTLE_S=${REQUEST_SETTLE_S:-2}
 URL=${URL:-http://127.0.0.1:3081}
 IMAGE_WAIT_S=${IMAGE_WAIT_S:-2700}
 IMAGE_POLL_S=${IMAGE_POLL_S:-60}
+IMAGE_SEARCH_MAX=${IMAGE_SEARCH_MAX:-50}
 PULL_TIMEOUT_S=${PULL_TIMEOUT_S:-900}
+DOCKER_ROOT=${DOCKER_ROOT:-/var/lib/docker}
 DRAIN_S=${DRAIN_S:-600}
 DRAIN_POLL_S=${DRAIN_POLL_S:-10}
 HEALTH_WAIT_S=${HEALTH_WAIT_S:-300}
@@ -82,6 +89,8 @@ EXEC_TIMEOUT_S=${EXEC_TIMEOUT_S:-120}
 CONTAINER_DSH_HOME=${CONTAINER_DSH_HOME:-/Users/dsh-runtime/.dsh}
 CONTAINER_LAYER=${CONTAINER_LAYER:-/opt/dsh/container/linux-layer}
 RECONCILE_BUNDLE=${RECONCILE_BUNDLE:-@deepseek-ai/dsh-event-bundle}
+RESUME_TRIES=${RESUME_TRIES:-3}
+RESUME_RETRY_S=${RESUME_RETRY_S:-15}
 REQUEST_WAIT_S=${REQUEST_WAIT_S:-$((HOT_WAIT_S + IMAGE_WAIT_S + PULL_TIMEOUT_S + DRAIN_S + 2 * (HEALTH_WAIT_S + SETTLE_S) + 600))}
 REQUEST_POLL_S=${REQUEST_POLL_S:-5}
 STUCK_WAIT_S=${STUCK_WAIT_S:-60}
@@ -97,7 +106,8 @@ die() { log "$*" >&2; exit 1; }
 
 for name in REQUEST_MAX_BYTES REQUEST_SETTLE_S IMAGE_WAIT_S IMAGE_POLL_S PULL_TIMEOUT_S DRAIN_S DRAIN_POLL_S HEALTH_WAIT_S \
     HEALTH_POLL_S SETTLE_S REQUEST_WAIT_S REQUEST_POLL_S STUCK_WAIT_S SERVICE_UID SERVICE_GID HOT_WAIT_S HOT_POLL_S \
-    HOT_MAX_BYTES HOT_SETTLE_S CLONE_TIMEOUT_S FETCH_TIMEOUT_S SEED_TIMEOUT_S EXEC_TIMEOUT_S; do
+    HOT_MAX_BYTES HOT_SETTLE_S CLONE_TIMEOUT_S FETCH_TIMEOUT_S SEED_TIMEOUT_S EXEC_TIMEOUT_S RESUME_TRIES RESUME_RETRY_S \
+    IMAGE_SEARCH_MAX; do
   case "${!name}" in '' | *[!0-9]*) die "$name must be a whole number, got '${!name}'" ;; esac
 done
 case "$LIVE_PATHS" in 0 | 1) ;; *) die "LIVE_PATHS must be 0 or 1, got '$LIVE_PATHS'" ;; esac
@@ -246,7 +256,7 @@ try:
             print(take())
         except Refused as refused:
             print("%s %s" % ("stuck" if isinstance(refused, Stuck) else "rejected", refused))
-    elif command == "write" and args and args[0] in ("result", "request"):
+    elif command == "write" and args and args[0] in ("result", "request", "restart-result"):
         write(args[0], args[1:])
     elif command == "read" and len(args) == 1 and args[0] == "result":
         directory = open_dir((".dsh", "upgrade"))
@@ -262,7 +272,7 @@ try:
         else:
             sys.exit(1)
     else:
-        sys.exit("usage: take | write result|request <line>... | read result | token")
+        sys.exit("usage: take | write result|request|restart-result <line>... | read result | token")
 except Refused as refused:
     sys.exit("dsh-upgrade: %s" % refused)
 '
@@ -396,7 +406,14 @@ wait_healthy() {
 # Every restart ends the turns that run: they are listed in CUT_FILE first (record_cut), so a healthy restart can prompt their
 # Sessions to continue (resumed_after_restart).
 restart_service() {
-  record_cut "$CUT_FILE"
+  local id
+  record_cut "$CUT_FILE" || true
+  # The watch (upgrade.sh watch) leaves the turns this restart cuts to this run: it knows the restart by this line.
+  id=$(container_of "$DSH_SERVICE") || id=
+  if [ -n "$id" ]; then
+    { tail -n 20 "$PLANNED_FILE" 2>/dev/null || true; printf '%s %s\n' "$id" "$(container_state "$id" | cut -d' ' -f3)"; } >"$PLANNED_FILE.new"
+    mv -f "$PLANNED_FILE.new" "$PLANNED_FILE"
+  fi
   log "restarting $COMPOSE_UNIT"
   systemctl restart "$COMPOSE_UNIT"
 }
@@ -429,6 +446,44 @@ wait_pull() {
     log "no $ref yet: $(printf '%s' "$out" | tail -n 1 | cut -c1-200)"
     [ $((SECONDS + $4)) -le "$deadline" ] || return 1
     sleep "$4"
+  done
+}
+
+# Whether <repository>:<tag> exists in the registry, read from its manifest without pulling it.
+in_registry() { timeout 60 docker manifest inspect "$1:$2" >/dev/null 2>&1; }
+
+# Pull the image the restart path deploys. A request means "at least this commit": IMAGE_REPO:<SHA> when it exists, else the
+# newest commit of origin/main that descends from SHA and has both its image and its hot artifact (an image whose commit's
+# artifact is missing may still be building its sibling run; at most IMAGE_SEARCH_MAX of the newest descendants are looked
+# at). Never an ancestor of SHA and never a commit off origin/main: `--ancestry-path SHA..origin/main` holds neither. Each
+# round fetches origin/main again, so commits and images that appear during the wait count, within IMAGE_WAIT_S in all. Sets
+# SHA to the commit it pulled and INSTEAD to the requested one when they differ. Returns 2, changing nothing, when no image of
+# SHA exists and the running commit already contains it; 1 when nothing appeared in time.
+pick_image() {
+  local wanted=$SHA deadline=$((SECONDS + IMAGE_WAIT_S)) candidate out
+  INSTEAD=
+  while :; do
+    if out=$(timeout "$PULL_TIMEOUT_S" docker pull -q "$IMAGE_REPO:$wanted" 2>&1); then
+      log "pulled $IMAGE_REPO:$wanted"
+      return 0
+    fi
+    log "no $IMAGE_REPO:$wanted yet: $(printf '%s' "$out" | tail -n 1 | cut -c1-200)"
+    if [ -n "$REPO_OK" ]; then
+      repo_sync || log "git fetch of $REPO_URL failed; looking at origin/main as last fetched"
+      if is_sha "$RUNNING" && [ "$RUNNING" != "$wanted" ] && git merge-base --is-ancestor "$wanted" "$RUNNING" 2>/dev/null; then
+        return 2
+      fi
+      while read -r candidate; do
+        in_registry "$IMAGE_REPO" "$candidate" && in_registry "$HOT_REPO" "$candidate" || continue
+        if timeout "$PULL_TIMEOUT_S" docker pull -q "$IMAGE_REPO:$candidate" >/dev/null 2>&1; then
+          log "pulled $IMAGE_REPO:$candidate, the newest descendant of $(short "$wanted") on main with an image and a hot artifact"
+          SHA=$candidate INSTEAD=$wanted
+          return 0
+        fi
+      done < <(git rev-list --topo-order --max-count="$IMAGE_SEARCH_MAX" --ancestry-path "$wanted..refs/remotes/origin/main" 2>/dev/null || true)
+    fi
+    [ $((SECONDS + IMAGE_POLL_S)) -le "$deadline" ] || return 1
+    sleep "$IMAGE_POLL_S"
   done
 }
 
@@ -501,17 +556,91 @@ seed_live() {
   NEW_APP=$app
 }
 
-# Remove every build directory of LIVE_DIR but the one the state names for image <sha>; without such a state, the state too.
-prune_live() {
-  local keep='' entry
-  [ -d "$LIVE_DIR" ] || return 0
-  if [ "$(live_value image)" = "$1" ]; then keep=$(live_value app); else rm -f "$LIVE_DIR/state"; fi
-  for entry in "$LIVE_DIR"/app-* "$LIVE_DIR"/.seed-*; do
-    [ -e "$entry" ] || continue
-    [ "${entry##*/}" != "$keep" ] || continue
-    rm -rf -- "$entry"
-    log "removed $entry"
+# Free KiB on the filesystems holding <directories>, each filesystem counted once.
+avail_kib() {
+  local seen=' ' total=0 dir mount avail
+  for dir in "$@"; do
+    [ -e "$dir" ] || continue
+    read -r mount avail <<<"$(df -Pk "$dir" | awk 'NR == 2 { print $6, $4 }')"
+    [[ "$seen" != *" $mount "* ]] || continue
+    seen+="$mount "
+    total=$((total + avail))
   done
+  echo "$total"
+}
+
+# The image the previous restart deployment replaced (the rollback target): as recorded, else the newest other IMAGE_REPO
+# image the host holds.
+previous_image() {
+  local recorded tag
+  recorded=$(cat "$STATE_DIR/previous-image" 2>/dev/null || true)
+  if is_sha "$recorded" && [ "$recorded" != "$1" ]; then echo "$recorded"; return 0; fi
+  timeout 60 docker image ls --format '{{.Tag}}' "$IMAGE_REPO" | while read -r tag; do
+    is_sha "$tag" && [ "$tag" != "$1" ] || continue
+    printf '%s %s\n' "$(image_created "$IMAGE_REPO:$tag")" "$tag"
+  done | sort | tail -n 1 | cut -d' ' -f2
+}
+
+image_created() { timeout 20 docker image inspect -f '{{.Created}}' "$1" 2>/dev/null || echo 0; }
+
+# After a deployment settled, free what it no longer needs: every IMAGE_REPO and HOT_REPO tag but those of the running image
+# and of the previous one (the rollback target), the dangling images pulled from those two repositories, and every live build
+# directory but the running one and the previous one. Nothing of another repository is touched, and an image a container
+# still uses stays (docker refuses it). Sets CLEAN_NOTE (a sentence for the report) and CLEAN_DETAIL (a `cleaned=` line).
+# usage: cleanup <running image sha> [<previous image sha>]
+cleanup() {
+  local running=$1 previous=${2:-} keep_ids=' ' keep_app previous_app before after repo tag id digests entry images=0 dirs=0 removed=''
+  CLEAN_NOTE='' CLEAN_DETAIL=''
+  is_sha "$previous" || previous=$(previous_image "$running" || true)
+  before=$(avail_kib "$DOCKER_ROOT" "$LIVE_DIR")
+  # Kept by image, so another tag of a kept image (`main`) stays too.
+  for tag in "$running" ${previous:+"$previous"}; do
+    id=$(timeout 20 docker image inspect -f '{{.Id}}' "$IMAGE_REPO:$tag" 2>/dev/null || true)
+    [ -z "$id" ] || keep_ids+="$id "
+  done
+  for repo in "$IMAGE_REPO" "$HOT_REPO"; do
+    while read -r tag; do
+      [ -n "$tag" ] && [ "$tag" != '<none>' ] && [ "$tag" != "$running" ] && [ "$tag" != "$previous" ] || continue
+      id=$(timeout 20 docker image inspect -f '{{.Id}}' "$repo:$tag" 2>/dev/null || true)
+      [[ "$keep_ids" != *" $id "* ]] || continue
+      if timeout 120 docker image rm "$repo:$tag" >/dev/null 2>&1; then
+        images=$((images + 1))
+        removed+="${removed:+ }${repo##*/}:$(short "$tag")"
+      else
+        log "kept $repo:$tag (in use or not removable)"
+      fi
+    done < <(timeout 60 docker image ls --format '{{.Tag}}' "$repo" || true)
+  done
+  while read -r id; do
+    [ -n "$id" ] || continue
+    digests=$(timeout 20 docker image inspect -f '{{join .RepoDigests " "}}' "$id" 2>/dev/null || true)
+    [[ " $digests" == *" $IMAGE_REPO@"* || " $digests" == *" $HOT_REPO@"* ]] || continue
+    if timeout 120 docker image rm "$id" >/dev/null 2>&1; then images=$((images + 1)); removed+="${removed:+ }dangling"; fi
+  done < <(timeout 60 docker image ls -q --no-trunc --filter dangling=true || true)
+  if [ -d "$LIVE_DIR" ]; then
+    if [ "$(live_value image)" = "$running" ]; then keep_app=$(live_value app); else keep_app=''; rm -f "$LIVE_DIR/state"; fi
+    previous_app=$(cat "$STATE_DIR/previous-app" 2>/dev/null || true)
+    if ! live_app_ok "$previous_app" || [ "$previous_app" = "$keep_app" ]; then
+      # The newest other complete build: the names end in their seeding time.
+      previous_app=$(for entry in "$LIVE_DIR"/app-*; do
+        [ -e "$entry" ] && [ "${entry##*/}" != "$keep_app" ] && live_app_ok "${entry##*/}" || continue
+        printf '%s %s\n' "${entry##*-}" "${entry##*/}"
+      done | sort -n | tail -n 1 | cut -d' ' -f2)
+    fi
+    for entry in "$LIVE_DIR"/app-* "$LIVE_DIR"/.seed-*; do
+      [ -e "$entry" ] || continue
+      [ "${entry##*/}" != "$keep_app" ] && [ "${entry##*/}" != "$previous_app" ] || continue
+      rm -rf -- "$entry"
+      dirs=$((dirs + 1))
+      removed+="${removed:+ }${entry##*/}"
+    done
+  fi
+  after=$(avail_kib "$DOCKER_ROOT" "$LIVE_DIR")
+  after=$(((after - before) / 1024))
+  [ "$after" -ge 0 ] || after=0
+  log "cleanup: kept image $(short "$running")${previous:+ and $(short "$previous")}, live ${keep_app:-none}${previous_app:+ and $previous_app}; removed ${removed:-nothing}; freed ${after} MiB"
+  CLEAN_DETAIL="cleaned=images:$images live:$dirs freed-mib:$after"
+  [ $((images + dirs)) = 0 ] || CLEAN_NOTE="清理了 ${images} 个旧镜像和 ${dirs} 个旧 live 构建，空出约 ${after} MiB。"
 }
 
 # Run the profile setup again in the running container, as the entrypoint does on start: it links the live build's skills and
@@ -660,18 +789,33 @@ verify_hot() {
   printf '%s\n' "$verdict" | sed -n 's/^plugin //p' >"$STAGE/plugins"
 }
 
-# List in $STAGE/changed the artifact's plugins whose files differ from the live build's, as `<name> <unpacked directory>`.
-# Fails, with the reason in WHY, when a difference cannot be replaced live: a plugin the build lacks, or a changed manifest.
+# List in $STAGE/changed, as `<name> <unpacked directory>`, the artifact's builds of the fork packages whose source changed
+# between the running commit and SHA ($STATE_DIR/paths, without docs and tests). The builds are not compared: the image's and
+# the artifact's builds of unchanged code differ (client bundle hashes), so comparing them would replace unchanged plugins.
+# Fails, with the reason in WHY, when a changed package cannot be replaced live: one without a manifest at SHA, one the
+# artifact or the live build lacks, or one whose manifest changed.
 stage_changes() {
-  local name unpacked target
+  local path dir dirs=' ' name unpacked target
   : >"$STAGE/changed"
-  while read -r name unpacked; do
+  while IFS= read -r path; do
+    case "$path" in packages/fork/*/*) ;; *) continue ;; esac
+    ! no_build_path "$path" || continue
+    dir=${path#packages/fork/}
+    dir=packages/fork/${dir%%/*}
+    case "$path" in "$dir"/tests/*) continue ;; esac
+    [[ "$dirs" == *" $dir "* ]] || dirs+="$dir "
+  done <"$STATE_DIR/paths"
+  for dir in $dirs; do
+    name=$(git show "$SHA:$dir/package.json" 2>/dev/null | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["name"])' 2>/dev/null) \
+      || { WHY="$dir has no package.json at $(short "$SHA")"; return 1; }
+    [[ "$name" =~ ^@deepseek-ai/[a-z0-9-]+$ ]] || { WHY="$dir names its package '${name:0:80}'"; return 1; }
+    unpacked=$(awk -v name="$name" '$1 == name { print $2 }' "$STAGE/plugins")
+    [ -n "$unpacked" ] || { WHY="the artifact has no build of $name"; return 1; }
     target="$APP_DIR/node_modules/$name"
     [ -d "$target" ] || { WHY="$name is new"; return 1; }
-    ! diff -rq -x node_modules "$unpacked" "$target" >/dev/null 2>&1 || continue
     cmp -s "$unpacked/package.json" "$target/package.json" || { WHY="the manifest of $name changed"; return 1; }
     printf '%s %s\n' "$name" "$unpacked" >>"$STAGE/changed"
-  done <"$STAGE/plugins"
+  done
 }
 
 # --- Files changed in the live build, and their way back -----------------------------------------------------------------
@@ -734,7 +878,15 @@ NEW_APP=
 DRAINED=
 RESUME_NOTE=
 RESUME_DETAIL=
+INSTEAD=
+CLEAN_NOTE=
+CLEAN_DETAIL=
 CUT_FILE=$STATE_DIR/cut
+# The watch's files: the turns running now (record_cut lines), the container they run in (`<id> <started at> <epoch>`), and
+# the containers this unit restarted (`<id> <started at>` lines).
+TURNS_FILE=$STATE_DIR/turns
+TURNS_OF=$STATE_DIR/turns.container
+PLANNED_FILE=$STATE_DIR/planned
 
 # Tell the requester: the result file for a shell, the event for the main agent; both carry RESUME_DETAIL, the Sessions a
 # restart cut and what became of them. usage: report <outcome> <message>
@@ -746,6 +898,7 @@ report() {
   if [ -n "$RESUME_DETAIL" ]; then
     while IFS= read -r line; do detail+=("${line:0:700}"); done <<<"$RESUME_DETAIL"
   fi
+  [ -z "$CLEAN_DETAIL" ] || detail+=("$CLEAN_DETAIL")
   volume write result "time=$(date -u '+%FT%TZ')" "request=${REQUEST:--}" "sha=${SHA:--}" "outcome=$1" "path=${ROUTE:--}" \
     ${detail[@]+"${detail[@]}"} "message=$2" || log "could not write the result file"
   notify "$2" "${RESUME_DETAIL:+$(cut_note)
@@ -840,10 +993,11 @@ fast_path() {
   fi
   if [ -z "$names" ]; then
     FILES_CHANGED=
+    cleanup "$RUNNING_IMAGE"
     if [ "$ROUTE" = hot ]; then
-      report deployed "DSH 已热更新到 $(short "$SHA")：插件构建结果和在跑的一样，只换了脚本和 skill，进程没动。"
+      report deployed "DSH 已热更新到 $(short "$SHA")：没有插件的源码变化（只改了测试），只换了脚本和 skill，进程没动。$CLEAN_NOTE"
     else
-      report deployed "DSH 已免构建部署到 $(short "$SHA")：只改了文档、skill 或脚本，没重启，回合不断。"
+      report deployed "DSH 已免构建部署到 $(short "$SHA")：只改了文档、skill 或脚本，没重启，回合不断。$CLEAN_NOTE"
     fi
     log "image $(short "$RUNNING_IMAGE") runs commit $(short "$SHA")'s files from $APP_DIR"
     exit 0
@@ -855,7 +1009,8 @@ fast_path() {
       sleep "$HOT_SETTLE_S"
       if [ "$(container_of "$DSH_SERVICE")" = "$before" ] && healthy_snapshot "$RUNNING_IMAGE" >/dev/null; then
         FILES_CHANGED=
-        report deployed "DSH 已热更新到 $(short "$SHA")：替换了 ${names}，进程没重启，回合不断。"
+        cleanup "$RUNNING_IMAGE"
+        report deployed "DSH 已热更新到 $(short "$SHA")：替换了 ${names}，进程没重启，回合不断。$CLEAN_NOTE"
         exit 0
       fi
       hot_failed "替换后容器重启了或不健康"
@@ -869,7 +1024,8 @@ fast_path() {
         if [ -n "$ON_LIVE" ] && [ "$RUNNING" = "$SHA" ]; then
           FILES_CHANGED=
           resumed_after_restart
-          report deployed "DSH 已部署到 $(short "$SHA")：${names} 有活着的 agent 在用，没法热加载，等回合结束后在新文件上重启了容器（镜像没换），运行正常。$(cut_note)"
+          cleanup "$RUNNING_IMAGE"
+          report deployed "DSH 已部署到 $(short "$SHA")：${names} 有活着的 agent 在用，没法热加载，等回合结束后在新文件上重启了容器（镜像没换），运行正常。$(cut_note)$CLEAN_NOTE"
           exit 0
         fi
       fi
@@ -906,10 +1062,22 @@ hot_failed() {
 
 # restart: the image of the commit, with a fresh live build seeded from it. Exits with the outcome.
 restart_path() {
-  local live_note=''
-  if ! wait_pull "$IMAGE_REPO" "$SHA" "$IMAGE_WAIT_S" "$IMAGE_POLL_S"; then
-    report image-timeout "DSH 部署 $(short "$SHA") 没做：等了 $((IMAGE_WAIT_S / 60)) 分钟仓库里还没有这个提交的镜像（Fork image 可能失败、被取消或还在排队），线上版本没动。"
-    exit 1
+  local live_note='' picked=0 instead_note=''
+  pick_image || picked=$?
+  case "$picked" in
+    0) ;;
+    2)
+      report already-running "DSH 没部署 $(short "$SHA")：仓库里没有它的镜像，而在跑的 $(short "$RUNNING") 已经包含它，这次什么也没做。"
+      exit 0
+      ;;
+    *)
+      report image-timeout "DSH 部署 $(short "$SHA") 没做：等了 $((IMAGE_WAIT_S / 60)) 分钟，仓库里既没有这个提交的镜像，也没有它在 main 上之后、镜像和热更新包都齐的提交（Fork image 可能失败、被取消或还在排队），线上版本没动。"
+      exit 1
+      ;;
+  esac
+  if [ -n "$INSTEAD" ]; then
+    instead_note="请求的 $(short "$INSTEAD") 没有镜像（Fork image 被后来的推送取消或还没建完），按「至少这个提交」部署了它在 main 上之后最新的、镜像和热更新包都齐的 $(short "$SHA")。"
+    log "deploying $SHA instead of $INSTEAD, which has no image"
   fi
   [ "$(image_revision "$IMAGE_REPO:$SHA" || true)" = "$SHA" ] || {
     report failed "DSH 部署 $(short "$SHA") 没做：拉到的镜像标签不是这个提交，线上版本没动。"
@@ -938,9 +1106,12 @@ restart_path() {
     STATE_CHANGED=
     read_running
     [ -z "$NEW_APP" ] || [ -n "$ON_LIVE" ] || live_note="（容器没从 live 构建启动：compose.yaml 缺 ${LIVE_MOUNT} 的挂载？之后的部署都走重启）"
-    prune_live "$SHA"
     resumed_after_restart
-    report deployed "DSH 已部署到 $(short "$SHA")，重启了容器（${PLAN_WHY:-需要新镜像}），运行正常。${live_note}$(cut_note)${MAIN_NOTE}"
+    # The rollback target of the next cleanups: the image this one replaced and the live build it ran from.
+    if is_sha "$ROLLBACK_TAG" && [ "$ROLLBACK_TAG" != "$SHA" ]; then printf '%s\n' "$ROLLBACK_TAG" >"$STATE_DIR/previous-image"; fi
+    printf '%s\n' "$STATE_BEFORE" | sed -n 's/^app=//p' | tail -n 1 >"$STATE_DIR/previous-app"
+    cleanup "$SHA" "$ROLLBACK_TAG"
+    report deployed "${instead_note}DSH 已部署到 $(short "$SHA")，重启了容器（${PLAN_WHY:-需要新镜像}），运行正常。${live_note}$(cut_note)${MAIN_NOTE}${CLEAN_NOTE}"
     exit 0
   fi
   rollback "新镜像 ${HEALTH_WAIT_S} 秒内没有健康并保持 ${SETTLE_S} 秒（${WHY}）"
@@ -1036,6 +1207,83 @@ serve() {
   restart_path
 }
 
+# --- Restarts this unit did not make ---------------------------------------------------------------------------------------
+
+# What a Session whose turn a restart this unit did not make cut is told; the rest as RESUME_TEXT.
+CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
+CRASH_CUT_FILE=$STATE_DIR/crash-cut
+
+# Why the container <id> stopped, in the report's words: an out-of-memory kill of its main process the kernel logged since
+# <epoch> (less a minute), or a restart of another kind. usage: restart_cause <container id> <epoch>
+restart_cause() {
+  if journalctl -k --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
+      | grep -F "oom-kill:" | grep -F "docker-$1" | grep -qF "task=MainThread,"; then
+    printf '内核因内存不足杀掉了 DSH 主进程'
+  else
+    printf '不是部署：进程退出，或 docker、主机重启'
+  fi
+}
+
+# The container that ran the listed turns stopped and this unit did not restart it: once the service is healthy, prompt the
+# Sessions whose turns ran (resume_cut, with the same rules as after an upgrade), record the outcome in
+# .dsh/upgrade/restart-result and tell the main agent. usage: resume_unplanned <stopped container id> <epoch of the list>
+resume_unplanned() {
+  local cause count detail=() line
+  cause=$(restart_cause "$1" "$2")
+  count=$(grep -c . "$TURNS_FILE" 2>/dev/null || true)
+  log "watch: $DSH_SERVICE restarted without an upgrade ($cause); ${count:-0} turn(s) were running"
+  [ "${count:-0}" -gt 0 ] || return 0
+  cp "$TURNS_FILE" "$CRASH_CUT_FILE"
+  RESUME_NOTE='' RESUME_DETAIL=''
+  if wait_healthy ""; then
+    RESUME_TEXT=$CRASH_RESUME_TEXT
+    resume_cut "$CRASH_CUT_FILE"
+  else
+    RESUME_NOTE="被打断的 ${count} 个回合没能续上：服务没恢复健康。"
+    RESUME_DETAIL="cut=$(cut -d' ' -f1 "$CRASH_CUT_FILE" | paste -sd, -)
+resumed=
+left-to-parent=
+not-resumed=all:service-unhealthy"
+  fi
+  while IFS= read -r line; do detail+=("${line:0:700}"); done <<<"$RESUME_DETAIL"
+  volume write restart-result "time=$(date -u '+%FT%TZ')" "cause=$cause" "${detail[@]}" "message=$RESUME_NOTE" \
+    || log "could not write the restart result"
+  NOTIFY_SUBJECT='DSH 意外重启' notify "DSH 意外重启（${cause}）。${RESUME_NOTE}" "$RESUME_DETAIL"
+}
+
+# Keep the list of running turns current while the service runs, and notice a restart this unit did not make (started every
+# 15 seconds by dsh-event-turns.timer). After a crash nobody can ask the dead process, so the list is taken while it lives:
+# each run lists the running turns into TURNS_FILE, for the container named in TURNS_OF. When the container found is another
+# one, or the same one started again, the list belongs to the one that stopped: an upgrade's restart (PLANNED_FILE) resumes
+# its own; any other restart resumes the listed turns (resume_unplanned). A turn that started after the last list is not
+# known, and one that ended after it is prompted once more and finds its work done.
+watch() {
+  local id status health started revision prev_id='' prev_started='' prev_epoch=''
+  [ -d "$STATE_DIR" ] || die "state directory $STATE_DIR does not exist"
+  exec 8>"$STATE_DIR/watch.lock"
+  flock -n 8 || { log "watch: another watch runs"; return 0; }
+  id=$(container_of "$DSH_SERVICE") || id=
+  # Down: the list stays for the container that comes back.
+  [ -n "$id" ] || return 0
+  read -r status health started revision <<<"$(container_state "$id")"
+  [ ! -s "$TURNS_OF" ] || read -r prev_id prev_started prev_epoch <"$TURNS_OF"
+  if [ -n "$prev_id" ] && [ "$prev_id $prev_started" != "$id $started" ]; then
+    if grep -qxF "$prev_id $prev_started" "$PLANNED_FILE" 2>/dev/null; then
+      log "watch: $DSH_SERVICE was restarted by an upgrade, which resumes the turns it cut"
+    else
+      resume_unplanned "$prev_id" "${prev_epoch:-0}"
+    fi
+    rm -f "$TURNS_FILE" "$TURNS_OF"
+    return 0
+  fi
+  [ "$status $health" = "running healthy" ] || return 0
+  : >"$TURNS_FILE.new"
+  record_cut "$TURNS_FILE.new" || { rm -f "$TURNS_FILE.new"; return 0; }
+  mv -f "$TURNS_FILE.new" "$TURNS_FILE"
+  printf '%s %s %s\n' "$id" "$started" "$(date +%s)" >"$TURNS_OF.new"
+  mv -f "$TURNS_OF.new" "$TURNS_OF"
+}
+
 # The operator's way in: the same request the agent writes, then its result.
 request() {
   local target=${1:-} before result deadline
@@ -1059,5 +1307,6 @@ request() {
 case "${1:-}" in
   serve) serve ;;
   request) request "${2:-}" ;;
-  *) die "usage: $0 serve | request main|<full 40-hex commit SHA>" ;;
+  watch) watch ;;
+  *) die "usage: $0 serve | watch | request main|<full 40-hex commit SHA>" ;;
 esac

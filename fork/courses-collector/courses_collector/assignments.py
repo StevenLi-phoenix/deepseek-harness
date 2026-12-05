@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from typing import Any, Callable
 
 from .model import ReadError
-from .text import rich_plain
+from .text import rich_plain, safe_link
 
 ET = ZoneInfo("America/New_York")
 
@@ -85,6 +85,27 @@ def iso(value: Any) -> str | None:
     return parsed.astimezone(ET).isoformat() if parsed.tzinfo is not None else None
 
 
+def _attachments(folder: dict[str, Any], base: str) -> tuple[list[dict[str, Any]], str | None]:
+    """Files (`Attachments`: `FileId`, `FileName`, `Size`) and links (`LinkAttachments`: `LinkId`, `LinkName`,
+    `Href`) a folder hands out; an entry of another shape makes the whole list unread, never shorter."""
+    files, links = folder.get("Attachments") or [], folder.get("LinkAttachments") or []
+    if not isinstance(files, list) or not isinstance(links, list):
+        return [], "unrecognised attachment list"
+    result = []
+    for item in files:
+        if (not isinstance(item, dict) or type(item.get("FileId")) is not int
+                or not isinstance(item.get("FileName"), str) or not item["FileName"].strip()
+                or item.get("Size") is not None and type(item["Size"]) is not int):
+            return [], "unrecognised attachment entry"
+        result.append({"name": item["FileName"], "size": item.get("Size"), "url": f"{base}/attachments/{item['FileId']}"})
+    for item in links:
+        if (not isinstance(item, dict) or not isinstance(item.get("LinkName"), str) or not item["LinkName"].strip()
+                or not isinstance(item.get("Href"), str) or not item["Href"].startswith(("https://", "http://"))):
+            return [], "unrecognised link attachment entry"
+        result.append({"name": item["LinkName"], "size": None, "url": safe_link(item["Href"])})
+    return result, None
+
+
 def read_course(
     ou: int, cookie: str, fetch: Callable[[str, str], Any], *, attachment_base: str,
     read_submissions: bool = True,
@@ -106,30 +127,26 @@ def read_course(
     rows: list[dict[str, Any]] = []
     failures: list[tuple[int, ReadError]] = []
     for folder in folders:
-        # Fields this folder's payload did not let the parser read, with the reason.
+        # A field whose payload the parser does not recognise costs only that field: it is named in `unread`
+        # and its raw form kept in `raw` for the snapshot, never defaulted and never failing the folder or course.
         unread: dict[str, str] = {}
+        raw: dict[str, Any] = {}
         instructions = folder.get("CustomInstructions") or {}
-        attachments = folder.get("Attachments") or []
         if (not isinstance(instructions, dict) or not isinstance(instructions.get("Text") or "", str)
                 or not isinstance(instructions.get("Html") or "", str)):
-            failures.append((folder["Id"], ReadError("invalid assignment instructions")))
-            unread["requirements"] = "unrecognised instructions payload"
+            unread["requirements"] = "unrecognised instructions payload (raw form in the snapshot)"
+            raw["requirements"] = folder.get("CustomInstructions")
             instructions = {}
-        if not isinstance(attachments, list) or any(
-                not isinstance(item, dict) or type(item.get("Id")) is not int
-                or not isinstance(item.get("FileName"), str) or not item["FileName"].strip()
-                or item.get("Size") is not None and type(item["Size"]) is not int
-                for item in attachments):
-            # An attachment the parser does not recognise fails the folder instead of vanishing from the list.
-            failures.append((folder["Id"], ReadError("invalid assignment attachment list")))
-            unread["attachments"] = "unrecognised attachment list"
-            attachments = []
+        attachments, attachment_error = _attachments(folder, f"{attachment_base}/{ou}/dropbox/folders/{folder['Id']}")
+        if attachment_error:
+            unread["attachments"] = f"{attachment_error} (raw form in the snapshot)"
+            raw["attachments"] = {"Attachments": folder.get("Attachments"), "LinkAttachments": folder.get("LinkAttachments")}
         availability = folder.get("Availability") or {}
         if not isinstance(availability, dict) or any(
                 availability.get(key) is not None and iso(availability[key]) is None
                 for key in ("StartDate", "EndDate")):
-            failures.append((folder["Id"], ReadError("invalid assignment availability dates")))
-            unread["opens_at"] = unread["closes_at"] = "unrecognised availability dates"
+            unread["opens_at"] = unread["closes_at"] = "unrecognised availability dates (raw form in the snapshot)"
+            raw["availability"] = folder.get("Availability")
             availability = {}
         # The HTML form, reduced to plain text, drops hidden elements that D2L's own Text form keeps.
         text = rich_plain(instructions, attachment_base) or ""
@@ -148,21 +165,16 @@ def read_course(
             # The assignment's own material: what it asks for and what it hands out.
             "requirements": text,
             "unread": unread,
-            "attachments": [
-                {
-                    "name": item["FileName"],
-                    "size": item.get("Size"),
-                    "url": f"{attachment_base}/{ou}/dropbox/folders/{folder['Id']}/attachments/{item['Id']}",
-                }
-                for item in attachments
-            ],
+            "raw": raw,
+            "attachments": attachments,
         }
         if not read_submissions or row["hidden"]:
             rows.append(row)
             continue
         if folder.get("GroupTypeId"):
             row["needs_ui"] = True
-            row["reason"] = "group folder: student API answers 403"
+            # D2L lets only a teacher read a group folder's submissions; the learner's own row is on the rendered list.
+            row["reason"] = "group folder: the submission status comes from the rendered assignment list"
             rows.append(row)
             continue
         try:
@@ -172,7 +184,7 @@ def read_course(
         except ReadError as error:
             if error.http_status == 403 or "http 403" in str(error).lower():
                 row["needs_ui"] = True
-                row["reason"] = "closed to the student API (http 403): confirm on the page"
+                row["reason"] = "the submissions API answers HTTP 403 once a folder closes: the status comes from the rendered assignment list"
             else:
                 failures.append((folder["Id"], error))
                 unread["submission_status"] = f"submissions read failed: {error}"
@@ -188,10 +200,7 @@ def read_course(
             )
             row["submitted_at"] = iso(latest.get("SubmissionDate"))
             files = latest.get("Files")
-            if files is not None and not isinstance(files, list):
-                failures.append((folder["Id"], ReadError("invalid submission file list")))
-            else:
-                row["files"] = len(files or [])
+            row["files"] = len(files) if isinstance(files, list) else None
         rows.append(row)
 
     result: dict[str, Any] = {

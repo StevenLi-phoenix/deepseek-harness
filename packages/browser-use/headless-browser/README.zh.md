@@ -42,11 +42,16 @@ kind: "package-reference"
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
 | `javascript` | `true` | 提供 `headless_browser_javascript`；脚本以页面身份运行，能按下守卫因名称或可见度拒绝的控件，所以设为 `false` 可让所有页面操作都经过守卫 |
+| `cookies` | `true` | 提供 `headless_browser_cookies`；它的结果会把会话 cookie 放进模型的历史和会话日志，所以设为 `false` 可让所有 agent 都拿不到它们，进程内的调用方仍从浏览器服务读取 |
 | `humanize` | `false` | 像人一样移动鼠标和打字，是 `headless_browser_set_config` 的起始默认值；结果不变，动作耗时更长 |
 | `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
 | `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
 | `auditMode` | `off` | 设为 `audit` 时记录 agent 的动作和它们碰过的页面的 DOM，供审计页回放；是 `headless_browser_set_config` 的起始默认值 |
-| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制 |
+| `autoGif` | `false` | 不经工具调用，把每个 Session 的浏览器动作存成 GIF，放在 `<auditDir>/gifs` |
+| `recordTypedText` | `false` | 原样记录输入的内容：审计录制流里的密码框值，以及审计标签和 GIF 帧标签里输入的文字 |
+| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制，自动 GIF 放在 `gifs/` 下 |
+| `auditMaxMB` | 无 | 审计和自动 GIF 合计最多占多少 MB；超出就先删最旧的。不设则不按大小删除 |
+| `auditMaxDays` | 无 | 审计或自动 GIF 在最后一个动作之后保留几天；不设则不按时间删除 |
 | `recordingsDir` | `$DSH_HOME/data/headless-browser/recordings` | 示范录制的存放位置，每段一个录制包 |
 | `transcribeBaseUrl` | `https://api.openai.com/v1` | 转写示范旁白的 OpenAI 兼容 API |
 | `transcribeModel` | `whisper-1` | 转写模型；它必须用带分段时间戳的 `verbose_json` 回答 |
@@ -122,7 +127,13 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 #### 审计回放
 
-`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签（从不含输入的文字），记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里，rrweb 会遮蔽密码框。一段录制流到 40 MB 就不再增长。
+`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签，记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里。一段录制流到 40 MB 就不再增长。`jobApply` 挂载的调用记进共享浏览器的审计，记在它指定或打开的标签页上，归在 worker 的 Session 下。
+
+审计里有什么：被录制页面显示过的一切，包括 agent 或页面填进字段的值，存在 `auditDir` 下，任何能读这个目录的东西都能读到。`recordTypedText` 关闭时，rrweb 遮蔽密码框，在焦点离开字段时才记录它的值，标签只写目标；开启时，录制流里是输入当时的每一个值，包括密码框和 credential 工具填的值，标签带上 `headless_browser_type` 输入的文字。
+
+`autoGif` 开启时，`headless_browser_gif` 会加帧的每个浏览器动作（打开、点击、输入、按键、悬停、拖拽、滚动、截图、上传、脚本、调整尺寸）在调用返回时再给它的标签页截一帧，加进它所属 Session 的自动 GIF，标记和那个工具画的一样；不调用任何工具，模型也读不到它。一个 Session 的帧截下就写到磁盘上，在它的一轮结束时、空闲五分钟后、每满 100 帧时以及插件关闭时，写成 `<auditDir>/gifs/<Session id>-<时间>.gif`，旁边一个 `.json` 写明 Session、起止时间和帧数；同一时间只合成一个 GIF。服务停下时没写出的帧在下次启动时写出，所以只会丢掉那一刻正在写的那一帧。GIF 拍的是当时的屏幕，页面显示什么它就有什么，`recordTypedText` 开启时标签带着输入的文字。审计页在每段审计旁列出它的 GIF，没有对应审计的 GIF 单独列出；`GET /headless-browser/audits/gifs` 和 `/headless-browser/audits/gif?id=…` 只回答主人。`headless_browser_gif` 照旧可用，用它自己的录制。
+
+`auditMaxMB` 给审计和自动 GIF 合计设上限：每次开始一段审计、写出一个 GIF 以及插件启动时，先删最旧的，直到剩下的放得下；还在录的审计或 GIF 不删。`auditMaxDays` 在同样的时刻按时间删除。两个都不设时，主人不动手就什么都不删。关掉一种录制只要在插件配置里改一行：`auditMode: off` 或 `autoGif: false`。
 
 接管页上的「审计回放」链接打开 `GET /headless-browser/audits`：按时间倒序列出审计和每段经过的站点，选中一段后逐段回放，旁边是它的动作，点一个动作就跳到回放里对应的时刻。`GET /headless-browser/audits/list`、`/headless-browser/audits/session?id=…` 只回答主人，`POST /headless-browser/audits/delete?id=…` 也一样，它删除一段审计以及没有其他审计用到的录制流。
 
@@ -265,7 +276,9 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/read.ts`](src/read.ts) | 页面文本，切成带页码与区间的字符窗口 |
 | [`src/main-content.ts`](src/main-content.ts) | 不带 selector 的读取所取的正文元素，按 Claude in Chrome 的挑法 |
 | [`src/element-tools.ts`](src/element-tools.ts) | `headless_browser_read_page` 和 `headless_browser_find` |
-| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_wait`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
+| [`src/input-tools.ts`](src/input-tools.ts) | `headless_browser_key`、`headless_browser_hover`、`headless_browser_drag`、`headless_browser_resize` 和 `headless_browser_focus_tab` |
+| [`src/wait-tool.ts`](src/wait-tool.ts) | `headless_browser_wait`：选择器或脚本检查，或短暂停顿 |
+| [`src/wait.ts`](src/wait.ts) | 页面等待循环：等待何时满足、超时或停止，以及哪些失败的检查会重试 |
 | [`src/debug-tools.ts`](src/debug-tools.ts) | `headless_browser_console`、`headless_browser_network` 和 `headless_browser_javascript` |
 | [`src/javascript.ts`](src/javascript.ts) | 脚本运行的页面锁定、`return` 重试，以及按 Claude in Chrome 规则筛查返回值 |
 | [`src/page-log.ts`](src/page-log.ts) | 每个标签页的控制台消息和请求，从页面加载起按站点保存 |
@@ -280,6 +293,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/audit-tool.ts`](src/audit-tool.ts) | 录制工具调用所在标签页、并把调用记在其 Session 下的包装 |
 | [`src/audit-routes.ts`](src/audit-routes.ts) | 审计页的路由：列表、单段审计、删除、rrweb 播放器 |
 | [`src/audit-page.ts`](src/audit-page.ts) | 审计页 |
+| [`src/session-gifs.ts`](src/session-gifs.ts) | 每个 Session 的自动 GIF：磁盘上的帧、写出、恢复，以及保留上限看到的它们 |
 | [`src/teach.ts`](src/teach.ts) | 示范录制：四条轨道、截帧、旁白分段、转写、录制包 |
 | [`src/teach-capture.ts`](src/teach-capture.ts) | 页面里捕获人的动作，并给每个元素一个持久指针 |
 | [`src/teach-routes.ts`](src/teach-routes.ts) | 接管页的示范录制路由：开始、结束、状态、音频 |
@@ -370,7 +384,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_cookies`（`domain`）交回 `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`，每条 cookie 一个对象，带 `name`、`value`、`domain`、`path`、`expires`、`httpOnly` 和 `secure`。`headless_browser_keepalive` 接受一个 `action`：`add` 和 `check` 交回 `{ "keepalive": { … } }`，`list` 交回 `{ "keepalives": [ … ] }`，`remove` 交回 `{ "removed": "k1" }`；被拒绝的请求交回 `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` 或 `{ "error": "k1 (inbox) already visits https://example.com/inbox" }`，什么也不存。
+`headless_browser_cookies`（`domain`，`cookies` 设置开启时提供）交回 `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`，每条 cookie 一个对象，带 `name`、`value`、`domain`、`path`、`expires`、`httpOnly` 和 `secure`。`headless_browser_keepalive` 接受一个 `action`：`add` 和 `check` 交回 `{ "keepalive": { … } }`，`list` 交回 `{ "keepalives": [ … ] }`，`remove` 交回 `{ "removed": "k1" }`；被拒绝的请求交回 `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` 或 `{ "error": "k1 (inbox) already visits https://example.com/inbox" }`，什么也不存。
 
 #### Token 影响
 
@@ -412,11 +426,25 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_wait`（`seconds`，0 到 10，和 Claude in Chrome 的等待一样）不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`；调用被取消时停止等待。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`、`focusWindow`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；`focusWindow` 还会恢复并提起有界面浏览器的窗口，加上 `window: "raised"`，没有窗口时为 `window: "headless"`。未打开的标签页回答错误。
+`headless_browser_key`（`text`、`repeat`、`allowOrigin`、`tab`）沿用 Claude in Chrome 的按键名：空格分隔的按键或组合键，比如 `"Return"`、`"Tab Tab Enter"`、`"BackSpace"`、`"Page_Down"` 或 `"ctrl+a"`，`repeat` 取 1 到 100。它回答 `{ "pressed": "Enter Control+a", "url": "…" }`；`repeat` 大于 1 时带上 `repeat`，`downloads` 和 `popups` 和点击的报法一样。未知的按键或修饰键，以及页面缩放组合键（`ctrl+=`、`cmd+-`、`ctrl+0`），在按下任何键之前就回答错误；守卫拒绝的按键和点击一样回答 `blocked`，它后面的键都不按。`headless_browser_hover`（`selector`、`axId`、`x`、`y`、`tab`）把鼠标移到一个目标上，不按下任何东西，所以悬停时展开的菜单或提示会展开；它回答 `{ "hovered": "#account", "url": "…" }`，守卫在几个匹配里做了选择时再带上 `target`，看不见的目标回答 `blocked`。`headless_browser_drag`（`x`、`y`、`toX`、`toY`、`allowOrigin`、`tab`）在一个点按下左键，像 Claude in Chrome 的拖拽一样分 10 步移到另一个点再松开；它回答 `{ "dragged": "(10, 20) to (310, 20)", "url": "…" }`，起点没碰到元素时带上 `note`，守卫拒绝某个点时回答 `blocked`。用户持有控制权时，每个工具都回答交还控制的错误。`headless_browser_resize`（`width` 取 320 到 3840，`height` 取 240 到 2160，`tab`）设置一个标签页的视口，和 Claude in Chrome 的 resize_window 设置窗口一样，页面会按手机或宽屏重新排版；其他标签页保持原尺寸，之后的截图和坐标都按新尺寸算。它回答 `{ "width": 390, "height": 844, "url": "…" }`。`headless_browser_focus_tab`（`tab`、`focusWindow`）把一个标签页调到用户眼前，和 Claude in Chrome 的 set_tab_focus 一样：它成为活动标签页，也就是接管页显示、不带 `tab` 的调用所操作的那个，回答 `{ "tab": "t2", "url": "…" }`；`focusWindow` 还会恢复并提起有界面浏览器的窗口，加上 `window: "raised"`，没有窗口时为 `window: "headless"`。未打开的标签页回答错误。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多六个工具定义；结果是一个短对象。
+挂载本包的作用域里，每次请求多五个工具定义；结果是一个短对象。
+
+#### KV Cache 影响
+
+工具定义不变时前缀稳定；结果追加在可复用前缀之后。
+
+### 等待工具
+
+#### 模型看到什么
+
+`headless_browser_wait` 用一次调用等待页面，所以模型在等新聊天消息、等上传或任务完成、等结果渲染时只花一轮，而不是每看一次花一轮。它的描述列出这些场景，并把可能要等几小时、或必须活过本轮的等待交给 `monitor_start` 或定时任务。给 `selector` 时，每次检查读取该选择器匹配元素去掉首尾空白的可见文本；给 `code` 时（只在提供 `headless_browser_javascript` 时出现），每次检查像那个工具一样运行脚本，页面固定和结果筛查也一样，守卫和写入检查在整个等待开始前只做一次。检查每 `interval` 秒运行一次（默认 1，0.2 到 300），最多等 `timeout` 秒（默认 270，最多 3300），在 `tab` 指定的标签页上，没给时用等待开始时的活动标签页。`until: "non_empty"`（默认）时，只要结果不是 `undefined`、`null`、`false`、0、非数值、空白文本、`[]` 或 `{}` 就返回；`until: "changed"` 时，结果和第一次不同就返回。它回答 `{ "met": true, "waited": 41.3, "result": { "untrusted": "<origin>", "content": "[\"ada: lunch?\"]" } }`；超时先到时回答 `{ "met": false, "waited": 270 }`，等待变化时带上 `last`，再调用一次就接着等。检查抛出异常时以 `{ "waited": 3, "threw": { … } }` 结束等待；页面被导航替换的检查会重试，最多连续三次；标签页一直停在别的站点，或某次检查超过 40 秒，以错误结束。调用被取消、标签页关闭、浏览器关闭或用户接管浏览器，都会停止检查。只给 `seconds`（0 到 10，和 Claude in Chrome 的等待一样）时只暂停、不碰页面，所以用户持有控制权时也照常执行，回答 `{ "waited": 2 }`。求职浏览器（包括只读的）只提供选择器形式。
+
+#### Token 影响
+
+挂载本包的作用域里，每次请求多一个工具定义，`javascript` 打开时多出 `code` 和 `allowOrigin`。结果是检查的文本（上限 20000 个字符）和等待的秒数；等待本身不花 token。
 
 #### KV Cache 影响
 
@@ -454,11 +482,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
+`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标（`recordTypedText` 开启时也标注输入的文字）；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。`autoGif` 开启时，它的描述还写明自动 GIF 所在的目录，主人要时 agent 能把它发过去。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多一个工具定义；结果是一个短对象，帧本身从不进入上下文。
+挂载本包的作用域里，每次请求多一个工具定义，`autoGif` 开启时长约 60 个 token；结果是一个短对象，帧本身从不进入上下文。自动 GIF 和审计不给任何请求增加内容。
 
 #### KV Cache 影响
 
@@ -502,7 +530,10 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **下载在完成后才检查** —— 大小上限针对完成的文件，所以很大的下载在完成或两分钟限制把它取消之前，仍占用浏览器的临时目录；保活项离屏页面的下载不保留。
 - **旁白需要安全页面和 key** —— 浏览器只给 HTTPS 或 localhost 页面麦克风权限；其他情况下录制只有动作、没有旁白。转写会把音频发到 `transcribeBaseUrl`；`transcribeKeyEnv` 里没有 key 时转写失败，设好 key 后用 `headless_browser_retranscribe_recording` 重新转写。
 - **示范捕获脚本留在页面里** —— 录制结束后，捕获脚本仍装在它到过的页面里，录制器丢弃它之后发来的内容；新页面或浏览器重启后就没有了。
-- **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
+- **不设上限时录制一直保留到删除** —— 没有 `auditMaxMB` 或 `auditMaxDays` 就不会过期，所以长期开着审计模式或 `autoGif` 会让 `auditDir` 一直增长，直到主人在那里删除审计；上限在开始审计或写出 GIF 时检查，还在录的内容在结束前可以超过它。
+- **自动 GIF 的帧跟在调用之后** —— 帧在调用返回时截取，调用不等它，所以紧接着开始的步骤（批量里的下一步）可能出现在帧里。
+- **不指定标签页的调用记在当前活动标签页上** —— 主挂载里不带 `tab` 的调用（包括不带 `tab` 的 `open`）在执行前录制并记在共享浏览器的活动标签页上，它可能属于别的 Session，比如某个求职 worker；那个页面就会出现在调用方的审计里。`jobApply` 挂载从不记在活动标签页上。
+- **取消等待时当前检查会先跑完** —— 取消页面等待后不再开始新的检查，但页面里正在运行的检查会先跑完，最多 40 秒。检查只读顶层页面，不读嵌入的 frame。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。
 - **守卫是保守的** —— 敏感名称表按词匹配，所以「Submit search」「Delete draft」也要主人确认；一次确认就是永不放过真实付款的代价。可见性评分读的是计算样式和几何，封闭 shadow root 里的元素无法做命中测试，会被拒绝。
@@ -522,7 +553,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **登录测试是启发式的** —— 它读结构不读含义：同源、没有密码框也没有一次性验证码的页面就算通过，哪怕它不是主人想要的那一页；只弹验证码的挑战看起来也像一个普通页面。这次访问仍然会续上站点允许续的部分。
 - **保活项没法替你登录** —— 访问续上的是站点还认的会话。站点自己的会话真的没了之后，只有人才能恢复：条目标成 `needs-human`，通过事件总线最多每小时重复一次通知，本包自己不发消息。
 - **保活是看不见的** —— 它的离屏页面不在标签条里，也没法在接管页上看；页面池最多两个，站点弹出对话框时检查就停在它落到的那个页面上。
-- **cookie 会进入会话记录** —— 一次 cookie 调用的值会进模型的历史，也就进了磁盘上的会话日志，因为调用方要的就是它们；本包自己不写也不记任何值。
+- **cookie 会进入会话记录** —— 一次 cookie 调用的值会进模型的历史，也就进了磁盘上的会话日志，因为调用方要的就是它们；本包自己不写也不记任何值。在不该让任何 agent 看到它们的地方，`cookies: false` 去掉这个工具。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -86,6 +86,6 @@ export function createSampler(spec: SysmonSpec, logger: SamplerLogger): SystemSa
     logger.warn(`sysmon: macmonPath ${spec.ignoredMacmonPath} is ignored on Linux; remove it from the sysmon row`)
   }
   const platform: PlatformSampler = spec.platform === 'macos' ? new MacosSampler({ macmonPath: spec.macmonPath, logger }) : new LinuxSampler({ logger })
-  logger.info(`sysmon: ${spec.platform} sampler, volumes ${spec.mounts.map(({ mount }) => mount).join(', ') || 'none'}`)
+  logger.info(`sysmon: ${spec.platform} sampler, volumes ${spec.mounts.map(({ mount }) => mount).join(', ') || 'none'}, snapshots cached ${spec.cacheMs} ms`)
   return new SystemSampler({ platform, mounts: spec.mounts, cacheMs: spec.cacheMs, logger })
 }

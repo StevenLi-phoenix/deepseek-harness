@@ -24,7 +24,22 @@
       # seven times on 2026-11-30 while the mini had about 85% of its 16 GB free and Chromium used about 4 GB.
       # 2026-12-03: six application workers plus two screening readers hit the 12-tab ceiling and waited instead of
       # working; 20 leaves room for that fan-out while staying inside the memory the same machine showed free.
+      # cookies: false — no agent is offered headless_browser_cookies, whose result puts the session cookies in the
+      # model's context and the Session log; courses_run_collector (tool-courses) reads them inside the service.
+      # Recordings of what agents do in the browser, kept as an archive the owner watches on the take-over page's
+      # 审计回放 view (/headless-browser/audits): auditMode records every agent's browser calls and the DOM of the pages
+      # they touch, autoGif saves each Session's actions as GIFs (one per turn) beside them, and recordTypedText keeps
+      # what was typed as it is, password fields and credential fills included. The job-application mounts drive this
+      # browser and record into the same archive. Everything lives under $DSH_HOME/data/headless-browser/audits;
+      # auditMaxMB deletes the oldest past 20 GiB: the owner keeps these as an archive, the host had about 38 GB free
+      # once old images were removed, and at the measured 2 to 2.5 GB a day that is about a week of job-application
+      # work (fork/deploy/RUNBOOK.md "Browser recordings"). Turn one off with auditMode: off or autoGif: false; change the ceiling with auditMaxMB.
       config:
         screenReads: false
         screenWrites: false
         maxTabs: 20
+        cookies: false
+        auditMode: audit
+        autoGif: true
+        recordTypedText: true
+        auditMaxMB: 20480

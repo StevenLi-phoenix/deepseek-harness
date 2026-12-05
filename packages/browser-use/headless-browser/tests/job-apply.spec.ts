@@ -10,7 +10,10 @@ import { Config, type JobApplyConfig } from '../src/config.ts'
 import type { CredentialVault } from '../src/credentials.ts'
 import { ActionGuard, type SecurityEvent } from '../src/guard.ts'
 import { deniedJobUrl } from '../src/job-apply-network.ts'
-import { JobApplyUploads, mountJobApplyBrowser } from '../src/job-apply.ts'
+import { JobApplyUploads, mountJobApplyBrowser, type JobBridgeRecording } from '../src/job-apply.ts'
+import type { AuditLog, AuditNote } from '../src/audit.ts'
+import type { SessionGifs } from '../src/session-gifs.ts'
+import { BrowserSettings } from '../src/settings.ts'
 import { HeadlessBrowserSession, JOB_TAB_IDLE_MS } from '../src/session.ts'
 import { MAX_TABS } from '../src/tabs.ts'
 import { TakeoverState } from '../src/takeover.ts'
@@ -102,7 +105,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('closes a denied popup without
       debug: () => {}, info: () => {}, warn: (format, ...args: unknown[]) => { warnings.push([format, ...args].map(String).join(' ')) },
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1,MAP mail.google.com 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1,MAP mail.google.com 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
     })
@@ -193,7 +196,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('refuses a full strip of worki
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -254,7 +257,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('evicts enough idle job tabs t
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       isSessionRunning: session => running.has(session),
@@ -298,7 +301,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('honors the configured cap wit
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       isSessionRunning: session => session === 'busy',
@@ -344,7 +347,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s p
       debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -427,7 +430,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('can evict an unclaimed blank 
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -512,7 +515,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('reads employer links from eve
       debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -625,6 +628,7 @@ describe('the job-apply browser scope', () => {
     readonly attachments?: boolean
     readonly inspect?: (guard: ActionGuard) => void
     readonly readOnly?: boolean
+    readonly recording?: JobBridgeRecording
   } = {}) {
     const ctx = new Context()
     const definitions = new Map<string, ToolDefinition>()
@@ -666,6 +670,9 @@ describe('the job-apply browser scope', () => {
       jobSnapshot: (owner: string, id: string) => owner === 'worker' && id === SNAPSHOT ? PNG : undefined,
       open: async (...args: unknown[]) => { opened.push(args); return { url: 'https://jobs.example.test/1', tab: 't1', title: 'Posting' } },
       listTabs: async () => [],
+      audited: [] as string[],
+      auditTab: async (tab: string) => { browser.audited.push(tab) },
+      page: async () => ({ screenshot: async () => PNG }),
     }
     const fiber = ctx.plugin({
       inject: ['tools'],
@@ -674,6 +681,7 @@ describe('the job-apply browser scope', () => {
         mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' },
           ...options.readOnly === true ? { readOnly: true } : {} }, {
           browser: browser as never, takeover: new TakeoverState(), credentials: {} as CredentialVault,
+          ...options.recording === undefined ? {} : { recording: options.recording },
         })
       },
     })
@@ -693,7 +701,7 @@ describe('the job-apply browser scope', () => {
     expect([...definitions.keys()].sort()).toEqual([
       'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
       'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
-      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'read_image',
+      'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
     ])
     expect(Object.keys(tool('headless_browser_open').parameters['properties'] as object)).toEqual(['url'])
     expect(tool('headless_browser_open').parameters['required']).toEqual(['url'])
@@ -711,9 +719,30 @@ describe('the job-apply browser scope', () => {
     expect([...definitions.keys()].sort()).toEqual([
       'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
       'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
-      'read_image',
+      'headless_browser_wait', 'read_image',
     ])
-    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 10')
+    expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 11')
+  })
+
+  it('lets a read-only worker wait on an owned tab by selector only, never by page script', async () => {
+    const { tool, call, browser } = await mount({ readOnly: true })
+    const waits: unknown[] = []
+    Object.assign(browser, {
+      waitForPage: async (request: unknown) => {
+        waits.push(request)
+        return { kind: 'met', url: 'https://app.joinhandshake.com/inbox', text: '["New message"]', waitedMs: 1_200 }
+      },
+    })
+    expect(Object.keys(tool('headless_browser_wait').parameters['properties'] as object).sort())
+      .toEqual(['interval', 'seconds', 'selector', 'tab', 'timeout', 'until'])
+    expect(tool('headless_browser_wait').parameters['required']).toEqual(['tab'])
+    expect(await call('headless_browser_wait', { tab: 't1', selector: '.thread' })).toEqual({
+      owner: 'worker',
+      result: { met: true, waited: 1.2, result: { untrusted: 'https://app.joinhandshake.com', content: '["New message"]' } },
+    })
+    expect(waits).toEqual([{ check: { kind: 'selector', selector: '.thread' }, until: 'non_empty', timeoutMs: 270_000, intervalMs: 1_000, allowOrigin: false, tabId: 't1' }])
+    expect(await call('headless_browser_wait', { tab: 't1', code: 'document.forms[0].submit()' })).toEqual({ error: 'unsupported job-apply browser arguments' })
+    expect(waits).toHaveLength(1)
   })
 
   it('answers the verification-code tool with the caller’s current host, linked hosts and embedded hosts', async () => {
@@ -808,6 +837,29 @@ describe('the job-apply browser scope', () => {
     expect(await call('headless_browser_tabs', {})).toEqual({ owner: 'worker', result: { tabs: [] } })
   })
 
+  it('records a worker\'s calls in the shared audit and automatic GIF on the tab it names or opens, never the active tab', async () => {
+    const notes: AuditNote[] = []
+    const frames: [string, string][] = []
+    const settings = new BrowserSettings({ humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'audit' })
+    const recording: JobBridgeRecording = {
+      audit: { note: (note: AuditNote) => { notes.push(note) } } as Pick<AuditLog, 'note'> as AuditLog,
+      settings,
+      gifs: { capture: async (owner: string, _page: unknown, action: { label: string }) => { frames.push([owner, action.label]) } } as Pick<SessionGifs, 'capture'> as SessionGifs,
+      typed: true,
+    }
+    const { call, browser } = await mount({ recording })
+    await call('headless_browser_open', { url: 'https://jobs.example.test/apply' })
+    await call('headless_browser_tabs', {})
+    await vi.waitFor(() => { expect(frames).toHaveLength(1) })
+    expect(browser.audited).toEqual(['t1'])
+    expect(notes.map(note => [note.owner, note.tool, note.tab])).toEqual([['worker', 'headless_browser_open', 't1']])
+    expect(frames).toEqual([['worker', 'Open https://jobs.example.test/apply']])
+    const auditOnly = await mount({ recording: { audit: recording.audit, settings, typed: false } })
+    await auditOnly.call('headless_browser_open', { url: 'https://jobs.example.test/other' })
+    expect(notes).toHaveLength(2)
+    expect(frames).toHaveLength(1)
+  })
+
   it('shows a Session its own retained snapshot as an attachment marked untrusted, and nothing else', async () => {
     const { call, saved, tool } = await mount({ attachments: true })
     const image = { attachmentId: 'att-1', mediaType: 'image/png', bytes: PNG.length, width: 1, height: 1 }
@@ -863,7 +915,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('ranks a job tab no call has u
       debug: () => {}, info: () => {}, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
     })

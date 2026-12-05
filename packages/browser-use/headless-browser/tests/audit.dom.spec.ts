@@ -72,6 +72,18 @@ describe('starting the recorder in a page', () => {
     expect(emit).toBeUndefined()
   })
 
+  it('masks password fields and records committed values by default, and every input as typed when told to', () => {
+    const seen: unknown[] = []
+    Object.assign(globalThis, { rrwebRecord: { record: (options: unknown) => { seen.push(options) } } })
+    startAudit(OPTIONS)
+    Reflect.deleteProperty(globalThis, '__dshAuditStarted')
+    startAudit({ ...OPTIONS, recordTypedText: true })
+    expect(seen).toMatchObject([
+      { maskInputOptions: { password: true }, sampling: { input: 'last' } },
+      { maskInputOptions: { password: false }, sampling: { input: 'all' } },
+    ])
+  })
+
   it('leaves an embedded page to the recorder of the top document', () => {
     const top = Object.getOwnPropertyDescriptor(window, 'top')
     Object.defineProperty(window, 'top', { configurable: true, get: () => ({}) })

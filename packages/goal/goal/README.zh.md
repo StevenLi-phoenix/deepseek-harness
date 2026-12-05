@@ -82,6 +82,10 @@ view.roundsStarted, view.maxGoalRounds // continuation progress
 view.activation                        // 'armed' | 'disarmed' — not persisted
 ```
 
+### 完成检查
+
+插件可以让自己的数据（而不是模型或人的一句话）决定它拥有的 goal 何时完成。`ctx.goals.registerCompletionCheck({ name, evaluate })` 返回 disposer；在 `ctx.effect()` 内调用它。以已在用的名称注册的检查会取而代之，直到它被处置，因此重新加载的插件与其正在退役的副本不会对同一 goal 判定两次。`evaluate(agent, goal)` 同步运行，对不归它管的 goal 返回 `undefined`，否则返回判定：`{ outstanding: false, summary }`，或 `{ outstanding: true, summary, continuation }`，其中 `continuation` 为模型列出待做的工作。只要有一个拥有该 goal 的检查报告未完成工作，`complete` 就以 `GOAL_COMPLETION_REFUSED` 和摘要失败，无论调用方是谁（模型的 `update_goal`、Remote API、插件）；抛出异常的检查按未完成工作处理。`ctx.goals.evaluateCompletion(agent)` 返回所有拥有该 goal 的检查的合并判定，`dsh-goal-round-driver` 用它自行完成 goal，并把未完成工作放进下一个 Round。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -156,7 +160,7 @@ Goal 变更事件本身不增加模型 token。工具结果与续行调度提示
 
 - **只负责状态，不负责任务调度**——本包不决定已启用续行的 goal 何时继续，不重试异常失败，也不取消活跃轮次；这些策略属于 `dsh-goal-round-driver` 等消费方包。
 - **只有 Round 数量预算**——`maxGoalRounds` 不计量 token、货币、挂钟时间或提供方配额。
-- **没有独立评估器**——记录完成或阻塞的调用方拥有最终决定权；由评估器支持的认证暂缓到独立策略层。
+- **只有存在检查时才判定完成**——没有完成检查拥有的 goal 按调用方的说法完成，阻塞始终按调用方的说法记录。
 - **只有一个当前 goal**——系统有意不支持并行目标或独立 goal 数据库；替换或清除后，历史仍可在会话日志中读取。
 - **信任进程内生产方**——能直接访问 `Session` 的插件可以追加伪造的 `goal/change` 数据。严格回放会检测格式错误或不一致的记录，并使 goal 访问从该记录起失败，直到日志修复；这是完整性检测，不是插件隔离。
 
@@ -166,6 +170,6 @@ Goal 变更事件本身不增加模型 token。工具结果与续行调度提示
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-本开发备注是维护者的工作上下文，明确不具权威性。开放且未决的方向：为需要在每个模型请求中看到目标的部署提供始终可见的 goal 上下文插件，以及由评估器支持的完成与阻塞认证。
+本开发备注是维护者的工作上下文，明确不具权威性。开放且未决的方向：为需要在每个模型请求中看到目标的部署提供始终可见的 goal 上下文插件，以及由评估器支持的阻塞认证。
 
 </details>

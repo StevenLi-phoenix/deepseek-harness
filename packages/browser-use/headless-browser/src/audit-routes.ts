@@ -1,8 +1,9 @@
 /**
  * The Host routes of the audits view: the page, the audit list, one audit with
- * its recorded events, deleting an audit, and the rrweb player the page replays
- * with. An audit holds what the pages showed, so everything but the page itself
- * and the player answers the owner principal alone.
+ * its recorded events, deleting an audit, the automatic GIFs and each GIF's
+ * file, and the rrweb player the page replays with. An audit or a GIF holds
+ * what the pages showed, so everything but the page itself and the player
+ * answers the owner principal alone.
  *
  * @module @deepseek-ai/dsh-headless-browser/audit-routes
  */
@@ -13,6 +14,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { WebServer } from '@deepseek-ai/dsh-host-webserver'
 import type { AuditLog } from './audit.ts'
+import type { SessionGifs } from './session-gifs.ts'
 import { AUDIT_PAGE_HTML } from './audit-page.ts'
 import { AUDITS_PATH } from './paths.ts'
 
@@ -21,6 +23,8 @@ const NO_STORE = { 'cache-control': 'no-store' } as const
 /** What the routes serve. */
 export interface AuditRoutesDeps {
   readonly audit: Pick<AuditLog, 'list' | 'read' | 'remove'>
+  /** The automatic GIFs, when they are on; without them the GIF list is empty. */
+  readonly gifs?: Pick<SessionGifs, 'list' | 'read'>
   /** Reads one file of the rrweb player package; the installed package by default. */
   readonly playerFile?: (name: string) => Promise<string>
 }
@@ -83,6 +87,29 @@ export function mountAuditRoutes(server: WebServer, deps: AuditRoutesDeps): () =
         const payload = await deps.audit.read(new URL(request.url).searchParams.get('id') ?? '')
         if (payload === undefined) return Response.json({ error: 'no audit has that id' }, { status: 404, headers: NO_STORE })
         return Response.json(payload, { headers: NO_STORE })
+      },
+    }),
+    server.register({
+      kind: 'exact',
+      path: `${AUDITS_PATH}/gifs`,
+      auth: 'required',
+      resource: async (_request, peer) => {
+        if (peer?.principal.kind !== 'owner') return ownerOnly()
+        return Response.json(await deps.gifs?.list() ?? [], { headers: NO_STORE })
+      },
+    }),
+    server.register({
+      kind: 'exact',
+      path: `${AUDITS_PATH}/gif`,
+      auth: 'required',
+      resource: async (request, peer) => {
+        if (peer?.principal.kind !== 'owner') return ownerOnly()
+        const id = new URL(request.url).searchParams.get('id') ?? ''
+        const gif = await deps.gifs?.read(id)
+        if (gif === undefined) return Response.json({ error: 'no GIF has that id' }, { status: 404, headers: NO_STORE })
+        return new Response(Uint8Array.from(gif), {
+          headers: { ...NO_STORE, 'content-type': 'image/gif', 'content-disposition': `inline; filename="${id}.gif"` },
+        })
       },
     }),
     server.register({

@@ -231,17 +231,19 @@ export async function renderGif(frames: readonly [GifFrame, ...GifFrame[]], mark
   const first = await sharp(frames[0].image).metadata()
   const width = Math.min(GIF_WIDTH, first.width)
   const size = { width, height: Math.round(first.height * width / first.width) }
-  const drawn = await Promise.all(frames.map(async (frame, index) => {
+  // One frame at a time, so a long recording holds one decoded frame besides the compressed ones.
+  const drawn: Buffer[] = []
+  for (const [index, frame] of frames.entries()) {
     const { width: frameWidth, height: frameHeight } = await sharp(frame.image).metadata()
     const scale = Math.min(size.width / frameWidth, size.height / frameHeight)
     const placement = { scale, left: (size.width - frameWidth * scale) / 2, top: (size.height - frameHeight * scale) / 2 }
     const svg = overlaySvg(frame.action, index, frames.length, size, placement, marks)
-    return await sharp(frame.image)
+    drawn.push(await sharp(frame.image)
       .resize(size.width, size.height, { fit: 'contain', background: '#000' })
       .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
       .png()
-      .toBuffer()
-  }))
+      .toBuffer())
+  }
   // sharp joins two images or more; one frame is a still GIF.
   const [only, ...more] = drawn
   const joined = more.length === 0 ? sharp(only) : sharp(drawn, { join: { animated: true } })

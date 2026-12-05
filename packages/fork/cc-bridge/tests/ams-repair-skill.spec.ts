@@ -38,6 +38,14 @@ describe('the ams-repair skill', () => {
     expect(skill).toContain('不直接给主人发消息')
   })
 
+  // The mini's services are the agent's to operate: from the container a repair ships through service-ops, and only a
+  // service without a deploy recipe or remote ends at needs-owner.
+  it('in the container, deploys through service-ops and verifies before concluding', () => {
+    expect(skill).toContain('service-ops <服务> deploy <完整 SHA>')
+    expect(skill).toContain('`rolled-back`')
+    expect(skill).toContain('在容器里不改变结论')
+  })
+
   it('concludes every finding in one searchable ledger line and reports only what needs the owner', () => {
     for (const rule of ['needs-owner', 'already-fixed', 'wontfix', 'repair-queue-done.md', '默认回 `NO_REPLY`']) expect(skill, rule).toContain(rule)
   })

@@ -36,15 +36,15 @@ const namesByPreset = {
     'defer_deliver', 'gmail_accounts', 'gmail_verification_code',
     'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
     'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
-    'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload',
-    'job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'job_resume_tailor', 'jobtracker', 'list_agents', 'read_image', 'send_message',
+    'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait',
+    'job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'job_resume_tailor', 'job_write', 'jobtracker', 'list_agents', 'read_image', 'send_message',
     'skill', 'subagent', 'todo_write', 'web_fetch', 'web_search',
   ],
   'job-inbox': [
     'defer_deliver', 'gmail_draft', 'gmail_modify', 'gmail_read', 'gmail_search',
     'headless_browser_click', 'headless_browser_close', 'headless_browser_find', 'headless_browser_open', 'headless_browser_read',
     'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
-    'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',
+    'headless_browser_wait', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',
   ],
   'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'send_message', 'skill', 'subagent', 'todo_write', 'wait_agent'],
 } as const

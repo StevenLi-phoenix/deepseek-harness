@@ -292,6 +292,8 @@ class AreaReader:
         self.origin = client.base_url.rstrip('/')
         self._inventories: dict[tuple[str, int, str], list[Any]] = {}
         self._quiz_tasks: dict[tuple[int, str], list[TaskEvidence]] = {}
+        # Items an area listed but could not read, with the reason, by (area, org unit, read time).
+        self._uncompared: dict[tuple[str, int, str], list[dict[str, str]]] = {}
         self._missing_ids: dict[tuple[str, int, str], MissingIds] = {}
 
     def read(self, area: str, course: Course, checked_at: str) -> Reading:
@@ -325,7 +327,9 @@ class AreaReader:
         missing = self._missing_ids.get((area, course.org_unit_id, checked_at))
         skips = missing.report(course, 'toc' if area == 'content' else area) if missing else []
         tasks = self._quiz_tasks.pop((course.org_unit_id, checked_at), []) if area == 'quizzes' else []
-        return Reading(records=records, source='api', count=len(records), skips=skips, tasks=tasks)
+        uncompared = self._uncompared.pop((area, course.org_unit_id, checked_at), [])
+        return Reading(records=records, source='api', count=len(records), skips=skips, tasks=tasks,
+                       uncompared=uncompared)
 
     def _path(self, course: Course, resource: str) -> str:
         return f'/d2l/api/le/{self.client.le_version}/{_id(course.org_unit_id)}{resource}'
@@ -394,7 +398,7 @@ class AreaReader:
                 })}))
         return records
 
-    def _discussions(self, course: Course, _checked_at: str) -> list[Material]:
+    def _discussions(self, course: Course, checked_at: str) -> list[Material]:
         base = '/discussions/forums/'
         ou = course.org_unit_id
         records = []
@@ -408,7 +412,19 @@ class AreaReader:
                 kind='discussion', id_type='discussion-forum', rich=forum.get('Description'),
                 extra=_fields(forum, {**_DATE_FIELDS, 'PostStartDate': 'post_starts_at',
                                       'PostEndDate': 'post_ends_at', 'IsLocked': 'locked'})))
-            for topic in _objects(self._get(course, f'{base}{fid}/topics/'), 'discussion topics'):
+            try:
+                topics = _objects(self._get(course, f'{base}{fid}/topics/'), 'discussion topics')
+            except ReadError as error:
+                if error.http_status != 403:
+                    raise
+                # One forum closed to this account costs that forum's topics, not the course: the rendered list
+                # shows forum names without their topics, so no page can stand in for it.
+                self._uncompared.setdefault(('discussions', ou, checked_at), []).append({
+                    'key': records[-1].id, 'title': records[-1].title, 'url': self._ui(f'/d2l/le/{ou}/discussions/List'),
+                    'reason': 'its topic list answers HTTP 403 to this account and the rendered list shows only forum names, '
+                              'so its topics were not read'})
+                continue
+            for topic in topics:
                 if topic.get('IsHidden') is True:
                     continue
                 if _id(topic.get('ForumId')) != fid:

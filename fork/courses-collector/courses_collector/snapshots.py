@@ -130,6 +130,14 @@ class Snapshots:
         self._store('current', key, snapshot)
         return previous
 
+    def current(self, key: str) -> dict[str, Any] | None:
+        """The stored newest state of an item, as the last run saw it.
+
+        @param key: Item key.
+        @returns: The snapshot, or None when the store has never seen the item.
+        """
+        return self._load('current', key)
+
     def previous(self, key: str) -> dict[str, Any] | None:
         """The stored state before the item's last change.
 

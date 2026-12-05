@@ -1,0 +1,16 @@
+# One pass of host-services.py tick: deploy a new commit of each deploy branch, report faults of the host-services
+# services to DSH as host.services.finding events, refresh the status and log files DSH reads.
+[Unit]
+Description=Deploy, watch and status pass of the host-services compose project
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/host-services/host-services.env
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/host-services/host-services.py tick
+StateDirectory=host-services
+StateDirectoryMode=0700
+TimeoutStartSec=45min
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

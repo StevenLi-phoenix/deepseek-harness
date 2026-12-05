@@ -91,3 +91,32 @@ export function fakeTmux(): { path: string; root: string; sessions: () => string
   const sessions = (): string[] => existsSync(state) ? readFileSync(state, 'utf8').split('\n').filter(Boolean) : []
   return { path, root, sessions }
 }
+
+/** How the fake launcher answers: signed in and answering, signed out, or signed in with a login that no longer works. */
+export type FakeLogin = 'ok' | 'signed-out' | 'expired'
+
+/**
+ * A Claude Code launcher stand-in that answers `--version`, `auth status`, and `-p` the way Claude Code 2.1.314 does;
+ * `setLogin` changes its login state, and every call is appended to `calls()`.
+ */
+export function fakeClaude(): { path: string; root: string; setLogin: (login: FakeLogin) => void; calls: () => string[] } {
+  const root = mkdtempSync(join(tmpdir(), 'ccb-claude-'))
+  const path = join(root, 'claude-dsh')
+  writeFileSync(path, [
+    '#!/bin/sh',
+    'printf \'%s\\n\' "$*" >> "$0.calls"',
+    'login=$(cat "$0.login" 2>/dev/null || echo ok)',
+    'case "$1" in',
+    '  --version) echo "2.1.314 (Claude Code)" ;;',
+    '  auth) if [ "$login" = signed-out ]; then echo \'{"loggedIn": false, "authMethod": "none"}\'; exit 1; fi',
+    '        echo \'{"loggedIn": true, "authMethod": "oauth_token"}\' ;;',
+    '  -p) if [ "$login" = expired ]; then echo "Failed to authenticate: OAuth session expired and could not be refreshed" >&2; exit 1; fi',
+    '      echo OK ;;',
+    'esac',
+    'exit 0',
+    '',
+  ].join('\n'), { mode: 0o755 })
+  const setLogin = (login: FakeLogin): void => { writeFileSync(`${path}.login`, login) }
+  const calls = (): string[] => existsSync(`${path}.calls`) ? readFileSync(`${path}.calls`, 'utf8').split('\n').filter(Boolean) : []
+  return { path, root, setLogin, calls }
+}

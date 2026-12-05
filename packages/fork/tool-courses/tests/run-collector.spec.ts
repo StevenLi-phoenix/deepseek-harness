@@ -106,22 +106,44 @@ describe('collector arguments', () => {
       }
       throw new Error('accepted')
     }
-    expect(refused({ courses: ['--config=/etc/x'] })).toBe('courses[0] is not a valid entry')
-    expect(refused({ courses: ['ml', 'a;rm -rf ~'] })).toBe('courses[1] is not a valid entry')
-    expect(refused({ courses: ['../x'] })).toBe('courses[0] is not a valid entry')
-    expect(refused({ courses: [7] })).toBe('courses[0] is not a valid entry')
-    expect(refused({ courses: ['ml', 'ml'] })).toBe('courses repeats an entry')
-    expect(refused({ courses: [] })).toBe('courses takes 1 to 50 entries')
-    expect(refused({ courses: 'ml' })).toBe('courses takes 1 to 50 entries')
-    expect(refused({ areas: ['assignments', 'everything'] })).toBe('areas[1] is not a valid entry')
-    expect(refused({ ack: ['-x'] })).toBe('ack[0] is not a valid entry')
-    expect(refused({ ack: Array.from({ length: 201 }, (_, i) => `k${i}`) })).toBe('ack takes 1 to 200 entries')
-    expect(refused({ ack: ['k'], areas: ['content'] })).toBe('ack takes no other argument than dry_run')
-    expect(refused({ ack: ['k'], merge_report: true })).toBe('ack takes no other argument than dry_run')
-    expect(refused({ report: '../../etc/passwd' })).toBe('report must be one of daily, assignments, check')
-    expect(refused({ report: 'toString' })).toBe('report must be one of daily, assignments, check')
+    expect(refused({ courses: ['--config=/etc/x'] })).toBe('courses[0] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
+    expect(refused({ courses: ['ml', 'a;rm -rf ~'] })).toBe('courses[1] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
+    expect(refused({ courses: ['../x'] })).toBe('courses[0] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
+    expect(refused({ courses: [7] })).toBe('courses[0] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
+    expect(refused({ courses: ['ml', 'ml'] })).toBe('courses repeats an entry; send each once')
+    expect(refused({ courses: 'ml' })).toBe('courses takes a list of at most 50 entries, each a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
+    expect(refused({ areas: ['assignments', 'everything'] })).toMatch(/^areas\[1\] is not valid: each entry is one of assignments, .*; send \[\] for all areas$/u)
+    expect(refused({ ack: ['-x'] })).toBe('ack[0] is not valid: each entry is a to_read key from the report; send [] when not acknowledging')
+    expect(refused({ ack: Array.from({ length: 201 }, (_, i) => `k${i}`) })).toMatch(/^ack takes a list of at most 200 entries/u)
+    const ackOnly = 'ack only acknowledges keys: send areas [], courses [] and merge_report false with it, or run the collector without ack first'
+    expect(refused({ ack: ['k'], areas: ['content'] })).toBe(ackOnly)
+    expect(refused({ ack: ['k'], courses: ['ml'] })).toBe(ackOnly)
+    expect(refused({ ack: ['k'], merge_report: true })).toBe(ackOnly)
+    expect(refused({ report: '../../etc/passwd' })).toBe('report must be one of daily, assignments, check, or left out for daily')
+    expect(refused({ report: 'toString' })).toBe('report must be one of daily, assignments, check, or left out for daily')
     expect(refused({ dry_run: 'yes' })).toBe('dry_run must be true or false')
-    expect(refused({ captures: '/tmp' })).toBe('unknown argument "captures"')
+    expect(refused({ captures: '/tmp' })).toBe('unknown argument "captures"; the arguments are report, areas, courses, merge_report, dry_run, ack')
+  })
+
+  it('reads the empty forms a model sends for every optional argument as not given', () => {
+    const daily = collectorRequest({}, where)
+    // The exact argument objects the deployed agent sent on 2026-12-05 (Session session-d74761f2), refused then.
+    expect(collectorRequest({ ack: [], areas: [], courses: [], dry_run: false, merge_report: false, report: 'daily' }, where)).toEqual(daily)
+    expect(collectorRequest({ ack: [], areas: ['assignments'], courses: [], dry_run: true, merge_report: false, report: 'daily' }, where)).toEqual({
+      argv: ['--report', '/r/collector-report.json', '--captures', '/c', '--areas', 'assignments', '--dry-run'], ack: false, report: '/r/collector-report.json', gradescope: false,
+    })
+    expect(collectorRequest({ ack: [], areas: ['assignments'], courses: ['pt'], dry_run: false, merge_report: false, report: 'daily' }, where).argv)
+      .toEqual(['--report', '/r/collector-report.json', '--captures', '/c', '--areas', 'assignments', '--course', 'pt'])
+    expect(collectorRequest({ ack: [''], areas: ['assignments'], courses: ['pt'], dry_run: false, merge_report: false, report: 'daily' }, where).ack).toBe(false)
+    const all = ['assignments', 'announcements', 'content', 'grades', 'discussions', 'quizzes', 'materials', 'gradescope']
+    expect(collectorRequest({ ack: [], areas: all, courses: ['pt', 'gd', 'hci', 'ml', 'dp', 'els', 'tch'], dry_run: false, merge_report: false, report: 'daily' }, where).argv)
+      .toEqual(['--report', '/r/collector-report.json', '--captures', '/c', '--areas', all.join(','), ...['pt', 'gd', 'hci', 'ml', 'dp', 'els', 'tch'].flatMap(c => ['--course', c])])
+    // The merge rerun DAILY.md describes after courses_capture_pages, as a model fills it.
+    expect(collectorRequest({ ack: [], areas: ['assignments', 'discussions'], courses: ['hci', 'ml'], dry_run: false, merge_report: true, report: 'daily' }, where).argv)
+      .toEqual(['--report', '/r/collector-report.json', '--captures', '/c', '--areas', 'assignments,discussions', '--course', 'hci', '--course', 'ml', '--merge-report'])
+    // An acknowledgement with every other argument empty, and with the report filled in; null and empty text are not given either.
+    expect(collectorRequest({ ack: ['k1'], areas: [], courses: [], dry_run: false, merge_report: false, report: 'daily' }, where).argv).toEqual(['--ack', 'k1'])
+    expect(collectorRequest({ ack: null, areas: null, courses: [''], dry_run: null, merge_report: null, report: '' }, where)).toEqual(daily)
   })
 
   it('replaces every cookie value and header in a text, but not a short flag value', () => {
@@ -191,9 +213,9 @@ describe('running the collector', () => {
 
   it('refuses bad arguments before it touches the browser or the launcher', async () => {
     const cookies = cookiesFrom(SESSIONS)
-    expect(await runCollector({ courses: ['$(id)'] }, cookies, settings(), new AbortController().signal, new Set(), LOG)).toEqual({ error: 'courses[0] is not a valid entry' })
+    expect(await runCollector({ courses: ['$(id)'] }, cookies, settings(), new AbortController().signal, new Set(), LOG)).toEqual({ error: 'courses[0] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses' })
     expect(cookies).not.toHaveBeenCalled()
-    expect(LOG.warn).toHaveBeenCalledWith('tool-courses: courses_run_collector refused: courses[0] is not a valid entry')
+    expect(LOG.warn).toHaveBeenCalledWith('tool-courses: courses_run_collector refused: courses[0] is not valid: each entry is a configured course slug (lowercase letters, digits and hyphens); send [] for all courses')
   })
 
   it('answers a missing or broken launcher with its path', async () => {
@@ -300,6 +322,19 @@ describe('courses_run_collector tool', () => {
     expect(JSON.stringify(result)).not.toContain(GS_VALUE)
   })
 
+  it('runs the calls the deployed agent made, with every optional argument filled in empty, and the no-argument daily call', async () => {
+    await mode('ok')
+    const { run } = await mount({ collectorDir, reportsDir: join(dir, 'reports'), capturesDir: join(dir, 'captures') })
+    const report = join(dir, 'reports', 'collector-report.json')
+    const production = await run({ ack: [], areas: ['assignments'], courses: [], dry_run: true, merge_report: false, report: 'daily' })
+    expect(production).toMatchObject({ value: { exit_code: 0, report, summary: expect.stringContaining('[--areas] [assignments] [--dry-run]') as string } })
+    expect(await run({ ack: [], areas: [], courses: [], dry_run: false, merge_report: false, report: 'daily' })).toMatchObject({ value: { exit_code: 0, report } })
+    expect(await run({})).toMatchObject({ value: { exit_code: 0, report } })
+    const merge = await run({ ack: [], areas: ['assignments'], courses: ['hci'], dry_run: false, merge_report: true, report: 'daily' })
+    expect(merge).toMatchObject({ value: { exit_code: 0, summary: expect.stringContaining('[--course] [hci] [--merge-report]') as string } })
+    expect(JSON.stringify([production, merge])).not.toContain(BS_VALUE)
+  })
+
   it('writes the report under the DSH home when no reports directory is configured', async () => {
     await mode('ok')
     const home = process.env['DSH_HOME']
@@ -328,7 +363,12 @@ describe('courses_run_collector tool', () => {
     await expect(mount({ collectorDir: 'collector' })).rejects.toThrow('collectorDir must be an absolute path')
     await expect(mount({ collectorDir, reportsDir: 'reports' })).rejects.toThrow('reportsDir must be an absolute path')
     expect(ToolCourses.Config({} as ToolCourses.Config))
-      .toEqual({ timeoutMs: 20_000, collectorTimeoutMs: 1_200_000, collectorOutputBytes: 16_384 })
+      .toEqual({
+        timeoutMs: 20_000,
+        collectorTimeoutMs: 1_200_000,
+        collectorOutputBytes: 65_536,
+        completion: { schedules: [], maxRounds: 8, listChars: 8000 },
+      })
     expect(() => ToolCourses.Config({ collectorTimeoutMs: 59_999 } as ToolCourses.Config)).toThrow()
     expect(() => ToolCourses.Config({ collectorOutputBytes: 1023 } as ToolCourses.Config)).toThrow()
   })

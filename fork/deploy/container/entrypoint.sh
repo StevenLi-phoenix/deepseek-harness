@@ -6,8 +6,17 @@
 # left, place the home patch on a home that has none, and run `dsh event` on the container's own address. The Web server
 # refuses a wildcard bind, so it binds the container's interface address and the host publishes that port on 127.0.0.1.
 # Arguments go to `dsh event` (compose.yaml passes --trusted-host), after one --trusted-host per name in DSH_TRUSTED_HOSTS
-# (space- or comma-separated; unset: the loopback names of the published port).
+# (space- or comma-separated; unset: the loopback names of the published port). DSH_HEAP_MB (compose.yaml) caps V8's heap
+# with --max-old-space-size, so the collector frees memory before the container's limit is reached; unset, V8 sizes the
+# heap from the container's memory limit.
 set -euo pipefail
+HEAP=()
+if [ -n "${DSH_HEAP_MB:-}" ]; then
+  case "$DSH_HEAP_MB" in
+    *[!0-9]* | 0*) echo "entrypoint: DSH_HEAP_MB must be a whole number of MiB without a leading zero, got '$DSH_HEAP_MB'" >&2; exit 64 ;;
+  esac
+  HEAP=(--max-old-space-size="$DSH_HEAP_MB")
+fi
 PREFIX=$(/opt/dsh/container/live-prefix.sh)
 ln -sfn "$PREFIX" /tmp/dsh-current
 umask 077
@@ -36,6 +45,6 @@ printf '%s\n' "$HOST" > /tmp/dsh-bind-host
 TRUSTED=()
 IFS=', ' read -r -a NAMES <<< "${DSH_TRUSTED_HOSTS-127.0.0.1:3081 localhost:3081}"
 for name in "${NAMES[@]}"; do [ -z "$name" ] || TRUSTED+=(--trusted-host "$name"); done
-echo "entrypoint: dsh event on $HOST:3081, trusted hosts: ${TRUSTED[*]} $*"
+echo "entrypoint: dsh event on $HOST:3081, trusted hosts: ${TRUSTED[*]} $*; heap limit: ${DSH_HEAP_MB:-V8 default} MiB"
 cd "$HOME/work"
-exec node "$PREFIX/node_modules/@deepseek-ai/dsh/lib/bin.js" event --no-open --host "$HOST" --port 3081 "${TRUSTED[@]}" "$@"
+exec node ${HEAP[@]+"${HEAP[@]}"} "$PREFIX/node_modules/@deepseek-ai/dsh/lib/bin.js" event --no-open --host "$HOST" --port 3081 "${TRUSTED[@]}" "$@"

@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { Registry, processStart, publicView, type SessionRecord, type SessionView, type StartOf } from './registry.ts'
-import { LINE_LIMIT, addressPath, buildFrame, encodeAddress, parseWrapper, readPeerToken } from './wire.ts'
+import { LINE_LIMIT, addressPath, buildFrame, encodeAddress, parseWrapper, pidDomain, readPeerToken } from './wire.ts'
 
 /** Log sink the hub writes to; `message` is one line of text. */
 export interface HubLogger {
@@ -186,7 +186,7 @@ export class PeerHub {
     const path = join(this.o.sessionsDir, `${String(process.pid)}.json`)
     const record = {
       pid: process.pid, sessionId: randomUUID(), cwd: '/', startedAt: stamp, procStart: start, peerProtocol: 1, peerFeatures: [],
-      kind: 'daemon', entrypoint: 'dsh-cc-bridge', pidDomain: 'darwin', messagingSocketPath: this.inboxPath,
+      kind: 'daemon', entrypoint: 'dsh-cc-bridge', pidDomain: await pidDomain(), messagingSocketPath: this.inboxPath,
       name: this.o.peerName, nameSource: 'user', nameSince: stamp, status: 'idle', updatedAt: stamp, statusUpdatedAt: stamp, dshBridge: true,
     }
     try {
@@ -262,7 +262,7 @@ export class PeerHub {
       return { ok: false, error: `rate limit: too many messages to ${rec.name} just now; batch them into one and wait a minute` }
     }
     try {
-      const header = 'Relayed from the DSH agent (the always-on agent on this Mac). Not the user; answer with SendMessage to this sender if a reply is wanted.\n\n'
+      const header = 'Relayed from the DSH agent (the always-on agent on this host). Not the user; answer with SendMessage to this sender if a reply is wanted.\n\n'
       const msgId = await this.deliver(rec, `${header}${text}`)
       this.stats.sent += 1
       this.o.logger.info(`cc-bridge: send to ${rec.name} (pid ${String(rec.pid)}): ${String(text.length)} chars "${preview(text)}" msg ${msgId.slice(0, 8)}`)

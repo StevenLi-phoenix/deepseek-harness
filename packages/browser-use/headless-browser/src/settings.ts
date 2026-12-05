@@ -48,8 +48,8 @@ export const SETTING_KEYS: Readonly<Record<SettingKey, string>> = {
   audit_mode: 'Record what agents do in the browser so a person can watch it back. "off" (default) records nothing and costs'
     + ' nothing. "audit" starts a DOM recording in each tab the first time an action touches it, and keeps one timeline of'
     + ' actions per DSH Session, replayable on the take-over page\'s audits view. The recorder runs where the page cannot'
-    + ' observe it, and records the DOM rather than pixels: canvas and video content are not captured, password fields are'
-    + ' masked.',
+    + ' observe it, and records the DOM rather than pixels: canvas and video content are not captured, and password fields'
+    + ' are masked unless this deployment records typed text.',
 }
 
 /** The hand in use, as get_config reports it. */

@@ -1,0 +1,466 @@
+import { writeFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import GoalService from '@deepseek-ai/dsh-goal'
+import type { GoalView } from '@deepseek-ai/dsh-goal'
+import type { GoalId } from '@deepseek-ai/dsh-goal/types'
+import * as GoalRoundDriver from '@deepseek-ai/dsh-goal-round-driver'
+import { createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+// Type-only: the `schedule` message source.
+import type {} from '@deepseek-ai/dsh-schedule'
+import { Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  acceptOutstanding,
+  acceptancesPath,
+  deliveredScheduleId,
+  evaluateHeldRun,
+  fingerprintOf,
+  heldObjective,
+  heldReportOf,
+  judgeRun,
+  openHeldRun,
+  outstandingOf,
+  readAcceptances,
+} from '../src/completion.ts'
+import * as ToolCourses from '../src/index.ts'
+
+const DAILY = 'schedule-a2e7f59e-f899-4e1e-8716-7755ebd72af2'
+const SIX_HOURLY = 'schedule-5585e43a-e01e-4310-b43c-959cac73c08c'
+const root = await mkdtemp(join(tmpdir(), 'courses-hold-'))
+let dir = root
+let n = 0
+
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true })
+})
+
+beforeEach(async () => {
+  n += 1
+  dir = join(root, `case-${n}`)
+  await mkdir(dir, { recursive: true })
+})
+
+/** A collector report with the given items in assignments/ml and the given extras. */
+function report(readAt: string, items: readonly unknown[], extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schema_version: 1,
+    read_at: readAt,
+    dry_run: false,
+    areas: {
+      assignments: { status: 'checked', count: items.length, courses: { ml: { status: 'checked', reason: null, items } } },
+      ...(extra['areas'] as object | undefined),
+    },
+    to_read: extra['to_read'] ?? [],
+  }
+}
+
+const CHANGED = {
+  key: 'nyu-ml-assignment-1',
+  outcome: 'changed',
+  title: 'Homework 5',
+  record: { id: 'nyu-ml-hw5', version: 3, title: 'Homework 5', due_at: null },
+  fields: {
+    due_at: { before: '2026-11-29T23:59:00-05:00', after: '2026-12-06T23:59:00-05:00', kind: 'changed' },
+    requirements: { before: 'old', after: 'new', kind: 'changed', excerpt: { before: 'o', after: 'n' } },
+    attachments: { before: [], after: ['a.pdf'], kind: 'added', added: ['a.pdf'], removed: [] },
+    weight: 'not an object',
+  },
+  platform_changes: { due_at: { before: 'x', after: 'y' } },
+}
+const UNCHANGED = { key: 'nyu-ml-assignment-2', outcome: 'unchanged', title: 'Homework 4', record: { id: 'nyu-ml-hw4' } }
+const CREATE = {
+  key: 'nyu-ml-quiz-9',
+  outcome: 'ambiguous',
+  title: `Quiz ${'very long '.repeat(20)}`,
+  record: null,
+  candidates: [{ id: 'nyu-ml-quiz-a' }, { id: '' }],
+  not_compared: { requirements: 'the quiz page needs a rendered list' },
+}
+
+async function writeReport(value: unknown): Promise<void> {
+  await writeFile(join(dir, 'collector-report.json'), JSON.stringify(value))
+}
+
+/** Write the report before the Session event that triggers it returns, so the next check reads it. */
+function writeReportNow(value: unknown): void {
+  writeFileSync(join(dir, 'collector-report.json'), JSON.stringify(value))
+}
+
+describe('the held run objective and the schedule delivery', () => {
+  it('names the report in the objective, and reads it back', () => {
+    expect(heldReportOf(heldObjective('daily'))).toBe('daily')
+    expect(heldReportOf(heldObjective('assignments'))).toBe('assignments')
+    expect(heldReportOf('Ship the release')).toBeUndefined()
+    expect(heldObjective('assignments')).toContain('collector-report-assignments.json')
+  })
+
+  it('reads the schedule id of a schedule delivery and of nothing else', () => {
+    const session = Session.create(brandString<SessionId>(`delivery-${n}`))
+    const last = (): SessionEvent => session.snapshotEvents().at(-1)!
+    const message = (kind: 'schedule' | 'user', text: string): SessionEvent => {
+      session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source: kind === 'schedule' ? { kind: 'schedule' } : { kind: 'user' } }), { surfaceOp: 'append' })
+      return last()
+    }
+    expect(deliveredScheduleId(message('schedule', `reminder\nschedule_id_json: ${JSON.stringify(DAILY)}\n`))).toBe(DAILY)
+    expect(deliveredScheduleId(message('user', `schedule_id_json: ${JSON.stringify(DAILY)}`))).toBeUndefined()
+    expect(deliveredScheduleId(message('schedule', 'no id here'))).toBeUndefined()
+    expect(deliveredScheduleId(message('schedule', 'schedule_id_json: {not json'))).toBeUndefined()
+    expect(deliveredScheduleId(message('schedule', 'schedule_id_json: 7'))).toBeUndefined()
+    session.append('turn/start', { turn: 1 })
+    expect(deliveredScheduleId(last())).toBeUndefined()
+  })
+})
+
+describe('what a collector report leaves to the agent', () => {
+  it('lists every item that is not unchanged, vanished and unread records, stuck courses, and changes to read', () => {
+    const read = outstandingOf(report('2026-12-05T11:13:50+00:00', [CHANGED, UNCHANGED, CREATE, 'not an item'], {
+      areas: {
+        discussions: {
+          status: 'needs_action',
+          courses: {
+            dp: { status: 'needs_action', reason: '1 platform items not fully compared', uncompared: [{ key: 'dp-topic-4', title: 'Forum', url: 'u', reason: 'topics answer 403' }] },
+            hci: { status: 'needs_action', reason: null },
+            pt: 'not a course',
+          },
+        },
+        gradescope: { status: 'failed', courses: { ml: { status: 'failed', reason: 'no gradescope session', vanished: [{ key: 'gs-1', kind: 'gradescope', record: { id: 'nyu-ml-gs-hw1', title: 'HW1' } }, { key: 'gs-2' }] } } },
+        content: { status: 'needs_ui', courses: { ml: { status: 'needs_ui', reason: 'the content list needs a capture' } } },
+        quizzes: 'not an area',
+        grades: { status: 'checked' },
+      },
+      to_read: [
+        { key: 'ann-1', area: 'announcements', course: 'ml', kind: 'announcement', action: 'new', title: 'HW5 extended' },
+        { key: 'grade-2', area: 'grades', course: 'ml', kind: 'grade', changed: ['score', 3], title: 'HW4' },
+        { key: 'file-3', area: 'materials', course: 'ml', kind: 'file', title: 'slides.pdf' },
+      ],
+    }))
+    expect(read.readAt).toBe('2026-12-05T11:13:50+00:00')
+    expect(read.entries.map(entry => [entry.key, entry.kind])).toEqual([
+      ['nyu-ml-assignment-1', 'changed'],
+      ['nyu-ml-quiz-9', 'ambiguous'],
+      ['not_read:dp-topic-4', 'not_read'],
+      ['needs_action:discussions/hci', 'needs_action'],
+      ['vanished:nyu-ml-gs-hw1', 'vanished'],
+      ['vanished:gs-2', 'vanished'],
+      ['failed:gradescope/ml', 'failed'],
+      ['needs_ui:content/ml', 'needs_ui'],
+      ['to_read:ann-1', 'to_read'],
+      ['to_read:grade-2', 'to_read'],
+      ['to_read:file-3', 'to_read'],
+    ])
+    const lines = read.entries.map(entry => entry.line)
+    expect(lines[0]).toBe('changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: 2026-11-29T23:59:00-05:00 → 2026-12-06T23:59:00-05:00; '
+      + 'requirements (text differs); attachments (+1 −0); weight; platform changed due_at')
+    expect(lines[1]).toMatch(/^ambiguous · assignments\/ml · "Quiz very long .*…": /u)
+    expect(lines[1]).toMatch(/: requirements not compared \(the quiz page needs a rendered list\); candidates nyu-ml-quiz-a$/u)
+    expect(lines[3]).toBe('needs_action · discussions/hci: no reason given')
+    expect(lines[9]).toBe('to read · grades/ml · grade changed score,  · "HW4" (ack key grade-2)')
+    expect(lines[10]).toBe('to read · materials/ml · file  · "slides.pdf" (ack key file-3)')
+  })
+
+  it('renders values that are not text, and refuses a file that is not a report', () => {
+    const read = outstandingOf(report('2026-12-05T00:00:00Z', [
+      { key: 'k', outcome: 'backfill', title: 'T', fields: { points: { before: undefined, after: 10 }, links: { before: ['a'], after: null }, attachments: { added: ['b.pdf'] } } },
+      { key: 'new', outcome: 'create', title: 'New quiz' },
+    ]))
+    expect(read.entries[0]!.line).toBe('backfill · assignments/ml · "T": points: none → 10; links: ["a"] → null; attachments (+1 −0)')
+    expect(read.entries[1]!.line).toBe('create · assignments/ml · "New quiz"')
+    expect(outstandingOf({ ...report('2026-12-05T00:00:00Z', []), dry_run: true }).dryRun).toBe(true)
+    expect(() => outstandingOf([])).toThrow('not a collector report')
+    expect(() => outstandingOf({ read_at: 'x' })).toThrow('not a collector report')
+  })
+})
+
+describe('the verdict on a held run', () => {
+  const settings = { listChars: 1000, reportsDir: '/data/courses' }
+  const goal = { createdAt: Date.parse('2026-12-05T11:00:00Z') }
+  const fresh = outstandingOf(report('2026-12-05T11:13:50+00:00', [CHANGED, UNCHANGED, CREATE]))
+
+  it('asks for a collector run when there is no usable report of this sync', () => {
+    expect(judgeRun({ problem: 'ENOENT' }, {}, goal, 'daily', settings)).toEqual({
+      outstanding: true,
+      summary: 'no usable collector-report.json: ENOENT',
+      continuation: 'The courses check cannot read collector-report.json: ENOENT. Run courses_run_collector so the check can read this sync\'s result.',
+    })
+    const stale = judgeRun(outstandingOf(report('2026-12-05T10:23:25+00:00', [])), {}, goal, 'assignments', settings)
+    expect(stale).toMatchObject({ outstanding: true, summary: 'the newest collector-report-assignments.json (collector run at 2026-12-05T10:23:25+00:00) is older than this sync, which started at 2026-12-05T11:00:00.000Z' })
+    expect(stale.outstanding && stale.continuation).toContain('Run courses_run_collector with report "assignments"')
+    expect(judgeRun({ ...fresh, dryRun: true }, {}, goal, 'daily', settings)).toMatchObject({ outstanding: true, summary: 'the newest collector-report.json is a dry run' })
+  })
+
+  it('lists the outstanding entries with what differs, and how to resolve or account for them', () => {
+    const verdict = judgeRun(fresh, {}, goal, 'daily', settings)
+    expect(verdict.outstanding).toBe(true)
+    if (!verdict.outstanding) throw new Error('expected outstanding work')
+    expect(verdict.summary).toBe('2 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1, ambiguous 1. Open: nyu-ml-assignment-1, nyu-ml-quiz-9')
+    expect(verdict.continuation).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: ')
+    expect(verdict.continuation).toContain('then run courses_run_collector again: the check reads only a collector run made after your writes.')
+    expect(verdict.continuation).toContain('record why with courses_accept_outstanding')
+  })
+
+  it('accepts an entry with a recorded reason only while the entry is unchanged, and passes when nothing else is left', () => {
+    const quiz = fresh.entries[1]!
+    const change = fresh.entries[0]!
+    const accepted = {
+      [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: 'now' },
+      [change.key]: { reason: 'old reason', fingerprint: 'stale', at: 'then' },
+    }
+    expect(judgeRun(fresh, accepted, goal, 'daily', settings)).toEqual(expect.objectContaining({
+      outstanding: true,
+      summary: '1 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1; 1 accepted. Open: nyu-ml-assignment-1',
+    }))
+    const onlyQuiz = { ...fresh, entries: [quiz] }
+    expect(judgeRun(onlyQuiz, accepted, goal, 'daily', settings)).toEqual({
+      outstanding: false,
+      summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding; 1 accepted with a reason: nyu-ml-quiz-9 (the quiz list never renders)',
+    })
+    expect(judgeRun({ ...fresh, entries: [] }, {}, goal, 'daily', settings)).toEqual({ outstanding: false, summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding' })
+  })
+
+  it('bounds the list and says where the rest is', () => {
+    const many = { ...fresh, entries: Array.from({ length: 200 }, (_, index) => ({ key: `item-${index}`, kind: 'backfill', line: `backfill · assignments/ml · "Item ${index}": ${'x'.repeat(40)}` })) }
+    const verdict = judgeRun(many, {}, goal, 'daily', settings)
+    if (!verdict.outstanding) throw new Error('expected outstanding work')
+    expect(verdict.continuation.length).toBeLessThan(settings.listChars + 800)
+    expect(verdict.continuation).toMatch(/… and \d+ more \(\/data\/courses\/collector-report.json has every item\)/u)
+    expect(verdict.summary.length).toBeLessThan(settings.listChars + 300)
+    const tiny = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'x'.repeat(2000) }] }, {}, goal, 'daily', settings)
+    expect(tiny.outstanding && tiny.continuation).toContain('x'.repeat(2000))
+  })
+})
+
+describe('recorded acceptances', () => {
+  it('reads none from a missing file, rejects a foreign file, skips malformed entries, and rethrows other read failures', async () => {
+    const path = acceptancesPath(dir, 'daily')
+    expect(path).toBe(join(dir, 'collector-report.accepted.json'))
+    expect(readAcceptances(path)).toEqual({})
+    await writeFile(path, JSON.stringify({ version: 2, accepted: {} }))
+    expect(() => readAcceptances(path)).toThrow('not an acceptance file of version 1')
+    await writeFile(path, JSON.stringify({ version: 1, accepted: { good: { reason: 'r', fingerprint: 'f', at: 'a' }, bad: { reason: 1 } } }))
+    expect(readAcceptances(path)).toEqual({ good: { reason: 'r', fingerprint: 'f', at: 'a' } })
+    expect(() => readAcceptances(dir)).toThrow()
+  })
+
+  it('records reasons for listed entries, refuses unknown keys and empty reasons, and drops entries the report no longer lists', async () => {
+    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE]))
+    const path = acceptancesPath(dir, 'daily')
+    await writeFile(path, JSON.stringify({ version: 1, accepted: { gone: { reason: 'r', fingerprint: 'f', at: 'a' } } }))
+    const answer = await acceptOutstanding({ items: [{ key: 'nyu-ml-quiz-9', reason: ' the quiz list never renders ' }, { key: 'nope', reason: 'x' }, { key: 'nyu-ml-assignment-1', reason: ' ' }, { reason: 'no key' }] }, { reportsDir: dir }, new Date('2026-12-05T12:00:00Z'))
+    expect(answer).toEqual({
+      accepted: ['nyu-ml-quiz-9'],
+      not_listed: ['nope', 'nyu-ml-assignment-1', '(empty key)'],
+      note: 'These keys are not outstanding in the report, or had no reason; use the keys exactly as the check lists them.',
+      still_outstanding: 1,
+    })
+    const saved = JSON.parse(await readFile(path, 'utf8')) as { accepted: Record<string, { reason: string; at: string }> }
+    expect(Object.keys(saved.accepted)).toEqual(['nyu-ml-quiz-9'])
+    expect(saved.accepted['nyu-ml-quiz-9']).toMatchObject({ reason: 'the quiz list never renders', at: '2026-12-05T12:00:00.000Z' })
+    expect(await acceptOutstanding({ report: 'daily', items: [{ key: 'nyu-ml-assignment-1', reason: 'the service answers HTTP 400' }] }, { reportsDir: dir }, new Date())).toEqual({ accepted: ['nyu-ml-assignment-1'], still_outstanding: 0 })
+    await expect(acceptOutstanding({ items: [] }, { reportsDir: dir }, new Date())).rejects.toThrow('items takes 1 to 100 entries')
+    await expect(acceptOutstanding({ report: 'assignments', items: [{ key: 'k', reason: 'r' }] }, { reportsDir: dir }, new Date())).rejects.toThrow()
+  })
+})
+
+type ScriptEntry = string | ((options: GenerateOptions) => string)
+
+/** Scripted model: each request answers the next text. */
+class ScriptedAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+  constructor(private readonly script: ScriptEntry[]) {
+    super()
+  }
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    const entry = this.script.shift()
+    if (entry === undefined) throw new Error('ScriptedAdapter: script exhausted')
+    const text = typeof entry === 'function' ? entry(options) : entry
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+}
+
+/** Every text the model received in one request. */
+function requestText(request: GenerateOptions): string {
+  return request.messages.flatMap(message => message.content).filter(block => block.type === 'text').map(block => block.text).join('\n')
+}
+
+describe('a held courses sync with the goal service and driver', () => {
+  const contexts: Context[] = []
+  afterEach(async () => {
+    await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
+  })
+
+  async function mount(script: ScriptEntry[], maxRounds: number) {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(GoalService)
+    await ctx.plugin(GoalRoundDriver)
+    ctx.provide('courses', { api: { call: vi.fn() }, timeZone: 'America/New_York' } as never)
+    await ctx.plugin(ToolCourses, {
+      collectorDir: '/opt/courses-collector',
+      reportsDir: dir,
+      completion: { schedules: [{ id: DAILY, report: 'daily' }, { id: SIX_HOURLY, report: 'assignments' }], maxRounds, listChars: 4000 },
+    } as ToolCourses.Config)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    const adapter = new ScriptedAdapter(script)
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>(`courses-hold-${n}`), { provider: 'mock', model: 'mock' })
+    const deliver = (id: string): void => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Run the daily courses sync.\nschedule_id_json: ${JSON.stringify(id)}` }], source: { kind: 'schedule' } }))
+    }
+    const accept = async (args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
+    return { ctx, adapter, agent, deliver, accept }
+  }
+
+  async function goalWhere(ctx: Context, agent: Parameters<Context['goals']['get']>[0], predicate: (goal: GoalView | undefined) => boolean): Promise<GoalView | undefined> {
+    await vi.waitFor(() => {
+      expect(predicate(ctx.goals.get(agent))).toBe(true)
+    }, { timeout: 5000 })
+    return ctx.goals.get(agent)
+  }
+
+  it('continues the run with the outstanding entries, refuses completion meanwhile, and completes once the rerun is clean', async () => {
+    const later = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString()
+    let refusal: unknown
+    const test = await mount([
+      'I ran the collector and read the changes, but have not written them; the sync is incomplete.',
+      () => {
+        try {
+          test.ctx.goals.complete(test.agent, test.ctx.goals.get(test.agent)!)
+        } catch (error: unknown) {
+          refusal = error
+        }
+        return 'Wrote both records and ran the collector again.'
+      },
+    ], 4)
+    test.ctx.on('session/event', (session, event) => {
+      if (session !== test.agent.session || event.type !== 'turn/end') return
+      const turns = session.snapshotEvents().filter(candidate => candidate.type === 'turn/end').length
+      // The first turn ran the collector and wrote nothing; the round's rerun after its writes is clean.
+      writeReportNow(turns === 1 ? report(later(1), [CHANGED, CREATE, UNCHANGED]) : report(later(2), [UNCHANGED]))
+    })
+    await writeReport(report('2026-12-04T11:00:00Z', [CHANGED]))
+    test.deliver(DAILY)
+
+    const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'complete')
+
+    expect(final).toMatchObject({ objective: heldObjective('daily'), roundsStarted: 1, maxGoalRounds: 4 })
+    expect(test.adapter.requests).toHaveLength(2)
+    const round = requestText(test.adapter.requests[1]!)
+    expect(round).toContain('2 outstanding in collector-report.json')
+    expect(round).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: 2026-11-29T23:59:00-05:00 → 2026-12-06T23:59:00-05:00')
+    expect(round).toContain('- nyu-ml-quiz-9 · ambiguous')
+    expect(round).not.toContain('nyu-ml-assignment-2')
+    expect(refusal).toMatchObject({ code: 'GOAL_COMPLETION_REFUSED', message: expect.stringContaining('Open: nyu-ml-assignment-1, nyu-ml-quiz-9') as string })
+    expect(test.agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])).toEqual(['create', 'complete'])
+  })
+
+  it('ends a run at its round cap with what is still outstanding', async () => {
+    const test = await mount(['first turn', 'round one'], 1)
+    // The six-hour run is judged by its own report; the daily report beside it lists nothing.
+    await writeReport(report(new Date(Date.now() + 60_000).toISOString(), []))
+    await writeFile(join(dir, 'collector-report-assignments.json'), JSON.stringify(report(new Date(Date.now() + 60_000).toISOString(), [CHANGED])))
+    test.deliver(SIX_HOURLY)
+
+    const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+
+    expect(final?.objective).toBe(heldObjective('assignments'))
+    expect(final?.blockedReason?.code).toBe('round-limit')
+    expect(final?.blockedReason?.message).toMatch(/^Goal reached its configured limit of 1 rounds\. Outstanding: 1 outstanding in /u)
+    expect(final?.blockedReason?.message).toMatch(/collector-report-assignments\.json .*Open: nyu-ml-assignment-1$/u)
+    expect(test.adapter.requests).toHaveLength(2)
+  })
+
+  it('completes in its first turn when that turn leaves nothing outstanding, and counts accepted entries as accounted for', async () => {
+    const test = await mount([
+      'Synced; one quiz list never renders.',
+    ], 4)
+    await writeReport(report('2026-12-04T11:00:00Z', [CREATE]))
+    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the quiz list never renders' }] })).resolves.toMatchObject({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } })
+    test.ctx.on('session/event', (session, event) => {
+      if (session === test.agent.session && event.type === 'turn/start') writeReportNow(report(new Date(Date.now() + 1000).toISOString(), [CREATE]))
+    })
+    test.deliver(DAILY)
+
+    const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'complete')
+    expect(final?.roundsStarted).toBe(0)
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('replaces a stopped held goal at the next delivery, and leaves a goal it does not own alone', async () => {
+    const test = await mount(['first', 'second', 'third', 'fourth'], 1)
+    await writeReport(report('2026-12-04T11:00:00Z', [CHANGED]))
+    test.deliver(DAILY)
+    const blocked = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    test.deliver(DAILY)
+    const next = await goalWhere(test.ctx, test.agent, goal => goal !== undefined && goal.id !== blocked?.id)
+    expect(next?.objective).toBe(heldObjective('daily'))
+    await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    const operations = test.agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])
+    expect(operations).toEqual(['create', 'block', 'clear', 'create', 'block'])
+
+    const other = await mount(['own goal turn'], 1)
+    const own = other.ctx.goals.create(other.agent, { objective: 'Owner goal', maxGoalRounds: 1 })
+    other.ctx.goals.pause(other.agent, own)
+    const warn = vi.spyOn(other.ctx.logger, 'warn')
+    other.deliver(DAILY)
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('is not held open: another goal is current'))
+    })
+    expect(other.ctx.goals.get(other.agent)?.objective).toBe('Owner goal')
+  })
+
+  it('joins a held run that is still running, and warns when a delivery has no live agent', async () => {
+    const test = await mount(['round one'], 1)
+    await writeReport(report('2026-12-04T11:00:00Z', [CHANGED]))
+    const info = vi.spyOn(test.ctx.logger, 'info')
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    test.ctx.goals.create(test.agent, { objective: heldObjective('daily'), maxGoalRounds: 1 })
+    openHeldRun(test.ctx, test.agent, { id: DAILY, report: 'daily' }, { maxRounds: 1 })
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('joins the held run'))
+
+    const orphan = test.ctx.sessions.create(brandString<SessionId>(`courses-orphan-${n}`))
+    orphan.append('user/message', createUserMessage({ content: [{ type: 'text', text: `schedule_id_json: ${JSON.stringify(DAILY)}` }], source: { kind: 'schedule' } }), { surfaceOp: 'append' })
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not hold schedule'))
+    })
+    await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+  })
+
+  it('answers a failed acceptance as an error, and names the call', async () => {
+    const test = await mount([], 1)
+    await expect(test.accept({ items: [{ key: 'k', reason: 'r' }] })).resolves.toMatchObject({ value: { error: expect.stringContaining('collector-report.json') as string } })
+    const tool = test.ctx.tools.get('courses_accept_outstanding')
+    expect(tool?.presentCall?.({ items: [{ key: 'a', reason: 'b' }, { key: 'c', reason: 'd' }] })).toEqual({ card: 'generic', title: 'Accept 2 outstanding course entries', kind: 'edit' })
+  })
+
+  it('judges only goals it owns, and reports a missing report as outstanding work', () => {
+    const goal: GoalView = { id: brandString<GoalId>('goal-x'), revision: 1, objective: heldObjective('daily'), phase: 'active', maxGoalRounds: 2, roundsStarted: 0, createdAt: 1, updatedAt: 1, activation: 'armed' }
+    expect(evaluateHeldRun(goal, { listChars: 1000, reportsDir: dir })).toMatchObject({ outstanding: true, summary: expect.stringContaining('no usable collector-report.json') as string })
+    expect(evaluateHeldRun({ ...goal, objective: 'other' }, { listChars: 1000, reportsDir: dir })).toBeUndefined()
+  })
+
+  it('fails loud at load on held schedules without a collector or with a repeated id', async () => {
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    const completion = { schedules: [{ id: DAILY, report: 'daily' }], maxRounds: 2, listChars: 2000 }
+    await expect(ctx.plugin(ToolCourses, { completion } as ToolCourses.Config)).rejects.toThrow('completion.schedules needs collectorDir')
+    await expect(ctx.plugin(ToolCourses, { collectorDir: '/opt/c', completion: { ...completion, schedules: [completion.schedules[0], completion.schedules[0]] } } as ToolCourses.Config))
+      .rejects.toThrow('completion.schedules repeats a schedule id')
+    expect(() => ToolCourses.Config({ completion: { schedules: [{ id: 'daily', report: 'daily' }] } } as ToolCourses.Config)).toThrow()
+    const fiber = await ctx.plugin(ToolCourses, { collectorDir: '/opt/c', completion } as ToolCourses.Config)
+    expect(ctx.tools.get('courses_accept_outstanding')).toBeDefined()
+    await fiber.dispose()
+  })
+})

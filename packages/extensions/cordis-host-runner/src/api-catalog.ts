@@ -2899,10 +2899,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the active view.',
       },
       {
+        signature: 'registerCompletionCheck(check: GoalCompletionCheck): () => void',
+        description: 'Register a completion check for the goals it recognizes. Call it inside `ctx.effect()` so the check leaves with the plugin that registered it. A check registered under a name already in use takes its place until disposed, so a reloaded plugin and its retiring copy never judge a goal twice.',
+        parameters: [{ name: 'check', description: 'the check.' }],
+        returns: 'the disposer that removes this registration.',
+      },
+      {
+        signature: 'evaluateCompletion(agent: Agent): GoalCheckVerdict | undefined',
+        description: 'Judge the current goal with every registered completion check that owns it. A check that throws counts as outstanding work, so completion fails closed.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }],
+        returns: 'the combined verdict, or `undefined` when no goal is current or no check owns it.',
+      },
+      {
         signature: '@Remote(\'complete\') complete(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Mark a current non-complete goal complete and disarm it.',
+        description: 'Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while every owning check reports nothing outstanding.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the completed view.',
+        throws: ['{@link GoalError} `GOAL_COMPLETION_REFUSED` while a completion check reports outstanding work.'],
       },
       {
         signature: 'block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView',
@@ -9963,6 +9976,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GoalChanged',
     declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n}',
+  },
+  {
+    name: 'GoalCheckVerdict',
+    declaration: 'export type GoalCheckVerdict = {\n    readonly outstanding: false;\n    readonly summary: string;\n} | {\n    readonly outstanding: true;\n    readonly summary: string;\n    readonly continuation: string;\n};',
+  },
+  {
+    name: 'GoalCompletionCheck',
+    declaration: 'export interface GoalCompletionCheck {\n    readonly name: string;\n    evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined;\n}',
   },
   {
     name: 'GoalId',

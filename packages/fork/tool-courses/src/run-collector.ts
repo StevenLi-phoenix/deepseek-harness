@@ -94,48 +94,71 @@ export interface CollectorRequest {
   readonly gradescope: boolean
 }
 
-/** A list argument: absent, or an array of strings that each match `pattern`, at most `max`, without repeats. */
-function listArg(args: Record<string, unknown>, name: string, pattern: (value: string) => boolean, max: number): string[] | undefined {
-  const value = args[name]
-  if (value === undefined) return undefined
-  if (!Array.isArray(value) || value.length === 0 || value.length > max) throw new CollectorProblem(`${name} takes 1 to ${max} entries`)
-  const index = value.findIndex(entry => typeof entry !== 'string' || !pattern(entry))
-  if (index >= 0) throw new CollectorProblem(`${name}[${index}] is not a valid entry`)
-  const entries = value as string[]
-  if (new Set(entries).size !== entries.length) throw new CollectorProblem(`${name} repeats an entry`)
-  return entries
-}
-
-/** A boolean argument; absent is false. */
-function flagArg(args: Record<string, unknown>, name: string): boolean {
-  const value = args[name]
-  if (value === undefined) return false
-  if (typeof value !== 'boolean') throw new CollectorProblem(`${name} must be true or false`)
-  return value
+/** Whether an argument is in the form a model sends for "not given": absent, null, empty text, an empty list, or false. */
+function notGiven(value: unknown): boolean {
+  return value === undefined || value === null || value === '' || value === false || (Array.isArray(value) && value.length === 0)
 }
 
 /**
- * Validate the model's arguments and build the launcher's arguments from them.
+ * A list argument: not given, or at most `max` distinct strings that each match `pattern`. Empty strings in the list are
+ * dropped, so `[""]` is not given too.
+ * @param what - what one entry is and the value to send for "all", for the refusal.
+ */
+function listArg(
+  args: Record<string, unknown>, name: string, pattern: (value: string) => boolean, max: number, what: string,
+): string[] | undefined {
+  const given = args[name]
+  if (notGiven(given)) return undefined
+  if (!Array.isArray(given)) throw new CollectorProblem(`${name} takes a list of at most ${max} entries, each ${what}`)
+  const value = given.filter(entry => entry !== '')
+  if (value.length === 0) return undefined
+  if (value.length > max) throw new CollectorProblem(`${name} takes a list of at most ${max} entries, each ${what}`)
+  const index = value.findIndex(entry => typeof entry !== 'string' || !pattern(entry))
+  if (index >= 0) throw new CollectorProblem(`${name}[${index}] is not valid: each entry is ${what}`)
+  const entries = value as string[]
+  if (new Set(entries).size !== entries.length) throw new CollectorProblem(`${name} repeats an entry; send each once`)
+  return entries
+}
+
+/** A boolean argument; not given is false. */
+function flagArg(args: Record<string, unknown>, name: string): boolean {
+  const value = args[name]
+  if (notGiven(value)) return false
+  if (value !== true) throw new CollectorProblem(`${name} must be true or false`)
+  return true
+}
+
+const AREA_TEXT = `one of ${COLLECTOR_AREAS.join(', ')}; send [] for all areas`
+const COURSE_TEXT = 'a configured course slug (lowercase letters, digits and hyphens); send [] for all courses'
+const ACK_TEXT = 'a to_read key from the report; send [] when not acknowledging'
+
+/**
+ * Validate the model's arguments and build the launcher's arguments from them. Every optional argument in the form a
+ * model sends for "not given" (absent, null, empty text, an empty list, false) means the same as leaving it out.
  * @param args - the tool call's arguments.
  * @param settings - the report and capture directories.
  * @returns the request.
- * @throws `CollectorProblem` naming the first argument that is not allowed.
+ * @throws `CollectorProblem` naming the first argument that is not allowed and what to send instead.
  */
 export function collectorRequest(args: Record<string, unknown>, settings: Pick<CollectorSettings, 'reportsDir' | 'capturesDir'>): CollectorRequest {
   const known = new Set(['report', 'areas', 'courses', 'merge_report', 'dry_run', 'ack'])
   const unknown = Object.keys(args).find(key => !known.has(key))
-  if (unknown !== undefined) throw new CollectorProblem(`unknown argument ${JSON.stringify(unknown.slice(0, 40))}`)
+  if (unknown !== undefined) throw new CollectorProblem(`unknown argument ${JSON.stringify(unknown.slice(0, 40))}; the arguments are ${[...known].join(', ')}`)
   const dryRun = flagArg(args, 'dry_run')
-  const ack = listArg(args, 'ack', key => ACK_KEY.test(key), MAX_ACK_KEYS)
-  const areas = listArg(args, 'areas', area => (COLLECTOR_AREAS as readonly string[]).includes(area), COLLECTOR_AREAS.length)
-  const courses = listArg(args, 'courses', course => COURSE.test(course), MAX_COURSES)
+  const ack = listArg(args, 'ack', key => ACK_KEY.test(key), MAX_ACK_KEYS, ACK_TEXT)
+  const areas = listArg(args, 'areas', area => (COLLECTOR_AREAS as readonly string[]).includes(area), COLLECTOR_AREAS.length, AREA_TEXT)
+  const courses = listArg(args, 'courses', course => COURSE.test(course), MAX_COURSES, COURSE_TEXT)
   const merge = flagArg(args, 'merge_report')
-  const report = args['report']
+  const given = args['report']
+  const report = notGiven(given) ? undefined : given
   if (report !== undefined && (typeof report !== 'string' || !Object.hasOwn(COLLECTOR_REPORTS, report))) {
-    throw new CollectorProblem(`report must be one of ${Object.keys(COLLECTOR_REPORTS).join(', ')}`)
+    throw new CollectorProblem(`report must be one of ${Object.keys(COLLECTOR_REPORTS).join(', ')}, or left out for daily`)
   }
   if (ack !== undefined) {
-    if (areas !== undefined || courses !== undefined || merge || report !== undefined) throw new CollectorProblem('ack takes no other argument than dry_run')
+    // An acknowledgement reads nothing, so the report it would write does not matter; areas, courses and a merge do.
+    if (areas !== undefined || courses !== undefined || merge) {
+      throw new CollectorProblem('ack only acknowledges keys: send areas [], courses [] and merge_report false with it, or run the collector without ack first')
+    }
     return { argv: ['--ack', ...ack, ...dryRun ? ['--dry-run'] : []], ack: true, report: undefined, gradescope: false }
   }
   const path = join(settings.reportsDir, COLLECTOR_REPORTS[(report ?? 'daily') as CollectorReport])
@@ -380,14 +403,14 @@ export function registerCollector(scoped: Context, cookies: CookieSource, settin
   }, 'tool-courses: stop collector runs')
   scoped.tools.register(defineTool({
     name: 'courses_run_collector',
-    description: `Run the courses collector, which reads every course on Brightspace and Gradescope with the headless browser's signed-in sessions, compares each item with its record, and writes the report. You never see or pass a cookie: the tool gives the sessions to the collector itself. The answer is the summary the collector printed and the report path; read the report file for the items. A run that cannot start (no browser session for a site, the collector missing) or that fails answers an error with the collector's message. With ack, it only removes handled changes from the report's to_read list. Areas: ${COLLECTOR_AREAS.join(', ')}.`,
+    description: `Run the courses collector, which reads every course on Brightspace and Gradescope with the headless browser's signed-in sessions, compares each item with its record, and writes the report. You never see or pass a cookie: the tool gives the sessions to the collector itself. The answer's summary is the collector's digest, what you need to act on: totals, area statuses and failures, then every item that is not unchanged with its record, the fields that differ (before → after, the changed passage of instructions) and what could not be compared and why, then the changes to read. The report path holds the full JSON for detail; a digest cut short is whole in the digest file it names. A run that cannot start (no browser session for a site, the collector missing) or that fails answers an error with the collector's message. Every argument is optional, and an empty list, empty text or false means the same as leaving it out: the daily run is {}, the six-hour run is {report: "assignments", areas: ["assignments", "quizzes", "gradescope"]}. With ack, it only removes handled changes from the report's to_read list. Areas: ${COLLECTOR_AREAS.join(', ')}.`,
     parameters: {
       report: { type: 'string', enum: Object.keys(COLLECTOR_REPORTS), description: 'Which report the run writes: daily (default) for the daily run, assignments for the six-hour run, check for a trial run after the collector changed.' },
-      areas: { type: 'array', items: { type: 'string', enum: [...COLLECTOR_AREAS] }, description: 'Only these areas; default all.' },
-      courses: { type: 'array', items: { type: 'string' }, description: `Only these configured course slugs (lowercase letters, digits and hyphens), at most ${MAX_COURSES}.` },
+      areas: { type: 'array', items: { type: 'string', enum: [...COLLECTOR_AREAS] }, description: 'Only these areas; [] or leaving it out reads all.' },
+      courses: { type: 'array', items: { type: 'string' }, description: `Only these configured course slugs (lowercase letters, digits and hyphens), at most ${MAX_COURSES}; [] or leaving it out reads all courses.` },
       merge_report: { type: 'boolean', description: 'Fold this narrower rerun into the existing report instead of replacing it, as after courses_capture_pages.' },
       dry_run: { type: 'boolean', description: 'Read and compare, never write to the course records.' },
-      ack: { type: 'array', items: { type: 'string' }, description: `Keys of to_read entries you handled, at most ${MAX_ACK_KEYS}; takes no other argument than dry_run and reads no platform.` },
+      ack: { type: 'array', items: { type: 'string' }, description: `Keys of to_read entries you handled, at most ${MAX_ACK_KEYS}: the call then only acknowledges them, reads no platform, and needs areas, courses and merge_report empty or left out. [] or leaving it out runs the collector.` },
     },
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {

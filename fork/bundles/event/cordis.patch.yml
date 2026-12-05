@@ -654,7 +654,9 @@
 
     # Unattended agent preset: `standard` minus interactive-only tools (command-goal, tool-goal,
     # planning, tool-ask-user, tool-plugin-manager, tool-plugin-market), plus the watch tools.
-    # Used by the WeChat chat Session and by Sessions that watches start.
+    # Used by the WeChat chat Session and by Sessions that watches start. The goal service and its
+    # round driver stay root rows of the base bundle: a goal a plugin creates here (tool-courses
+    # below) continues in automatic rounds without the model's goal tools.
     - id: preset-unattended
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -756,10 +758,23 @@
           # (courses_set_progress, courses_save_memo); the submission status stays the platform sync's.
           # courses_run_collector runs the collector installed in collectorDir with the headless browser's
           # Brightspace and Gradescope sessions, which never reach the model.
+          # A run of the two course sync schedules (daily and six-hourly) is held open until the collector's own
+          # rerun lists nothing outstanding: the run becomes a goal whose completion check reads the report on disk,
+          # the goal round driver continues the Session with only the entries still open, `complete` is refused
+          # meanwhile, and after `maxRounds` continuation rounds the goal is blocked with what is left. The event
+          # bus sends the run's report to the main agent once, when the goal stops. Other schedules are not held.
           - id: tool-courses
             name: '@deepseek-ai/dsh-tool-courses'
             config:
               collectorDir: /Users/dsh-runtime/opt/courses-collector
+              completion:
+                schedules:
+                  - id: schedule-a2e7f59e-f899-4e1e-8716-7755ebd72af2
+                    report: daily
+                  - id: schedule-5585e43a-fc01-4bec-9f2c-619dfc4f97c4
+                    report: assignments
+                maxRounds: 8
+                listChars: 8000
           # The owner's Gmail accounts: search, read (as untrusted data), attachments, drafts, sends behind the
           # send gate of gmail, and label changes. Reading mail counts as strangers' words (turn-taint), so a send
           # after it waits for the owner.

@@ -15,7 +15,7 @@ import tempfile
 from dataclasses import replace
 
 from .captures import FileCapture
-from .collector import AREAS, collect, human_summary, merge_reports
+from .collector import AREAS, collect, digest, merge_reports
 from .config import load_config
 from .gradescope import Gradescope
 from .model import ReadError
@@ -115,10 +115,14 @@ def main(argv=None) -> int:
         text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.report:
             write_report(args.report, text)
-            print(human_summary(report))
+            # The digest beside the report, for a reader whose copy of stdout was cut.
+            digest_path = str(Path(args.report).with_suffix(".digest.txt"))
+            summary = digest(report, args.report) + f"\nDigest file: {digest_path}"
+            write_report(digest_path, summary + "\n")
+            print(summary)
         else:
             sys.stdout.write(text)
-            print(human_summary(report), file=sys.stderr)
+            print(digest(report), file=sys.stderr)
         return 0
     except ReadError as error:
         print(f"courses-collector: {error}", file=sys.stderr)

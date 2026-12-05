@@ -1,0 +1,475 @@
+/**
+ * A courses sync held open until the collector's own report says it is done. A run of a configured schedule becomes a
+ * goal (`ctx.goals`) whose completion check reads the collector report on disk: while the report lists work the agent
+ * owns (a field that differs from its record, an item to link or create, a backfill, a vanished record, an unread
+ * item, a failed area, a change to read), `ctx.goals.complete()` refuses and the goal driver continues the Session
+ * with that list; when nothing is left but items whose reason the agent recorded with `courses_accept_outstanding`, the
+ * driver completes the goal. A report older than the run counts as no report.
+ */
+
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import type { GoalCheckVerdict, GoalCompletionCheck, GoalView } from '@deepseek-ai/dsh-goal'
+import { extractTextContent } from '@deepseek-ai/dsh-llm/message'
+import { renderJson } from '@deepseek-ai/dsh-service-kit'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
+import { COLLECTOR_REPORTS } from './run-collector.ts'
+import { errorText } from './tool-args.ts'
+
+/** The reports a held run can be judged by: the daily run's and the six-hour run's. */
+export const HELD_REPORTS = ['daily', 'assignments'] as const
+
+/** One report of {@link HELD_REPORTS}. */
+export type HeldReport = typeof HELD_REPORTS[number]
+
+/** One schedule whose runs are held open, and the report that judges them. */
+export interface HeldSchedule {
+  /** The schedule task id, `schedule-<uuid>`. */
+  readonly id: string
+  /** The collector report that judges its runs. */
+  readonly report: HeldReport
+}
+
+/** Settings of the held runs. */
+export interface CompletionSettings {
+  readonly schedules: readonly HeldSchedule[]
+  /** Continuation rounds a run may take after its first turn. */
+  readonly maxRounds: number
+  /** Most characters of the outstanding list in one continuation, and of the summary. */
+  readonly listChars: number
+  /** Directory of the collector reports. */
+  readonly reportsDir: string
+}
+
+/** Registration name of the check. */
+export const COURSES_CHECK = 'courses-sync'
+
+const OBJECTIVE = /^Courses sync \[courses-sync:(daily|assignments)\]/u
+
+/**
+ * The objective of a held run; its tag names the report that judges it, so the check finds it again after a restart.
+ * @param report - the report that judges the run.
+ * @returns the goal objective.
+ */
+export function heldObjective(report: HeldReport): string {
+  return `Courses sync [courses-sync:${report}]: every item the collector's ${COLLECTOR_REPORTS[report]} lists as this sync's work is written into the course records or has its reason recorded with courses_accept_outstanding, shown by a collector run after the writes.`
+}
+
+/**
+ * The report a goal objective names, or undefined for a goal this check does not own.
+ * @param objective - the goal objective.
+ * @returns the report.
+ */
+export function heldReportOf(objective: string): HeldReport | undefined {
+  const match = OBJECTIVE.exec(objective)
+  return match === null ? undefined : match[1] as HeldReport
+}
+
+/** One piece of outstanding work: a stable key and the line that says what is left. */
+export interface OutstandingEntry {
+  readonly key: string
+  /** Outcome or kind, for the counts. */
+  readonly kind: string
+  readonly line: string
+}
+
+/** A reason the agent recorded for an entry it cannot resolve; it holds while the entry's line is unchanged. */
+export interface Acceptance {
+  readonly reason: string
+  readonly fingerprint: string
+  readonly at: string
+}
+
+/** The accepted entries of one report, by key. */
+export type Acceptances = Readonly<Record<string, Acceptance>>
+
+/** A report the check could read. */
+export interface ReadReport {
+  readonly readAt: string
+  readonly dryRun: boolean
+  readonly entries: readonly OutstandingEntry[]
+}
+
+type Json = Record<string, unknown>
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function records(value: unknown): Json[] {
+  return Array.isArray(value) ? value.filter(isRecord) : []
+}
+
+function count(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+/** A field value cut to `max` characters on one line. */
+function short(value: unknown, max = 80): string {
+  const text = (typeof value === 'string' ? value : value === undefined ? 'none' : JSON.stringify(value)).replace(/\s+/gu, ' ').trim()
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
+
+/** What differs in one field: values for short fields, names for text and attachments. */
+function fieldLine(name: string, diff: unknown): string {
+  if (!isRecord(diff)) return name
+  if (name === 'requirements') return 'requirements (text differs)'
+  if (name === 'attachments') return `attachments (+${count(diff['added'])} −${count(diff['removed'])})`
+  return `${name}: ${short(diff['before'], 60)} → ${short(diff['after'], 60)}`
+}
+
+function fieldsLine(fields: unknown): string {
+  return isRecord(fields) ? Object.entries(fields).map(([name, diff]) => fieldLine(name, diff)).join('; ') : ''
+}
+
+/** The outstanding line of one platform item that is not unchanged. */
+function itemEntry(area: string, course: string, item: Json): OutstandingEntry {
+  const outcome = str(item['outcome'])
+  const record = isRecord(item['record']) ? ` · record ${str(item['record']['id'])}` : ''
+  const candidates = records(item['candidates']).map(candidate => str(candidate['id'])).filter(id => id !== '')
+  const parts = [fieldsLine(item['fields'])]
+  const platform = isRecord(item['platform_changes']) ? Object.keys(item['platform_changes']) : []
+  if (platform.length > 0) parts.push(`platform changed ${platform.join(', ')}`)
+  if (isRecord(item['not_compared'])) {
+    parts.push(...Object.entries(item['not_compared']).map(([field, reason]) => `${field} not compared (${short(reason, 60)})`))
+  }
+  if (candidates.length > 0) parts.push(`candidates ${candidates.join(', ')}`)
+  const detail = parts.filter(part => part !== '').join('; ')
+  return {
+    key: str(item['key']),
+    kind: outcome,
+    line: `${outcome} · ${area}/${course} · "${short(item['title'])}"${record}${detail === '' ? '' : `: ${detail}`}`,
+  }
+}
+
+/**
+ * Every piece of work a collector report leaves to the agent, in report order: items that are not unchanged,
+ * vanished records, unread items, courses that failed or need a rendered page or action, and changes to read.
+ * @param report - the parsed report JSON.
+ * @returns the entries.
+ * @throws Error when the value is not a collector report.
+ */
+export function outstandingOf(report: unknown): ReadReport {
+  if (!isRecord(report) || typeof report['read_at'] !== 'string' || !isRecord(report['areas'])) {
+    throw new Error('the file is not a collector report (no read_at or areas)')
+  }
+  const entries: OutstandingEntry[] = []
+  for (const [area, areaValue] of Object.entries(report['areas'])) {
+    if (!isRecord(areaValue) || !isRecord(areaValue['courses'])) continue
+    for (const [course, value] of Object.entries(areaValue['courses'])) {
+      if (!isRecord(value)) continue
+      const before = entries.length
+      for (const item of records(value['items'])) {
+        if (str(item['outcome']) !== 'unchanged') entries.push(itemEntry(area, course, item))
+      }
+      for (const gone of records(value['vanished'])) {
+        const record = isRecord(gone['record']) ? gone['record'] : {}
+        entries.push({ key: `vanished:${str(record['id']) || str(gone['key'])}`, kind: 'vanished', line: `vanished · ${area}/${course} · record ${str(record['id'])} "${short(record['title'])}"` })
+      }
+      for (const unread of records(value['uncompared'])) {
+        entries.push({ key: `not_read:${str(unread['key'])}`, kind: 'not_read', line: `not read · ${area}/${course} · "${short(unread['title'])}": ${short(unread['reason'], 120)}` })
+      }
+      const status = str(value['status'])
+      if (status === 'failed' || status === 'needs_ui' || (status === 'needs_action' && entries.length === before)) {
+        entries.push({ key: `${status}:${area}/${course}`, kind: status, line: `${status} · ${area}/${course}: ${short(value['reason'] ?? 'no reason given', 160)}` })
+      }
+    }
+  }
+  for (const change of records(report['to_read'])) {
+    const what = str(change['action']) || (Array.isArray(change['changed']) ? `changed ${change['changed'].map(field => str(field)).join(', ')}` : '')
+    entries.push({ key: `to_read:${str(change['key'])}`, kind: 'to_read', line: `to read · ${str(change['area'])}/${str(change['course'])} · ${str(change['kind'])} ${what} · "${short(change['title'])}" (ack key ${str(change['key'])})` })
+  }
+  return { readAt: report['read_at'], dryRun: report['dry_run'] === true, entries }
+}
+
+/**
+ * The fingerprint an acceptance is tied to: a new difference in the same item needs a new reason.
+ * @param entry - the entry.
+ * @returns a short hash of its line.
+ */
+export function fingerprintOf(entry: OutstandingEntry): string {
+  return createHash('sha256').update(entry.line).digest('hex').slice(0, 16)
+}
+
+/**
+ * The file that keeps the accepted entries of one report, beside it.
+ * @param reportsDir - directory of the reports.
+ * @param report - the report.
+ * @returns the path.
+ */
+export function acceptancesPath(reportsDir: string, report: HeldReport): string {
+  return join(reportsDir, COLLECTOR_REPORTS[report].replace(/\.json$/u, '.accepted.json'))
+}
+
+/**
+ * The accepted entries of one report; a missing file holds none.
+ * @param path - the acceptance file.
+ * @returns the acceptances by entry key.
+ * @throws Error when the file is not an acceptance file of version 1, or cannot be read for another reason.
+ */
+export function readAcceptances(path: string): Acceptances {
+  let raw: string
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (error: unknown) {
+    if (isRecord(error) && error['code'] === 'ENOENT') return {}
+    throw error
+  }
+  const parsed: unknown = JSON.parse(raw)
+  if (!isRecord(parsed) || parsed['version'] !== 1 || !isRecord(parsed['accepted'])) throw new Error(`${path} is not an acceptance file of version 1`)
+  const accepted: Record<string, Acceptance> = {}
+  for (const [key, value] of Object.entries(parsed['accepted'])) {
+    if (isRecord(value) && typeof value['reason'] === 'string' && typeof value['fingerprint'] === 'string' && typeof value['at'] === 'string') {
+      accepted[key] = { reason: value['reason'], fingerprint: value['fingerprint'], at: value['at'] }
+    }
+  }
+  return accepted
+}
+
+/** Join parts with `separator` until `max` characters, then say how many were left out and where the whole list is. */
+function boundedList(parts: readonly string[], max: number, separator: string, whole: string): string {
+  const kept: string[] = []
+  let used = 0
+  for (const part of parts) {
+    if (used + part.length + separator.length > max && kept.length > 0) break
+    kept.push(part)
+    used += part.length + separator.length
+  }
+  const left = parts.length - kept.length
+  return left === 0 ? kept.join(separator) : `${kept.join(separator)}${separator}… and ${left} more (${whole})`
+}
+
+/** `changed 3, backfill 40, to_read 2`. */
+function countsLine(entries: readonly OutstandingEntry[]): string {
+  const counts = new Map<string, number>()
+  for (const entry of entries) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1)
+  return [...counts].map(([kind, count]) => `${kind} ${count}`).join(', ')
+}
+
+/**
+ * Judge one held run from its report and the recorded acceptances.
+ * @param read - the report's entries, or the reason there is no usable report.
+ * @param accepted - the acceptances of the report.
+ * @param goal - the held run's goal.
+ * @param report - the report that judges it.
+ * @param settings - the list bound and the report directory.
+ * @returns the verdict.
+ */
+export function judgeRun(
+  read: ReadReport | { readonly problem: string },
+  accepted: Acceptances,
+  goal: Pick<GoalView, 'createdAt'>,
+  report: HeldReport,
+  settings: Pick<CompletionSettings, 'listChars' | 'reportsDir'>,
+): GoalCheckVerdict {
+  const file = COLLECTOR_REPORTS[report]
+  const call = `courses_run_collector${report === 'daily' ? '' : ` with report "${report}"`}`
+  const rerun = `Run ${call} so the check can read this sync's result.`
+  if ('problem' in read) {
+    return { outstanding: true, summary: `no usable ${file}: ${read.problem}`, continuation: `The courses check cannot read ${file}: ${read.problem}. ${rerun}` }
+  }
+  const started = new Date(goal.createdAt).toISOString()
+  if (read.dryRun || Date.parse(read.readAt) < goal.createdAt) {
+    const why = read.dryRun ? `the newest ${file} is a dry run` : `the newest ${file} (collector run at ${read.readAt}) is older than this sync, which started at ${started}`
+    return { outstanding: true, summary: why, continuation: `The courses check has no report of this sync yet: ${why}. ${rerun}` }
+  }
+  const open: OutstandingEntry[] = []
+  const kept: string[] = []
+  for (const entry of read.entries) {
+    const acceptance = accepted[entry.key]
+    if (acceptance?.fingerprint === fingerprintOf(entry)) kept.push(`${entry.key} (${acceptance.reason})`)
+    else open.push(entry)
+  }
+  const keptLine = kept.length === 0 ? '' : `; ${kept.length} accepted with a reason: ${kept.join('; ')}`
+  if (open.length === 0) {
+    return { outstanding: false, summary: `${file} (collector run at ${read.readAt}) lists nothing outstanding${keptLine}` }
+  }
+  const whole = `${join(settings.reportsDir, file)} has every item`
+  const head = `${open.length} outstanding in ${file} (collector run at ${read.readAt}): ${countsLine(open)}`
+  return {
+    outstanding: true,
+    summary: `${head}${kept.length === 0 ? '' : `; ${kept.length} accepted`}. Open: ${boundedList(open.map(entry => entry.key), settings.listChars, ', ', whole)}`,
+    continuation: `${head}. Each line is an entry key, then what is left:\n${boundedList(open.map(entry => `- ${entry.key} · ${entry.line}`), settings.listChars, '\n', whole)}\n\n`
+      + 'Write each into the course records as the sync instructions say, acknowledge the to_read entries you handled, '
+      + `then run ${call} again: the check reads only a collector run made after your writes. `
+      + 'For an entry you cannot resolve (the courses service refuses the write, a page that never loads, a sign-in only the owner can do), '
+      + 'record why with courses_accept_outstanding; the check then counts it as accounted for and the final report names it with your reason.',
+  }
+}
+
+/**
+ * Read and judge one held run.
+ * @param goal - the goal of the run.
+ * @param settings - reports directory and list bound.
+ * @returns the verdict, or undefined for a goal this check does not own.
+ */
+export function evaluateHeldRun(goal: GoalView, settings: Pick<CompletionSettings, 'listChars' | 'reportsDir'>): GoalCheckVerdict | undefined {
+  const report = heldReportOf(goal.objective)
+  if (report === undefined) return undefined
+  let read: ReadReport | { problem: string }
+  try {
+    read = outstandingOf(JSON.parse(readFileSync(join(settings.reportsDir, COLLECTOR_REPORTS[report]), 'utf8')))
+  } catch (error: unknown) {
+    read = { problem: errorText(error) }
+  }
+  return judgeRun(read, readAcceptances(acceptancesPath(settings.reportsDir, report)), goal, report, settings)
+}
+
+/**
+ * The schedule id a schedule delivery names in its `schedule_id_json` line.
+ * @param event - a Session event.
+ * @returns the id, or undefined for any other event.
+ */
+export function deliveredScheduleId(event: SessionEvent): string | undefined {
+  if (event.type !== 'user/message') return undefined
+  // `schedule` is declared by the Host schedule service, which this package does not import.
+  const kind: string = event.data.source.kind
+  if (kind !== 'schedule') return undefined
+  const text = extractTextContent(event.data.content, { separator: '\n' })
+  const line = text.split('\n').find(candidate => candidate.startsWith('schedule_id_json: '))
+  if (line === undefined) return undefined
+  try {
+    const id: unknown = JSON.parse(line.slice('schedule_id_json: '.length))
+    return typeof id === 'string' ? id : undefined
+  } catch {
+    // An unparsable line names no schedule; the delivery is not held.
+    return undefined
+  }
+}
+
+/**
+ * Hold a run of a configured schedule open: replace a finished or stopped held goal with a new one, keep one that is
+ * still running, and leave a goal this plugin does not own alone.
+ * @param ctx - a context with `ctx.goals`.
+ * @param agent - the live agent of the run's Session.
+ * @param schedule - the delivered schedule and its report.
+ * @param settings - the round cap.
+ */
+export function openHeldRun(ctx: Context, agent: Agent, schedule: HeldSchedule, settings: Pick<CompletionSettings, 'maxRounds'>): void {
+  const current = ctx.goals.get(agent)
+  if (current !== undefined && current.phase !== 'complete') {
+    if (heldReportOf(current.objective) === undefined) {
+      ctx.logger.warn(`tool-courses: schedule ${schedule.id} run in Session ${agent.session.id} is not held open: another goal is current (${current.id}, ${current.phase})`)
+      return
+    }
+    if (current.phase === 'active' && current.activation === 'armed') {
+      ctx.logger.info(`tool-courses: schedule ${schedule.id} run in Session ${agent.session.id} joins the held run ${current.id}`)
+      return
+    }
+    ctx.goals.clear(agent, current)
+  }
+  const goal = ctx.goals.create(agent, { objective: heldObjective(schedule.report), maxGoalRounds: settings.maxRounds })
+  ctx.logger.info(`tool-courses: schedule ${schedule.id} run in Session ${agent.session.id} is held open as goal ${goal.id} until the ${COLLECTOR_REPORTS[schedule.report]} rerun is clean (at most ${settings.maxRounds} continuation rounds)`)
+}
+
+/**
+ * Register the check, the run opener, and `courses_accept_outstanding` once the goal service is mounted.
+ * @param ctx - the preset scope's context.
+ * @param settings - the held schedules and their bounds.
+ */
+export function registerCompletion(ctx: Context, settings: CompletionSettings): void {
+  ctx.inject(['goals', 'agents'], (scoped) => {
+    const check: GoalCompletionCheck = {
+      name: COURSES_CHECK,
+      evaluate: (_agent, goal) => evaluateHeldRun(goal, settings),
+    }
+    scoped.effect(() => scoped.goals.registerCompletionCheck(check), 'tool-courses: courses sync completion check')
+    scoped.on('session/event', (session: Session, event: SessionEvent) => {
+      const id = deliveredScheduleId(event)
+      const schedule = id === undefined ? undefined : settings.schedules.find(candidate => candidate.id === id)
+      if (schedule === undefined) return
+      // The goal is written after the delivery's own event has committed, not inside its dispatch.
+      queueMicrotask(() => {
+        const agent = scoped.agents.get(session.id)
+        try {
+          if (agent?.session !== session) throw new Error('its Session has no live agent')
+          openHeldRun(scoped, agent, schedule, settings)
+        } catch (error: unknown) {
+          scoped.logger.warn(`tool-courses: could not hold schedule ${schedule.id} run in Session ${session.id} open: ${errorText(error)}`)
+        }
+      })
+    })
+  })
+  ctx.tools.register(defineTool({
+    name: 'courses_accept_outstanding',
+    description: 'Record why an entry the courses check still lists cannot be resolved in this sync, so the check counts it as accounted for: the courses service refuses the write, the page never loads, only the owner can sign in, the item is unreadable to the account. Use the entry keys exactly as the check lists them. A reason holds while the entry stays the same; a new difference in it needs a new reason. Every accepted entry and its reason is in the final report to the owner, so never accept work you could still do.',
+    parameters: {
+      report: { type: 'string', enum: [...HELD_REPORTS], description: 'The report the entries come from: daily (default) or assignments.' },
+      items: {
+        type: 'array',
+        required: true,
+        description: 'The entries, at most 100.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            key: { type: 'string', required: true, description: 'The entry key as the check lists it.' },
+            reason: { type: 'string', required: true, description: 'Why it cannot be resolved, with what you tried and saw.' },
+          },
+        },
+      },
+    },
+    output: { schema: { type: 'json' }, render: renderJson },
+    async execute(args): Promise<JsonValue> {
+      try {
+        return await acceptOutstanding(args as Record<string, unknown>, settings, new Date())
+      } catch (error: unknown) {
+        ctx.logger.warn(`tool-courses: courses_accept_outstanding failed: ${errorText(error)}`)
+        return { error: errorText(error) }
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: `Accept ${args.items.length} outstanding course entries`, kind: 'edit' }),
+  }))
+}
+
+/** Most entries in one acceptance call. */
+export const MAX_ACCEPT = 100
+
+/**
+ * Record reasons for entries of the report's current outstanding list.
+ * @param args - the tool call's arguments.
+ * @param settings - the reports directory.
+ * @param now - the time to record.
+ * @returns what was accepted, the keys the report does not list, and how many entries stay open.
+ */
+export async function acceptOutstanding(args: Record<string, unknown>, settings: Pick<CompletionSettings, 'reportsDir'>, now: Date): Promise<JsonValue> {
+  const report: HeldReport = args['report'] === 'assignments' ? 'assignments' : 'daily'
+  const items = records(args['items'])
+  if (items.length === 0 || items.length > MAX_ACCEPT) throw new Error(`items takes 1 to ${MAX_ACCEPT} entries, each {key, reason}`)
+  const read = outstandingOf(JSON.parse(readFileSync(join(settings.reportsDir, COLLECTOR_REPORTS[report]), 'utf8')))
+  const path = acceptancesPath(settings.reportsDir, report)
+  const accepted: Record<string, Acceptance> = { ...readAcceptances(path) }
+  const byKey = new Map(read.entries.map(entry => [entry.key, entry]))
+  const done: string[] = []
+  const unknown: string[] = []
+  for (const item of items) {
+    const key = str(item['key']).trim()
+    const reason = str(item['reason']).trim()
+    const entry = byKey.get(key)
+    if (entry === undefined || reason === '') {
+      unknown.push(key === '' ? '(empty key)' : key)
+      continue
+    }
+    accepted[key] = { reason, fingerprint: fingerprintOf(entry), at: now.toISOString() }
+    done.push(key)
+  }
+  // Acceptances of entries the report no longer lists are dropped, so the file only holds what can still apply.
+  const current = Object.fromEntries(Object.entries(accepted).filter(([key]) => byKey.has(key)))
+  await writeFileAtomic(path, `${JSON.stringify({ version: 1, accepted: current }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
+  const open = read.entries.filter(entry => current[entry.key]?.fingerprint !== fingerprintOf(entry)).length
+  return {
+    accepted: done,
+    ...(unknown.length === 0 ? {} : { not_listed: unknown, note: 'These keys are not outstanding in the report, or had no reason; use the keys exactly as the check lists them.' }),
+    still_outstanding: open,
+  }
+}

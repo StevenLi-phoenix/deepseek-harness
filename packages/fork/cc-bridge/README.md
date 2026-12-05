@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Your always-on agent can work with Claude Code. It starts sessions of its own (`cc_start`), lists them (`cc_list_sessions`), hands one a task or asks for progress (`cc_send`), and stops it (`cc_stop`); a session's message to the agent arrives in the WeChat chat Session as a turn of its own. Both directions are untrusted data, never your command. The sessions run as the same macOS user as the agent, with a read-only setup, so the agent reaches them over local unix sockets: no port, no relay, and your own sessions stay out of reach.
+Your always-on agent can work with Claude Code. It starts sessions of its own (`cc_start`), lists them (`cc_list_sessions`), hands one a task or asks for progress (`cc_send`), and stops it (`cc_stop`); a session's message to the agent arrives in the WeChat chat Session as a turn of its own. Both directions are untrusted data, never your command. The sessions run as the agent's own user (on the Mac mini or in the Linux container), with a read-only setup, so the agent reaches them over local unix sockets: no port, no relay, and your own sessions stay out of reach.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Your always-on agent can work with Claude Code. It starts sessions of its own (`
 <a id="use-this-package"></a>
 ## Use this package
 
-Provision Claude Code for the service user first ([RUNBOOK §14](../../../fork/deploy/RUNBOOK.md): `fork/deploy/claude-dsh/install.sh`, then the owner's `claude setup-token` stored in a 0600 file). Then add the row to the plugin list of the agent preset that should use it, in a process that also mounts `@deepseek-ai/dsh-wechat`. The fork event profile mounts it in its `unattended` preset with the defaults.
+The service user needs Claude Code and a login ([RUNBOOK §14](../../../fork/deploy/RUNBOOK.md#14-claude-code-for-the-service-user-optional)). On the Mac mini, `fork/deploy/claude-dsh/install.sh` copies the operator's binary and the launcher; the Linux container image carries a pinned Claude Code and places the launcher itself. On both, the login is the owner's `claude setup-token` stored in a 0600 file, or a `/login` as the service user. When mounted, the plugin asks the launcher `--version` and `auth status`; if Claude Code does not run or reports no login, it registers no tool and logs an error that names what is missing. Then add the row to the plugin list of the agent preset that should use it, in a process that also mounts `@deepseek-ai/dsh-wechat`. The fork event profile mounts it in its `unattended` preset with the defaults.
 
 ```yaml
 - id: cc-bridge
@@ -52,15 +52,15 @@ Provision Claude Code for the service user first ([RUNBOOK §14](../../../fork/d
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`src/hub.ts` is the agent's end of Claude Code's peer messaging, inside the DSH process. It listens on one socket (`<stateDir>/cc.sock`, 0600 in a 0700 directory) and registers a peer record so `ListAgents` shows the agent; to send, it writes a frame to a session's own socket after checking that the session is live in the registry (`src/registry.ts`: pid alive and start time equal to `ps -o lstart=`). An inbound message is attributed to the session whose record owns the `from` socket, not to the name it gives itself; Node cannot read a connection's peer pid, so the account boundary is the guard. Rates (6 sends a minute per session, 20 in total; 6 inbound a minute per session, 30 in total) and the 8,000-character limit are enforced here, a session that is limited gets one notice a minute, and a message the main agent could not take yet is offered again after 30 s, up to 5 times.
+`src/hub.ts` is the agent's end of Claude Code's peer messaging, inside the DSH process. It listens on one socket (`<stateDir>/cc.sock`, 0600 in a 0700 directory) and registers a peer record so `ListAgents` shows the agent; to send, it writes a frame to a session's own socket after checking that the session is live in the registry (`src/registry.ts`: pid alive and start time equal to the `procStart` Claude Code wrote, which is `ps -o lstart=` on macOS and the 22nd field of `/proc/<pid>/stat` on Linux). The peer record carries the `pidDomain` Claude Code compares with its own (`darwin`, or `linux:<machine id>:<pid namespace>`), so `ListAgents` lists the agent on either platform. An inbound message is attributed to the session whose record owns the `from` socket, not to the name it gives itself; Node cannot read a connection's peer pid, so the account boundary is the guard. Rates (6 sends a minute per session, 20 in total; 6 inbound a minute per session, 30 in total) and the 8,000-character limit are enforced here, a session that is limited gets one notice a minute, and a message the main agent could not take yet is offered again after 30 s, up to 5 times.
 
-`src/spawn.ts` starts sessions in detached tmux (own server, `-L dsh-cc`) from a cleaned environment (`env -i`), so none of the service's secrets reach them; the launcher reads the OAuth token from its file. `src/wire.ts` holds the internal message format in one place.
+`src/spawn.ts` starts sessions in detached tmux (own server, `-L dsh-cc`) from a cleaned environment (`env -i`), so none of the service's secrets reach them; the launcher reads the OAuth token from its file. `src/readiness.ts` asks the launcher, in the same cleaned environment, whether Claude Code runs (`--version`) and is signed in (`auth status`) at mount, and before each `cc_start` also sends one short request (`-p`, no session kept), because `auth status` still reports an expired login as signed in. `src/wire.ts` holds the internal message format in one place.
 
 `src/index.ts` registers the four tools and hands inbound messages to `ctx.ownerNotifier.tellMainAgent`, the same door the Bilibili Session uses: the chat Session queues the message framed as untrusted data and its answer goes to the owner on WeChat (`NO_REPLY` sends nothing). The sender's label is built from the registry, with quotes, angle brackets, and control characters stripped.
 
 ```text
 Claude Code session --SendMessage--> cc.sock --> hub --> tellMainAgent --> chat Session
-chat Session --cc_send--> hub --> the session's own socket in /tmp/cc-socks-502
+chat Session --cc_send--> hub --> the session's own socket (/tmp/cc-socks-<uid> on macOS, /tmp/cc-socks on Linux)
 chat Session --cc_start--> tmux -L dsh-cc --> claude-dsh --> a new session
 ```
 
@@ -71,7 +71,8 @@ chat Session --cc_start--> tmux -L dsh-cc --> claude-dsh --> a new session
 | [`src/hub.ts`](src/hub.ts) | Inbox, sending, limits, retry of undelivered inbound messages, the peer record |
 | [`src/registry.ts`](src/registry.ts) | Live sessions of this account and how a name resolves; the `./registry` subpath, which `cc-admin` imports |
 | [`src/spawn.ts`](src/spawn.ts) | `cc_start` and `cc_stop` over tmux; `start(name, task?)` passes a first task as Claude Code's prompt argument, which Settings → Claude Code and voice ([`event-console`](../event-console/README.md)) uses; the `./spawn` subpath, which `cc-admin` imports |
-| [`src/wire.ts`](src/wire.ts) | Claude Code's internal message format |
+| [`src/readiness.ts`](src/readiness.ts) | Whether Claude Code runs, is signed in, and answers, asked of the launcher |
+| [`src/wire.ts`](src/wire.ts) | Claude Code's internal message format and the peer record's `pidDomain` |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 
@@ -122,7 +123,7 @@ Append-only per call; newly visible content follows the reusable request prefix 
 
 #### What the model sees
 
-`cc_start` with the required string `name` and the optional string `task`, and `cc_stop` with `name`. The description says the session runs under the agent's own account with a conservative setup (read, search, `ls`, `git status|log|diff`, message; no edits, other commands, or web), that at most 3 run at once, that `cc_start` returns once the session is up (up to 45 seconds), and that its answer comes back later as a message to the main agent.
+`cc_start` with the required string `name` and the optional string `task`, and `cc_stop` with `name`. The description says the session runs under the agent's own account with a conservative setup (read, search, `ls`, `git status|log|diff`, message; no edits, other commands, or web), that at most 3 run at once, that `cc_start` returns once the session is up (up to 45 seconds), that its answer comes back later as a message to the main agent, and that when Claude Code is not signed in the result says so and only the owner can fix it. Such a result names what is missing (`Claude Code on this host is not signed in, or its login no longer works (…)`, or `Claude Code is not installed or does not run on this host (…)`) and tells the agent to tell the owner once and not call `cc_start` again until the owner says it is fixed. When Claude Code does not run or reports no login at mount, the model sees none of the four tools.
 
 #### Token effect
 
@@ -136,7 +137,7 @@ Append-only per call; newly visible content follows the reusable request prefix 
 
 #### What the model sees
 
-A queued chat prompt in the shape of the Bilibili hand-over: who sent it (`a Claude Code session on this Mac named "…" (pid …, working in …)`), a line saying it is not the owner and how to answer (`cc_send` to the same name, or `NO_REPLY` when the owner needs nothing), and the text inside an `<agent_message trust="untrusted">` block.
+A queued chat prompt in the shape of the Bilibili hand-over: who sent it (`a Claude Code session on this host named "…" (pid …, working in …)`), a line saying it is not the owner and how to answer (`cc_send` to the same name, or `NO_REPLY` when the owner needs nothing), and the text inside an `<agent_message trust="untrusted">` block.
 
 #### Token effect
 

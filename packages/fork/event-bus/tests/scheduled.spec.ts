@@ -219,3 +219,128 @@ describe('EventBus silent Session results', () => {
     expect(bus.batches()[0]).toMatchObject({ status: 'completed', outcome: 'completed', sessionId: 'w1' })
   })
 })
+
+interface FakeGoal {
+  view: { objective: string; phase: 'active' | 'paused' | 'blocked' | 'complete'; activation: 'armed' | 'disarmed'; blockedReason?: { code: string; message: string } }
+  owned: boolean
+}
+
+describe('EventBus reports of reminder turns their goal holds open', () => {
+  /** A bus whose Sessions' goals are the given map; a goal value of Error makes reading it throw. */
+  async function withGoals(goals: Map<string, FakeGoal | Error>, logs?: string[]) {
+    const test = await harness({ schedules: TITLES, ...logs === undefined ? {} : { logs } })
+    const read = (id: string): FakeGoal | undefined => {
+      const goal = goals.get(id)
+      if (goal instanceof Error) throw goal
+      return goal
+    }
+    test.ctx.provide('agents' as never, { get: (id: string) => (goals.has(id) ? { id } : undefined) } as never)
+    test.ctx.provide('goals' as never, {
+      get: (agent: { id: string }) => read(agent.id)?.view,
+      evaluateCompletion: (agent: { id: string }) => (read(agent.id)?.owned === true ? { outstanding: true, summary: 's', continuation: 'c' } : undefined),
+    } as never)
+    const goalRound = (id: string): void => {
+      test.emit(id, { type: 'user/message', seq: 5, data: { role: 'user', content: [{ type: 'text', text: '<goal_round>' }], source: { kind: 'goal', goalId: 'g', revision: 1, round: 1 } } })
+    }
+    const goalChange = (id: string): void => {
+      test.emit(id, { type: 'goal/change', seq: 6, data: { kind: 'goal/change', version: 1, operation: 'complete' } })
+    }
+    return { ...test, goalRound, goalChange }
+  }
+
+  const armed = (objective = 'Courses sync [courses-sync:daily]: every item'): FakeGoal => ({ view: { objective, phase: 'active', activation: 'armed' }, owned: true })
+
+  it('holds the report through the goal rounds and sends the last answer once, when the goal completes', async () => {
+    const goals = new Map<string, FakeGoal | Error>([['s1', armed()]])
+    const logs: string[] = []
+    const test = await withGoals(goals, logs)
+    await runTurn(test.emit, 's1', 'Read the changes but did not write them.')
+    expect(test.notes).toHaveLength(0)
+    expect(logs).toContain('info: event-bus: reminder turn of Session s1 ended, but its goal goes on; the report waits for the goal to stop')
+
+    test.goalRound('s1')
+    test.emit('s1', sessionEvents.assistant('Wrote every record; the rerun is clean.'))
+    test.emit('s1', sessionEvents.turnEnd())
+    await vi.advanceTimersByTimeAsync(0)
+    test.goalChange('s1')
+    expect(test.notes).toHaveLength(0)
+
+    goals.set('s1', { view: { objective: 'x', phase: 'complete', activation: 'disarmed' }, owned: true })
+    test.goalChange('s1')
+    test.goalChange('s1')
+    test.goalChange('unrelated')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toEqual([expect.objectContaining({ title: '⏰ Nightly build', body: 'Wrote every record; the rerun is clean.' })])
+  })
+
+  it('reports a goal blocked at its cap with what is still outstanding, even after a silent last answer', async () => {
+    const goals = new Map<string, FakeGoal | Error>([['s1', armed()]])
+    const test = await withGoals(goals)
+    await runTurn(test.emit, 's1', 'first turn')
+    test.goalRound('s1')
+    test.emit('s1', sessionEvents.assistant(SILENT_REPLY))
+    test.emit('s1', sessionEvents.turnEnd())
+    goals.set('s1', { view: { objective: 'x', phase: 'blocked', activation: 'disarmed', blockedReason: { code: 'round-limit', message: 'Goal reached its configured limit of 2 rounds. Outstanding: 3 outstanding' } }, owned: true })
+    test.ctx.emit('goal/activation-changed' as never, { sessionId: 's1' } as never)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toEqual([expect.objectContaining({
+      title: '⚠️ ⏰ Nightly build (goal-blocked)',
+      body: '(no assistant text)\n\nReason: round-limit: Goal reached its configured limit of 2 rounds. Outstanding: 3 outstanding',
+    })])
+  })
+
+  it.each([
+    ['paused', { view: { objective: 'x', phase: 'paused', activation: 'disarmed' }, owned: true }, 'goal-paused'],
+    ['disarmed', { view: { objective: 'x', phase: 'active', activation: 'disarmed' }, owned: true }, 'goal-disarmed'],
+    ['blocked without a reason', { view: { objective: 'x', phase: 'blocked', activation: 'disarmed' }, owned: true }, 'goal-blocked'],
+    ['cleared', undefined, 'goal-cleared'],
+  ] as const)('reports a held turn when its goal is %s', async (_label, after, outcome) => {
+    const goals = new Map<string, FakeGoal | Error>([['s1', armed()]])
+    const test = await withGoals(goals)
+    await runTurn(test.emit, 's1', 'kept answer')
+    if (after === undefined) goals.set('s1', undefined as never)
+    else goals.set('s1', after)
+    test.goalChange('s1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toEqual([expect.objectContaining({ title: `⚠️ ⏰ Nightly build (${outcome})`, body: 'kept answer' })])
+  })
+
+  it('reports at once a turn that failed, or whose goal cannot be read, and when the goal fails to read later', async () => {
+    const goals = new Map<string, FakeGoal | Error>([['s1', armed()], ['s2', new Error('goal state corrupt')], ['s3', armed()]])
+    const logs: string[] = []
+    const test = await withGoals(goals, logs)
+    await runTurn(test.emit, 's1', 'failed turn', 'error')
+    await runTurn(test.emit, 's2', 'unreadable goal')
+    expect(test.notes.map(note => note.body)).toEqual(['failed turn', 'unreadable goal'])
+    expect(logs).toContain('warn: event-bus: could not read the goal of Session s2: goal state corrupt; its reminder turn is reported now')
+
+    await runTurn(test.emit, 's3', 'held, then unreadable')
+    goals.set('s3', new Error('gone'))
+    test.goalChange('s3')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes.at(-1)).toMatchObject({ title: '⚠️ ⏰ Nightly build (goal-cleared)', body: 'held, then unreadable' })
+    expect(logs).toContain('warn: event-bus: could not read the goal of Session s3: gone; reporting its reminder turn now')
+  })
+
+  it('follows a round of a checked goal after a restart, labelled by the goal, and ignores other goal rounds', async () => {
+    const goals = new Map<string, FakeGoal | Error>([
+      ['s1', armed()],
+      ['web', { view: { objective: 'Ship it', phase: 'active', activation: 'armed' }, owned: false }],
+      ['broken', new Error('unreadable')],
+    ])
+    const logs: string[] = []
+    const test = await withGoals(goals, logs)
+    for (const id of ['s1', 'web', 'broken', 'none']) test.goalRound(id)
+    test.emit('s1', sessionEvents.assistant('Finished after the restart.'))
+    test.emit('s1', sessionEvents.turnEnd())
+    test.emit('web', sessionEvents.assistant('web answer'))
+    test.emit('web', sessionEvents.turnEnd())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toHaveLength(0)
+    goals.set('s1', { view: { objective: 'x', phase: 'complete', activation: 'disarmed' }, owned: true })
+    test.goalChange('s1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toEqual([expect.objectContaining({ title: '⏰ Courses sync [courses-sync', body: 'Finished after the restart.' })])
+    expect(logs).toContain('warn: event-bus: could not read the goal of Session broken: unreadable; its goal round is not followed')
+  })
+})

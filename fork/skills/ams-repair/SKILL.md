@@ -53,12 +53,24 @@ description: 常驻服务故障的自动修复：`repair` 订阅把 AMS 告警�
 
 ## 在 server 的容器里
 
-`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里，告警说的服务大多仍在 mini 上。台账照旧在 `/Users/dsh-runtime/logs/`。读不到的是 mini 上的东西：AMS 状态（`ams ctl status`、`/Users/dsh-runtime/.ams`）、服务日志、`/Users/Shared/ams-src`；也部署、重启不了 mini 上的服务，`dsh-upgrade` 同样是 mini 的。
+`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里。告警说的服务分两种：server 上的（`host.services.finding`；其中 `global-awareness` 已按主人的决定停用，关于它的发现一律 `wontfix`，不启动、不部署、不上报），和 mini 上的（`host.ams.finding`、`host.dsh.finding` 里的其他服务，由 mini 的 AMS 管）。两种都由你修完。台账照旧在 `/Users/dsh-runtime/logs/`。容器里没有 mini 的 shell、`ams` 命令、`/Users/Shared/ams-src` 和 `dsh-upgrade`；mini 上服务的状态、日志、重启和部署都经 `service-ops`（命令、服务名单、部署分支和 `outcome` 的含义见 `service-code` 的“在 server 的容器里”）。
 
-- 证据只用这里拿得到的：事件正文，以及经服务地址查到的 health（地址和路径见 `service-code` 的“在 server 的容器里”）。
-- 能修的修到能做到的最远处：在有 GitHub 远程的克隆里改、补测试、推到默认分支。上线和复查要 mini 时，结论 `needs-owner`，台账那一行写清提交、证据和要在 mini 上做的那一步。
-- 这件事只报一次，一条消息写清服务、证据和 mini 上的那一步（第 5 节）。同一根因的发现再来，台账里已有这条 `needs-owner` 而 mini 那一步还没做时，不重试、不另记一行、不再报。
+mini 上的服务：
+
+- 证据：事件正文，`service-ops <服务> status` 和 `logs`，以及经服务地址查到的 health。
+- 修到上线：在有 GitHub 远程的克隆里改、补测试、推到部署分支，然后 `service-ops <服务> deploy <完整 SHA>`。`deployed` 之后按第 3 节用产出复查；`rolled-back` 说明这次修法没起来、服务已回到上一个提交，读 `logs` 再修；复查时发现产出没恢复，就部署上一个提交回滚。结论照第 2、3 节下，在容器里不改变结论。
+- 只有 `service-code` 表里“只有 status、logs、restart”的服务部署不了：修复推到默认分支后结论 `needs-owner`，台账那一行写清提交、证据和缺的是什么（GitHub 远程或部署配方）。这件事只报一次（第 5 节）；同一根因的发现再来，台账里已有这条 `needs-owner` 时，不重试、不另记一行、不再报。
+- 你经 service-ops 做的 restart 和 deploy 会让告警闸门报一次该服务“刚重启”，同一时间还有一条 `host.service-ops.*` 事件。对得上的是你自己的动作，结论 `wontfix`。
 - DSH 自身的上线按 `service-code` 的“部署 DSH 自己”。
+
+server 上的服务（`host.services.finding`，标题以 `[服务不健康]`、`[反复重启]`、`[新问题]`、部署结果或 `[已恢复]` 开头）是你的，修复全程在容器里做完，结论不写 `needs-owner`：
+
+- 证据：`~/.dsh/host-services/<服务>/status` 和 `/log`；要最新的就写 `status <服务>` 请求（请求和结果的写法见 `service-code` 的“server 上的服务”）。
+- 修：进程卡住、健康检查失败而代码没问题时，`restart <服务>`；代码缺陷就在 `~/src/<仓库>` 改、补测试、推到 `main`，等 `result` 或事件说 `deployed`。`rolled-back`、`build-failed` 说明这次修法没上线，接着修再推；要退回旧版本写 `deploy <服务> <旧 SHA>`。
+- 复查照第 3 节量产出，`global-awareness` 的产出是 `/layers` 里各图层的 `updatedAt` 和 `count` 按周期前进。
+- `[已恢复]` 只说明问题没再出现：台账里对应的那行若是 `fixed-unverified`，按产出复查后改成 `fixed`；没有对应的行就记一行 `wontfix`（自愈）。
+
+`host.memory.finding`（标题以 `[内存不足]` 开头）说内核因内存不足杀掉了 `dsh-event` 容器里的进程：正文是被杀的进程、容器内存和 swap 对上限，以及内核当时按进程名合计的内存表（`MainThread` 是 DSH 主进程，`chrome` 是共享浏览器）。被杀的若是主进程，被打断的回合已由主机自动续上（`~/.dsh/upgrade/restart-result`）。你要找出是什么把内存推上去的：哪个会话在那一刻开了多少浏览器标签、跑了什么大命令，DSH 自身的问题按“部署 DSH 自己”修掉上线。不在容器里调低标签上限、并发数或对话历史来凑内存；上限和 swap 是主机的 `compose.yaml`，要改就写 `needs-owner` 并给出测得的数字（RUNBOOK“Memory”一节）。
 
 ## 5. 汇报
 

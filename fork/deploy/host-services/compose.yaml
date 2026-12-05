@@ -1,0 +1,57 @@
+# The owner's services that DSH operates on a Linux container host (fork/deploy/RUNBOOK.md, "Host services"). Installed as
+# /srv/host-services/compose.yaml; docker's restart policy supervises each container, and host-services.py (run by the
+# host-services-control and host-services-tick units) builds, deploys, restarts and watches them. A service here needs one
+# line in /etc/host-services/services.conf with the same name, and its image tag variable <NAME>_TAG, which
+# host-services.py writes into /srv/host-services/.env on each deploy; nothing else sets it.
+# Secrets come from /etc/host-services/<name>.env (root, 0600); data lives in /srv/host-services/data/<name>.
+name: host-services
+
+# Settings every service shares: a non-root user, a read-only root, no capabilities, no privilege gain, init as PID 1,
+# and bounded json-file logs (host-services.py reads them for the watch and for the agent's log file).
+x-confined: &confined
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 20m
+      max-file: "5"
+
+services:
+  # Global Awareness (github.com/StevenLi-phoenix/global-awareness): the 3D globe of live public data, API and web app in
+  # one Node process, served by the Tailscale Service svc:global (https://global.tailc2559b.ts.net/).
+  global-awareness:
+    <<: *confined
+    image: host-services/global-awareness:${GLOBAL_AWARENESS_TAG:?written by host-services.py deploy}
+    user: "10010:10010"
+    env_file:
+      - path: /etc/host-services/global-awareness.env
+        required: true
+    environment:
+      LOG_LEVEL: info
+      SAT_GROUPS: stations,gnss,weather,science,geo,oneweb,starlink
+      REFRESH_ON_START: stale
+      # Below the memory limit, so V8 collects before the kernel kills.
+      NODE_OPTIONS: --max-old-space-size=${GLOBAL_AWARENESS_HEAP_MB:-512}
+    ports:
+      - "127.0.0.1:8790:8790"
+    volumes:
+      - /srv/host-services/data/global-awareness:/data
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    # Measured on this host: 80-160 MiB in normal running, 267 MiB at most while all 36 cron sources refreshed at once.
+    mem_limit: ${GLOBAL_AWARENESS_MEM_LIMIT:-768m}
+    memswap_limit: ${GLOBAL_AWARENESS_MEM_LIMIT:-768m}
+    cpus: 2
+    pids_limit: 256
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8790/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 90s
+      retries: 3
+    stop_grace_period: 20s

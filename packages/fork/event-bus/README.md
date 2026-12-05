@@ -135,6 +135,8 @@ When a conversation continues in a new Session (WeChat `/new`), `handOverSession
 
 When a bus-started Session ends its first turn, or a persistent Session ends a batch's turn, the bus records the outcome on the batch, logs the subscription, Session, delivery, the last request's input tokens, whether compaction ran, and the turn's tool calls by name, and sends the final assistant text to `ctx.ownerNotifier`, titled with the batch title: one event names itself, several name their subject and count (`ci: octo/repo (3 events)`), never one event's title. A completed turn carries no mark; a turn that ended otherwise is titled `⚠️ <title> (<outcome>)`. When a Host-schedule reminder (`source.kind: schedule`) starts a turn in a Session that no channel of [`ctx.ownerRelay`](../owner-relay/README.md) claimed (`ownerOf(sessionId)` is `undefined`), the bus sends that turn's final answer titled `⏰ <task title>`: the title `ctx.schedule.view()` gives for the framing's `schedule_id` when the turn starts (a batch adds `(+N)`), `⏰ 定时任务` when the task cannot be read. The reminder prompt never goes into the report: it is the agent's instruction. In both cases a final answer of exactly `NO_REPLY` (`SILENT_REPLY`) sends nothing; a batch records `silent: true`. A turn the owner stopped (ended `aborted` with cause `user`, from the Web UI or WeChat `/stop`) is recorded but not reported, since whoever stopped it already knows.
 
+A reminder turn that completes while its Session's goal ([`ctx.goals`](../../goal/goal/README.md)) is active and armed is held, because the goal's round driver continues the run: the goal's rounds (`source.kind: goal`) are not reported by themselves, they only keep the held answer current, and the report goes out once, when the goal stops (a `goal/change` event, or `goal/activation-changed` to disarmed). A completed goal reports the last answer as usual; any other stop is titled `⚠️ ⏰ <task title> (goal-blocked | goal-paused | goal-disarmed | goal-cleared)`, and a blocked goal adds its blocker as the reason (for a goal blocked at its round cap, what is still outstanding), even when the last answer is `NO_REPLY`. After a restart nothing is held, so a round of a goal a completion check owns starts following its Session again, titled with the goal objective up to its first colon.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -155,7 +157,7 @@ When a bus-started Session ends its first turn, or a persistent Session ends a b
 | [`src/status.ts`](src/status.ts) | Snapshots: stored events and batches, subscription views with live status, `flowRoutes()`, and `stats()` |
 | [`src/dispatch.ts`](src/dispatch.ts) | Actuators: notify batches, new Sessions through the webhook runtime, and the webhook rule body |
 | [`src/persistent.ts`](src/persistent.ts) | Persistent Sessions: follow-up turns, rollover, replacement, adoption, and compaction records |
-| [`src/turns.ts`](src/turns.ts) | Session-event observation of bus-started, reminder, and monitor turns |
+| [`src/turns.ts`](src/turns.ts) | Session-event observation of bus-started, reminder, and monitor turns, and reminder turns held while their goal goes on |
 | [`src/report.ts`](src/report.ts) | Where a finished turn's answer goes: the notifier, the main agent, a flow event, or nowhere |
 | [`src/handover.ts`](src/handover.ts) | `handOverSessions()` and the registered movers |
 | [`src/archive-host.ts`](src/archive-host.ts) | The auto-archive sweep's view of the Host, and the Sessions the bus keeps out of it |

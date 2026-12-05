@@ -6,7 +6,8 @@
 # (remote-services.env.example). compose.drill.yaml on top of this file runs the same project with no outside network.
 # Names: the project network's DNS (127.0.0.11) forwards to the host's resolver, so with systemd-resolved and Tailscale
 # the containers resolve *.ts.net names the way the host does; a `dns:` entry would bypass that.
-# The defaults fit an 8 GB host that also runs other services: about 5.6 GB for the three services, no swap beyond it.
+# The defaults fit an 8 GB host with 8 GB of swap that also runs other services: about 5.6 GB of memory for the three
+# services, and up to 3 GiB of swap for dsh-event beyond it.
 name: dsh-event
 
 # Settings every service shares: a non-root user, a read-only root, no capabilities, no privilege gain, init as PID 1,
@@ -35,8 +36,16 @@ services:
       # Docker's default profile plus clone, unshare and chroot, so Chromium's own sandbox can start (see the file).
       - seccomp=./seccomp-chromium.json
     mem_limit: ${DSH_MEM_LIMIT:-5g}
-    # Equal to mem_limit: no swap on top of the memory limit.
-    memswap_limit: ${DSH_MEM_LIMIT:-5g}
+    # Memory plus swap: past mem_limit the container swaps (3 GiB by default, of the host's 8 GB swap) before the kernel kills
+    # a process in it.
+    memswap_limit: ${DSH_MEMSWAP_LIMIT:-8g}
+    # The service is the last process the kernel kills in this container: Chromium's renderers (300) and the agents'
+    # commands (1000, bash-sandbox oomScoreAdj) go first. Killing it cuts every running turn.
+    oom_score_adj: -500
+    # V8's heap limit in MiB (entrypoint.sh --max-old-space-size): the live heap measured 1.15-1.7 GB, so the collector
+    # works at 2 GiB instead of letting the heap float to where the container's limit is (fork/deploy/RUNBOOK.md, "Memory").
+    environment:
+      DSH_HEAP_MB: ${DSH_HEAP_MB:-2048}
     cpus: ${DSH_CPUS:-6}
     pids_limit: ${DSH_PIDS_LIMIT:-2048}
     # Chromium's shared memory; it counts against mem_limit.

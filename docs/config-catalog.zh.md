@@ -607,7 +607,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-cc-bridge`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/cc-bridge/src/index.ts:34`](../packages/fork/cc-bridge/src/index.ts)
+- `source`: [`packages/fork/cc-bridge/src/index.ts:36`](../packages/fork/cc-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Bridge settings. */
@@ -2778,7 +2778,7 @@ export interface MailWatch {
 ## `@deepseek-ai/dsh-goal`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/goal/goal/src/index.ts:169`](../packages/goal/goal/src/index.ts)
+- `source`: [`packages/goal/goal/src/index.ts:171`](../packages/goal/goal/src/index.ts)
 
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
@@ -2937,12 +2937,20 @@ export interface Config {
   tabIdleMinutes?: number
   /**
    * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
-   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
-   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
-   * action behind the guard. The job-application browser never offers it.
+   * does, and script checks in `headless_browser_wait`. A script runs as the page itself: it can press a control the
+   * action guard would refuse by name or visibility, and the guard only holds the site boundary for the URLs written in
+   * it. Turn it off to keep every page action behind the guard; the wait then checks by selector only. The
+   * job-application browser never offers it.
    * @default true
    */
   javascript?: boolean
+  /**
+   * Offer `headless_browser_cookies`, whose result holds the context's cookie values, so they reach the model and the
+   * Session log. Turn it off when the agent should never see a session credential; in-process consumers read cookies
+   * from the browser service either way.
+   * @default true
+   */
+  cookies?: boolean
   /**
    * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
    * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
@@ -2956,12 +2964,36 @@ export interface Config {
   humanizeSeed?: number
   /**
    * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
-   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from. A
+   * `jobApply` mount drives the shared browser and follows that browser's setting; its own is not read.
    * @default 'off'
    */
   auditMode?: AuditMode
-  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  /**
+   * Save each DSH Session's browser actions as GIFs without a tool call: a frame of the page after every action
+   * `headless_browser_gif` frames, with that tool's marks, written to `<auditDir>/gifs` when the Session's turn ends,
+   * after five idle minutes, and every 100 frames. Frames are kept on disk until written. A `jobApply` mount follows
+   * the shared browser's setting.
+   * @default false
+   */
+  autoGif?: boolean
+  /**
+   * Record what was typed as it is: every value as it is typed in the audit's DOM recording, password fields
+   * included, and the text `headless_browser_type` typed in the audit's action labels and on GIF frames. Off, password
+   * fields are masked, a field's value is recorded when the focus leaves it, and labels name only the target.
+   * @default false
+   */
+  recordTypedText?: boolean
+  /** Where audits are kept: each Session's actions and each page's DOM recording, and the automatic GIFs under `gifs/`. */
   auditDir?: string
+  /**
+   * Most megabytes the audits and automatic GIFs take together; past it the oldest are deleted, when an audit starts
+   * or a GIF is written, until the rest fit. Recordings still being made are never deleted. Unset, nothing is deleted
+   * by size.
+   */
+  auditMaxMB?: number
+  /** Days an audit or automatic GIF is kept after its last action; unset, they are kept at any age. */
+  auditMaxDays?: number
   /** Where teach recordings are kept, one bundle per recording. */
   recordingsDir?: string
   /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */
@@ -5349,7 +5381,7 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:107`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:108`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
@@ -6876,7 +6908,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-courses`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-courses/src/index.ts:36`](../packages/fork/tool-courses/src/index.ts)
+- `source`: [`packages/fork/tool-courses/src/index.ts:40`](../packages/fork/tool-courses/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
@@ -6893,7 +6925,27 @@ export interface Config {
   collectorTimeoutMs: number
   /** Most bytes of the collector's printed output kept for the answer, per stream. */
   collectorOutputBytes: number
+  /** Course sync schedules whose runs are held open until the collector's report shows nothing left to do. */
+  completion: {
+    /** The schedules and the report that judges each one's runs; none holds no run open. */
+    schedules: HeldSchedule[]
+    /** Continuation rounds one run may take after its first turn before it ends with what is still outstanding. */
+    maxRounds: number
+    /** Most characters of the outstanding list one continuation carries, and of the final summary. */
+    listChars: number
+  }
 }
+
+/** One schedule whose runs are held open, and the report that judges them. */
+export interface HeldSchedule {
+  /** The schedule task id, `schedule-<uuid>`. */
+  readonly id: string
+  /** The collector report that judges its runs. */
+  readonly report: HeldReport
+}
+
+/** One report of {@link HELD_REPORTS}. */
+export type HeldReport = typeof HELD_REPORTS[number]
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->
 
@@ -7033,7 +7085,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:19`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:20`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7062,8 +7114,14 @@ interface Config {
   tailorFileName?: string
   /** Time budget in milliseconds for the variant request and the PDF download together. */
   tailorTimeoutMs?: number
+  /** Time budget in milliseconds for the variant request alone; the service may take about 170 s before it answers. */
+  tailorRequestTimeoutMs?: number
   /** Largest tailored PDF accepted, in bytes. */
   tailorMaxBytes?: number
+  /** HTTPS endpoint `job_write` posts a cover-letter or form-answer request to (`apply` only), with the same credential. */
+  writeEndpoint?: string
+  /** Time budget in milliseconds for one `job_write` request. */
+  writeTimeoutMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

@@ -17,7 +17,12 @@
 #     reloaded; one an agent holds is restarted on the new files; an artifact that fails verification changes nothing; a
 #     missing artifact falls back to the restart path;
 #   - a path only the image carries, and a commit not on main, take the restart path; a restart that rolls back restores the
-#     live build too.
+#     live build too;
+#   - a request is "at least this commit": without its image, the newest descendant on main with both artifacts, never an
+#     ancestor or a commit off main, also one whose artifacts appear during the wait; nothing when the running commit
+#     contains it; the hot path replaces only plugins whose source changed, however the builds differ;
+#   - after a settled deployment, the other images of the two repositories, their dangling ones and the other live builds go,
+#     keeping the running and previous ones, an image in use, and another repository's.
 # The owner check on the request file itself needs root, so it is covered through the directory's owner.
 # usage: check-upgrade.sh
 set -euo pipefail
@@ -47,7 +52,7 @@ cat >"$WORK/bin/docker" <<'FAKEDOCKER'
 #!/bin/bash
 set -euo pipefail
 echo "docker $*" >>"$FAKE/calls"
-key_of() { case "$1" in *-hot:*) echo "hot-${1##*:}" ;; *) echo "img-${1##*:}" ;; esac; }
+key_of() { case "$1" in dangling-*) echo "$1" ;; *-hot:*) echo "hot-${1##*:}" ;; *) echo "img-${1##*:}" ;; esac; }
 label() { sed -n "s/^$2=//p" "$1/labels" 2>/dev/null | tail -n 1; }
 running_dir() { echo "$FAKE/local/$(cat "$FAKE/running")"; }
 case "$1" in
@@ -68,10 +73,33 @@ case "$1" in
     ;;
   image)
     case "$2" in
-      inspect) name=$(printf '%s' "$4" | sed 's/.*Labels "\([^"]*\)".*/\1/'); label "$FAKE/local/$(key_of "$5")" "$name" ;;
-      rm) rm -rf "${FAKE:?}/local/$(key_of "$3")" ;;
+      inspect)
+        dir=$FAKE/local/$(key_of "$5")
+        case "$4" in
+          *Labels*) name=$(printf '%s' "$4" | sed 's/.*Labels "\([^"]*\)".*/\1/'); label "$dir" "$name" ;;
+          # A tag that is a link to another image's directory is another tag of that image.
+          *.Id*) [ -d "$dir" ] || exit 1; echo "sha256:$(basename "$(cd -P "$dir" && pwd)")" ;;
+          *.Created*) [ -d "$dir" ] || exit 1; label "$dir" created ;;
+          *RepoDigests*) [ -d "$dir" ] || exit 1; label "$dir" repodigests ;;
+        esac
+        ;;
+      # An image listed in $FAKE/in-use is held by a container, so docker refuses to remove it.
+      rm)
+        ! grep -qx "$(key_of "$3")" "$FAKE/in-use" 2>/dev/null || { echo "conflict: image is being used by a container" >&2; exit 1; }
+        rm -rf "${FAKE:?}/local/$(key_of "$3")"
+        ;;
+      # Local images: the tags of one repository, or the dangling ones (dangling-* directories, with their repodigests label).
+      ls)
+        if [[ " $* " == *" dangling=true "* ]]; then
+          for dir in "$FAKE"/local/dangling-*; do [ ! -e "$dir" ] || echo "${dir##*/}"; done
+        else
+          case "${@: -1}" in *-hot) kind=hot ;; *) kind=img ;; esac
+          for dir in "$FAKE"/local/"$kind"-*; do [ ! -e "$dir" ] || echo "${dir##*/"$kind"-}"; done
+        fi
+        ;;
     esac
     ;;
+  manifest) [ -d "$FAKE/registry/$(key_of "$3")" ] ;;
   pull)
     key=$(key_of "${@: -1}")
     [ -d "$FAKE/registry/$key" ] || { echo "Error response from daemon: manifest unknown" >&2; exit 1; }
@@ -134,10 +162,14 @@ done
 case "$url" in
   '') exit 0 ;;
   */api/session/list)
-    # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running.
+    # A process that cannot answer ($FAKE/list-fails) fails the request.
+    [ ! -e "$FAKE/list-fails" ] || exit 7
+    # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running; a
+    # Session with a parent has origin `subagent`, as the job and subagent workers do.
     if [ -f "$FAKE/sessions" ]; then
       python3 -c 'import json,sys
-items = [dict({"sessionId": i, "running": True, "projections": {"values": {"agentPreset": p}}}, **({} if parent == "-" else {"parentSessionId": parent}))
+items = [dict({"sessionId": i, "running": True, "projections": {"values": {"agentPreset": p}}},
+              **({"origin": "schedule"} if parent == "-" else {"parentSessionId": parent, "origin": "subagent"}))
          for i, parent, p in (line.split() for line in open(sys.argv[1]) if line.strip())]
 print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/sessions"
       exit 0
@@ -158,14 +190,35 @@ print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/s
       failed) echo '{"result":{"ok":true,"value":{"application":"failed","failure":"Cannot find module wechat/lib/chunk.js"}}}' ;;
     esac
     ;;
-  # A prompt is recorded as `prompt <session> <request id> <mode> <text>`; a Session listed in $FAKE/prompt-fails refuses it.
-  */api/session/prompt)
+  # A prompt is recorded as `prompt <session> <request id> <mode> <text>` (`subprompt …` through the subagent route). As in
+  # the real API, session/prompt refuses a subagent Session; a Session listed in $FAKE/prompt-fails refuses it; one listed in
+  # $FAKE/prompt-later answers gateway/internal once, as a process that is not ready yet would.
+  */api/session/prompt | */api/subagents/prompt)
+    route=prompt
+    [[ "$url" != */subagents/prompt ]] || route=subprompt
     python3 -c 'import json,sys
 r = json.loads(sys.argv[1])["payload"]["args"]["request"]
-print("prompt", r["sessionId"], r["requestId"], r["mode"], r["content"][0]["text"].replace("\n", " "))' "$data" >>"$FAKE/calls"
-    sid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["payload"]["args"]["request"]["sessionId"])' "$data")
-    if grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
+sid = r.get("sessionId") or r.get("childSessionId")
+if r["content"]:
+    print(sys.argv[2], sid, r["requestId"], r.get("mode") or r.get("delivery"), r["content"][0]["text"].replace("\n", " "))
+else:
+    print("activate", sid, r["mode"])' "$data" "$route" >>"$FAKE/calls"
+    sid=$(python3 -c 'import json,sys; r = json.loads(sys.argv[1])["payload"]["args"]["request"]; print(r.get("sessionId") or r.get("childSessionId"))' "$data")
+    # An empty steer loads the Session and is refused, as session/prompt does; the subagent route delivers only through a
+    # loaded tree root (a child's parent here), as after a restart.
+    if [ "$route" = prompt ] && python3 -c 'import json,sys; r = json.loads(sys.argv[1])["payload"]["args"]["request"]; sys.exit(0 if r["mode"] == "steer" and not r["content"] else 1)' "$data"; then
+      echo "$sid" >>"$FAKE/live-roots"
+      echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","details":{"reason":"NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT"}}}}'
+    elif [ "$route" = subprompt ] && ! grep -qxF "$(awk -v id="$sid" '$1 == id { print $2 }' "$FAKE/sessions")" "$FAKE/live-roots" 2>/dev/null; then
+      echo '{"result":{"ok":false,"error":{"code":"subagent/delivery-unavailable","message":"subagent tree root is not live"}}}'
+    elif [ "$route" = prompt ] && awk -v id="$sid" '$1 == id && $2 != "-" { found = 1 } END { exit !found }' "$FAKE/sessions" 2>/dev/null; then
+      echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"owned by subagent routing"}}}'
+    elif grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
       echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"busy"}}}'
+    elif grep -qxF "$sid" "$FAKE/prompt-later" 2>/dev/null; then
+      grep -vxF "$sid" "$FAKE/prompt-later" >"$FAKE/prompt-later.next" || true
+      mv "$FAKE/prompt-later.next" "$FAKE/prompt-later"
+      echo '{"result":{"ok":false,"error":{"code":"gateway/internal","message":"restoring"}}}'
     else
       echo '{"result":{"ok":true,"value":{"accepted":true}}}'
     fi
@@ -175,10 +228,13 @@ print("prompt", r["sessionId"], r["requestId"], r["mode"], r["content"][0]["text
 esac
 FAKECURL
 
+# The kernel log is $FAKE/kernel.
+printf '#!/bin/sh\ncat "$FAKE/kernel" 2>/dev/null || true\n' >"$WORK/bin/journalctl"
 command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/flock"
 chmod +x "$WORK"/bin/*
 
-# The origin repository: C0 a base, C1 docs, a skill and the courses collector (no build), C2 a plugin's source (hot), C3 the
+# The origin repository: C0 a base, C1 docs, a skill and the courses collector (no build), C2 a plugin's source and another
+# plugin's README and tests (hot, one plugin), C3 the
 # container's entrypoint (image only), C4 the lockfile (restart); BRANCH a hot change that is not on main.
 ORIGIN=$WORK/origin
 commit() { git -C "$ORIGIN" add -A && git -C "$ORIGIN" -c user.name=check -c user.email=check@example.invalid commit -qm "$1" && git -C "$ORIGIN" rev-parse HEAD; }
@@ -188,6 +244,7 @@ git -C "$ORIGIN" config uploadpack.allowFilter true
 put pnpm-lock.yaml lock-0
 put packages/fork/wechat/package.json '{"name":"@deepseek-ai/dsh-wechat"}'
 put packages/fork/wechat/src/index.ts wechat-0
+put packages/fork/presence/package.json '{"name":"@deepseek-ai/dsh-presence"}'
 put fork/deploy/setup-profile.sh 'echo setup'
 put fork/deploy/github-identity.py 'print(0)'
 put fork/deploy/container/entrypoint.sh entrypoint-0
@@ -201,6 +258,8 @@ put docs/notes.md docs-1
 put fork/courses-collector/collect.py 'print(1)'
 C1=$(commit no-build)
 put packages/fork/wechat/src/index.ts wechat-1
+put packages/fork/presence/README.md presence-docs-1
+put packages/fork/presence/tests/presence.spec.ts presence-test-1
 C2=$(commit hot)
 put fork/deploy/container/entrypoint.sh entrypoint-1
 C3=$(commit image)
@@ -235,7 +294,8 @@ image() {
 }
 
 # hot <commit> <wechat file> [COMMIT override] [label revision override] [tamper]: the commit's artifact in the registry, as
-# the workflow packs it: a changed wechat and an unchanged presence.
+# the workflow packs it: a changed wechat and a presence whose source did not change but whose build differs from the image's,
+# as client bundles built twice do.
 hot() {
   local dir=$FAKE/registry/hot-$1 pack
   pack=$WORK/pack-$RANDOM
@@ -244,7 +304,7 @@ hot() {
   echo '{"name":"@deepseek-ai/dsh-wechat"}' >"$pack/wechat/package/package.json"
   echo "$2" >"$pack/wechat/package/lib/index.js"
   echo '{"name":"@deepseek-ai/dsh-presence"}' >"$pack/presence/package/package.json"
-  echo presence-0 >"$pack/presence/package/lib/index.js"
+  echo presence-rebuilt >"$pack/presence/package/lib/index.js"
   tar -czf "$dir/fs/hot/deepseek-ai-dsh-wechat-1.0.0.tgz" -C "$pack/wechat" package
   tar -czf "$dir/fs/hot/deepseek-ai-dsh-presence-1.0.0.tgz" -C "$pack/presence" package
   echo "${3:-$1}" >"$dir/fs/hot/COMMIT"
@@ -262,6 +322,7 @@ SEARXNG_IMAGE_TAG=2026.12.4-e734a72f5"
 # running, an empty live directory that compose mounts, and every commit's image and the hot commits' artifacts.
 reset() {
   rm -rf "${VOL:-$WORK/none}" "$WORK/srv" "$FAKE" "$LIVE"
+  rm -f "$WORK/state/previous-image" "$WORK/state/previous-app"
   VOL=$WORK/vol
   mkdir -p "$VOL/.dsh/upgrade" "$WORK/srv" "$FAKE/registry" "$FAKE/local" "$LIVE"
   printf 'OTHER=1\nEVENT_INGEST_TOKEN_OPERATOR=%s\n' "$OPERATOR_TOKEN" >"$VOL/.dsh/.env"
@@ -479,6 +540,69 @@ unchanged missing
 [ "$(grep -c "docker pull -q .*:$LATER" "$FAKE/calls")" -ge 2 ] || fail "an image that never appears must be tried again"
 [ "$(result outcome)" = image-timeout ] && [ "$(events)" = 1 ] || fail "an image that never appears must be reported"
 
+# A request means "at least this commit": without its image, the newest commit of origin/main that descends from it and has
+# both an image and a hot artifact; C4 has no artifact, and BRANCH, off main, has both but never counts.
+reset
+rm -rf "${FAKE:?}/registry/img-$C2"
+hot "$C3" wechat-1
+image "$BRANCH" "$BRANCH" wechat-1 skill-1
+hot "$BRANCH" wechat-1
+write_request "$C2"
+serve descendant
+[ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = restart ] || fail "a commit without an image must deploy a descendant (rc $RC, $(result outcome))"
+[ "$(result request)" = "$C2" ] && [ "$(result sha)" = "$C3" ] && [ "$(sed -n 's/^DSH_IMAGE_TAG=//p' "$WORK/srv/.env")" = "$C3" ] \
+  || fail "the descendant deployed must be the newest on main with both artifacts (got $(result sha))"
+result message | grep -q "请求的 ${C2:0:12} 没有镜像.*${C3:0:12}" && titles | grep -q "${C2:0:12} 没有镜像" || fail "the result and the event must say which commit was deployed instead, and why"
+! called "docker pull -q .*:$BRANCH" && ! called "docker pull -q .*:$C4" || fail "a commit off main, or one without its artifact, must not be deployed"
+
+# Never an ancestor: C3 without an image, C4 without an artifact, and C2 (both, but older) waits until the bound.
+reset
+rm -rf "${FAKE:?}/registry/img-$C3"
+write_request "$C3"
+serve no-ancestor
+[ "$RC" = 1 ] && [ "$(result outcome)" = image-timeout ] || fail "an ancestor must never stand in for the request (rc $RC, $(result outcome) $(result sha))"
+! called "docker pull -q .*:$C2" && ! called "manifest inspect .*:$C2" || fail "an ancestor must not even be looked at"
+unchanged no-ancestor
+
+# A descendant whose artifact appears during the wait is deployed once it does.
+reset
+rm -rf "${FAKE:?}/registry/img-$C2" "${FAKE:?}/registry/img-$C3"
+( sleep 2; hot "$C4" wechat-1 ) &
+write_request "$C2"
+serve descendant-later IMAGE_WAIT_S=10
+wait
+[ "$(result outcome)" = deployed ] && [ "$(result sha)" = "$C4" ] || fail "a descendant that gets its artifacts during the wait must be deployed (got $(result outcome) $(result sha))"
+
+# The commit that runs already contains the request: nothing to do.
+live_at "$C3"
+rm -rf "${FAKE:?}/registry/img-$C1"
+write_request "$C1"
+serve contained
+[ "$RC" = 0 ] && [ "$(result outcome)" = already-running ] && result message | grep -q '已经包含' || fail "a request the running commit contains must be already-running (rc $RC, $(result outcome))"
+! called restart || fail "a request the running commit contains must not restart"
+
+# After a settled restart deployment: images of the two repositories but the new one and the previous one (the rollback
+# target) go, with the dangling ones pulled from them; an image a container uses, and anything of another repository, stay.
+reset
+cp -R "$FAKE/registry/img-$C0" "$FAKE/local/img-$C0"
+cp -R "$FAKE/registry/img-$C1" "$FAKE/local/img-$C1"
+cp -R "$FAKE/registry/hot-$C2" "$FAKE/local/hot-$C2"
+mkdir -p "$FAKE/local/dangling-1" "$FAKE/local/dangling-2"
+echo 'repodigests=ghcr.io/stevenli-phoenix/dsh-event@sha256:aa' >"$FAKE/local/dangling-1/labels"
+echo 'repodigests=docker.io/searxng/searxng@sha256:bb' >"$FAKE/local/dangling-2/labels"
+echo "img-$C1" >"$FAKE/in-use"
+ln -s "img-$NEW" "$FAKE/local/img-main"
+write_request "$NEW"
+serve cleanup
+[ "$(result outcome)" = deployed ] || fail "the deployment must succeed before the cleanup ($(result outcome))"
+[ -d "$FAKE/local/img-$NEW" ] && [ -d "$FAKE/local/img-$OLD" ] && [ -L "$FAKE/local/img-main" ] || fail "the cleanup must keep the running image, its other tags, and the previous one"
+[ ! -d "$FAKE/local/img-$C0" ] && [ ! -d "$FAKE/local/hot-$C2" ] && [ ! -d "$FAKE/local/dangling-1" ] || fail "the cleanup must remove the other images of the two repositories and their dangling ones"
+[ -d "$FAKE/local/img-$C1" ] && [ -d "$FAKE/local/dangling-2" ] || fail "the cleanup must leave an image in use, and another repository's, alone"
+[[ "$(result cleaned)" == 'images:3 live:0 '* ]] && titles | grep -q '清理了 3 个旧镜像' || fail "the cleanup must report what it removed (got '$(result cleaned)')"
+[ "$(cat "$WORK/state/previous-image")" = "$OLD" ] || fail "the restart must record its rollback target for later cleanups"
+[ "$(grep -n 'systemctl restart' "$FAKE/calls" | cut -d: -f1)" -lt "$(grep -n "docker image rm .*:$C0" "$FAKE/calls" | cut -d: -f1)" ] \
+  || fail "the cleanup must come after the deployment settled"
+
 # An unexpected failure still reports: here .env cannot be replaced.
 reset
 write_request "$NEW"
@@ -496,8 +620,9 @@ unchanged unwritable
 cut_sessions() { printf 'root-a - unattended\nchild-b root-a job-worker\nchild-c idle-parent subagent\nwe!rd - unattended\n' >"$FAKE/sessions"; }
 line_of() { grep -n -- "$1" "$FAKE/calls" | head -n 1 | cut -d: -f1; }
 
-# The turns still running when the wait for turns ends are prompted to continue after the healthy restart: the root and the
-# child whose parent kept running, not the child of a cut root, never a Session whose id cannot be read back.
+# The turns still running when the wait for turns ends are prompted to continue after the healthy restart: the root through
+# session/prompt and the child whose parent was idle through subagents/prompt (session/prompt refuses subagents), not the
+# child of a cut root, never a Session whose id cannot be read back.
 reset
 cut_sessions
 write_request "$NEW"
@@ -506,7 +631,11 @@ serve resume DRAIN_S=0
 [ "$(result cut)" = 'root-a,child-b,child-c,-' ] || fail "the result must list every cut Session (got '$(result cut)')"
 [ "$(result resumed)" = 'root-a,child-c' ] && [ "$(result left-to-parent)" = child-b ] && [ "$(result not-resumed)" = '-:unreadable-id' ] \
   || fail "the root and the orphan child must be resumed, the cut root's child left to it: $(grep -E '^(resumed|left|not)' "$VOL/.dsh/upgrade/result" | tr '\n' ' ')"
-[ "$(count '^prompt ')" = 2 ] && ! called '^prompt child-b' || fail "each resumable Session must be prompted exactly once"
+[ "$(count '^prompt ')" = 1 ] && [ "$(count '^subprompt ')" = 1 ] && ! called 'prompt child-b' && ! called '^prompt child-c' \
+  || fail "each resumable Session must be prompted exactly once, a subagent through the subagent route"
+grep -q '^subprompt child-c untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a subagent's resumption must be a queued subagent delivery"
+[ "$(line_of '^activate idle-parent steer')" -lt "$(line_of '^subprompt child-c')" ] && ! called '^activate root-a' \
+  || fail "a subagent's idle tree root must be loaded, by a refused empty steer, before the delivery; a root Session needs none"
 [ "$(line_of '^prompt root-a')" -gt "$(line_of 'systemctl restart')" ] || fail "the Sessions must be prompted after the restart"
 grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a resumption must be a queued prompt that turn-taint reads as untrusted, saying why"
 titles | grep -q '重启打断了 4 个回合.*已让 2 个会话' || fail "the report must say how many turns were cut and resumed: $(titles)"
@@ -522,6 +651,14 @@ serve resume-refused DRAIN_S=0
 [ "$(result outcome)" = deployed ] && [ "$(result not-resumed)" = 'root-a:session/agent-busy,-:unreadable-id' ] && [ "$(result resumed)" = child-c ] \
   || fail "a refused prompt must be reported with its reason, and the others still resumed"
 
+# A process that cannot take the prompt yet is asked again, within the bound.
+reset
+cut_sessions
+echo child-c >"$FAKE/prompt-later"
+write_request "$NEW"
+serve resume-later DRAIN_S=0 RESUME_RETRY_S=0
+[ "$(result resumed)" = 'root-a,child-c' ] && [ "$(count '^subprompt child-c')" = 2 ] || fail "a prompt answered gateway/internal must be tried again"
+
 # After a rollback the cut Sessions continue on the old revision, once; when nothing comes back, none is prompted.
 reset
 cut_sessions
@@ -529,7 +666,7 @@ echo "$NEW" >"$FAKE/broken"
 write_request "$NEW"
 serve resume-rollback DRAIN_S=0
 [ "$(result outcome)" = rolled-back ] && [ "$(result resumed)" = 'root-a,child-c' ] || fail "a rollback must resume the cut Sessions on the old revision"
-[ "$(count '^prompt ')" = 2 ] && [ "$(line_of '^prompt ')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
+[ $(($(count '^prompt ') + $(count '^subprompt '))) = 2 ] && [ "$(line_of '^prompt root-a')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
   || fail "the Sessions must be prompted once, after the rollback's restart"
 
 reset
@@ -537,8 +674,87 @@ cut_sessions
 printf '%s\n%s\n' "$NEW" "$OLD" >"$FAKE/broken"
 write_request "$NEW"
 serve resume-down DRAIN_S=0
-[ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' \
+[ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' && ! called '^subprompt ' \
   || fail "a service that does not come back must prompt nothing and say so"
+
+# --- Restarts outside a deployment (upgrade.sh watch) ---
+
+# watch_run <case> [VAR=value ...]: runs `upgrade.sh watch`; leaves the exit code in RC and its output in OUT.
+watch_run() {
+  OUT=$WORK/$1.out
+  RC=0
+  upgrade "${@:2}" watch >"$OUT" 2>&1 || RC=$?
+}
+watch_reset() { reset; rm -f "$WORK/state/turns" "$WORK/state/turns.container" "$WORK/state/planned" "$VOL/.dsh/upgrade/restart-result"; }
+restart_result() { sed -n "s/^$1=//p" "$VOL/.dsh/upgrade/restart-result"; }
+
+# While the service runs, each watch lists its running turns and prompts nothing.
+watch_reset
+cut_sessions
+watch_run watch-list
+[ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$WORK/state/turns" | paste -sd, -)" = 'root-a,child-b,child-c,-' ] \
+  && [ "$(cut -d' ' -f1-2 "$WORK/state/turns.container")" = "c-dsh-event-1 $(cat "$FAKE/started")" ] \
+  || fail "a watch must list the running turns and the container they run in (rc $RC): $(cat "$WORK/state/turns" 2>/dev/null)"
+! called 'prompt ' && [ "$(events)" = 0 ] || fail "a watch of a running service must prompt and report nothing"
+
+# A list the process cannot give keeps the last one.
+touch "$FAKE/list-fails"
+printf 'root-a - unattended\n' >"$FAKE/sessions"
+watch_run watch-list-fails
+[ "$RC" = 0 ] && [ "$(grep -c . "$WORK/state/turns")" = 4 ] || fail "a watch that cannot list the turns must keep the last list"
+rm "$FAKE/list-fails"
+cut_sessions
+
+# The same container started again without an upgrade (the kernel killed its main process): the listed turns are resumed by
+# the upgrade's rules, the outcome is recorded and reported with the cause, and the next watch lists the new process.
+echo '2026-12-04T09:00:00.000000000Z' >"$FAKE/started"
+printf 'oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/system.slice/docker-c-dsh-event-1.scope,task_memcg=/system.slice/docker-c-dsh-event-1.scope,task=MainThread,pid=7,uid=10001\n' >"$FAKE/kernel"
+watch_run watch-crash
+[ "$RC" = 0 ] || fail "a watch after a crash must succeed (rc $RC)"
+[ "$(restart_result resumed)" = 'root-a,child-c' ] && [ "$(restart_result left-to-parent)" = child-b ] \
+  && [ "$(restart_result not-resumed)" = '-:unreadable-id' ] && restart_result cause | grep -q '内存不足' \
+  || fail "a crash must resume the root and the orphan child, leave the cut root's child to it, and name the cause: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null)"
+[ "$(count '^prompt ')" = 1 ] && [ "$(count '^subprompt ')" = 1 ] && grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*意外重启' "$FAKE/calls" \
+  && grep -q '^subprompt child-c untrusted:dsh-upgrade:[0-9a-f-]* queue .*意外重启' "$FAKE/calls" \
+  || fail "a crash's resumption must prompt each Session once, untrusted, in queue mode, naming an unplanned restart"
+titles | grep -q 'DSH 意外重启（内核因内存不足杀掉了 DSH 主进程）.*已让 2 个会话' || fail "the main agent must hear the crash and its resumption: $(titles)"
+[ ! -e "$WORK/state/turns" ] || fail "the stopped container's list must be dropped once handled"
+: >"$FAKE/calls"
+watch_run watch-after-crash
+[ "$(cut -d' ' -f2 "$WORK/state/turns.container")" = '2026-12-04T09:00:00.000000000Z' ] && ! called 'prompt ' \
+  || fail "the next watch must list the new process's turns and prompt nothing"
+rm -f "$FAKE/kernel"
+
+# A restart of another kind (a new container, a docker or host restart) resumes the same way and says it was no deployment.
+echo 2 >"$FAKE/gen"
+: >"$FAKE/calls"
+: >"$FAKE/events"
+watch_run watch-recreated
+[ "$(restart_result resumed)" = 'root-a,child-c' ] && restart_result cause | grep -q '不是部署' \
+  || fail "a recreated container must resume the listed turns too: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null)"
+
+# An upgrade's restart is the upgrade's to resume: the watch prompts nothing for it.
+watch_reset
+cut_sessions
+watch_run watch-before-upgrade
+write_request "$NEW"
+serve watch-upgrade DRAIN_S=0
+[ "$(result outcome)" = deployed ] && [ "$(count '^prompt ')" = 1 ] || fail "the upgrade must resume what it cut"
+: >"$FAKE/calls"
+: >"$FAKE/events"
+watch_run watch-after-upgrade
+[ "$RC" = 0 ] && ! called 'prompt ' && [ "$(events)" = 0 ] && grep -q 'restarted by an upgrade' "$OUT" \
+  || fail "a watch after an upgrade's restart must leave the resumption to the upgrade"
+no_secrets watch
+
+# A service that does not come back after a crash prompts nothing and says so.
+watch_reset
+cut_sessions
+watch_run watch-before-down
+echo "$OLD" >"$FAKE/broken"
+echo '2026-12-04T10:00:00.000000000Z' >"$FAKE/started"
+watch_run watch-down
+[ "$(restart_result not-resumed)" = all:service-unhealthy ] && ! called 'prompt ' || fail "a crash the service does not recover from must prompt nothing and say so"
 
 # --- The live build ---
 
@@ -569,10 +785,16 @@ write_request "$C0"
 serve no-mount
 [ "$(result outcome)" = already-running ] && ! called restart || fail "a container without the live mount must not be restarted to switch"
 
-# no-build: docs, a skill and the courses collector.
+# no-build: docs, a skill and the courses collector. Of three older live builds and a partial seeding, the cleanup keeps the
+# newest as the previous one.
 live_at "$C0"
+for epoch in 50 70; do cp -R "$LIVE/app-$C0-100" "$LIVE/app-$C1-$epoch"; done
+mkdir -p "$LIVE/.seed-9"
 write_request "$C1"
 serve no-build
+[ -d "$LIVE/app-$C1-70" ] && [ ! -e "$LIVE/app-$C1-50" ] && [ ! -e "$LIVE/.seed-9" ] && [ -d "$(app)" ] \
+  || fail "a fast path must keep the running live build and the newest other one, and remove the rest"
+[[ "$(result cleaned)" == 'images:0 live:2 '* ]] || fail "the cleanup must count the live builds it removed (got '$(result cleaned)')"
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = no-build ] || fail "a docs and skill change must take the no-build path (rc $RC, $(result path))"
 [ "$(cat "$(app)/fork/skills/demo/SKILL.md")" = skill-1 ] || fail "the no-build path must put the commit's skill into the live build"
 [ -f "$(app)/fork/courses-collector/collect.py" ] || fail "the no-build path must put the commit's courses collector into the live build"
@@ -593,7 +815,7 @@ write_request "$C2"
 serve hot
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = hot ] || fail "a plugin change must take the hot path (rc $RC, $(result outcome) $(result path))"
 [ "$(wechat)" = wechat-1 ] || fail "the hot path must replace the changed plugin's files"
-[ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave an unchanged plugin alone"
+[ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave a plugin whose source did not change alone, however its build differs"
 [ "$(count 'reconcile applied wechat-1')" = 1 ] || fail "the hot path must reconcile once, after the files changed"
 ! called restart && ! called session/list || fail "the hot path must not restart or wait for turns"
 ! called '^prompt ' || fail "the hot path cuts no turn, so it must prompt no Session"
@@ -653,7 +875,7 @@ write_request "$C2"
 serve no-artifact
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = restart ] || fail "a missing artifact must fall back to the restart path (rc $RC, $(result outcome))"
 [ "$(state image)" = "$C2" ] && [ "$(sed -n 's/^DSH_IMAGE_TAG=//p' "$WORK/srv/.env")" = "$C2" ] || fail "the restart path must move the tag and the live build to the image"
-[ ! -e "$LIVE/app-$C1-100" ] && [ "$(cat "$FAKE/prefix")" = "$(app)" ] || fail "the restart path must start from the new live build and remove the old one"
+[ -e "$LIVE/app-$C1-100" ] && [ "$(cat "$FAKE/prefix")" = "$(app)" ] || fail "the restart path must start from the new live build and keep the previous one"
 
 # A path only the image carries takes the restart path, as does a lockfile change.
 live_at "$C2"

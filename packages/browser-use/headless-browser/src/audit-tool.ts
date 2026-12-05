@@ -29,6 +29,8 @@ export interface AuditToolDeps {
   readonly browser: AuditBrowser
   readonly settings: BrowserSettings
   readonly log: Pick<Context['logger'], 'warn'>
+  /** Label a typed action with the text it typed. */
+  readonly typed?: boolean
 }
 
 /**
@@ -61,7 +63,8 @@ async function noteCall(name: string, args: unknown, exec: ToolRunContext, deps:
     // The call still runs and is still noted; its replay misses the page it could not record.
     deps.log.warn('headless-browser: recording tab %s for the audit failed: %s', target, firstLine(error))
   }
-  deps.audit.note({ owner: exec.agent?.session.id ?? BROWSER_OWNER, tool: name, label: actionLabel(name, args), tab: target })
+  const label = actionLabel(name, args, deps.typed === true)
+  deps.audit.note({ owner: exec.agent?.session.id ?? BROWSER_OWNER, tool: name, label, tab: target })
   return target
 }
 

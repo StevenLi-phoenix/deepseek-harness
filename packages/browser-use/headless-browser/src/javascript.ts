@@ -54,8 +54,8 @@ export interface EvaluateAnswer {
 
 /** How one run ended. */
 export type ScriptOutcome =
-  /** The last expression's value, screened and as text. */
-  | { readonly kind: 'value'; readonly text: string }
+  /** The last expression's value, screened and as text, and whether that value is empty ({@link isEmptyResult}). */
+  | { readonly kind: 'value'; readonly text: string; readonly empty: boolean }
   /** What the script threw. */
   | { readonly kind: 'threw'; readonly text: string }
   /** The tab no longer showed the page the call was judged on, so nothing ran. */
@@ -133,6 +133,27 @@ function resultText(result: RemoteValue | undefined): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
+/** Values `Runtime.evaluate` cannot copy out that still mean nothing: not-a-number, minus zero, and a zero bigint. */
+const EMPTY_UNSERIALIZABLE = new Set(['NaN', '-0', '0n'])
+
+/**
+ * Whether a returned value means "nothing yet" to a wait: `undefined`, `null`, `false`, zero, not-a-number, a string of
+ * only white space, an empty array, or an object with no keys. A DOM node, a function, or an object the page cannot
+ * copy out counts as something.
+ * @param result - the value the run returned.
+ * @returns true for an empty value.
+ */
+export function isEmptyResult(result: RemoteValue | undefined): boolean {
+  if (result === undefined || result.type === 'undefined' || result.subtype === 'null') return true
+  if (result.subtype === 'node' || result.type === 'function') return false
+  if (result.unserializableValue !== undefined) return EMPTY_UNSERIALIZABLE.has(result.unserializableValue)
+  const value = result.value
+  if (value === false || value === 0) return true
+  if (typeof value === 'string') return value.trim() === ''
+  if (Array.isArray(value)) return value.length === 0
+  return typeof value === 'object' && value !== null && Object.keys(value).length === 0
+}
+
 /**
  * Read how one run ended.
  * @param answer - the run's answer.
@@ -141,7 +162,7 @@ function resultText(result: RemoteValue | undefined): string {
  */
 export function scriptOutcome(answer: EvaluateAnswer, nonce: string): ScriptOutcome {
   const thrown = answer.exceptionDetails
-  if (thrown === undefined) return { kind: 'value', text: capped(resultText(answer.result)) }
+  if (thrown === undefined) return { kind: 'value', text: capped(resultText(answer.result)), empty: isEmptyResult(answer.result) }
   const exception = thrown.exception
   if (exception?.value === nonce) return { kind: 'moved' }
   const description = exception?.description ?? ''
