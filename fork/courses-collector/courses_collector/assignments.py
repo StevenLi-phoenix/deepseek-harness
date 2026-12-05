@@ -1,41 +1,21 @@
-#!/usr/bin/env python3
-"""Read Brightspace assignments through the D2L REST API, not the rendered page.
+"""Read Brightspace assignment folders through the D2L REST API, not the rendered page.
 
-Why: the browser tools return an empty shell (URL + title only) when a page is read
-before it finishes rendering. On 2026-11-22 at 03:00 and 09:00 every read came back
-as 189-234 characters with no table rows, and the sync turned that into "not
-submitted" for three assignments the owner had handed in the day before. A read that
-returns nothing is not evidence that nothing changed.
-
-Rules this file enforces, so no caller can turn silence into a fact:
+A read that returns nothing is not evidence that nothing changed. Rules this module enforces, so no caller
+can turn silence into a fact:
   * every course's answer carries `status`: "ok", or "failed" with a reason;
   * a payload that is not the shape the API documents is `failed`, not an empty list;
-  * a course whose folder list is empty is `failed` — a real course always has some;
-  * the process exits non-zero unless every requested course is `ok`;
-  * a folder's `status` is "submitted"/"not_submitted" only when a submissions payload
-    was actually parsed; otherwise it stays "unknown";
-  * "unknown" is a value, never something that reads as "no change".
-
-Usage:
-    BS_COOKIE="d2lSessionVal=...; d2lSecureSessionVal=..." ./bs-collect.py [-o out.json]
-
-The cookie header comes from the headless-browser tool (`headless_browser_cookies`,
-field `toHeader`); keep it in the environment, never on disk.
+  * a course whose folder list is empty is `failed`: a real course always has some;
+  * a folder's `status` is "submitted"/"not_submitted" only when a submissions payload was actually
+    parsed; otherwise it stays "unknown", and "unknown" never reads as "no change".
 """
 from __future__ import annotations
 
-import argparse
-import json
-import os
-import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Any, Callable
 
 from .model import ReadError
-from .transport import Brightspace
-
-BASE = "https://brightspace.nyu.edu/d2l/api/le/1.67"
+from .text import rich_plain
 
 ET = ZoneInfo("America/New_York")
 
@@ -54,11 +34,6 @@ MIN_FOLDERS = 1
 # own group submission, so those folders are reported as `unknown` with needs_ui=True
 # and the caller must confirm them on the rendered page (with a row-presence check)
 # before any record is written.
-
-
-def _fetch(path: str, cookie: str) -> Any:
-    origin, le_version = BASE.split("/d2l/api/le/")
-    return Brightspace(origin, le_version, cookie).get_json(f"/d2l/api/le/{le_version}{path}")
 
 
 def validate_folders(payload: Any) -> list[dict[str, Any]]:
@@ -111,9 +86,18 @@ def iso(value: Any) -> str | None:
 
 
 def read_course(
-    ou: int, cookie: str, fetch: Callable[[str, str], Any], *, attachment_base: str = BASE,
+    ou: int, cookie: str, fetch: Callable[[str, str], Any], *, attachment_base: str,
     read_submissions: bool = True,
 ) -> dict[str, Any]:
+    """Read one course's folders, hidden ones included, with their dates, instructions and attachments.
+
+    @param ou: Brightspace org unit ID.
+    @param cookie: Passed through to `fetch`.
+    @param fetch: GET of an LE API path relative to the versioned base.
+    @param attachment_base: Versioned LE API base for attachment URLs.
+    @param read_submissions: False when another platform owns submission evidence.
+    @returns: `status` "ok" with `folders`, or "failed" with `reason` and `http_status`.
+    """
     try:
         folders = validate_folders(fetch(f"/{ou}/dropbox/folders/", cookie))
     except ReadError as error:
@@ -122,34 +106,55 @@ def read_course(
     rows: list[dict[str, Any]] = []
     failures: list[tuple[int, ReadError]] = []
     for folder in folders:
+        # Fields this folder's payload did not let the parser read, with the reason.
+        unread: dict[str, str] = {}
         instructions = folder.get("CustomInstructions") or {}
         attachments = folder.get("Attachments") or []
-        if not isinstance(instructions, dict) or not isinstance(instructions.get("Text") or "", str):
+        if (not isinstance(instructions, dict) or not isinstance(instructions.get("Text") or "", str)
+                or not isinstance(instructions.get("Html") or "", str)):
             failures.append((folder["Id"], ReadError("invalid assignment instructions")))
+            unread["requirements"] = "unrecognised instructions payload"
             instructions = {}
-        if not isinstance(attachments, list) or any(not isinstance(item, dict) for item in attachments):
+        if not isinstance(attachments, list) or any(
+                not isinstance(item, dict) or type(item.get("Id")) is not int
+                or not isinstance(item.get("FileName"), str) or not item["FileName"].strip()
+                or item.get("Size") is not None and type(item["Size"]) is not int
+                for item in attachments):
+            # An attachment the parser does not recognise fails the folder instead of vanishing from the list.
             failures.append((folder["Id"], ReadError("invalid assignment attachment list")))
+            unread["attachments"] = "unrecognised attachment list"
             attachments = []
+        availability = folder.get("Availability") or {}
+        if not isinstance(availability, dict) or any(
+                availability.get(key) is not None and iso(availability[key]) is None
+                for key in ("StartDate", "EndDate")):
+            failures.append((folder["Id"], ReadError("invalid assignment availability dates")))
+            unread["opens_at"] = unread["closes_at"] = "unrecognised availability dates"
+            availability = {}
+        # The HTML form, reduced to plain text, drops hidden elements that D2L's own Text form keeps.
+        text = rich_plain(instructions, attachment_base) or ""
         row: dict[str, Any] = {
             "folder_id": folder["Id"],
             "name": folder["Name"],
             "due_at": iso(folder.get("DueDate")),
             "due_known": "DueDate" in folder and (folder["DueDate"] is None or iso(folder["DueDate"]) is not None),
+            "opens_at": iso(availability.get("StartDate")),
+            "closes_at": iso(availability.get("EndDate")),
             "hidden": bool(folder.get("IsHidden")),
             "group": bool(folder.get("GroupTypeId")),
             "status": "unknown",
             "submitted_at": None,
             "files": None,
             # The assignment's own material: what it asks for and what it hands out.
-            "requirements": (instructions.get("Text") or "").strip(),
+            "requirements": text,
+            "unread": unread,
             "attachments": [
                 {
-                    "name": item.get("FileName"),
+                    "name": item["FileName"],
                     "size": item.get("Size"),
-                    "url": f"{attachment_base}/{ou}/dropbox/folders/{folder['Id']}/attachments/{item.get('Id')}",
+                    "url": f"{attachment_base}/{ou}/dropbox/folders/{folder['Id']}/attachments/{item['Id']}",
                 }
                 for item in attachments
-                if item.get("Id") is not None
             ],
         }
         if not read_submissions or row["hidden"]:
@@ -170,6 +175,7 @@ def read_course(
                 row["reason"] = "closed to the student API (http 403): confirm on the page"
             else:
                 failures.append((folder["Id"], error))
+                unread["submission_status"] = f"submissions read failed: {error}"
             rows.append(row)
             continue
         row["status"] = "submitted" if submissions else "not_submitted"
@@ -207,71 +213,3 @@ def read_course(
     else:
         result["status"] = "ok"
     return result
-
-
-def collect(
-    cookie: str,
-    courses: dict[str, int],
-    fetch: Callable[[str, str], Any] | None = None,
-) -> dict[str, Any]:
-    reader = fetch or _fetch
-    out: dict[str, Any] = {
-        "read_at": datetime.now(ET).isoformat(),
-        "expected_courses": len(courses),
-        "courses": {},
-    }
-    for name, ou in courses.items():
-        out["courses"][name] = read_course(ou, cookie, reader)
-    failed = sorted(name for name, value in out["courses"].items() if value["status"] != "ok")
-    out["ok"] = not failed
-    out["failed_courses"] = failed
-    out["failed_count"] = len(failed)
-    return out
-
-
-def main(argv=None) -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("-o", "--out", help="write JSON here instead of stdout")
-    parser.add_argument("--course", action="append", help="limit to these short names")
-    parser.add_argument("--config", help="private collector configuration JSON")
-    args = parser.parse_args(argv)
-
-    cookie = os.environ.get("BS_COOKIE", "").strip()
-    if "d2lSessionVal=" not in cookie:
-        print("bs-collect: set BS_COOKIE to the browser's cookie header", file=sys.stderr)
-        return 2
-
-    from .config import load_config
-
-    try:
-        config = load_config(args.config)
-        courses = {course.slug: course.org_unit_id for course in config.courses}
-    except ReadError as error:
-        print(f"bs-collect: {error}", file=sys.stderr)
-        return 2
-    if args.course:
-        unknown = [name for name in args.course if name not in courses]
-        if unknown:
-            print(f"bs-collect: unknown course {unknown}", file=sys.stderr)
-            return 2
-        courses = {name: courses[name] for name in args.course}
-
-    client = Brightspace(config.brightspace_origin, config.le_version, cookie)
-    version_path = f"/d2l/api/le/{config.le_version}"
-    payload = collect(cookie, courses, lambda path, _: client.get_json(version_path + path))
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if args.out:
-        with open(args.out, "w", encoding="utf-8") as handle:
-            handle.write(text + "\n")
-        ok = payload["expected_courses"] - payload["failed_count"]
-        print(f"bs-collect: wrote {args.out} ({ok}/{payload['expected_courses']} courses ok)")
-    else:
-        print(text)
-    if not payload["ok"]:
-        print(f"bs-collect: failed courses: {', '.join(payload['failed_courses'])}", file=sys.stderr)
-        return 1
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

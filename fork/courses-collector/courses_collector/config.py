@@ -40,6 +40,22 @@ def https_url(raw: object, *, origin: bool = False) -> str:
     return f"https://{parts.hostname}{parts.path.rstrip('/')}"
 
 
+def _channels(raw: object) -> tuple[dict[str, str], ...]:
+    """Validate a course's Slack and Discord channel list: `platform` slack or discord, a `name`, an HTTPS `url`."""
+    if not isinstance(raw, list):
+        raise ReadError("invalid course channel list")
+    channels = []
+    for entry in raw:
+        if (not isinstance(entry, dict) or set(entry) != {"platform", "name", "url"}
+                or entry["platform"] not in ("slack", "discord")
+                or not isinstance(entry["name"], str) or not entry["name"].strip()
+                or not isinstance(entry["url"], str) or not entry["url"].startswith("https://")
+                or any(char.isspace() for char in entry["url"])):
+            raise ReadError("invalid course channel entry")
+        channels.append({"platform": entry["platform"], "name": entry["name"], "url": entry["url"]})
+    return tuple(channels)
+
+
 def load_config(filename: str | None = None) -> Config:
     home = Path(os.environ.get("DSH_HOME") or Path.home() / ".dsh")
     path = Path(filename) if filename else home / "data" / "courses" / "collector.json"
@@ -56,14 +72,14 @@ def load_config(filename: str | None = None) -> Config:
     for slug, row in rows.items():
         gradescope = row.get("gradescope_course_id") if isinstance(row, dict) else None
         if (not SAFE_ID.fullmatch(slug) or not isinstance(row, dict)
-                or set(row) - {"id", "org_unit_id", "assignment_submissions", "gradescope_course_id"}
+                or set(row) - {"id", "org_unit_id", "assignment_submissions", "gradescope_course_id", "channels"}
                 or not isinstance(row.get("id"), str) or not SAFE_ID.fullmatch(row["id"])
                 or type(row.get("org_unit_id")) is not int or row["org_unit_id"] < 1
                 or type(row.get("assignment_submissions", True)) is not bool
                 or gradescope is not None and (type(gradescope) is not int or gradescope < 1)):
             raise ReadError("invalid private course entry")
         courses.append(Course(slug, row["id"], row["org_unit_id"], row.get("assignment_submissions", True),
-                              gradescope))
+                              gradescope, _channels(row.get("channels", []))))
     if len({c.id for c in courses}) != len(courses) or len({c.org_unit_id for c in courses}) != len(courses):
         raise ReadError("duplicate course id or org unit")
     gradescope_ids = [c.gradescope_course_id for c in courses if c.gradescope_course_id is not None]

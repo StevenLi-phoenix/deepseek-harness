@@ -310,6 +310,23 @@ describe('observe and sync run requests', () => {
     expect(() => build({ ...page, expected_version: -2 })).toThrow('give expected_version')
   })
 
+  it('saves the collector\'s link fields, availability dates, and cleared instructions', () => {
+    const { build } = observeTool(() => new Date('2026-12-04T12:00:30Z'))
+    const url = 'https://brightspace.nyu.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=55&ou=900001'
+    const identity = { platform: 'brightspace', course_id: '900001', task_id: '55' }
+    expect(build({ id: 't1', expected_version: 3, url, observed: 'Due on Dec 8', due_at: '2026-12-08T23:59:00-05:00', opens_at: '2026-11-01T00:00:00-04:00', closes_at: 'none', requirements: 'none', source_url: url, platform_identity: identity }))
+      .toEqual({ id: 't1', expected_version: 3, due_at: '2026-12-08T23:59:00-05:00', opens_at: '2026-11-01T00:00:00-04:00', closes_at: null, requirements: null, source_url: url, platform_identity: identity, evidence: { kind: 'platform', detail: 'Due on Dec 8', url, observed_at: '2026-12-04T12:00:00Z' } })
+    expect(build({ id: 't1', expected_version: 3, url, observed: 'link only', platform_identity: identity })).toMatchObject({ platform_identity: identity })
+    const gradescope = 'https://www.gradescope.com/courses/4242/assignments/31'
+    expect(build({ id: 't2', expected_version: 1, url: gradescope, observed: 'Submitted', submission_status: 'submitted', submission_url: gradescope }))
+      .toMatchObject({ submission: { status: 'submitted', platform: 'Gradescope', url: gradescope } })
+    expect(build({ expected_version: 0, url, observed: 'Quiz 3', course: 'hci', title: 'Quiz 3', due_at: 'none', category: 'quiz' })).toMatchObject({ category: 'quiz', source_url: url })
+    expect(() => build({ id: 't1', expected_version: 3, url, observed: 'x', platform_identity: { platform: 'brightspace' } })).toThrow('platform_identity needs')
+    expect(() => build({ id: 't1', expected_version: 3, url, observed: 'x', platform_identity: 'brightspace 55' })).toThrow('platform_identity needs')
+    expect(() => build({ id: 't1', expected_version: 3, url, observed: 'x', submission_url: gradescope })).toThrow('submission_url goes with')
+    expect(build({ id: 't1', expected_version: 3, url, observed: 'x', platform_identity: null, due_at: 'none' })).not.toHaveProperty('platform_identity')
+  })
+
   it('titles a sync run by the areas it read, or as reading nothing', () => {
     const { title } = syncRunTool()
     expect(title({ checked: ['assignments', 'grades'] })).toBe('Record a course sync run (assignments, grades)')

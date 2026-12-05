@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write fork/courses-collector/README.md
 /:
-  en: 3e6dfa8e28e5b8be
-  zh: 9018dde508eb0e18
+  en: cef4a279ed3104c1
+  zh: 6398b130c93290b0
 /courses-collector:
   en: 35e6bb2a26110bee
   zh: e17a93216443e578
 /courses-collector/summary:
-  en: 57801dadc831ee92
-  zh: 12b9899a009571f6
+  en: 4541ff489de6e60c
+  zh: aab773f704d1867e
 /courses-collector/table-of-contents:
   en: f485e69045451ecd
   zh: 4a2cf3e144a86175
 /courses-collector/configuration-and-invocation:
-  en: 4beb103321433809
-  zh: 952383c06f562222
+  en: b66ea5a4b764fc96
+  zh: 25188321116081e1
 /courses-collector/coverage-and-change-semantics:
-  en: 10a571fd74fcef6c
-  zh: b84170389cca1f53
+  en: 6096c9c0ce876e80
+  zh: 454424997a3ea227
 /courses-collector/dev-note:
   en: 1ab7c026983e4a5e
   zh: 37327b2d8b437536
