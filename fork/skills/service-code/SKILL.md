@@ -41,6 +41,8 @@ ams ctl restart <id>
 - **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`、`global-awareness`）在这里拿不到源码。
 - **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`${VLLM_DIGEST_URL%/v1}/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
 
+- **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
+
 做不到的：读 AMS 状态和服务日志，部署、重启或回滚 mini 上的服务。碰到这一步时，做完 = 能做的都做完（修复已推到默认分支、测试通过、health 现状查过），记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：一条消息写清服务、证据（health 的返回、告警的关键行、提交）和需要在 mini 上做的那一步（例如“在 mini 上部署 `<repo>` 的 `<commit>` 并重启 `<id>`”）。同一件事不重试、不重复报；之后同一原因的告警，台账里已有就不再报。要不要给容器开一条到 mini 的通道由主人决定，你不去找 ssh 密钥、改网络或给自己加权限。
 
 ## 流程

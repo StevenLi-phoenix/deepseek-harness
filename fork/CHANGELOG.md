@@ -47,6 +47,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
 
 ### Changed
+- `service-code` and `self-improve` say that in the container DSH's own code is verified through a pull request and `Fork CI`, never by a repository-wide install, typecheck, build or test run there (2026-12-04: a typecheck took the container to 4.8 of 5 GiB and the kernel killed a process).
 - `courses_observe` takes `opens_at`, `closes_at`, `source_url`, `submission_url`, `platform_identity`, `category`, and `requirements: none` (2026-12-04), so the agent can write what the collector compares and attach a platform item to its record.
 - The unattended persona says why a task is the agent's and not a script's (it looks at the real thing itself; existence, an exit code, or "same as last time" is not evidence), no longer names the Mac mini as its host, and `self-improve` forbids replacing the agent's own reading and judging with a fixed check.
 - `tool-job-apply` and `cc-bridge`/`cc-admin` find `git`, `gh` and `tmux` through a validated `commandPath` instead of Homebrew paths (2026-12-04), so they run unchanged in the Linux container; the defaults resolve the same binaries on the mini.
