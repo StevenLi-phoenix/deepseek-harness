@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import {
   acceptOutstanding,
   acceptancesPath,
-  deliveredScheduleId,
+  deliveredScheduleIds,
   evaluateHeldRun,
   fingerprintOf,
   heldObjective,
@@ -108,13 +108,15 @@ describe('the held run objective and the schedule delivery', () => {
       session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source: kind === 'schedule' ? { kind: 'schedule' } : { kind: 'user' } }), { surfaceOp: 'append' })
       return last()
     }
-    expect(deliveredScheduleId(message('schedule', `reminder\nschedule_id_json: ${JSON.stringify(DAILY)}\n`))).toBe(DAILY)
-    expect(deliveredScheduleId(message('user', `schedule_id_json: ${JSON.stringify(DAILY)}`))).toBeUndefined()
-    expect(deliveredScheduleId(message('schedule', 'no id here'))).toBeUndefined()
-    expect(deliveredScheduleId(message('schedule', 'schedule_id_json: {not json'))).toBeUndefined()
-    expect(deliveredScheduleId(message('schedule', 'schedule_id_json: 7'))).toBeUndefined()
+    expect(deliveredScheduleIds(message('schedule', `reminder\nschedule_id_json: ${JSON.stringify(DAILY)}\n`))).toEqual([DAILY])
+    const batch = JSON.stringify([{ schedule_id: SIX_HOURLY, reminder_prompt: 'p' }, { schedule_id: 7 }, 'x', { schedule_id: DAILY }])
+    expect(deliveredScheduleIds(message('schedule', `[SCHEDULE REMINDER BATCH]\nreminders_json: ${batch}`))).toEqual([SIX_HOURLY, DAILY])
+    expect(deliveredScheduleIds(message('user', `schedule_id_json: ${JSON.stringify(DAILY)}`))).toEqual([])
+    expect(deliveredScheduleIds(message('schedule', 'no id here'))).toEqual([])
+    expect(deliveredScheduleIds(message('schedule', 'schedule_id_json: {not json'))).toEqual([])
+    expect(deliveredScheduleIds(message('schedule', 'schedule_id_json: 7\nreminders_json: {}'))).toEqual([])
     session.append('turn/start', { turn: 1 })
-    expect(deliveredScheduleId(last())).toBeUndefined()
+    expect(deliveredScheduleIds(last())).toEqual([])
   })
 })
 
@@ -315,8 +317,12 @@ describe('a held courses sync with the goal service and driver', () => {
     const adapter = new ScriptedAdapter(script)
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>(`courses-hold-${n}`), { provider: 'mock', model: 'mock' })
+    // A manual run names one task; a recurring occurrence comes as a batch, here for the six-hour schedule.
     const deliver = (id: string): void => {
-      agent.followup(createUserMessage({ content: [{ type: 'text', text: `Run the daily courses sync.\nschedule_id_json: ${JSON.stringify(id)}` }], source: { kind: 'schedule' } }))
+      const framing = id === SIX_HOURLY
+        ? `[SCHEDULE REMINDER BATCH]\nreminders_json: ${JSON.stringify([{ schedule_id: id, reminder_prompt: 'Run the six-hour check.' }])}`
+        : `[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(id)}`
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: framing }], source: { kind: 'schedule' } }))
     }
     const accept = async (args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
     return { ctx, adapter, agent, deliver, accept }

@@ -325,26 +325,36 @@ export function evaluateHeldRun(goal: GoalView, settings: Pick<CompletionSetting
   return judgeRun(read, readAcceptances(acceptancesPath(settings.reportsDir, report)), goal, report, settings)
 }
 
-/**
- * The schedule id a schedule delivery names in its `schedule_id_json` line.
- * @param event - a Session event.
- * @returns the id, or undefined for any other event.
- */
-export function deliveredScheduleId(event: SessionEvent): string | undefined {
-  if (event.type !== 'user/message') return undefined
-  // `schedule` is declared by the Host schedule service, which this package does not import.
-  const kind: string = event.data.source.kind
-  if (kind !== 'schedule') return undefined
-  const text = extractTextContent(event.data.content, { separator: '\n' })
-  const line = text.split('\n').find(candidate => candidate.startsWith('schedule_id_json: '))
+/** The JSON value of the line `<name>: <json>` of a schedule framing, or undefined. */
+function framingValue(text: string, name: string): unknown {
+  const prefix = `${name}: `
+  const line = text.split('\n').find(candidate => candidate.startsWith(prefix))
   if (line === undefined) return undefined
   try {
-    const id: unknown = JSON.parse(line.slice('schedule_id_json: '.length))
-    return typeof id === 'string' ? id : undefined
+    const value: unknown = JSON.parse(line.slice(prefix.length))
+    return value
   } catch {
     // An unparsable line names no schedule; the delivery is not held.
     return undefined
   }
+}
+
+/**
+ * The schedule ids a schedule delivery names: the `schedule_id_json` line of one reminder (a manual run), or each
+ * `schedule_id` of the `reminders_json` line of a batch (a recurring occurrence, even of one task).
+ * @param event - a Session event.
+ * @returns the ids; none for any other event.
+ */
+export function deliveredScheduleIds(event: SessionEvent): string[] {
+  if (event.type !== 'user/message') return []
+  // `schedule` is declared by the Host schedule service, which this package does not import.
+  const kind: string = event.data.source.kind
+  if (kind !== 'schedule') return []
+  const text = extractTextContent(event.data.content, { separator: '\n' })
+  const single = framingValue(text, 'schedule_id_json')
+  if (typeof single === 'string') return [single]
+  const batch = framingValue(text, 'reminders_json')
+  return records(batch).map(item => str(item['schedule_id'])).filter(id => id !== '')
 }
 
 /**
@@ -385,8 +395,8 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
     }
     scoped.effect(() => scoped.goals.registerCompletionCheck(check), 'tool-courses: courses sync completion check')
     scoped.on('session/event', (session: Session, event: SessionEvent) => {
-      const id = deliveredScheduleId(event)
-      const schedule = id === undefined ? undefined : settings.schedules.find(candidate => candidate.id === id)
+      const ids = deliveredScheduleIds(event)
+      const schedule = settings.schedules.find(candidate => ids.includes(candidate.id))
       if (schedule === undefined) return
       // The goal is written after the delivery's own event has committed, not inside its dispatch.
       queueMicrotask(() => {
