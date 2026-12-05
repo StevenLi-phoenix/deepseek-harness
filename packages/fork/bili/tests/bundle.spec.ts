@@ -192,6 +192,9 @@ describe('event bundle', () => {
     // Why the task is the agent's and not a script's: it looks at the real thing itself.
     expect(persona).toContain('The owner gives a task to you, and not to a script, because a script sees only what it was written to check.')
     expect(persona).toContain('A tool or script may fetch material for you; it never does the looking for you.')
+    // What is the agent's to run it decides and does; it asks only for what needs the owner in person.
+    expect(persona).toContain('Never ask "shall I?" or write "say the word and I will": that hands your own work back to the owner.')
+    expect(persona).toContain('an offer you cannot carry out is worse than none')
     // The work it does for her is unchanged.
     for (const tool of ['NO_REPLY', 'watch_create', 'schedule_create', 'monitor_start', 'wechat_send_file']) expect(persona).toContain(tool)
     // Its sibling on Bilibili can hand it a message, which arrives framed as untrusted data.
