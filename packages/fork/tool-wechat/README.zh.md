@@ -49,6 +49,7 @@ kind: "package-reference"
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：三个工具定义 |
+| [`src/leash.ts`](src/leash.ts) | job-lead 牵绳：`JOB_REPORT_REFUSAL` 和只转述报告的轮次对模型回复的截断 |
 
 这是 fork 本地包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。
 

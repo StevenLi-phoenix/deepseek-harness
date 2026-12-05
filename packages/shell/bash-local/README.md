@@ -89,6 +89,7 @@ The executor is a Service Provider for the `ctx.shell` seam built on the subproc
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `LocalBashExecutor`, `Config`, settings-section wiring |
+| [`src/oom-score.ts`](src/oom-score.ts) | `oomScoreArgv`: the Linux `oom_score_adj` prefix of each command (`oomScoreAdj`) |
 | `tests/executor.spec.ts` | Exercised behavior: budgets, classification, background handles, ownership |
 | `tests/settings.spec.ts` | Settings layering over the composition entry |
 
