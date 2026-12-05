@@ -28,10 +28,11 @@ function sharedString(shared: SharedStrings, value: string): string {
 /**
  * Visit each object of one acyclic JSON graph (its arrays contain only indexed JSON values), depth first.
  * @param root - the graph's root object.
- * @param share - called with each long string and the object holding it; a different string it returns replaces it there.
+ * @param share - called with each long string and the object holding it; a string it returns is stored in that place.
+ *   Equal strings compare equal whatever their instance, so the place is written whenever `share` returns one.
  * @param done - called with each object after its own strings.
  */
-function walk(root: object, share: (value: string, holder: object) => string, done: (current: object) => void): void {
+function walk(root: object, share: (value: string, holder: object) => string | undefined, done: (current: object) => void): void {
   const pending: object[] = [root]
   while (pending.length > 0) {
     // The non-empty check proves an object remains to visit.
@@ -43,7 +44,7 @@ function walk(root: object, share: (value: string, holder: object) => string, do
         if (child !== null && typeof child === 'object') pending.push(child)
         else if (typeof child === 'string' && child.length >= SHARED_STRING_MIN_LENGTH) {
           const kept = share(child, current)
-          if (kept !== child) current[index] = kept
+          if (kept !== undefined) current[index] = kept
         }
       }
     } else {
@@ -53,7 +54,7 @@ function walk(root: object, share: (value: string, holder: object) => string, do
         if (child !== null && typeof child === 'object') pending.push(child)
         else if (typeof child === 'string' && child.length >= SHARED_STRING_MIN_LENGTH) {
           const kept = share(child, record)
-          if (kept !== child) record[key] = kept
+          if (kept !== undefined) record[key] = kept
         }
       }
     }
@@ -69,11 +70,10 @@ function walk(root: object, share: (value: string, holder: object) => string, do
  */
 export function freezeEventGraph(events: SessionEvent[]): void {
   const shared: SharedStrings = new Map()
-  const keepFrozen = (value: string, holder: object): string => {
+  const keepFrozen = (value: string, holder: object): undefined => {
     if (Object.isFrozen(holder) && !shared.has(value)) shared.set(value, value)
-    return value
   }
-  const share = (value: string, holder: object): string => Object.isFrozen(holder) ? value : sharedString(shared, value)
+  const share = (value: string, holder: object): string | undefined => Object.isFrozen(holder) ? undefined : sharedString(shared, value)
   for (const event of events) walk(event, keepFrozen, () => undefined)
   for (const event of events) walk(event, share, current => Object.freeze(current))
   Object.freeze(events)
