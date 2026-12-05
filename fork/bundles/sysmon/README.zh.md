@@ -1,5 +1,5 @@
 ---
-description: "event 服务的设置 → 系统状态层：这台 Mac 的 CPU、内存、功耗、温度和各卷磁盘。"
+description: "event 服务的设置 → 系统状态层：所在主机的 CPU、内存、功耗、温度和各卷磁盘。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-这一层加上设置 → 系统状态：服务所在 Mac 的 CPU、内存、功耗、温度和各卷磁盘。功耗和温度来自一个不需 sudo 的 helper；默认值写的是这份部署用的卷。
+这一层加上设置 → 系统状态：服务所在机器的 CPU、内存、功耗、温度和各卷磁盘。在 macOS 上功耗和温度来自一个不需 sudo 的 helper；在 Linux 上由包自己从 `/proc` 和 `/sys` 读取。默认值写的是这份部署用的卷。
 
 ## 目录
 
@@ -35,7 +35,7 @@ kind: "package-bundle"
 
 ### 它依赖什么
 
-读功耗和温度要 `/Users/dsh-runtime/bin/macmon` 这个 helper；没有它这两项是空的。
+在 macOS 上，读功耗和温度要 `/Users/dsh-runtime/bin/macmon` 这个 helper；没有它这两项是空的。Linux 不需要任何东西；容器主机的卷写在 `fork/deploy/container/linux-overrides.yml`。
 
 -----
 
