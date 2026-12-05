@@ -19,7 +19,7 @@ type Json = Record<string, unknown>
 /** Fields `courses_observe` clears with "none" and otherwise takes the platform's value of. */
 const CLEARABLE = new Set(['due_at', 'late_at', 'opens_at', 'closes_at', 'requirements', 'date_warning', 'deadline_certainty'])
 /** Platform text longer than this is pointed to in the report instead of copied into the continuation. */
-export const MAX_COPIED_TEXT = 1500
+export const MAX_COPIED_TEXT = 4000
 
 function isRecord(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

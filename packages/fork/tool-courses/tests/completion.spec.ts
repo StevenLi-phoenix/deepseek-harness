@@ -206,7 +206,12 @@ describe('the verdict on a held run', () => {
     const verdict = judgeRun(fresh, {}, goal, 'daily', settings)
     expect(verdict.outstanding).toBe(true)
     if (!verdict.outstanding) throw new Error('expected outstanding work')
-    expect(verdict.summary).toBe('2 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1, ambiguous 1. Open: nyu-ml-assignment-1, nyu-ml-quiz-9')
+    // The summary (the refusal and the final report) names each open entry with what is left in it.
+    expect(verdict.summary).toMatch(new RegExp([
+      String.raw`^2 outstanding in collector-report\.json \(collector run at 2026-12-05T11:13:50\+00:00\): changed 1, ambiguous 1\. `,
+      String.raw`Open: nyu-ml-assignment-1 \(changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: .*…\); `,
+      String.raw`nyu-ml-quiz-9 \(ambiguous · assignments/ml · .*\)$`,
+    ].join(''), 'u'))
     expect(verdict.continuation).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: ')
     // The changed entry carries the courses_observe call built from the report; the ambiguous one has none.
     expect(verdict.continuation).toContain('\n  send: courses_observe {"id":"nyu-ml-hw5","expected_version":3,"url":"","observed":"Collector report of 2026-12-05T11:13:50+00:00: \\"Homework 5\\" as the platform shows it","due_at":"2026-12-06T23:59:00-05:00","requirements":"new"}\n- nyu-ml-quiz-9')
@@ -225,13 +230,14 @@ describe('the verdict on a held run', () => {
     }
     // An acceptance of an entry a write resolves, with no refused write behind it, does not count.
     expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: '2026-12-05T11:30:00Z' } }, goal, 'daily', settings))
-      .toMatchObject({ outstanding: true, summary: expect.stringContaining('Open: nyu-ml-assignment-1, nyu-ml-quiz-9') as string })
+      .toMatchObject({ outstanding: true, summary: expect.stringMatching(/Open: nyu-ml-assignment-1 \(.*\); nyu-ml-quiz-9 \(/u) as string })
     // An acceptance an earlier run recorded does not count: each run accounts for its own entries.
     expect(judgeRun({ ...fresh, entries: [quiz] }, { [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: '2026-12-04T11:30:00Z', refused: 'HTTP 400' } }, goal, 'daily', settings))
       .toMatchObject({ outstanding: true })
     expect(judgeRun(fresh, accepted, goal, 'daily', settings)).toEqual(expect.objectContaining({
       outstanding: true,
-      summary: '1 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1; 1 accepted. Open: nyu-ml-assignment-1',
+      summary: expect.stringMatching(new RegExp(String.raw`^1 outstanding in collector-report\.json \(collector run at 2026-12-05T11:13:50\+00:00\): `
+        + String.raw`changed 1; 1 accepted\. Open: nyu-ml-assignment-1 \(changed · `, 'u')) as string,
     }))
     const onlyQuiz = { ...fresh, entries: [quiz] }
     expect(judgeRun(onlyQuiz, accepted, goal, 'daily', settings)).toEqual({
@@ -314,6 +320,19 @@ describe('recorded acceptances', () => {
     expect(saved.accepted['nyu-ml-quiz-9']).toEqual(expect.objectContaining({ reason: 'the service refuses the write', at: '2026-12-05T12:00:00.000Z', refused: 'HTTP 400: ZodError' }))
     expect(saved.accepted['not_read:dp-topic-4']).not.toHaveProperty('refused')
     expect(readAcceptances(path)['nyu-ml-quiz-9']?.refused).toBe('HTTP 400: ZodError')
+    // The key after a kind prefix finds the entry too, and the answer names it by its listed key; a suffix two entries
+    // share finds neither.
+    const twice = { status: 'checked', courses: { dp: { status: 'checked', uncompared: [{ key: 'dp-topic-4', title: 'Forum', reason: '403' }], vanished: [{ key: 'dp-topic-4', record: { id: '' } }] } } }
+    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE], { areas: { discussions: unread } }))
+    expect(await acceptOutstanding({ items: [{ key: 'dp-topic-4', reason: 'the forum answers 403' }] }, { reportsDir: dir }, new Date('2026-12-05T12:00:30Z')))
+      .toMatchObject({ accepted: ['not_read:dp-topic-4'] })
+    // Counted as the check counts: acceptances from before the run started do not keep an entry closed.
+    expect(await acceptOutstanding({ items: [{ key: 'dp-topic-4', reason: 'the forum answers 403' }] }, { reportsDir: dir }, new Date('2026-12-05T12:00:30Z'), Date.parse('2026-12-05T12:00:10Z')))
+      .toMatchObject({ accepted: ['not_read:dp-topic-4'], still_outstanding: 2 })
+    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE], { areas: { discussions: twice } }))
+    expect(await acceptOutstanding({ items: [{ key: 'dp-topic-4', reason: 'r' }] }, { reportsDir: dir }, new Date('2026-12-05T12:00:40Z')))
+      .toMatchObject({ accepted: [], not_listed: ['dp-topic-4'] })
+    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE], { areas: { discussions: unread } }))
     await recordRefusal(dir, { id: 'nyu-ml-hw5' }, 'HTTP 409', new Date('2026-12-05T12:01:00Z'))
     expect(await acceptOutstanding({ report: 'daily', items: [{ key: 'nyu-ml-assignment-1', reason: 'the service answers HTTP 409' }] }, { reportsDir: dir }, new Date())).toEqual({ accepted: ['nyu-ml-assignment-1'], still_outstanding: 0 })
     await expect(acceptOutstanding({ items: [] }, { reportsDir: dir }, new Date())).rejects.toThrow('items takes 1 to 100 entries')
@@ -376,10 +395,10 @@ describe('a held courses sync with the goal service and driver', () => {
         : `[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(id)}`
       agent.followup(createUserMessage({ content: [{ type: 'text', text: framing }], source: { kind: 'schedule' } }))
     }
-    const call = async (name: string, args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(name), name, arguments: JSON.stringify(args) }] })).results[0]!.result
+    const call = async (name: string, args: unknown) => (await agent.ctx.tools.execute({ agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(name), name, arguments: JSON.stringify(args) }] })).results[0]!.result
     const observe = async (args: unknown) => await call('courses_observe', args)
     const save_memo = async (args: unknown) => await call('courses_save_memo', args)
-    const accept = async (args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
+    const accept = async (args: unknown) => (await agent.ctx.tools.execute({ agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
     return { ctx, adapter, agent, deliver, accept, observe, save_memo, api }
   }
 
@@ -422,7 +441,7 @@ describe('a held courses sync with the goal service and driver', () => {
     expect(round).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: 2026-11-29T23:59:00-05:00 → 2026-12-06T23:59:00-05:00')
     expect(round).toContain('- nyu-ml-quiz-9 · ambiguous')
     expect(round).not.toContain('nyu-ml-assignment-2')
-    expect(refusal).toMatchObject({ code: 'GOAL_COMPLETION_REFUSED', message: expect.stringContaining('Open: nyu-ml-assignment-1, nyu-ml-quiz-9') as string })
+    expect(refusal).toMatchObject({ code: 'GOAL_COMPLETION_REFUSED', message: expect.stringMatching(/Open: nyu-ml-assignment-1 \(changed · .*\); nyu-ml-quiz-9 \(ambiguous · /u) as string })
     expect(test.agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])).toEqual(['create', 'complete'])
   })
 
@@ -438,7 +457,8 @@ describe('a held courses sync with the goal service and driver', () => {
     expect(final?.objective).toBe(heldObjective('assignments'))
     expect(final?.blockedReason?.code).toBe('round-limit')
     expect(final?.blockedReason?.message).toMatch(/^Goal reached its configured limit of 1 rounds\. Outstanding: 1 outstanding in /u)
-    expect(final?.blockedReason?.message).toMatch(/collector-report-assignments\.json .*Open: nyu-ml-assignment-1$/u)
+    expect(final?.blockedReason?.message)
+      .toMatch(/collector-report-assignments\.json .*Open: nyu-ml-assignment-1 \(changed · assignments\/ml · "Homework 5" · .*\)$/u)
     expect(test.adapter.requests).toHaveLength(2)
   })
 
@@ -490,6 +510,14 @@ describe('a held courses sync with the goal service and driver', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('is not held open: another goal is current'))
     })
     expect(other.ctx.goals.get(other.agent)?.objective).toBe('Owner goal')
+    // Outside a held run every recorded acceptance counts toward what stays open: under another goal, with no goal,
+    // and with no agent.
+    await writeReport(report('2026-12-04T11:00:00Z', [CHANGED]))
+    await expect(other.accept({ items: [{ key: 'nope', reason: 'r' }] })).resolves.toMatchObject({ value: { still_outstanding: 1 } })
+    const bare = await mount([], 1)
+    await expect(bare.accept({ items: [{ key: 'nope', reason: 'r' }] })).resolves.toMatchObject({ value: { still_outstanding: 1 } })
+    const direct = await other.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('root'), name: 'courses_accept_outstanding', arguments: JSON.stringify({ items: [{ key: 'nope', reason: 'r' }] }) }] })
+    expect(direct.results[0]?.result).toMatchObject({ value: { still_outstanding: 1 } })
   })
 
   it('joins a held run that is still running, and warns when a delivery has no live agent', async () => {

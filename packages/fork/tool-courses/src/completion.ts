@@ -354,7 +354,7 @@ export function judgeRun(
   const head = `${open.length} outstanding in ${file} (collector run at ${read.readAt}): ${countsLine(open)}`
   return {
     outstanding: true,
-    summary: `${head}${kept.length === 0 ? '' : `; ${kept.length} accepted`}. Open: ${boundedList(open.map(entry => entry.key), settings.listChars, ', ', whole)}`,
+    summary: `${head}${kept.length === 0 ? '' : `; ${kept.length} accepted`}. Open: ${boundedList(open.map(entry => `${entry.key} (${short(entry.line, 160)})`), settings.listChars, '; ', whole)}`,
     continuation: `${head}. Each entry is its key and what is left, then, where one write resolves it, the courses_observe call `
       + 'built from the report (the record\'s id and version, the platform\'s values, "none" for a value the platform no longer shows):\n'
       + `${boundedList(open.map(entryBlock), settings.listChars, '\n', whole)}\n\n`
@@ -484,16 +484,19 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
           type: 'object',
           additionalProperties: false,
           properties: {
-            key: { type: 'string', required: true, description: 'The entry key as the check lists it.' },
+            key: { type: 'string', required: true, description: 'The entry key as the check lists it (a not_read:, vanished:, to_read: or course-status entry also by the key after its prefix).' },
             reason: { type: 'string', required: true, description: 'Why it cannot be resolved, with what you tried and saw.' },
           },
         },
       },
     },
     output: { schema: { type: 'json' }, render: renderJson },
-    async execute(args): Promise<JsonValue> {
+    async execute(args, exec): Promise<JsonValue> {
       try {
-        return await acceptOutstanding(args as Record<string, unknown>, settings, new Date())
+        // The answer counts what stays open by the check's own rule: only acceptances of the held run count.
+        const goal = exec.agent === undefined ? undefined : ctx.get('goals')?.get(exec.agent)
+        const runStartedAt = goal !== undefined && heldReportOf(goal.objective) !== undefined ? goal.createdAt : undefined
+        return await acceptOutstanding(args as Record<string, unknown>, settings, new Date(), runStartedAt)
       } catch (error: unknown) {
         ctx.logger.warn(`tool-courses: courses_accept_outstanding failed: ${errorText(error)}`)
         return { error: errorText(error) }
@@ -511,9 +514,13 @@ export const MAX_ACCEPT = 100
  * @param args - the tool call's arguments.
  * @param settings - the reports directory.
  * @param now - the time to record.
+ * @param runStartedAt - when the held run began; only acceptances since then count toward what stays open, as in the
+ *   check. Without it every recorded acceptance counts.
  * @returns what was accepted, the keys the report does not list, and how many entries stay open.
  */
-export async function acceptOutstanding(args: Record<string, unknown>, settings: Pick<CompletionSettings, 'reportsDir'>, now: Date): Promise<JsonValue> {
+export async function acceptOutstanding(
+  args: Record<string, unknown>, settings: Pick<CompletionSettings, 'reportsDir'>, now: Date, runStartedAt?: number,
+): Promise<JsonValue> {
   const report: HeldReport = args['report'] === 'assignments' ? 'assignments' : 'daily'
   const items = records(args['items'])
   if (items.length === 0 || items.length > MAX_ACCEPT) throw new Error(`items takes 1 to ${MAX_ACCEPT} entries, each {key, reason}`)
@@ -523,30 +530,38 @@ export async function acceptOutstanding(args: Record<string, unknown>, settings:
   const since = Date.parse(read.readAt)
   const refusals = readRefusals(refusalsPath(settings.reportsDir)).filter(refusal => Date.parse(refusal.at) >= since)
   const byKey = new Map(read.entries.map(entry => [entry.key, entry]))
+  // An entry with a kind prefix (not_read:, vanished:, to_read:, needs_ui:…) is also found by the key after it.
+  const bySuffix = new Map<string, OutstandingEntry | undefined>()
+  for (const entry of read.entries) {
+    const colon = entry.key.indexOf(':')
+    if (colon < 0) continue
+    const suffix = entry.key.slice(colon + 1)
+    bySuffix.set(suffix, bySuffix.has(suffix) ? undefined : entry)
+  }
   const done: string[] = []
   const unknown: string[] = []
   const writable: string[] = []
   for (const item of items) {
     const key = str(item['key']).trim()
     const reason = str(item['reason']).trim()
-    const entry = byKey.get(key)
+    const entry = byKey.get(key) ?? bySuffix.get(key)
     if (entry === undefined || reason === '') {
       unknown.push(key === '' ? '(empty key)' : key)
       continue
     }
     const refusal = UNRESOLVABLE_KINDS.has(entry.kind) ? undefined : refusals.find(candidate => refusedFor(candidate, entry))
     if (!UNRESOLVABLE_KINDS.has(entry.kind) && refusal === undefined) {
-      writable.push(key)
+      writable.push(entry.key)
       continue
     }
     const evidence = refusal === undefined ? {} : { refused: refusal.error }
-    accepted[key] = { reason, fingerprint: fingerprintOf(entry), at: now.toISOString(), ...evidence }
-    done.push(key)
+    accepted[entry.key] = { reason, fingerprint: fingerprintOf(entry), at: now.toISOString(), ...evidence }
+    done.push(entry.key)
   }
   // Acceptances of entries the report no longer lists are dropped, so the file only holds what can still apply.
   const current = Object.fromEntries(Object.entries(accepted).filter(([key]) => byKey.has(key)))
   await writeFileAtomic(path, `${JSON.stringify({ version: 1, accepted: current }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
-  const open = read.entries.filter(entry => !covers(current[entry.key], entry)).length
+  const open = read.entries.filter(entry => !covers(current[entry.key], entry, runStartedAt)).length
   return {
     accepted: done,
     ...(unknown.length === 0 ? {} : { not_listed: unknown, note: 'These keys are not outstanding in the report, or had no reason; use the keys exactly as the check lists them.' }),

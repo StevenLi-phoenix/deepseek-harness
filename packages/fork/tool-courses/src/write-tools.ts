@@ -246,6 +246,12 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       const course = text(args['course'])
       const title = text(args['title'])
       const handed = materials(args['materials'])
+      for (const field of ['requirements', 'date_warning']) {
+        // An empty text is not a value the tool can save: the model means either "the platform shows none" or "unchanged".
+        if (typeof args[field] === 'string' && args[field].trim() === '') {
+          throw new ToolProblem(`${field} "" saves nothing: send "none" to clear the saved text when the platform shows none, or leave ${field} out to keep it`)
+        }
+      }
       const facts: Record<string, unknown> = {
         ...dateArgument(args['due_at'], 'due_at', timeZone, true),
         ...dateArgument(args['late_at'], 'late_at', timeZone, true),

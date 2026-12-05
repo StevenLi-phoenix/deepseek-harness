@@ -83,7 +83,12 @@ describe('course tools', () => {
     expect(api.call.mock.calls[1]![1]).not.toHaveProperty('requirements')
     expect(api.call.mock.calls[1]![1]).not.toHaveProperty('materials')
     expect(await run('courses_observe', { id: 'hw5', expected_version: 6, url, observed: 'x', materials: [{ title: 'no source' }] })).toMatchObject({ value: { error: 'each material needs a title and a url or content' } })
-    expect(await run('courses_observe', { id: 'hw5', expected_version: 6, url, observed: 'x', requirements: '  ', materials: [] })).toMatchObject({ value: { error: expect.stringContaining('nothing to save') as string } })
+    expect(await run('courses_observe', { id: 'hw5', expected_version: 6, url, observed: 'x', materials: [] })).toMatchObject({ value: { error: expect.stringContaining('nothing to save') as string } })
+    // An empty text is refused with what to send: "none" clears, leaving the field out keeps it.
+    expect(await run('courses_observe', { id: 'hw5', expected_version: 6, url, observed: 'x', requirements: '  ' }))
+      .toMatchObject({ value: { error: 'requirements "" saves nothing: send "none" to clear the saved text when the platform shows none, or leave requirements out to keep it' } })
+    expect(await run('courses_observe', { id: 'hw5', expected_version: 6, url, observed: 'x', due_at: '2026-12-01T23:59:00-05:00', date_warning: '' }))
+      .toMatchObject({ value: { error: expect.stringContaining('date_warning "" saves nothing') as string } })
     expect(api.call).toHaveBeenCalledTimes(2)
   })
 
