@@ -33,7 +33,8 @@ const supported = new Map([
   ['headless_browser_scroll', 'Scroll an owned tab.'],
   ['headless_browser_close', 'Close an owned tab.'],
   ['headless_browser_credential', 'Create or fill a host-bound password, or list saved accounts for an owned tab’s exact host.'],
-  ['headless_browser_upload', 'Attach the résumé/transcript PDF by basename or a PDF/DOCX in cover_letters/, in an owned tab.'],
+  ['headless_browser_upload', 'Attach the résumé/transcript PDF by basename, a PDF/DOCX in cover_letters/, or the dist/resumes/ PDF job_resume_tailor'
+    + ' returned, in an owned tab.'],
 ])
 const removed = new Set(['allowOrigin', 'newTab', 'urlSubstring', 'force', 'createIfEmpty'])
 /** The tools a read-only job browser keeps: none of them writes into a page, attaches a file, or fills a password. */
@@ -42,6 +43,8 @@ const READ_ONLY_TOOLS = new Set(['headless_browser_open', 'headless_browser_tabs
   'headless_browser_close'])
 const barePdf = /^[a-zA-Z0-9_-]+\.pdf$/u
 const coverLetter = /^cover_letters\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}\.(?:pdf|docx))$/u
+/** A résumé PDF tool-job-apply's `job_resume_tailor` saved as `dist/resumes/<variant id>/<employer-facing name>`. */
+const tailoredResume = /^dist\/resumes\/[A-Za-z0-9_-]{22}\/([A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.pdf)$/u
 const docxType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 /**
@@ -71,7 +74,10 @@ function selectorRefusal(key: string, value: string): string {
 }
 /** Strict upload policy for exact PDF names; never give Chromium a local filesystem path. */
 export class JobApplyUploads {
-  /** Absolute `private/` and `cover_letters/` directories under the configured root, where approved upload files live. */
+  /**
+   * Absolute `private/`, `cover_letters/` and `dist/resumes/` directories under the configured root, where approved upload
+   * files live (a tailored résumé one level below the last).
+   */
   readonly dirs: readonly string[]
   readonly #files: ReadonlyMap<string, string>
   readonly #root: string
@@ -87,15 +93,16 @@ export class JobApplyUploads {
       throw new Error('jobApply requires exact PDF names mapped under private/ in its canonical root')
     }
     this.#root = coverLetterRoot
-    this.dirs = [join(coverLetterRoot, 'private'), join(coverLetterRoot, 'cover_letters')]
+    this.dirs = [join(coverLetterRoot, 'private'), join(coverLetterRoot, 'cover_letters'), join(coverLetterRoot, 'dist', 'resumes')]
     this.#files = new Map(entries)
     this.#maxBytes = maxMB * 1024 * 1024
     this.#log = log
   }
 
   /**
-   * Map each requested name to a mapped PDF or a `cover_letters/` PDF or DOCX and read it as a verified regular file.
-   * @param files - exact mapped basenames or `cover_letters/` paths from the tool call.
+   * Map each requested name to a mapped PDF, a `cover_letters/` PDF or DOCX, or a tailored `dist/resumes/<id>/` PDF, and
+   * read it as a verified regular file.
+   * @param files - exact mapped basenames, `cover_letters/` paths or `dist/resumes/` paths from the tool call.
    * @returns the authorized upload payloads, in call order.
    * @throws UploadRefusedError - when the count is outside the upload limit, a name is not permitted, or a file fails the safety checks.
    */
@@ -104,8 +111,10 @@ export class JobApplyUploads {
     const sources = files.map((path) => {
       const source = this.#files.get(path)
       if (source !== undefined) return [path, source] as const
-      const name = coverLetter.exec(path)?.[1]
-      if (name === undefined) throw new UploadRefusedError('job-apply uploads accept only mapped PDFs or a cover_letters/ PDF or DOCX')
+      const name = coverLetter.exec(path)?.[1] ?? tailoredResume.exec(path)?.[1]
+      if (name === undefined) {
+        throw new UploadRefusedError('job-apply uploads accept only mapped PDFs, a cover_letters/ PDF or DOCX, or the dist/resumes/ PDF job_resume_tailor returned')
+      }
       return [name, path] as const
     })
     return await Promise.all(sources.map(async ([name, source]) => await this.#read(name, source)))
@@ -179,7 +188,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
     const scoped = Object.fromEntries(Object.entries(properties).filter(([key]) => !blocked(key)))
     if (needsTab) scoped['tab'] = { type: 'string', description: 'Id of an open tab belonging to this Session.' }
     if (definition.name === 'headless_browser_upload') scoped['files'] = {
-      type: 'array', items: { type: 'string' }, description: `Only ${Object.keys(restriction.uploadFiles).join(', ')} or a cover_letters/<name>.pdf/.docx path.`,
+      type: 'array', items: { type: 'string' }, description: `Only ${Object.keys(restriction.uploadFiles).join(', ')}, a cover_letters/<name>.pdf/.docx path, or a dist/resumes/<id>/<name>.pdf path from job_resume_tailor.`,
     }
     const rawRequired = definition.parameters['required']
     const required = Array.isArray(rawRequired) ? rawRequired.filter((key: unknown): key is string => typeof key === 'string') : []

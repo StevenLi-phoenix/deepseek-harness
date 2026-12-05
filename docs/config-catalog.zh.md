@@ -7033,7 +7033,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:18`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:19`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7054,6 +7054,16 @@ interface Config {
    * `/usr/bin` on Debian.
    */
   commandPath?: string
+  /** HTTPS endpoint `job_resume_tailor` posts a job description to (`apply` only); the Host's `RESUME_TAILOR_PAT` authorizes it. */
+  tailorEndpoint?: string
+  /** HTTPS origin the tailored PDF must be downloaded from; a PDF link to any other origin is refused. */
+  tailorSiteOrigin?: string
+  /** Employer-facing PDF name used when the download's `content-disposition` names no safe one. */
+  tailorFileName?: string
+  /** Time budget in milliseconds for the variant request and the PDF download together. */
+  tailorTimeoutMs?: number
+  /** Largest tailored PDF accepted, in bytes. */
+  tailorMaxBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

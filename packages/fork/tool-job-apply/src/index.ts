@@ -10,6 +10,7 @@ import { convertCoverLetter } from './cover-convert.ts'
 import { registerJobSkill } from './job-skill.ts'
 import { attemptsIn, IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
 import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
+import { checkedTailorSettings, tailorResume, type TailorSettings } from './resume-tailor.ts'
 
 /** Narrow job application workflow tools; no caller-controlled executable, cwd, or environment. */
 export const name = 'tool-job-apply'
@@ -33,7 +34,23 @@ interface Config {
    * `/usr/bin` on Debian.
    */
   commandPath?: string
+  /** HTTPS endpoint `job_resume_tailor` posts a job description to (`apply` only); the Host's `RESUME_TAILOR_PAT` authorizes it. */
+  tailorEndpoint?: string
+  /** HTTPS origin the tailored PDF must be downloaded from; a PDF link to any other origin is refused. */
+  tailorSiteOrigin?: string
+  /** Employer-facing PDF name used when the download's `content-disposition` names no safe one. */
+  tailorFileName?: string
+  /** Time budget in milliseconds for the variant request and the PDF download together. */
+  tailorTimeoutMs?: number
+  /** Largest tailored PDF accepted, in bytes. */
+  tailorMaxBytes?: number
 }
+
+/** The résumé-tailoring defaults: the owner's service and résumé site. */
+const TAILOR_DEFAULTS = {
+  endpoint: 'https://api.lishuyu.app/resume-tailor/variants', siteOrigin: 'https://readme.lishuyu.app', fileName: 'Resume.pdf',
+  timeoutMs: 150_000, maxBytes: 2 * 1024 * 1024,
+} as const
 
 /** The `commandPath` default: system directories first, then Homebrew's on Apple silicon. */
 const DEFAULT_COMMAND_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin'
@@ -43,7 +60,26 @@ export const Config: z<Config> = z.object({
   root: z.string().required(), mode: z.union(['apply', 'inbox', 'lead']).default('apply'), batchRunbook: z.string(),
   screenWrites: z.boolean().default(false),
   commandPath: z.string().default(DEFAULT_COMMAND_PATH),
+  tailorEndpoint: z.string().default(TAILOR_DEFAULTS.endpoint),
+  tailorSiteOrigin: z.string().default(TAILOR_DEFAULTS.siteOrigin),
+  tailorFileName: z.string().default(TAILOR_DEFAULTS.fileName),
+  tailorTimeoutMs: z.natural().default(TAILOR_DEFAULTS.timeoutMs),
+  tailorMaxBytes: z.natural().default(TAILOR_DEFAULTS.maxBytes),
 })
+
+/**
+ * Resolve and check the résumé-tailoring settings when the tool mounts.
+ * @param config - the mount config.
+ * @returns settings with every default applied.
+ * @throws Error - when a configured value is unsafe (see checkedTailorSettings).
+ */
+function tailorSettings(config: Config): TailorSettings {
+  return checkedTailorSettings({
+    endpoint: config.tailorEndpoint ?? TAILOR_DEFAULTS.endpoint, siteOrigin: config.tailorSiteOrigin ?? TAILOR_DEFAULTS.siteOrigin,
+    fileName: config.tailorFileName ?? TAILOR_DEFAULTS.fileName, timeoutMs: config.tailorTimeoutMs ?? TAILOR_DEFAULTS.timeoutMs,
+    maxBytes: config.tailorMaxBytes ?? TAILOR_DEFAULTS.maxBytes,
+  })
+}
 
 /**
  * Check `commandPath` before anything mounts: a relative or empty entry would look commands up in the working directory.
@@ -88,7 +124,7 @@ const exec = promisify(execFile)
 const COMMON = ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill', 'todo_write']
 const DELEGATION = ['list_agents', 'send_message', 'subagent']
 const APPLY = new Set([
-  ...COMMON, ...DELEGATION, 'defer_deliver', 'gmail_accounts', 'gmail_verification_code', 'job_cover_convert',
+  ...COMMON, ...DELEGATION, 'defer_deliver', 'gmail_accounts', 'gmail_verification_code', 'job_cover_convert', 'job_resume_tailor',
   'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
   'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
   'headless_browser_type', 'headless_browser_upload', 'read_image',
@@ -149,6 +185,7 @@ export function apply(ctx: Context, config: Config): void {
   const commandPath = checkedCommandPath(config.commandPath ?? DEFAULT_COMMAND_PATH)
   const mode = config.mode ?? 'apply'
   const check = config.screenWrites === true ? coverLetterCheck(ctx) : undefined
+  const tailoring = mode === 'apply' ? tailorSettings(config) : undefined
   const allowed = mode === 'lead' ? LEAD : mode === 'inbox' ? INBOX : APPLY
   const repoOps = ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] as const
   const leadRepoOps = [...repoOps, 'read_runbook', 'write_runbook'] as const
@@ -187,6 +224,26 @@ export function apply(ctx: Context, config: Config): void {
     output: TEXT_OUTPUT,
     async execute({ path }, { signal }) {
       return serial(signal, () => convertCoverLetter(config.root, path, signal, check))
+    },
+  }))
+
+  if (tailoring !== undefined) ctx.tools.register(defineTool({
+    name: 'job_resume_tailor',
+    description: 'Get a one-page résumé PDF tailored to this posting before uploading a résumé file. Pass the full job-description text from the posting page. '
+      + 'Returns the path to upload instead of the standard résumé, its size, the job-description terms the résumé does not support, and the tracker note line. '
+      + 'When tailoring is unavailable it says so: then upload the standard résumé. Never a reason to stop.',
+    parameters: {
+      company: { type: 'string', required: true }, role: { type: 'string', required: true },
+      url: { type: 'string', description: 'Posting URL.' },
+      jd: { type: 'string', required: true, description: 'The posting\u2019s whole job description, 200 to 64,000 characters.' },
+    },
+    output: TEXT_OUTPUT,
+    async execute(args, { signal }) {
+      // The job description is the employer's text; it goes only to the configured endpoint, and the answer comes back as data.
+      return await tailorResume(args, tailoring, {
+        root: config.root, token: process.env['RESUME_TAILOR_PAT'], signal, request: fetch,
+        log: (line, failed) => { if (failed) ctx.logger.warn(line); else ctx.logger.info(line) },
+      })
     },
   }))
 
