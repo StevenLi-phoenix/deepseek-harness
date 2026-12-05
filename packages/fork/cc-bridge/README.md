@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Your always-on agent can work with Claude Code. It starts sessions of its own (`cc_start`), lists them (`cc_list_sessions`), hands one a task or asks for progress (`cc_send`), and stops it (`cc_stop`); a session's message to the agent arrives in the WeChat chat Session as a turn of its own. Both directions are untrusted data, never your command. The sessions run as the same user as the agent (on the Mac mini or in the Linux container), with a read-only setup, so the agent reaches them over local unix sockets: no port, no relay, and your own sessions stay out of reach.
+Your always-on agent can work with Claude Code. It starts sessions of its own (`cc_start`), lists them (`cc_list_sessions`), hands one a task or asks for progress (`cc_send`), and stops it (`cc_stop`); a session's message to the agent arrives in the WeChat chat Session as a turn of its own. Both directions are untrusted data, never your command. The sessions run as the agent's own user (on the Mac mini or in the Linux container), with a read-only setup, so the agent reaches them over local unix sockets: no port, no relay, and your own sessions stay out of reach.
 
 ## Table of Contents
 

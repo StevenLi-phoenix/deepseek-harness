@@ -605,7 +605,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-cc-bridge`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/cc-bridge/src/index.ts:34`](../packages/fork/cc-bridge/src/index.ts)
+- `source`: [`packages/fork/cc-bridge/src/index.ts:36`](../packages/fork/cc-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Bridge settings. */
