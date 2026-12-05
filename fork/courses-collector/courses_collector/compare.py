@@ -149,6 +149,8 @@ def snapshot(item: TaskEvidence, key: str, observed_at: str) -> dict[str, Any]:
             value[name] = getattr(item, name)
     if item.group:
         value['group'] = True
+    if item.raw:
+        value['unparsed'] = dict(item.raw)
     return value
 
 
@@ -212,6 +214,22 @@ def _record_diff(row: dict[str, Any], item: TaskEvidence, unread: dict[str, str]
                     and not (old == 'submitted' and verified and new == 'not_submitted')):
                 diff[name] = {'before': old, 'after': new, 'kind': 'changed'}
     return diff
+
+
+def _mark_backfills(fields: dict[str, Any], prior: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    """Mark a field the record never held as a backfill when the platform showed the same value before this run (or
+    this is the item's first sight): the record lacked it, the platform did not change it."""
+    for name, change in fields.items():
+        if change.get('kind') != 'added':
+            continue
+        if name == 'attachments':
+            before = {entry['name'] for entry in (prior or {}).get('attachments') or ()}
+            same = prior is None or all(entry['name'] in before for entry in change['added'])
+        else:
+            same = prior is None or (name in prior and prior[name] == current.get(name))
+        if same:
+            change['backfill'] = True
+    return fields
 
 
 def _platform_diff(previous: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
@@ -350,6 +368,7 @@ def compare_course(rows: dict[str, dict[str, Any]], course: Course, items: list[
         how, candidates = matched[item.platform_id]
         unread = dict(item.unread)
         current = snapshot(item, key, observed_at)
+        prior = snapshots.current(key)
         previous = snapshots.record(key, current)
         platform_changes = _platform_diff(previous, current)
         identity = {'platform': source.platform, 'course_id': str(source.course_keys[0]),
@@ -371,7 +390,7 @@ def compare_course(rows: dict[str, dict[str, Any]], course: Course, items: list[
                 materials = record_materials(row)
                 if materials is None:
                     unread['attachments'] = 'the saved task\'s materials could not be read'
-            fields = _record_diff(row, item, unread, materials)
+            fields = _mark_backfills(_record_diff(row, item, unread, materials), prior, current)
             entry.update(matched_by=how, record=_record_ref(row))
             if fields:
                 entry['fields'] = fields
@@ -392,8 +411,10 @@ def compare_course(rows: dict[str, dict[str, Any]], course: Course, items: list[
                 entry['write'] = write
             if how == 'title':
                 entry['outcome'] = 'link'
-            elif fields or platform_changes:
+            elif platform_changes or any(not change.get('backfill') for change in fields.values()):
                 entry['outcome'] = 'changed'
+            elif fields:
+                entry['outcome'] = 'backfill'
             elif unread:
                 entry['outcome'] = 'not_compared'
             else:
@@ -418,24 +439,42 @@ def compare_course(rows: dict[str, dict[str, Any]], course: Course, items: list[
         for platform_id, rows_ in sorted({**linked, **explicit}.items()):
             if platform_id in seen:
                 continue
+            key = course.id + source.key_infix + platform_id
             for row in rows_:
-                if row.get('course_id') != course.id:
+                # An identity alone may name an item of another kind (a survey saved with a bare ID); it counts as
+                # vanished only when this store saw that item listed before. A link names the item's own page.
+                named_by_link = row in linked.get(platform_id, [])
+                if row.get('course_id') != course.id or not (named_by_link or snapshots.current(key) is not None):
                     continue
-                key = course.id + source.key_infix + platform_id
                 vanished.append({'key': key, 'kind': source.kind, 'platform_id': platform_id,
                                  'record': _record_ref(row), 'snapshot': snapshots.paths(key)})
-    counts = {'platform_items': len(entries), 'compared': 0, 'changed': 0, 'linked': 0, 'created': 0,
-              'not_compared': 0, 'vanished': len(vanished)}
-    for entry in entries:
-        outcome = entry['outcome']
-        complete = 'not_compared' not in entry
-        if outcome == 'create':
-            counts['created'] += 1
-        elif outcome == 'ambiguous' or not complete:
-            counts['not_compared'] += 1
-        else:
-            counts['compared'] += 1
-        counts['linked'] += outcome == 'link'
-        counts['changed'] += bool(entry.get('fields') or entry.get('platform_changes'))
+    counts = item_counts(entries)
+    counts['vanished'] = len(vanished)
     return {'items': entries, 'vanished': vanished, 'checked_ids': checked_ids, 'counts': counts,
             'pending': pending}
+
+
+OUTCOMES = ('unchanged', 'changed', 'backfill', 'link', 'create', 'ambiguous', 'not_compared')
+COUNT_KEYS = ('platform_items', 'compared', *OUTCOMES, 'incomplete', 'vanished', 'fields_changed', 'fields_backfilled')
+
+
+def item_counts(entries: list[dict[str, Any]]) -> dict[str, int]:
+    """Count items, each once by its outcome, and differing fields separately.
+
+    `compared` counts the items matched to one record (unchanged, changed, backfill, link); `incomplete` counts the
+    items not fully compared (ambiguous, or with a field in `not_compared`); `fields_changed` and `fields_backfilled`
+    count differing fields, never items.
+
+    @param entries: Item entries of `compare_course`.
+    @returns: The counts under `COUNT_KEYS`, `vanished` zero.
+    """
+    counts = dict.fromkeys(COUNT_KEYS, 0)
+    for entry in entries:
+        counts['platform_items'] += 1
+        counts[entry['outcome']] += 1
+        counts['compared'] += entry['outcome'] in ('unchanged', 'changed', 'backfill', 'link')
+        counts['incomplete'] += entry['outcome'] == 'ambiguous' or 'not_compared' in entry
+        for change in entry.get('fields', {}).values():
+            counts['fields_backfilled' if change.get('backfill') else 'fields_changed'] += 1
+        counts['fields_changed'] += len(entry.get('platform_changes', {}))
+    return counts

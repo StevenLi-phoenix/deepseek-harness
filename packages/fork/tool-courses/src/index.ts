@@ -55,7 +55,7 @@ export const Config: z<Config> = z.object({
   collectorDir: z.string().description('Absolute install directory of the courses collector (holding courses-collector-daily.sh). courses_run_collector registers only when it is set.'),
   reportsDir: z.string().description('Absolute directory of the collector report files. Default: <DSH_HOME>/data/courses.'),
   collectorTimeoutMs: z.natural().min(60_000).max(3_600_000).default(1_200_000).description('Longest collector run, in milliseconds; the run is stopped after it.'),
-  collectorOutputBytes: z.natural().min(1024).max(1_048_576).default(16_384).description('Most bytes of the collector\'s printed output kept for the answer, per stream.'),
+  collectorOutputBytes: z.natural().min(1024).max(1_048_576).default(65_536).description('Most bytes of the collector\'s printed output kept for the answer, per stream.'),
 })
 
 /**

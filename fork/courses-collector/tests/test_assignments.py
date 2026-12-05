@@ -169,7 +169,7 @@ class GroupFolderTests(unittest.TestCase):
         self.assertEqual(by_id[1]["status"], "not_submitted")
         self.assertEqual(by_id[2]["status"], "unknown")
         self.assertTrue(by_id[2]["needs_ui"])
-        self.assertIn("403", by_id[2]["reason"])
+        self.assertIn("rendered assignment list", by_id[2]["reason"])
         # A group folder alone must not fail the course, but it must be counted.
         self.assertEqual(payload["courses"]["example"]["status"], "ok")
         self.assertEqual(payload["courses"]["example"]["counts"]["needs_ui"], 1)
@@ -215,7 +215,7 @@ class MaterialTests(unittest.TestCase):
             "/900001/dropbox/folders/": [{
                 "Id": 7, "Name": "Practice notebook", "DueDate": None, "IsHidden": False, "GroupTypeId": 0,
                 "CustomInstructions": {"Text": "Must be .docx\nTitle must be: Name - Practice notebook"},
-                "Attachments": [{"Id": 42, "FileName": "template.docx", "Size": 2048}],
+                "Attachments": [{"FileId": 42, "FileName": "template.docx", "Size": 2048}],
             }],
             "/900001/dropbox/folders/7/submissions/": [not_submitted()],
         })
@@ -251,7 +251,7 @@ class MaterialTests(unittest.TestCase):
                          "Submit a **PDF**.\n- Report\n- Slides\nRubric (https://school.example/d2l/rubric?id=4)")
         self.assertEqual((row["opens_at"], row["closes_at"]), ("2026-11-01T00:00:00-04:00", None))
 
-    def test_unrecognised_attachment_or_dates_fail_and_mark_the_field_unread(self):
+    def test_an_unrecognised_field_costs_only_that_field_and_keeps_its_raw_form(self):
         for field, value, unread in (
                 ("Attachments", [{"Id": 1, "Size": 10}], "attachments"),
                 ("Attachments", {"Id": 1}, "attachments"),
@@ -262,8 +262,11 @@ class MaterialTests(unittest.TestCase):
                 payload, _ = one_course({"/900001/dropbox/folders/": [folder],
                                          "/900001/dropbox/folders/9/submissions/": [not_submitted()]})
                 course = payload["courses"]["example"]
-                self.assertEqual(course["status"], "failed")
+                # Only the field is lost: the folder keeps its other fields and the course is still read.
+                self.assertEqual(course["status"], "ok")
                 self.assertIn(unread, course["folders"][0]["unread"])
+                self.assertEqual(course["folders"][0]["due_at"], None)
+                self.assertTrue(course["folders"][0]["raw"])
 
     def test_hidden_folder_is_listed_without_a_submission_read(self):
         api = FakeApi({"/900001/dropbox/folders/": [

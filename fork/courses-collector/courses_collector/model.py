@@ -77,6 +77,8 @@ class TaskEvidence:
     group: bool = False
     fields: tuple[str, ...] = ('title', 'due_at', 'submission_status')
     unread: tuple[tuple[str, str], ...] = ()
+    # The platform's raw form of each field the parser did not recognise, kept in the snapshot only.
+    raw: tuple[tuple[str, Any], ...] = ()
 
 
 @dataclass

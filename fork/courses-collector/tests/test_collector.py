@@ -199,7 +199,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(item['write'], {'platform_identity': {'platform': 'brightspace', 'course_id': '900001',
                                                                'task_id': '21'}})
         self.assertEqual(row['status'], 'checked')
-        self.assertEqual(row['counts']['linked'], 1)
+        self.assertEqual(row['counts']['link'], 1)
 
     def test_known_existing_verified_submission_is_not_erased(self):
         self.wire.add_assignment(due=None)
@@ -283,7 +283,7 @@ class CollectorTests(unittest.TestCase):
                 self.assertIn('not captured', self.course(report, area)['reason'])
         self.assertEqual([(p['area'], p['course']) for p in report['pages_needed']],
                          [('assignments', 'demo'), ('discussions', 'demo')])
-        self.assertIn('pages to capture with courses_capture_pages: assignments/demo, discussions/demo',
+        self.assertIn('Pages to capture with courses_capture_pages, then rerun with merge_report: assignments/demo, discussions/demo',
                       human_summary(report))
 
     def test_news_403_fails_without_requesting_a_page(self):

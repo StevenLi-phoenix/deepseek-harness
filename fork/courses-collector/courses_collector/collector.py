@@ -9,11 +9,12 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timezone
+import json
 from typing import Any
 
 from . import assignments as legacy
 from .areas import AreaReader
-from .compare import TaskSource, brightspace_source, compare_course, gradescope_source, quiz_source
+from .compare import COUNT_KEYS, TaskSource, brightspace_source, compare_course, gradescope_source, quiz_source
 from .config import Config
 from .gradescope import Gradescope, read_gradescope
 from .model import Attachment, Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
@@ -29,7 +30,6 @@ STATUS_ORDER = ("checked", "needs_action", "needs_ui", "failed")
 SCHEMA_VERSION = 2
 # courses_record_sync keeps a detail of up to this many characters.
 SYNC_DETAIL_LIMIT = 16_000
-COUNT_KEYS = ("platform_items", "compared", "changed", "linked", "created", "not_compared", "vanished")
 _FOLDER_FIELDS = ("title", "due_at", "opens_at", "closes_at", "requirements", "attachments", "hidden")
 
 
@@ -114,7 +114,8 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
                                   row["due_at"], status, row["due_known"], kind="assignment",
                                   opens_at=row["opens_at"], closes_at=row["closes_at"],
                                   requirements=row["requirements"], attachments=attachments, hidden=row["hidden"],
-                                  group=row["group"], fields=fields, unread=tuple(sorted(unread.items()))))
+                                  group=row["group"], fields=fields, unread=tuple(sorted(unread.items())),
+                                  raw=tuple(sorted(row["raw"].items()))))
     return Reading(tasks=tasks, source=source, fallback_http=fallback, count=len(tasks), failure=failure or needs_ui)
 
 
@@ -274,18 +275,20 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                 if len(file_errors) * 5 > eligible_files:
                     failures.append(ReadError(f"{len(file_errors)}/{eligible_files} file downloads returned HTTP errors (more than 20%)",
                                               file_errors[0].http_status))
+            summary["uncompared"] = list(reading.uncompared)
             if area in TASK_AREAS and reading.source != "config":
                 _compare(area, course, reading, summary, failures, brightspace, courses, snapshots, when,
                          identity_claims[course.id])
             status = "checked"
+            incomplete = summary.get("counts", {}).get("incomplete", len(summary["uncompared"]))
             if failures:
                 hard_errors = [error for error in failures if not isinstance(error, NeedsUI)]
                 status = "failed" if hard_errors else "needs_ui"
                 summary.update(http_status=next((e.http_status for e in hard_errors or failures if e.http_status), None),
                                reason="; ".join(dict.fromkeys(str(e) for e in failures)))
-            elif summary.get("counts", {}).get("not_compared"):
+            elif incomplete:
                 status = "needs_action"
-                summary["reason"] = f"{summary['counts']['not_compared']} platform items not compared"
+                summary["reason"] = f"{incomplete} platform items not fully compared"
             summary["status"] = status
             area_report["status"] = _status([area_report["status"], status])
             area_report["count"] += summary["count"]
@@ -305,11 +308,12 @@ def _compare(area: str, course: Course, reading: Reading, summary: dict[str, Any
              brightspace: Brightspace, courses: Courses, snapshots: Snapshots, when: str,
              claims: set[str]) -> None:
     listed = bool(reading.tasks) or reading.failure is None or isinstance(reading.failure, NeedsUI)
-    uncompared = [{"key": item.id, "title": item.title, "url": item.url,
-                   "reason": "the rendered quiz list shows no dates or instructions"}
-                  for item in reading.records if area == "quizzes" and reading.source == "page"]
+    uncompared = summary["uncompared"] + [
+        {"key": item.id, "title": item.title, "url": item.url, "reason": "the rendered quiz list shows no dates or instructions"}
+        for item in reading.records if area == "quizzes" and reading.source == "page"]
     summary.update(items=[], vanished=[], uncompared=uncompared,
-                   counts={key: 0 for key in COUNT_KEYS})
+                   counts={**{key: 0 for key in COUNT_KEYS}, "platform_items": len(uncompared),
+                           "not_compared": len(uncompared), "incomplete": len(uncompared)})
     if not listed:
         return
     try:
@@ -328,8 +332,8 @@ def _compare(area: str, course: Course, reading: Reading, summary: dict[str, Any
     except ReadError as error:
         failures.append(error)
         return
-    compared["counts"]["platform_items"] += len(uncompared)
-    compared["counts"]["not_compared"] += len(uncompared)
+    for key in ("platform_items", "not_compared", "incomplete"):
+        compared["counts"][key] += len(uncompared)
     summary.update(items=compared["items"], vanished=compared["vanished"], checked_ids=compared["checked_ids"],
                    counts=compared["counts"])
     for change in compared["pending"]:
@@ -342,9 +346,7 @@ def _sync_detail(report: dict[str, Any]) -> str:
         counts = group.get("counts")
         head = f"{area}: {group['status']}"
         if counts:
-            head += (f"; {counts['platform_items']} platform items, {counts['compared']} compared, "
-                     f"{counts['changed']} changed, {counts['linked']} to link, {counts['created']} to create, "
-                     f"{counts['not_compared']} not compared, {counts['vanished']} vanished")
+            head += "; " + _count_line(counts)
         lines.append(head)
         for slug, row in group["courses"].items():
             if row["status"] != "checked":
@@ -364,6 +366,8 @@ def _finish(report: dict[str, Any]) -> dict[str, Any]:
     """Recompute the totals, the suggested courses_record_sync arguments, and `ok` from the areas."""
     task_groups = [group for area, group in report["areas"].items() if area in TASK_AREAS]
     report["counts"] = {**_sum_counts([{"counts": group.get("counts", {})} for group in task_groups]),
+                        "not_read": sum(len(row.get("uncompared", [])) for area, group in report["areas"].items()
+                                        if area not in TASK_AREAS for row in group["courses"].values()),
                         "to_read": len(report.get("to_read", []))}
     checked_ids = []
     for group in report["areas"].values():
@@ -415,65 +419,138 @@ def merge_reports(previous: dict, current: dict) -> dict:
     return _finish(merged)
 
 
-def _field_line(name: str, change: dict[str, Any]) -> str:
-    if name in ("requirements",):
-        return f"{name} {change['kind']}"
+def _count_line(counts: dict[str, int]) -> str:
+    outcomes = ", ".join(f"{counts[key]} {key.replace('_', ' ')}" for key in
+                         ("unchanged", "changed", "backfill", "link", "create", "ambiguous", "not_compared") if counts.get(key))
+    text = f"{counts['platform_items']} items ({outcomes or 'none'})"
+    if counts.get("incomplete"):
+        text += f", {counts['incomplete']} not fully compared"
+    if counts.get("vanished"):
+        text += f", {counts['vanished']} vanished records"
+    if counts.get("not_read"):
+        text += f"; {counts['not_read']} other items not read"
+    return text
+
+
+def _clip(text: Any, limit: int = 300) -> str:
+    value = " ".join(str(text).split())
+    return value if len(value) <= limit else value[:limit - 1] + "…"
+
+
+def _value(value: Any) -> str:
+    return "none" if value is None else _clip(value, 120)
+
+
+def _field_lines(name: str, change: dict[str, Any], prefix: str = "") -> list[str]:
+    tag = " (backfill: the record never held it)" if change.get("backfill") else ""
+    if name == "requirements":
+        quote = change.get("excerpt") or {}
+        return [f"      {prefix}{name} {change['kind']}{tag}:",
+                f"        before: “{_clip(quote.get('before', ''))}”",
+                f"        after:  “{_clip(quote.get('after', ''))}”"]
     if name == "attachments":
-        parts = [f"+{entry['name']}" for entry in change.get("added", [])]
+        parts = [f"+{entry['name']}" + (f" ({entry['size']} B)" if entry.get("size") is not None else "")
+                 for entry in change.get("added", [])]
         parts += [f"-{entry['name']}" for entry in change.get("removed", [])]
-        return f"{name} {' '.join(parts)}"
-    return f"{name} {change.get('before')!s} -> {change.get('after')!s}"
+        return [f"      {prefix}{name}{tag}: {' '.join(parts)}"]
+    return [f"      {prefix}{name}{tag}: {_value(change.get('before'))} → {_value(change.get('after'))}"]
+
+
+def _item_lines(item: dict[str, Any]) -> list[str]:
+    record = item.get("record")
+    head = f"  [{item['outcome']}] {_clip(item['title'], 100)} · {item['kind']} {item['platform_id']}"
+    head += f" · record {record['id']} v{record['version']}" if record else ""
+    lines = [head + f" · {item['url']}"]
+    for name, change in item.get("fields", {}).items():
+        lines += _field_lines(name, change)
+    for name, change in item.get("platform_changes", {}).items():
+        lines += _field_lines(name, change, "since the last run, ")
+    if item["outcome"] == "create":
+        evidence = item.get("evidence", {})
+        facts = [f"due {_value(evidence.get('due_at'))}"]
+        facts += [f"{key} {_value(evidence[key])}" for key in ("opens_at", "closes_at", "submission_status") if evidence.get(key)]
+        if evidence.get("hidden"):
+            facts.append("hidden on the platform")
+        if evidence.get("attachments"):
+            facts.append("attachments " + ", ".join(entry["name"] for entry in evidence["attachments"]))
+        if evidence.get("requirements"):
+            facts.append(f"instructions “{_clip(evidence['requirements'], 200)}”")
+        lines.append("      " + "; ".join(facts))
+    for candidate in item.get("candidates", []):
+        lines.append(f"      candidate {candidate['id']} v{candidate['version']} “{_clip(candidate.get('title'), 80)}” due {_value(candidate.get('due_at'))}")
+    for name, reason in item.get("not_compared", {}).items():
+        lines.append(f"      not compared {name}: {reason}")
+    if item.get("write"):
+        lines.append("      write with courses_observe: " + json.dumps(item["write"], ensure_ascii=False))
+    return lines
+
+
+def digest(report: dict[str, Any], report_path: str | None = None) -> str:
+    """What the agent needs to act, in reading order: totals, statuses and failures, then per area and course the
+    counts and every item that is not unchanged with its record, its differing fields (before → after, the changed
+    passage for instructions), what could not be compared and why, then `to_read` and pages to capture. The JSON
+    report keeps every detail.
+
+    @param report: Collector report.
+    @param report_path: Where the JSON report is.
+    @returns: Plain text.
+    """
+    counts = report["counts"]
+    lines = [("Courses collector digest, DRY RUN (nothing written)" if report["dry_run"] else "Courses collector digest")
+             + f", read {report['read_at']}" + (f"; full report {report_path}" if report_path else ""),
+             "Items are counted once each, by outcome; fields are counted separately.",
+             f"Totals: {_count_line(counts)}.",
+             f"Fields: {counts['fields_changed']} changed on the platform or against the record, {counts['fields_backfilled']} "
+             f"backfills (the record never held them and the platform did not change them); {counts['to_read']} to read.",
+             "Status: " + " · ".join(f"{area} {group['status']}" for area, group in report["areas"].items())]
+    for area, group in report["areas"].items():
+        for slug, row in group["courses"].items():
+            if row["status"] in ("failed", "needs_ui"):
+                http = f"HTTP {row['http_status']}: " if row["http_status"] else ""
+                lines.append(f"  {area}/{slug} {row['status']}: {http}{row['reason']}")
+    for area, group in report["areas"].items():
+        rows = {slug: row for slug, row in group["courses"].items()
+                if row.get("counts", {}).get("platform_items") or row["changes"] or row.get("uncompared") or row["skips"]}
+        if not rows:
+            continue
+        lines.append(f"== {area} ==")
+        for slug, row in rows.items():
+            if row.get("counts"):
+                lines.append(f"{slug}: {_count_line(row['counts'])}")
+            for item in row.get("items", []):
+                if item["outcome"] != "unchanged":
+                    lines += _item_lines(item)
+            for item in row.get("vanished", []):
+                record = item["record"]
+                lines.append(f"  [vanished] record {record['id']} v{record['version']} “{_clip(record.get('title'), 80)}” "
+                             f"names {item['kind']} {item['platform_id']}, which the platform no longer lists")
+            for item in row.get("uncompared", []):
+                lines.append(f"  [not read] {_clip(item['title'], 100)} · {item['key']}: {item['reason']}")
+            no_id = sum(skip["reason"].startswith("no_id:") for skip in row["skips"])
+            for skip in row["skips"]:
+                if not skip["reason"].startswith("no_id:"):
+                    lines.append(f"  [skipped] {skip['id']}: {skip['reason']}")
+            if no_id:
+                lines.append(f"  [skipped] {no_id} entries without an ID: no_id (see report)")
+    if report.get("to_read"):
+        lines.append(f"== to read ({len(report['to_read'])}; acknowledge each after handling it) ==")
+        for entry in report["to_read"]:
+            what = entry.get("action") or "changed " + ", ".join(entry.get("changed", []))
+            snapshot = entry.get("snapshot") or {}
+            lines.append(f"  {entry['key']}: {entry.get('kind')} {what} in {entry['course']}, “{_clip(entry.get('title'), 100)}”"
+                         + (f" at {entry['time']}" if entry.get("time") else "") + f", first seen {entry['first_seen']}, {entry['url']}")
+            if snapshot.get("current"):
+                lines.append(f"      text now: {snapshot['current']}" + (f"; before: {snapshot['previous']}" if snapshot.get("previous") else ""))
+    if report["pages_needed"]:
+        lines.append("Pages to capture with courses_capture_pages, then rerun with merge_report: "
+                     + ", ".join(f"{page['area']}/{page['course']}" for page in report["pages_needed"]))
+    return "\n".join(lines)
 
 
 def human_summary(report: dict) -> str:
-    """The report in a few lines: the count line, each area's status, and every item that needs the agent.
-
-    Platform titles and texts stay in the JSON report; the summary names items by key.
+    """The digest without the report path (kept for callers that print to a terminal).
 
     @param report: Collector report.
-    @returns: Text for stdout.
+    @returns: `digest(report)`.
     """
-    counts = report["counts"]
-    lines = ["Courses collector " + ("DRY RUN (no writes)" if report["dry_run"] else "report"),
-             (f"counts: {counts['platform_items']} platform items, {counts['compared']} compared, "
-              f"{counts['changed']} changed, {counts['linked']} to link, {counts['created']} to create, "
-              f"{counts['not_compared']} not compared, {counts['vanished']} vanished; {counts['to_read']} to read")]
-    for area, group in report["areas"].items():
-        details = []
-        for course, row in group["courses"].items():
-            if row["status"] != "checked":
-                status = f"HTTP {row['http_status']}; " if row["http_status"] else ""
-                details.append(f"{course}: {row['status']}: {status}{row['reason']}")
-            elif row["fallback_http"]:
-                details.append(f"{course}: {row['source']} fallback after HTTP {row['fallback_http']}")
-            elif row["source"] == "api+page":
-                details.append(f"{course}: rendered confirmation for group submissions")
-            download_stats = row.get("file_downloads")
-            if download_stats and download_stats["http_errors"]:
-                details.append(f"{course}: {download_stats['http_errors']}/{download_stats['eligible']} file downloads returned HTTP errors")
-        lines.append(f"{area}: {group['status']} ({group['count']} records)" + ("; " + " | ".join(details) if details else ""))
-        for course, row in group["courses"].items():
-            for item in row["changes"]:
-                lines.append(f"  {course} {item['action']} {item['id']}")
-            for item in row["skips"]:
-                reason = "no_id (see report)" if item["reason"].startswith("no_id:") else item["reason"]
-                lines.append(f"  {course} skipped {item['id']}: {reason}")
-            for item in row.get("items", []):
-                if item["outcome"] == "unchanged":
-                    continue
-                record = item.get("record") or {}
-                target = f" -> {record['id']} v{record['version']}" if record else ""
-                fields = [_field_line(name, change) for name, change in item.get("fields", {}).items()]
-                fields += [f"platform {_field_line(name, change)}" for name, change in item.get("platform_changes", {}).items()]
-                fields += [f"not compared {name}" for name in item.get("not_compared", {})]
-                lines.append(f"  {course} {item['outcome']} {item['key']}{target}" + (": " + "; ".join(fields) if fields else ""))
-            for item in row.get("vanished", []):
-                lines.append(f"  {course} vanished {item['key']} (record {item['record']['id']})")
-            for item in row.get("uncompared", []):
-                lines.append(f"  {course} not compared {item['key']}: {item['reason']}")
-    for item in report.get("to_read", []):
-        lines.append(f"to read: {item['key']} ({item['type']}, {item.get('action') or ', '.join(item.get('changed', []))}, first seen {item['first_seen']})")
-    if report["pages_needed"]:
-        pages = ", ".join(f"{page['area']}/{page['course']}" for page in report["pages_needed"])
-        lines.append(f"pages to capture with courses_capture_pages: {pages}")
-    return "\n".join(lines)
+    return digest(report)

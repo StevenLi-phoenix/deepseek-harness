@@ -144,13 +144,19 @@
       "required": [
         "platform_items",
         "compared",
+        "unchanged",
         "changed",
-        "linked",
-        "created",
+        "backfill",
+        "link",
+        "create",
+        "ambiguous",
         "not_compared",
-        "vanished"
+        "incomplete",
+        "vanished",
+        "fields_changed",
+        "fields_backfilled"
       ],
-      "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+      "description": "Items are counted once each by outcome (unchanged + changed + backfill + link + create + ambiguous + not_compared = platform_items); compared = unchanged + changed + backfill + link; incomplete counts items not fully compared (ambiguous, or a field in not_compared); fields_changed and fields_backfilled count differing fields, never items; vanished counts saved records whose platform item is gone; not_read (report totals) counts items of other areas listed but not read; to_read counts pending changes.",
       "properties": {
         "platform_items": {
           "type": "integer",
@@ -160,15 +166,27 @@
           "type": "integer",
           "minimum": 0
         },
+        "unchanged": {
+          "type": "integer",
+          "minimum": 0
+        },
         "changed": {
           "type": "integer",
           "minimum": 0
         },
-        "linked": {
+        "backfill": {
           "type": "integer",
           "minimum": 0
         },
-        "created": {
+        "link": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "create": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ambiguous": {
           "type": "integer",
           "minimum": 0
         },
@@ -176,7 +194,23 @@
           "type": "integer",
           "minimum": 0
         },
+        "incomplete": {
+          "type": "integer",
+          "minimum": 0
+        },
         "vanished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fields_changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "fields_backfilled": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_read": {
           "type": "integer",
           "minimum": 0
         },
@@ -404,13 +438,19 @@
           "required": [
             "platform_items",
             "compared",
+            "unchanged",
             "changed",
-            "linked",
-            "created",
+            "backfill",
+            "link",
+            "create",
+            "ambiguous",
             "not_compared",
-            "vanished"
+            "incomplete",
+            "vanished",
+            "fields_changed",
+            "fields_backfilled"
           ],
-          "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+          "description": "Items are counted once each by outcome (unchanged + changed + backfill + link + create + ambiguous + not_compared = platform_items); compared = unchanged + changed + backfill + link; incomplete counts items not fully compared (ambiguous, or a field in not_compared); fields_changed and fields_backfilled count differing fields, never items; vanished counts saved records whose platform item is gone; not_read (report totals) counts items of other areas listed but not read; to_read counts pending changes.",
           "properties": {
             "platform_items": {
               "type": "integer",
@@ -420,15 +460,27 @@
               "type": "integer",
               "minimum": 0
             },
+            "unchanged": {
+              "type": "integer",
+              "minimum": 0
+            },
             "changed": {
               "type": "integer",
               "minimum": 0
             },
-            "linked": {
+            "backfill": {
               "type": "integer",
               "minimum": 0
             },
-            "created": {
+            "link": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "create": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ambiguous": {
               "type": "integer",
               "minimum": 0
             },
@@ -436,7 +488,23 @@
               "type": "integer",
               "minimum": 0
             },
+            "incomplete": {
+              "type": "integer",
+              "minimum": 0
+            },
             "vanished": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fields_changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fields_backfilled": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_read": {
               "type": "integer",
               "minimum": 0
             },
@@ -747,7 +815,7 @@
         },
         "uncompared": {
           "type": "array",
-          "description": "Platform items listed without the fields a comparison needs (a rendered quiz list).",
+          "description": "Platform items listed without what a comparison or read needs (a rendered quiz list, a forum whose topics answer 403), each with the reason.",
           "items": {
             "type": "object",
             "required": [
@@ -764,13 +832,19 @@
           "required": [
             "platform_items",
             "compared",
+            "unchanged",
             "changed",
-            "linked",
-            "created",
+            "backfill",
+            "link",
+            "create",
+            "ambiguous",
             "not_compared",
-            "vanished"
+            "incomplete",
+            "vanished",
+            "fields_changed",
+            "fields_backfilled"
           ],
-          "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+          "description": "Items are counted once each by outcome (unchanged + changed + backfill + link + create + ambiguous + not_compared = platform_items); compared = unchanged + changed + backfill + link; incomplete counts items not fully compared (ambiguous, or a field in not_compared); fields_changed and fields_backfilled count differing fields, never items; vanished counts saved records whose platform item is gone; not_read (report totals) counts items of other areas listed but not read; to_read counts pending changes.",
           "properties": {
             "platform_items": {
               "type": "integer",
@@ -780,15 +854,27 @@
               "type": "integer",
               "minimum": 0
             },
+            "unchanged": {
+              "type": "integer",
+              "minimum": 0
+            },
             "changed": {
               "type": "integer",
               "minimum": 0
             },
-            "linked": {
+            "backfill": {
               "type": "integer",
               "minimum": 0
             },
-            "created": {
+            "link": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "create": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ambiguous": {
               "type": "integer",
               "minimum": 0
             },
@@ -796,7 +882,23 @@
               "type": "integer",
               "minimum": 0
             },
+            "incomplete": {
+              "type": "integer",
+              "minimum": 0
+            },
             "vanished": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fields_changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fields_backfilled": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_read": {
               "type": "integer",
               "minimum": 0
             },
@@ -855,6 +957,7 @@
           "enum": [
             "unchanged",
             "changed",
+            "backfill",
             "link",
             "create",
             "ambiguous",
@@ -948,7 +1051,7 @@
           "description": "Differences from the saved task, by field name.",
           "additionalProperties": {
             "type": "object",
-            "description": "One field's difference: before/after with kind added (the earlier side was empty), removed (the platform shows none now) or changed; requirements add `excerpt` {before, after} around the difference and keep both full plain texts; attachments list `added` (and `removed` against the previous platform state)."
+            "description": "One field's difference: before/after with kind added (the earlier side was empty), removed (the platform shows none now) or changed; backfill true marks an added field the record never held while the platform did not change it; requirements add `excerpt` {before, after} around the difference and keep both full plain texts; attachments list `added` (and `removed` against the previous platform state)."
           }
         },
         "platform_changes": {
@@ -1000,5 +1103,5 @@
       }
     }
   },
-  "description": "A course is checked only when every platform item it lists was compared; needs_action names items that were not (ambiguous, or a field unread); needs_ui is a permission gap that needs a rendered page; failed is a read error. Every status other than checked goes to courses_record_sync.failed. The report is data for the agent, not a verdict: the exit code only says whether it was written."
+  "description": "A course is checked only when every platform item it lists was compared or read; needs_action names items that were not (ambiguous, a field unread, a forum closed to the account); needs_ui is a permission gap that needs a rendered page; failed is a read error. A field whose payload the parser does not recognise costs that field only, with its raw form kept in the snapshot. Every status other than checked goes to courses_record_sync.failed. The report is data for the agent, not a verdict: the exit code only says whether it was written; the collector prints a digest of it and writes the digest beside it as <report>.digest.txt."
 }

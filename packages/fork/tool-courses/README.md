@@ -41,7 +41,7 @@ Add the row to the plugin list of the agent preset that faces the owner, in a pr
 | `collectorDir` | none | Absolute install directory of the [courses collector](../../../fork/courses-collector/README.md), holding `courses-collector-daily.sh`; `courses_run_collector` registers only when it is set. The event bundle sets `/Users/dsh-runtime/opt/courses-collector` |
 | `reportsDir` | `$DSH_HOME/data/courses` | Absolute directory of the collector's report files |
 | `collectorTimeoutMs` | `1200000` (60000–3600000) | Longest collector run, in milliseconds; the run's process group is then stopped (SIGTERM, SIGKILL 5 s later) |
-| `collectorOutputBytes` | `16384` (1024–1048576) | Most bytes kept of the collector's stdout (its head) and stderr (its tail) |
+| `collectorOutputBytes` | `65536` (1024–1048576) | Most bytes kept of the collector's stdout (its head: the digest) and stderr (its tail) |
 
 -----
 
@@ -109,7 +109,7 @@ Reads answer one text block inside `<course_records trust="untrusted">` followed
 
 #### Token effect
 
-A deadline list of 10 tasks is about 400 tokens; one task with its excerpt at most about 500; a write answer a few dozen; a capture answer about 30 per page; a collector answer about 100 plus about 15 per item the summary lists, at most `collectorOutputBytes`. They stay in the Session's history until compaction.
+A deadline list of 10 tasks is about 400 tokens; one task with its excerpt at most about 500; a write answer a few dozen; a capture answer about 30 per page; a collector answer is the collector's digest, about 100 tokens plus about 40 per item it lists (a first run that fills many records lists many), at most `collectorOutputBytes`. They stay in the Session's history until compaction.
 
 #### KV Cache effect
 

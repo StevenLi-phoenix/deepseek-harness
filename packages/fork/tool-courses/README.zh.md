@@ -41,7 +41,7 @@ kind: "package-reference"
 | `collectorDir` | 无 | [课程采集器](../../../fork/courses-collector/README.zh.md)的安装目录（绝对路径），内有 `courses-collector-daily.sh`；设置后才注册 `courses_run_collector`。event bundle 设为 `/Users/dsh-runtime/opt/courses-collector` |
 | `reportsDir` | `$DSH_HOME/data/courses` | 采集器报告文件所在的绝对路径目录 |
 | `collectorTimeoutMs` | `1200000`（60000–3600000） | 一次采集器运行的最长时间，单位毫秒；超时后停止其进程组（先 SIGTERM，5 秒后 SIGKILL） |
-| `collectorOutputBytes` | `16384`（1024–1048576） | 采集器 stdout（保留开头）和 stderr（保留结尾）各自最多保留的字节数 |
+| `collectorOutputBytes` | `65536`（1024–1048576） | 采集器 stdout（保留开头，即摘要）和 stderr（保留结尾）各自最多保留的字节数 |
 
 -----
 
@@ -109,7 +109,7 @@ kind: "package-reference"
 
 #### Token 影响
 
-10 个任务的 DDL 列表约 400 token；一个带摘录的任务最多约 500；写入回答几十个；采集回答每页约 30；采集器回答约 100，摘要每列一项再加约 15，最多 `collectorOutputBytes`。它们留在 Session 历史里直到压缩。
+10 个任务的 DDL 列表约 400 token；一个带摘录的任务最多约 500；写入回答几十个；采集回答每页约 30；采集器回答就是采集器的摘要，约 100，每列一项再加约 40（首次运行要补写很多记录时会列很多），最多 `collectorOutputBytes`。它们留在 Session 历史里直到压缩。
 
 #### KV Cache 影响
 

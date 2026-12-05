@@ -31,7 +31,7 @@ KEY = COURSE.id + '-assignment-{}'
 
 def folder(folder_id, name, due='2026-12-05T04:59:00.000Z', *, group=0, hidden=False, html=None, attachments=()):
     row = {'Id': folder_id, 'Name': name, 'DueDate': due, 'IsHidden': hidden, 'GroupTypeId': group,
-           'Attachments': [{'Id': index + 1, 'FileName': file, 'Size': size} for index, (file, size) in enumerate(attachments)]}
+           'Attachments': [{'FileId': index + 1, 'FileName': file, 'Size': size} for index, (file, size) in enumerate(attachments)]}
     if html is not None:
         row['CustomInstructions'] = {'Text': '', 'Html': html}
     return row
@@ -82,8 +82,8 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(item['write']['platform_identity'], {'platform': 'brightspace', 'course_id': '900001', 'task_id': '55'})
         self.assertEqual(item['evidence']['url'], FOLDER.format(55).replace('ou=900001&db=55', 'db=55&ou=900001'))
         self.assertEqual(self.row(report)['status'], 'checked')
-        self.assertEqual(report['counts']['changed'], 1)
-        self.assertIn('due_at 2026-12-04T23:59:00-05:00 -> 2026-12-08T23:59:00-05:00', human_summary(report))
+        self.assertEqual((report['counts']['link'], report['counts']['fields_changed']), (1, 1))
+        self.assertIn('due_at: 2026-12-04T23:59:00-05:00 → 2026-12-08T23:59:00-05:00', human_summary(report))
 
     def test_rewritten_instructions_are_surfaced_with_both_texts_and_whitespace_or_markup_changes_are_not(self):
         saved = 'Submit a two-page report.\nInclude the survey results.'
@@ -123,7 +123,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(item['evidence']['requirements'], 'One page.')
         self.assertEqual(item['evidence']['attachments'][0]['name'], 'rubric.pdf')
         self.assertEqual(item['evidence']['due_at'], '2026-12-04T23:59:00-05:00')
-        self.assertEqual((report['counts']['created'], self.row(report)['status']), (1, 'checked'))
+        self.assertEqual((report['counts']['create'], self.row(report)['status']), (1, 'checked'))
 
     def test_two_candidate_records_are_ambiguous_and_keep_the_course_from_checked(self):
         self.folders(folder(41, 'Essay'))
@@ -135,7 +135,7 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(sorted(c['id'] for c in item['candidates']), ['essay-a', 'essay-b'])
         self.assertEqual(self.row(report)['status'], 'needs_action')
         self.assertEqual(report['record_sync']['failed'], ['assignments'])
-        self.assertEqual(report['counts']['not_compared'], 1)
+        self.assertEqual((report['counts']['ambiguous'], report['counts']['incomplete']), (1, 1))
 
     def test_a_field_that_cannot_be_compared_keeps_the_course_from_checked_and_names_the_item(self):
         identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
@@ -152,6 +152,12 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotIn('lab', report['record_sync']['checked_ids'])
 
     def test_a_record_whose_platform_item_disappeared_is_reported_only_from_a_complete_listing(self):
+        self.task('stray', 'Feedback survey', identity={'platform': 'brightspace', 'course_id': '900001', 'task_id': '14013999'})
+        self.folders(folder(21, 'Lab'), folder(99, 'Old quiz prep'))
+        first = self.run_areas('assignments')
+        # An identity alone that this store never saw listed may name an item of another kind: not vanished.
+        self.assertEqual(self.row(first)['vanished'], [])
+        del self.wire.rows['stray']
         self.folders(folder(21, 'Lab'))
         self.task('lab', 'Lab', due='2026-12-04T23:59:00-05:00', links=(FOLDER.format(21),))
         self.task('old', 'Old quiz prep', identity={'platform': 'brightspace', 'course_id': '900001', 'task_id': '99'})
@@ -170,16 +176,21 @@ class ComparisonTests(unittest.TestCase):
 
     def test_unexpected_payload_shapes_are_named_failures_not_empty_results(self):
         self.task('lab', 'Lab', identity={'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'})
-        for payload, reason in ((folder(21, 'Lab') | {'Attachments': [{'Id': 1}]}, 'attachment list'),
-                                (folder(21, 'Lab') | {'Availability': 'soon'}, 'availability')):
-            with self.subTest(reason=reason):
+        for payload, field in ((folder(21, 'Lab') | {'Attachments': [{'Id': 1}]}, 'attachments'),
+                               (folder(21, 'Lab') | {'Availability': 'soon'}, 'opens_at')):
+            with self.subTest(field=field):
                 self.folders(payload)
-                report = self.run_areas('assignments')
+                snapshots = Snapshots(None)
+                report = self.run_areas('assignments', snapshots=snapshots)
                 row = self.row(report)
-                self.assertEqual(row['status'], 'failed')
-                self.assertIn(reason, row['reason'])
-                self.assertEqual(row['counts']['platform_items'], 1)
-                self.assertTrue(self.item(report, KEY.format(21))['not_compared'])
+                # The unrecognised field costs that field only: the item's other fields are compared, the course
+                # is not failed, and the raw form is kept in the snapshot.
+                self.assertEqual(row['status'], 'needs_action')
+                item = self.item(report, KEY.format(21))
+                self.assertIn('raw form in the snapshot', item['not_compared'][field])
+                self.assertEqual(item['record']['id'], 'lab')
+                self.assertTrue(snapshots.current(KEY.format(21))['unparsed'])
+                self.assertIn(f'not compared {field}', human_summary(report))
         self.wire.lms[f'{LE}/dropbox/folders/'] = {'Objects': []}
         row = self.row(self.run_areas('assignments'))
         self.assertEqual((row['status'], row['items']), ('failed', []))
@@ -258,6 +269,84 @@ class ComparisonTests(unittest.TestCase):
         item_schema = schema['$defs']['item']
         for item in self.row(report)['items']:
             self.assertLessEqual(set(item), set(item_schema['properties']))
+
+
+    def test_counts_name_items_once_and_separate_backfills_from_real_changes(self):
+        identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
+        self.task('lab', 'Lab', due='2026-12-04T23:59:00-05:00', identity=identity)
+        lab = folder(21, 'Lab') | {'Availability': {'StartDate': '2026-11-01T04:00:00.000Z', 'EndDate': None}}
+        self.folders(lab, folder(22, 'Essay', '2026-12-10T04:59:00.000Z'))
+        self.task('essay', 'Essay', due='2026-12-08T23:59:00-05:00', identity=identity | {'task_id': '22'})
+        report = self.run_areas('assignments')
+        counts = report['counts']
+        self.assertEqual(self.item(report, KEY.format(21))['outcome'], 'backfill')
+        self.assertTrue(self.item(report, KEY.format(21))['fields']['opens_at']['backfill'])
+        self.assertEqual(self.item(report, KEY.format(22))['outcome'], 'changed')
+        self.assertEqual((counts['platform_items'], counts['compared'], counts['changed'], counts['backfill']), (2, 2, 1, 1))
+        self.assertEqual((counts['fields_changed'], counts['fields_backfilled']), (1, 1))
+        self.assertEqual(sum(counts[key] for key in ('unchanged', 'changed', 'backfill', 'link', 'create', 'ambiguous', 'not_compared')),
+                         counts['platform_items'])
+        # The platform moves the start the record never held: now a real change, not a backfill.
+        self.folders(lab | {'Availability': {'StartDate': '2026-11-03T04:00:00.000Z', 'EndDate': None}})
+        item = self.item(self.run_areas('assignments', at=LATER), KEY.format(21))
+        self.assertEqual(item['outcome'], 'changed')
+        self.assertNotIn('backfill', item['fields']['opens_at'])
+        text = human_summary(report)
+        self.assertIn('Items are counted once each, by outcome; fields are counted separately.', text)
+        self.assertIn('Fields: 1 changed on the platform or against the record, 1 backfills', text)
+
+    def test_digest_lists_what_to_act_on_with_records_values_passages_and_reasons(self):
+        identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
+        long_text = 'Intro. ' * 200
+        self.task('lab', 'Lab', due='2026-12-04T23:59:00-05:00', identity=identity,
+                  requirements=long_text + 'Submit a two-page report.')
+        self.folders(folder(21, 'Lab', '2026-12-09T04:59:00.000Z', html=f'<p>{long_text}Submit a four-page report.</p>'),
+                     folder(41, 'Essay'))
+        self.task('essay-a', 'Essay')
+        self.task('essay-b', 'essay')
+        with tempfile.TemporaryDirectory() as folder_name, patch.dict(os.environ, {'DSH_HOME': folder_name}):
+            report = self.run_areas('assignments')
+            text = human_summary(report)
+        self.assertIn('Status: assignments needs_action', text)
+        self.assertIn('[changed] Lab · assignment 21 · record lab v3', text)
+        self.assertIn('due_at: 2026-12-04T23:59:00-05:00 → 2026-12-08T23:59:00-05:00', text)
+        self.assertIn('two-page', text)
+        self.assertIn('four-page', text)
+        self.assertLess(text.count('Intro.'), 60)
+        self.assertIn('[ambiguous] Essay', text)
+        self.assertIn('candidate essay-a v3', text)
+
+    def test_cli_prints_the_digest_and_writes_it_beside_the_report(self):
+        with tempfile.TemporaryDirectory() as folder_name:
+            home = Path(folder_name)
+            (home / 'c.json').write_text(json.dumps({'brightspace_origin': 'https://brightspace.nyu.edu',
+                                                     'courses_base_url': 'https://api.lishuyu.app/courses',
+                                                     'courses': {'demo': {'id': COURSE.id, 'org_unit_id': 900001}}}))
+            out = io.StringIO()
+            self.folders(folder(21, 'Lab'))
+            report = self.run_areas('assignments')
+            with patch.dict(os.environ, {'DSH_HOME': folder_name, 'BS_COOKIE': 'd2lSessionVal=x', 'COURSES_PAT': 'p'}), \
+                    patch('courses_collector.cli.collect', return_value=report), contextlib.redirect_stdout(out):
+                code = main(['--config', str(home / 'c.json'), '--report', str(home / 'r.json'), '--dry-run'])
+            self.assertEqual(code, 0)
+            digest_file = home / 'r.digest.txt'
+            self.assertTrue(out.getvalue().startswith('Courses collector digest, DRY RUN'))
+            self.assertEqual(digest_file.read_text().strip(), out.getvalue().strip())
+            self.assertEqual(digest_file.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn('d2lSessionVal', out.getvalue())
+
+    def test_a_forum_closed_to_the_account_costs_only_that_forum(self):
+        self.wire.lms[f'{LE}/discussions/forums/'] = [{'ForumId': 7, 'Name': 'Introductions'}, {'ForumId': 8, 'Name': 'Q&A'}]
+        self.wire.lms[f'{LE}/discussions/forums/7/topics/'] = Reply(403, b'')
+        self.wire.lms[f'{LE}/discussions/forums/8/topics/'] = [{'ForumId': 8, 'TopicId': 80, 'Name': 'Week 1'}]
+        report = self.run_areas('discussions')
+        row = self.row(report, 'discussions')
+        self.assertEqual(row['status'], 'needs_action')
+        self.assertEqual([item['title'] for item in row['uncompared']], ['Introductions'])
+        self.assertIn('HTTP 403', row['uncompared'][0]['reason'])
+        self.assertEqual(row['count'], 3)
+        self.assertEqual(report['counts']['not_read'], 1)
+        self.assertIn('[not read] Introductions', human_summary(report))
 
 
 class TextTests(unittest.TestCase):

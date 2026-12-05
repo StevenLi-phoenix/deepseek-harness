@@ -53,7 +53,13 @@ def _hidden(tag: str, attrs: dict[str, str]) -> bool:
             or attrs.get('aria-hidden', '').strip().lower() == 'true' or _style_hidden(attrs.get('style', '')))
 
 
-def _link(href: str, base: str | None) -> str | None:
+def safe_link(href: str, base: str | None = None) -> str | None:
+    """A link as the report may carry it: http(s) or mailto, credential and tracking query parameters removed.
+
+    @param href: The link from the platform.
+    @param base: Origin a relative link resolves against.
+    @returns: The cleaned URL, or None for another scheme, embedded credentials, or a credential parameter.
+    """
     href = href.strip()
     try:
         parts = urlsplit(urljoin(base, href) if base else href)
@@ -118,7 +124,7 @@ class _Extract(HTMLParser):
                 self.out.append(_EMPHASIS[tag])
                 close = _EMPHASIS[tag]
             elif tag == 'a':
-                url = _link(values.get('href', ''), self.base)
+                url = safe_link(values.get('href', ''), self.base)
                 if url:
                     self.out.append('\x00')
                     close = ('\x01', url)
