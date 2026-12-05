@@ -35,14 +35,18 @@ fork 跑的是上游 DeepSeek Harness 加上 `packages/fork/`、`fork/` 和台�
 
 ## 阶段二：机械部分（工作流做）
 
-PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `fork/deploy/upstream-sync-finish.sh`：安装、构建、所有重新生成、`packages/fork/*` 版本号跟根版本、双语对的记录、台账 “Last sync”，再把结果作为一个 `chore(sync): regenerate after merging upstream <tag>` 提交推回分支。它的提交推上去后，`Fork CI` 在新的 head 上跑。
+PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `fork/deploy/upstream-sync-finish.sh`：安装、构建、所有重新生成、`packages/fork/*` 版本号跟根版本、双语对的记录、台账 “Last sync”，再把结果作为一个 `chore(sync): regenerate after merging upstream <tag>` 提交推回分支。推完它自己在分支上启动一次 `Fork CI`（`workflow_dispatch`），并取消还在验证你那次未完成合并的 `Fork CI`。你不用、也不要自己 dispatch。
 
-做完 = 这次 `Fork upstream sync` 成功，分支的 head 是它的提交（或者它说没有要改的）。它失败时读失败的那一步：生成器报错、双语对结构对不上、某一步编译不过，多半是合并里你的某个判断要改，在分支上改了再推，它会重跑。`preflight` 说缺 `FORK_SYNC_PUSH_TOKEN` 是主人要加的 secret，告诉主人一次，主人加好后重跑那次 run。
+你每次推送也会在 PR 上触发一次 `Fork CI`，跑的是还没重新生成的树，它的结果不算数。
+
+做完 = 你最后一次推送对应的 `Fork upstream sync` 已经结束且成功，分支的 head 是它的提交（或者它说没有要改的，head 还是你的提交）。它失败时读失败的那一步：生成器报错、双语对结构对不上、某一步编译不过，多半是合并里你的某个判断要改，在分支上改了再推，它会重跑。推送被拒（分支在这期间又动了）时，较新的那次推送会自己再跑一遍；别的拒绝原因写在那一步的日志里。
 
 ## 阶段三：落地（你做）
 
-- **CI 绿**：PR head 上 `Fork CI` 的 `all checks passed` 成功，就合并 PR（PR 上还会跑上游的 `Release (dsh)`、`Release (vendor)`、`CI Python`、`Build PR preview` 等，它们不决定合并），用合并提交（`gh pr merge --merge`）。不 squash、不 rebase、不 force-push：上游的历史要留在 `main` 上，下一次合并才有正确的 base。
-- **CI 红**：读失败的 job 和日志，找到原因，在分支上修好再推（工作流会重新生成，CI 再跑）。跑一半 runner 掉了这类与代码无关的失败，重跑失败的 job。
+判定只看一次 `Fork CI`：阶段二做完之后，`gh run list --workflow "Fork CI" --branch upstream-sync/<tag> --json headSha,status,conclusion,event` 里 `headSha` 等于 PR 当前 head 的最新一次。工作流推过提交时它是 `workflow_dispatch` 那次，没有要改的时候是你推送触发的 `pull_request` 那次。`headSha` 是旧 head 的 run，不管红绿都不算。
+
+- **CI 绿**：这次 run 成功（它的 `all checks passed` job 通过），就合并 PR（PR 上还会跑上游的 `Release (dsh)`、`Release (vendor)`、`CI Python`、`Build PR preview` 等，它们不决定合并），用合并提交（`gh pr merge --merge`）。不 squash、不 rebase、不 force-push：上游的历史要留在 `main` 上，下一次合并才有正确的 base。
+- **CI 红**：读这次 run 失败的 job 和日志，找到原因，在分支上修好再推（工作流会重新生成，再启动 CI）。跑一半 runner 掉了这类与代码无关的失败，重跑这次 run 失败的 job（`gh run rerun <id> --failed`）。
 - **PR 和 `main` 冲突**（`main` 在这期间动了）：把 `origin/main` 合进分支再推，不 rebase。
 
 做完 = PR 已合并，`main` 上有这次的合并提交。
@@ -60,5 +64,5 @@ PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `
 ## 告诉主人
 
 - **上线成功**：一条消息，说上游哪个版本、值得注意的变化（主人会感觉到的、你保留了旧默认值的）、现在跑的是哪个提交。
-- **卡住**：一条消息，说清卡在哪一阶段、哪个 PR、哪个 job 或哪一步、需要主人做什么（加 secret、决定一个两边都有道理的冲突）。同一处卡点已经说过就不再说，直到有变化。
+- **卡住**：一条消息，说清卡在哪一阶段、哪个 PR、哪个 job 或哪一步、需要主人做什么（例如决定一个两边都有道理的冲突）。同一处卡点已经说过就不再说，直到有变化。
 - 其余时候（没有新 tag、还在等 CI、正常推进中）回 `NO_REPLY`。
