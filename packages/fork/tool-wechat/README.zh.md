@@ -34,7 +34,7 @@ kind: "package-reference"
 
 设 `deferOnly: true` 时，预设只有 `defer_deliver`。否则，`wechat_send` 仅在 `chat.delivery: hybrid` 时才注册，`wechat_send_file` 使用通道的 `maxMediaBytes` 上限（默认 25 MiB）。
 
-[中继配置了 job-lead 目标](../owner-relay/README.zh.md#use-this-package)时，只有当前的微信主 Session 提供 `tell_job_lead(text)`，且仅能在没有外部输入混入的 owner 轮次中转述求职指示。job-lead 报告唤起的轮次不能执行工具。
+[中继配置了 job-lead 目标](../owner-relay/README.zh.md#use-this-package)时，只有当前的微信主 Session 提供 `tell_job_lead(text)`，且仅能在没有外部输入混入的 owner 轮次中转述求职指示。job-lead 报告唤起的轮次不能执行工具，拒绝语里写明这个轮次的来源，于是同时带着主人自己消息的轮次会直接作答，而不是重试工具。
 
 -----
 
