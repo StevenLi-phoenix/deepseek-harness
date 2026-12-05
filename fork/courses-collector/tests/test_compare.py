@@ -309,6 +309,22 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotIn('backfill', item['fields']['requirements'])
         self.assertIn('Word', item['platform_changes']['requirements']['excerpt']['after'])
 
+    def test_record_instructions_the_platform_never_showed_stay_and_a_platform_removal_is_a_change(self):
+        identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
+        self.task('lab', 'Homework 2', due='2026-12-04T23:59:00-05:00', identity=identity,
+                  requirements='Watch the lesson video and reflect on it (from the content page).')
+        self.folders(folder(21, 'Homework 2'))
+        item = self.item(self.run_areas('assignments'), KEY.format(21))
+        self.assertEqual(item['outcome'], 'unchanged')
+        self.assertNotIn('fields', item)
+        self.folders(folder(21, 'Homework 2', html='<p>Reflect in 500 words.</p>'))
+        self.run_areas('assignments', at=LATER)
+        self.folders(folder(21, 'Homework 2'))
+        item = self.item(self.run_areas('assignments', at='2026-12-06T12:00:00+00:00'), KEY.format(21))
+        self.assertEqual(item['outcome'], 'changed')
+        self.assertEqual(item['fields']['requirements']['kind'], 'removed')
+        self.assertNotIn('backfill', item['fields']['requirements'])
+
     def test_digest_lists_what_to_act_on_with_records_values_passages_and_reasons(self):
         identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
         long_text = 'Intro. ' * 200
