@@ -235,7 +235,7 @@ describe('narrow tracker calls', () => {
     const id = 'abcdef00-0000-4000-8000-000000000001'
     const request = vi.fn<typeof fetch>().mockResolvedValue(envelope([stored(1, 'Shield AI', 'Flight Software Intern', 'queued')]))
     await expect(storedTrackerRow(id.toUpperCase(), 'test-bearer', signal, request))
-      .resolves.toEqual({ company: 'Shield AI', role: 'Flight Software Intern', url: 'https://jobs.example.com/1', status: 'queued' })
+      .resolves.toEqual({ company: 'Shield AI', role: 'Flight Software Intern', url: 'https://jobs.example.com/1', status: 'queued', notes: '' })
     // This process's own write keeps the shared read current, so the next update spends no read on it. A write whose
     // answer is not a row drops that read instead, and the next lookup reads the tracker again.
     const second = { ...stored(2, 'Row 2', 'Role', 'applied') }
@@ -245,7 +245,7 @@ describe('narrow tracker calls', () => {
     const write = (answer: () => Response) => (async () => answer()) as typeof fetch
     await writeTrackerRow(rowFor(second), 'test-bearer', signal, write(() => new Response(JSON.stringify({ result: second }))))
     await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request))
-      .resolves.toEqual({ company: 'Row 2', role: 'Role', url: 'https://jobs.example.com/2', status: 'applied' })
+      .resolves.toEqual({ company: 'Row 2', role: 'Role', url: 'https://jobs.example.com/2', status: 'applied', notes: '' })
     expect(request).toHaveBeenCalledOnce()
     await writeTrackerRow(rowFor(second), 'test-bearer', signal, write(() => new Response('[]')))
     request.mockResolvedValueOnce(new Response('busy', { status: 503 }))
@@ -255,9 +255,9 @@ describe('narrow tracker calls', () => {
     await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request)).rejects.toThrow(/unexpected list response/u)
     await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000002', 'test-bearer', signal, request)).rejects.toThrow(/unexpected list response/u)
     // A row without a URL keeps it absent rather than failing the update, and an unknown row or bad id yields nothing.
-    request.mockResolvedValueOnce(envelope([{ ...stored(3, 'No Link', 'Role', 'queued'), url: null }]))
+    request.mockResolvedValueOnce(envelope([{ ...stored(3, 'No Link', 'Role', 'queued'), url: null, notes: null }]))
     await expect(storedTrackerRow('abcdef00-0000-4000-8000-000000000003', 'test-bearer', signal, request))
-      .resolves.toEqual({ company: 'No Link', role: 'Role', url: undefined, status: 'queued' })
+      .resolves.toEqual({ company: 'No Link', role: 'Role', url: undefined, status: 'queued', notes: undefined })
     await expect(storedTrackerRow(id, 'test-bearer', signal, request)).resolves.toBeUndefined()
     await expect(storedTrackerRow('nope', 'test-bearer', signal, request)).resolves.toBeUndefined()
     await expect(storedTrackerRow(undefined, 'test-bearer', signal, request)).resolves.toBeUndefined()

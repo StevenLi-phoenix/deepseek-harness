@@ -71,6 +71,27 @@ export class TrackerHttpError extends Error {
 }
 const TRACKING_PARAM = /^(?:utm_.*|gh_src|ref|src|source|lever-source|lever-origin|trk|trackingid|refid)$/iu
 
+/** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes. */
+const ATTEMPT_MARKER = /^\[attempt (\d{1,3})\]\s*/u
+/** Attempts a worker may record on a row that stays queued; the next one is the lead's decision. */
+const WORKER_ATTEMPTS = 2
+
+/**
+ * The number of recorded attempts at the start of a row's notes.
+ * @param notes The row's stored notes.
+ * @returns The attempt count, 0 when the notes carry no marker.
+ */
+export function attemptsIn(notes: string | null | undefined): number {
+  return Number(ATTEMPT_MARKER.exec(notes ?? '')?.[1] ?? 0)
+}
+
+/** A write that keeps a stored `queued` row queued: its notes before the write, and whether it counts as a new attempt. */
+export interface Requeue {
+  readonly storedNotes: string | null | undefined
+  /** The first write of a job-apply worker Session on this row; it adds one to the row's attempts. */
+  readonly countsAttempt: boolean
+}
+
 interface TrackerArguments {
   operation: 'append' | 'update'
   id?: string | undefined
@@ -86,6 +107,32 @@ interface TrackerArguments {
   deadline?: string | undefined
   visa_flag?: boolean | undefined
   requires_cover_letter?: boolean | undefined
+  /** Present when the update keeps a stored `queued` row queued. */
+  requeue?: Requeue | undefined
+}
+
+/**
+ * The notes of a write that keeps a queued row queued. Every such write carries the row's attempt count forward; a worker's
+ * first write on the row must say what happened, must differ from what the row already records, and is refused once the
+ * row has failed {@link WORKER_ATTEMPTS} attempts, so the same blocker cannot go back to the queue unseen.
+ * @param notes The validated notes of the write, or undefined when it leaves them as stored.
+ * @param requeue The stored notes and whether this write counts as an attempt.
+ * @returns The notes to send, with the attempt marker when the row has attempts.
+ * @throws Error - when the attempt has no note, repeats the stored note, or would be a worker's third.
+ */
+function requeuedNotes(notes: string | undefined, requeue: Requeue): string | undefined {
+  const prior = attemptsIn(requeue.storedNotes)
+  if (requeue.countsAttempt && notes === undefined) {
+    throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked; needs the owner, with the exact step and deadline; or skipped with the reason).')
+  }
+  if (notes !== undefined && squash(notes) === squash((requeue.storedNotes ?? '').replace(ATTEMPT_MARKER, ''))) {
+    throw new Error('The note repeats what the row already records, so this write would leave no trace. Say what is different now (the condition that changed, or the other approach you tried), or report the row in your final answer for the lead to escalate or close.')
+  }
+  if (requeue.countsAttempt && prior >= WORKER_ATTEMPTS) {
+    throw new Error(`This row already failed ${prior} attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).`)
+  }
+  const attempt = prior + (requeue.countsAttempt ? 1 : 0)
+  return notes === undefined || attempt === 0 ? notes : `[attempt ${attempt}] ${notes}`
 }
 
 function postingUrl(value: string): string {
@@ -111,7 +158,8 @@ export function trackerCall(args: TrackerArguments): ['add_application' | 'updat
   if (args.operation === 'append' && args.id !== undefined) throw new Error('Do not supply an id when appending a new row.')
   if (args.step !== undefined && (!Number.isSafeInteger(args.step) || args.step < 1 || args.step > 999)) throw new Error('step must be an integer from 1 through 999.')
   const note = args.note === undefined ? undefined : validateText(args.note, 'note', 1500)
-  const notes = args.step === undefined ? note : `Step ${args.step}${note === undefined ? '' : `: ${note}`}`
+  const written = args.step === undefined ? note : `Step ${args.step}${note === undefined ? '' : `: ${note}`}`
+  const notes = args.requeue === undefined ? written : requeuedNotes(written, args.requeue)
   // add_application requires location and source; update keeps the stored values when they are omitted.
   if (args.operation === 'append' && (args.location === undefined || args.source === undefined)) {
     throw new Error('Appending a row requires location (NYC, Remote, Hybrid or a city) and source.')
@@ -195,6 +243,7 @@ export interface StoredRow {
   readonly role: string
   readonly url: string | undefined
   readonly status: string
+  readonly notes: string | undefined
 }
 
 /**
@@ -204,7 +253,7 @@ export interface StoredRow {
  * @param token Service-provisioned token, never supplied by the tool caller.
  * @param signal Cancellation from tool execution.
  * @param request HTTP transport.
- * @returns The stored company, role, URL and status; undefined when the tracker has no such row.
+ * @returns The stored company, role, URL, status and notes; undefined when the tracker has no such row.
  */
 export async function storedTrackerRow(
   id: string | undefined, token: string | undefined, signal: AbortSignal, request = fetch,
@@ -226,7 +275,8 @@ export async function storedTrackerRow(
     rows = shared.rows
   }
   const row = rows.find(candidate => candidate.id.toLowerCase() === id.toLowerCase())
-  return row === undefined ? undefined : { company: row.company, role: row.role, url: row.url ?? undefined, status: row.status }
+  if (row === undefined) return undefined
+  return { company: row.company, role: row.role, url: row.url ?? undefined, status: row.status, notes: row.notes ?? undefined }
 }
 
 /** Optional list filters; company, role and URL search every status. */

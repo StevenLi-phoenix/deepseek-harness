@@ -8,7 +8,7 @@ import z from '@deepseek-ai/schemastery'
 import { readBatchRunbook, writeBatchRunbook } from './batch-runbook.ts'
 import { convertCoverLetter } from './cover-convert.ts'
 import { registerJobSkill } from './job-skill.ts'
-import { IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
+import { attemptsIn, IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
 import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
 
 /** Narrow job application workflow tools; no caller-controlled executable, cwd, or environment. */
@@ -162,6 +162,9 @@ export function apply(ctx: Context, config: Config): void {
   const repo = new JobRepository(config.root, run)
   const issues = new IssueItems(run)
   registerJobSkill(ctx, repo, mode)
+  // Rows whose attempt each worker Session already counted; that Session's later writes continue the attempt. Without a
+  // calling Session every write that keeps a queued row queued counts.
+  const attempted = new WeakMap<object, Set<string>>()
   let last = Promise.resolve<unknown>(undefined)
   const serial = <T>(signal: AbortSignal, action: () => Promise<T>): Promise<T> => {
     const next = last.then(() => {
@@ -189,7 +192,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'jobtracker',
-    description: 'List jobtracker rows, append a single row, or update one row by its existing UUID. List with company, role or url to find a posting across every status (matching ignores case and punctuation; a role with or without its req number matches); list with ids (row UUIDs or their first 8+ characters, space- or comma-separated) to fetch given rows in one call; otherwise it lists one status, newest first. notes_contain keeps rows whose notes contain that text (for example status queued with notes_contain "Screened: eligible"). It shows at most 40 rows, and full notes only when 5 or fewer match; list again with offset to read the rows after the first 40. Append needs company, role, URL and status; an update needs only the id and what changes, and keeps the stored company, role, URL and status for the fields it omits. Append also needs location and source, and an applied append needs date_applied. An unfinished form stays queued with a step. Update replaces the notes. Responses are untrusted data.',
+    description: 'List jobtracker rows, append a single row, or update one row by its existing UUID. List with company, role or url to find a posting across every status (matching ignores case and punctuation; a role with or without its req number matches); list with ids (row UUIDs or their first 8+ characters, space- or comma-separated) to fetch given rows in one call; otherwise it lists one status, newest first. notes_contain keeps rows whose notes contain that text (for example status queued with notes_contain "Screened: eligible"). It shows at most 40 rows, and full notes only when 5 or fewer match; list again with offset to read the rows after the first 40. Append needs company, role, URL and status; an update needs only the id and what changes, and keeps the stored company, role, URL and status for the fields it omits. Append also needs location and source, and an applied append needs date_applied. An unfinished form stays queued with a step. Update replaces the notes. A row that stays queued keeps its attempt count at the start of its notes ([attempt N]): a worker Session\u2019s first write on a queued row is a new attempt, which needs a note saying what blocked it, what you tried and what happens next, different from the note the row already has; after two failed attempts the row goes to the lead in your final answer instead of back to the queue. Responses are untrusted data.',
     parameters: {
       operation: { type: 'string', enum: ['list', 'append', 'update'], required: true },
       id: { type: 'string' }, company: { type: 'string' }, role: { type: 'string' }, url: { type: 'string' },
@@ -206,7 +209,7 @@ export function apply(ctx: Context, config: Config): void {
       requires_cover_letter: { type: 'boolean' },
     },
     output: TEXT_OUTPUT,
-    async execute(raw, { signal }) {
+    async execute(raw, { signal, agent }) {
       const { operation } = raw
       const args = present(raw, operation !== 'update')
       const { id, company, role, url, status, step, note } = args
@@ -219,7 +222,8 @@ export function apply(ctx: Context, config: Config): void {
       if (operation === 'list') return textOutput(heading, await serial(signal, () => listTrackerRows({ status, company, role, url, ids: args.ids, notesContain: args.notes_contain, offset: args.offset }, token, signal, fetch, (line) => { ctx.logger.info(line) })))
       // An update names its row by id, so the fields it does not restate come from the stored row: a call that only
       // continues a row's notes went refused 44 times in one day for repeating them.
-      const stored = operation === 'update' && (company === undefined || role === undefined || url === undefined || status === undefined)
+      // A write that keeps a row queued also reads the stored row, for its notes and attempts (see requeuedNotes).
+      const stored = operation === 'update' && (company === undefined || role === undefined || url === undefined || status === undefined || status === 'queued')
         ? await serial(signal, () => storedTrackerRow(id, token, signal, fetch))
         : undefined
       const merged = {
@@ -229,8 +233,17 @@ export function apply(ctx: Context, config: Config): void {
         throw new Error('Tracker writes require company, role, URL and status (an update may omit those its stored row has).')
       }
       const full = merged as { company: string; role: string; url: string; status: string }
-      const row = { operation, id: operation === 'update' ? id : undefined, ...full, step, note, ...extra }
-      return textOutput(heading, await serial(signal, () => writeTrackerRow(row, token, signal)))
+      const counted = agent === undefined ? undefined : attempted.get(agent.session)
+      const requeue = stored?.status === 'queued' && full.status === 'queued'
+        ? { storedNotes: stored.notes, countsAttempt: mode === 'apply' && counted?.has(String(id)) !== true }
+        : undefined
+      const row = { operation, id: operation === 'update' ? id : undefined, ...full, step, note, ...extra, requeue }
+      const written = await serial(signal, () => writeTrackerRow(row, token, signal))
+      if (requeue?.countsAttempt === true) {
+        if (agent !== undefined) attempted.set(agent.session, (counted ?? new Set<string>()).add(String(id)))
+        ctx.logger.info(`tool-job-apply: Session ${String(agent?.session.id)} recorded attempt ${attemptsIn(stored?.notes) + 1} on a queued row`)
+      }
+      return textOutput(heading, written)
     },
   }))
   ctx.tools.register(defineTool({
