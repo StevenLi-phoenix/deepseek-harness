@@ -73,25 +73,6 @@ wait_healthy() {
 web_token() { /usr/bin/grep -a 'dsh web:' "$DSH_LOG" | tail -1 | sed -nE 's/.*[?&]token=([A-Za-z0-9_-]+).*/\1/p'; }
 operator_token() { /usr/bin/grep '^EVENT_INGEST_TOKEN_OPERATOR=' "$DSH_HOME/.env" | cut -d= -f2-; }
 
-# Ask the running process to reload what changed on disk, through the plugin manager: selecting the bundle that is already
-# selected changes nothing and reconciles the profile with disk. Returns 0 when it applied, 2 when the change waits for a restart,
-# 1 when it failed or could not be asked.
-reconcile() {
-  local response
-  response=$(api pluginManager/setBundleEnabled "{\"name\":\"$RECONCILE_BUNDLE\",\"enabled\":true}") || { log "the reconcile request failed"; return 1; }
-  printf '%s' "$response" | /usr/bin/python3 -I -c '
-import json, sys
-try:
-    result = json.load(sys.stdin)["result"]
-except (ValueError, KeyError, TypeError):
-    print("reconcile: unreadable answer"); sys.exit(1)
-if not result.get("ok"):
-    print("reconcile: refused:", str(result.get("error"))[:500]); sys.exit(1)
-change = result.get("value") or {}
-print("reconcile:", str({k: change.get(k) for k in ("application", "restartReason", "warnings", "failure", "error") if change.get(k)})[:800])
-sys.exit(0 if change.get("application") == "applied" and not change.get("restartReason") else 2 if change.get("application") == "restart-required" else 1)'
-}
-
 # The commit the running build runs: a hot deploy keeps the build directory, so its name stops telling.
 running_commit() { cat "$APPS/current/.hot-sha" 2>/dev/null || basename "$(readlink "$APPS/current")"; }
 

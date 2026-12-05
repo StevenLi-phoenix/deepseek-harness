@@ -2,8 +2,8 @@
 # What both DSH upgrade paths share: self-upgrade.sh on the mini and the container host's upgrade.sh
 # (container/systemd/dsh-event-upgrade.sh, installed beside this file as /usr/local/libexec/dsh-event/upgrade-common.sh).
 # They ask the running process through its Remote API which turns run, wait for them within a bound, and tell the main
-# agent the outcome with an `operator.dsh-upgrade` event. Sourced; the caller sets URL (the process's HTTP base), DRAIN_S and
-# DRAIN_POLL_S, and defines:
+# agent the outcome with an `operator.dsh-upgrade` event; both hot paths ask it to reload changed plugins (reconcile). Sourced;
+# the caller sets URL (the process's HTTP base), DRAIN_S, DRAIN_POLL_S and RECONCILE_BUNDLE, and defines:
 #   log <text>        one log line
 #   web_token         prints the first-login token of the running process, or fails
 #   operator_token    prints EVENT_INGEST_TOKEN_OPERATOR, or fails
@@ -50,6 +50,26 @@ for item in json.load(sys.stdin)["result"]["value"]["items"]:
         values = (item.get("projections") or {}).get("values") or {}
         counts[str(values.get("agentPreset") or "?")[:32]] += 1
 print("、".join("%s×%d" % pair for pair in counts.most_common()))' 2>/dev/null || true
+}
+
+# Ask the running process to reload what changed on disk, through the plugin manager: selecting the bundle that is already
+# selected (RECONCILE_BUNDLE, set by the caller) changes nothing and reconciles the profile with disk, and the framework's HMR
+# restarts the plugins whose files changed. Prints one `reconcile:` line with the outcome or the error. Returns 0 when it
+# applied, 2 when the change waits for a restart, 1 when it failed or could not be asked.
+reconcile() {
+  local response
+  response=$(api pluginManager/setBundleEnabled "{\"name\":\"$RECONCILE_BUNDLE\",\"enabled\":true}") || { echo "reconcile: the request failed"; return 1; }
+  printf '%s' "$response" | /usr/bin/python3 -I -c '
+import json, sys
+try:
+    result = json.load(sys.stdin)["result"]
+except (ValueError, KeyError, TypeError):
+    print("reconcile: unreadable answer"); sys.exit(1)
+if not result.get("ok"):
+    print("reconcile: refused:", str(result.get("error"))[:500]); sys.exit(1)
+change = result.get("value") or {}
+print("reconcile:", str({k: change.get(k) for k in ("application", "restartReason", "warnings", "failure", "error") if change.get(k)})[:800])
+sys.exit(0 if change.get("application") == "applied" and not change.get("restartReason") else 2 if change.get("application") == "restart-required" else 1)'
 }
 
 # Hold a restart for a grace period so short turns end on their own, then restart whatever still runs. Bounded at 10 minutes: the
