@@ -367,9 +367,10 @@ describe('a held courses sync with the goal service and driver', () => {
 
   it('ends a run at its round cap with what is still outstanding', async () => {
     const test = await mount(['first turn', 'round one'], 1)
-    await writeReport(report(new Date(Date.now() + 60_000).toISOString(), [CHANGED]))
-    test.deliver(SIX_HOURLY)
+    // The six-hour run is judged by its own report; the daily report beside it lists nothing.
+    await writeReport(report(new Date(Date.now() + 60_000).toISOString(), []))
     await writeFile(join(dir, 'collector-report-assignments.json'), JSON.stringify(report(new Date(Date.now() + 60_000).toISOString(), [CHANGED])))
+    test.deliver(SIX_HOURLY)
 
     const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
 
