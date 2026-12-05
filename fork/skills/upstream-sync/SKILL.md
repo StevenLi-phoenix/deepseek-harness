@@ -43,7 +43,7 @@ PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `
 
 ## 阶段三：落地（你做）
 
-判定只看一次 `Fork CI`：阶段二做完之后，`gh run list --workflow "Fork CI" --branch upstream-sync/<tag> --json headSha,status,conclusion,event` 里 `headSha` 等于 PR 当前 head 的最新一次。工作流推过提交时它是 `workflow_dispatch` 那次，没有要改的时候是你推送触发的 `pull_request` 那次。`headSha` 是旧 head 的 run，不管红绿都不算。
+判定只看一次 `Fork CI`：阶段二做完之后，`gh run list --workflow "Fork CI" --branch upstream-sync/<tag> --json headSha,status,conclusion,event` 里 `headSha` 等于 PR 当前 head 的最新一次。工作流推过提交时它是 `workflow_dispatch` 那次，没有要改的时候是你推送触发的 `pull_request` 那次。`headSha` 是旧 head 的 run，不管红绿都不算。工作流的推送还会在同一个 SHA 上留下一组 `conclusion` 为 `action_required` 的 `pull_request` run（机器人推送的 run 要人批准才跑），它们不是判定，也不用批准。
 
 - **CI 绿**：这次 run 成功（它的 `all checks passed` job 通过），就合并 PR（PR 上还会跑上游的 `Release (dsh)`、`Release (vendor)`、`CI Python`、`Build PR preview` 等，它们不决定合并），用合并提交（`gh pr merge --merge`）。不 squash、不 rebase、不 force-push：上游的历史要留在 `main` 上，下一次合并才有正确的 base。
 - **CI 红**：读这次 run 失败的 job 和日志，找到原因，在分支上修好再推（工作流会重新生成，再启动 CI）。跑一半 runner 掉了这类与代码无关的失败，重跑这次 run 失败的 job（`gh run rerun <id> --failed`）。

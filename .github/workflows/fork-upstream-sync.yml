@@ -17,6 +17,8 @@
 # newest Fork CI run whose headSha is the pull request's head (`gh run list --workflow "Fork CI" --branch <branch>
 # --json headSha,status,conclusion`): the dispatched run after a push here, the pull-request run when nothing needed
 # changing. A run for an older head never counts, so a push that lands meanwhile cannot be judged by a stale run.
+# GitHub records the workflow's push as `pull_request` runs concluded `action_required` (a bot's push waits for an
+# approval nobody gives); they never run and are not the verdict.
 #
 # Permissions: GITHUB_TOKEN is read-only except in two jobs that run no code from the branch: `push` (contents: write)
 # applies the regenerate job's patch with git and pushes it, and `verify` (actions: write) cancels and dispatches Fork
