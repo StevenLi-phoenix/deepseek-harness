@@ -34,7 +34,7 @@ ams ctl restart <id>
 
 ## 在 server 的容器里
 
-先看 `uname -s`：`Darwin` 是 mini，本技能照原样用；`Linux` 是 server 上的 docker 容器，DSH 现在跑在这里。上表的服务仍在 mini 上，由 mini 的 AMS 管，而容器里没有 mini 的文件：`/Users/Shared/ams-src`、`/Users/Shared/ams-apps`、`/Users/dsh-runtime/.ams`、`ams`、`launchctl` 和 mini 上的日志都不存在，你也没有到 mini 的 shell。`/Users/Shared/dsh/current` 在这里指向只读的镜像构建。
+先看 `uname -s`：`Darwin` 是 mini，本技能照原样用；`Linux` 是 server 上的 docker 容器，DSH 现在跑在这里。上表的服务仍在 mini 上，由 mini 的 AMS 管，而容器里没有 mini 的文件：`/Users/Shared/ams-src`、`/Users/Shared/ams-apps`、`/Users/dsh-runtime/.ams`、`ams`、`launchctl` 和 mini 上的日志都不存在，你也没有到 mini 的 shell。`/Users/Shared/dsh/current` 在这里指向 DSH 正在跑的只读构建（主机维护的 live 构建，或镜像自带的），你改不了它。
 
 容器里能做完的：
 
@@ -87,15 +87,19 @@ ams ctl start dsh-upgrade
 
 日志在 `/Volumes/MiniSSD/dsh-self/logs`，你的 shell 进不去，要看就让 Claude Code 或主人读。
 
-**`Linux`：server 上的容器。** 这里不构建：CI（`Fork image`）给每个推到 `main` 的提交建一个镜像，主机拉镜像、换掉容器。所以每次部署都是重启整个容器，连只改文档或 skill 也一样，没有热更新。
+**`Linux`：server 上的容器。** 容器和主机都不构建：主机上的部署单元看你请求的提交和正在跑的提交之间改了哪些文件（和 mini 同一套分类），走代价最低的那条路，结果里的 `path=` 告诉你走了哪条：
 
-请求写进 `/Users/dsh-runtime/.dsh/upgrade/request`：一行，你刚推的提交的完整 40 位 SHA。先写到同目录的 `request.new` 再改名过去，免得主机读到半个文件。写 `main` 也行，但它指的是 CI 最近建好的镜像，你刚推的提交多半还在构建，那样会部署旧版本或什么也不做。主机只认这两种写法，别的内容、链接、超长文件都会被拒。
+- **`no-build`（免构建）**：只改了文档、skill、`fork/deploy/` 下的脚本或 `fork/courses-collector/`。主机直接从 git 取这个提交的文件放进 DSH 正在跑的构建，重新链接 skill，大约一分钟内生效，不重启，你的回合和其他会话都不断。采集器仍按上表自己复制到 `~/opt/courses-collector`。
+- **`hot`（热更新）**：还改了能热替换的 fork 插件（`wechat`、`owner-relay`、`voice`、`presence`、`content-guard`、`event-console`、设置页等）。CI 的 `Fork hot plugins` 给每个推到 `main` 的提交打一个插件包，推送后大约 6 分钟主机拿到并校验，只替换改了的插件、让框架重新加载它们，进程不重启。新插件起不来，主机会把旧文件放回去重新加载，结果是 `rolled-back`，`message=` 里带加载错误。改的插件正被活着的 agent 用着（`tool-*`、`owner-memory`、`event-bus`、`qq`、`bili` 等）时，主机等回合结束后在新文件上重启容器，不等镜像。
+- **`restart`（换镜像重启）**：其他改动，包括框架、依赖、bundle 和 profile、`setup-profile.sh`、容器自己的文件（`fork/deploy/container/` 里进镜像的那些、`disk-watch.mjs`、home patch），以及不在 `main` 上的提交。等这个提交的镜像（CI 通常 15–35 分钟，最多等 45 分钟），最多等 10 分钟让回合结束，然后重启；新镜像起不来或不稳定会自动换回旧镜像。
 
-主机几秒内就把请求取走（文件消失），然后等这个提交的镜像出现（CI 通常 15–35 分钟，最多等 45 分钟），再像 mini 一样最多等 10 分钟让回合结束，然后重启；新镜像起不来或不稳定会自动换回旧镜像。重启会结束所有还在跑的回合（包括你的）、后台 job、monitor、shell、浏览器和 Claude Code 会话，所以写完请求就尽快结束当前回合，别在之后开始长任务。
+请求写进 `/Users/dsh-runtime/.dsh/upgrade/request`：一行，你刚推的提交的完整 40 位 SHA。先写到同目录的 `request.new` 再改名过去，免得主机读到半个文件。写 `main` 也行，它指 `origin/main` 的最新提交；主机只认这两种写法，别的内容、链接、超长文件都会被拒。
 
-结果除了事件，也写在 `/Users/dsh-runtime/.dsh/upgrade/result`（`outcome=` 一行说结局，`message=` 是同一句话）：`deployed` 和 `already-running` 是成了；`rejected` 是请求写错了；`image-timeout` 是镜像没建出来，去看 `gh run list --workflow "Fork image"`；`rolled-back` 是新版本没起来，旧版本还在跑，修好再推。主机上的日志你看不到，result 文件就是你能拿到的全部。
+主机几秒内就把请求取走（文件消失）。只有 `restart` 会打断回合：重启结束所有还在跑的回合（包括你的）、后台 job、monitor、shell、浏览器和 Claude Code 会话。重启前主机记下哪些会话的回合在跑，新版本（或回滚后的旧版本）健康后给每个会话发一条消息，让它从自己日志里的中断处接着做；父会话也被打断的子会话（subagent、job worker）不单独续，由父会话重新派发。这条消息来自部署主机，`turn-taint` 把续上的回合当作不是主人的，所以续上的回合做不了只有主人回合能做的事。收到它时先核对中断前做到哪一步、哪些外部操作已经做过，再接着做，别重做。会不会重启事先看不准，写完请求就尽快结束当前回合，别在之后开始长任务。
 
-请求几分钟后还在，说明主机这边还没接上这条路；发起后大约 75 分钟还没有结果，`result` 也不是你这个 SHA 的。两种情况都告诉主人：提交 `<sha>` 已推到 `main`，在等部署。
+结果除了事件，也写在 `/Users/dsh-runtime/.dsh/upgrade/result`（`outcome=` 一行说结局，`path=` 说走了哪条路，`message=` 是同一句话；重启打断了回合时还有 `cut=`、`resumed=`、`left-to-parent=`、`not-resumed=<会话>:<原因>`）：`deployed` 和 `already-running` 是成了；`rejected` 是请求写错了；`image-timeout` 是镜像没建出来，去看 `gh run list --workflow "Fork image"`；`failed` 且 `path=hot` 是插件包没通过校验，线上没动，去看 `gh run list --workflow "Fork hot plugins"`；`rolled-back` 是新版本没起来，旧版本还在跑，修好再推。`not-resumed` 里的会话没续上，按会话自己的日志判断要不要再做。主机上的日志你看不到，result 文件就是你能拿到的全部。
+
+请求几分钟后还在，说明主机这边还没接上这条路；发起后大约两小时还没有结果，`result` 也不是你这个 SHA 的。两种情况都告诉主人：提交 `<sha>` 已推到 `main`，在等部署。
 
 ### 主人身份运行的 App
 
