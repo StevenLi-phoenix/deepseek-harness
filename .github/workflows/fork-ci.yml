@@ -96,6 +96,7 @@ jobs:
           fork/deploy/check-prune-builds.sh
           fork/deploy/check-upstream-sync.sh
           fork/deploy/check-journal-gate.sh
+          python3 -I fork/deploy/host-services/host-services.py check
           fork/courses-collector/run-bs-tests.sh
 
   lint:

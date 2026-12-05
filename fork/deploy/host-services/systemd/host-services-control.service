@@ -1,0 +1,19 @@
+# Serves one request of .dsh/host-services/request (host-services.py serve): status, restart or deploy of an allow-listed
+# service of the host-services compose project, with a health check and rollback. Started by host-services-control.path.
+[Unit]
+Description=Status, restart or deploy of a host-services service on DSH's request
+After=docker.service
+# A burst of bad requests must not leave later good ones unserved.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/host-services/host-services.env
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/host-services/host-services.py serve
+StateDirectory=host-services
+StateDirectoryMode=0700
+# A cold image build (25 min at most) and two health waits.
+TimeoutStartSec=45min
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

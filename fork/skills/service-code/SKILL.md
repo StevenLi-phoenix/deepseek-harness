@@ -1,6 +1,6 @@
 ---
 name: service-code
-description: 修改并上线 mini 上服务和主人 App 的代码：发现或被告知 bili-svc、烤肉（kaorou）、autocut、asr、kaorou-potoken、global-awareness、AMS/intake、disk-watch、qq-recorder、DSH 自身、QuotaPulse 的 bug 或要加功能，“真正能修的只有源头那边”时用。告诉你每个服务的源码在哪、怎么测、怎么部署、怎么回滚。你有这些服务的代码写权限，不用等主人动手。
+description: 修改并上线 mini 和 server 上服务和主人 App 的代码：发现或被告知 bili-svc、烤肉（kaorou）、autocut、asr、kaorou-potoken、global-awareness、AMS/intake、disk-watch、qq-recorder、DSH 自身、QuotaPulse 的 bug 或要加功能，“真正能修的只有源头那边”时用。告诉你每个服务的源码在哪、怎么测、怎么部署、怎么回滚。你有这些服务的代码写权限，不用等主人动手。
 ---
 
 # 改服务代码
@@ -16,7 +16,7 @@ description: 修改并上线 mini 上服务和主人 App 的代码：发现或�
 | `autocut-worker` | `/Users/Shared/ams-src/autocut`（`feat/dsh-integration`，GitHub） | 在该目录跑 `deploy/ams-deploy.sh`；重启会杀在跑的流水线，先确认没有 |
 | `asr` | `/Users/Shared/ams-src/asr-service`（`main`，无 GitHub） | `cp asr_service.py phm_registry.py sdk.py /Users/Shared/ams-apps/asr-service/`，再重启 |
 | `kaorou-potoken` | `/Users/Shared/ams-src/bgutil-ytdlp-pot-provider`（第三方上游） | `rsync -rlpc --delete server/ /Users/Shared/ams-apps/bgutil-pot/server/`，再重启 |
-| `global-awareness` | `/Users/dsh-runtime/services/globalAwarness`（无 GitHub） | `pnpm -C apps/web build:check && pnpm -C apps/server build:node`，再重启 |
+| `global-awareness`（在 server 上，不在 mini） | GitHub `StevenLi-phoenix/global-awareness`（私有，`main`）；你的克隆放 `~/src/global-awareness` | 推到 `main` 就是部署：server 两分钟内构建、上线、做健康检查，不健康自动回滚；见下方“server 上的服务” |
 | `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
 | `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
@@ -38,10 +38,21 @@ ams ctl restart <id>
 
 容器里能做完的：
 
-- **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`、`global-awareness`）在这里拿不到源码。
+- **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`）在这里拿不到源码。
 - **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`${VLLM_DIGEST_URL%/v1}/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
 
 - **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
+
+### server 上的服务（host-services）
+
+`global-awareness` 跑在 server 上 docker compose 项目 `host-services` 里，归你管：读日志、重启、部署、回滚都由你在容器里做完，不交给主人，修复的结论不写 `needs-owner`。以后从 mini 迁来的服务也进这里，`~/.dsh/host-services/` 下有哪个服务的目录，它就在 server 上。
+
+- **状态和日志**：`~/.dsh/host-services/<服务>/status`（容器状态、健康、正在跑的提交 `revision`、重启次数、内存）和 `~/.dsh/host-services/<服务>/log`（最近 300 行日志，密钥已遮掉），主机每分钟刷新一次。
+- **操作**：往 `~/.dsh/host-services/request` 写一行，先写 `request.new` 再 `mv` 成 `request`。只认三种：`status <服务>`、`restart <服务>`、`deploy <服务> <40 位完整提交 SHA>`；别的写法、不在名单上的服务都会被拒绝并记录。主机做完把结果写进 `~/.dsh/host-services/result`（`request=`、`outcome=`、`message=` 等行），一次只处理一个请求；写完等 `request` 文件消失、`result` 里的 `request=` 是你那一行，再读 `outcome`。
+- **结果**：`deployed`、`already-running`、`restarted`、`status` 是成功；`build-failed`（镜像没建成，线上没动）、`rolled-back`（新版本不健康，已回到上一版）、`rollback-failed`、`restart-unhealthy`、`unknown-commit`（提交还没推上去）、`failed`、`rejected` 都要你接着处理。部署和重启的结果另有事件进通知台，失败的进修复队列。
+- **部署**：在 `~/src/<仓库>` 改、测、推到 `main` 即可，主机每分钟查一次 `main`，新提交两分钟内上线（`git archive` 后用仓库里的 `Dockerfile` 构建，健康检查过了还要稳定 30 秒）。部署失败的提交不会自动重试：推一个修好的提交，或用 `deploy` 请求指定提交。回滚 = `deploy <服务> <上一个好的 SHA>`，或 `git revert` 后推上去。
+- **验收**：`result` 是 `deployed` 只说明进程起来了、`/health` 回 200；服务做没做成事要看它的产出。`global-awareness` 看 `https://global.tailc2559b.ts.net/layers` 里各图层的 `updatedAt` 和 `count` 有没有按各自的周期前进（`opensky-flights`、`digitraffic-ships` 每 5 分钟，`aisstream-ships`、`wikipedia-edits` 是持续的流）。
+- 配置（环境变量、内存上限）和密钥在主机上（`/srv/host-services/compose.yaml`、`/etc/host-services/<服务>.env`），你改不了；需要改时写清改什么、为什么，交给主人。
 
 做不到的：读 AMS 状态和服务日志，部署、重启或回滚 mini 上的服务。碰到这一步时，做完 = 能做的都做完（修复已推到默认分支、测试通过、health 现状查过），记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：一条消息写清服务、证据（health 的返回、告警的关键行、提交）和需要在 mini 上做的那一步（例如“在 mini 上部署 `<repo>` 的 `<commit>` 并重启 `<id>`”）。同一件事不重试、不重复报；之后同一原因的告警，台账里已有就不再报。要不要给容器开一条到 mini 的通道由主人决定，你不去找 ssh 密钥、改网络或给自己加权限。
 

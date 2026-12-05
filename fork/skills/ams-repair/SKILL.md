@@ -53,12 +53,19 @@ description: 常驻服务故障的自动修复：`repair` 订阅把 AMS 告警�
 
 ## 在 server 的容器里
 
-`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里，告警说的服务大多仍在 mini 上。台账照旧在 `/Users/dsh-runtime/logs/`。读不到的是 mini 上的东西：AMS 状态（`ams ctl status`、`/Users/dsh-runtime/.ams`）、服务日志、`/Users/Shared/ams-src`；也部署、重启不了 mini 上的服务，`dsh-upgrade` 同样是 mini 的。
+`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里。告警说的服务分两种：server 上的（`host.services.finding`，现在是 `global-awareness`）由你修完，mini 上的（`host.ams.finding`、`host.dsh.finding` 里的其他服务）仍由 mini 的 AMS 管。台账照旧在 `/Users/dsh-runtime/logs/`。读不到的是 mini 上的东西：AMS 状态（`ams ctl status`、`/Users/dsh-runtime/.ams`）、服务日志、`/Users/Shared/ams-src`；也部署、重启不了 mini 上的服务，`dsh-upgrade` 同样是 mini 的。
 
 - 证据只用这里拿得到的：事件正文，以及经服务地址查到的 health（地址和路径见 `service-code` 的“在 server 的容器里”）。
 - 能修的修到能做到的最远处：在有 GitHub 远程的克隆里改、补测试、推到默认分支。上线和复查要 mini 时，结论 `needs-owner`，台账那一行写清提交、证据和要在 mini 上做的那一步。
 - 这件事只报一次，一条消息写清服务、证据和 mini 上的那一步（第 5 节）。同一根因的发现再来，台账里已有这条 `needs-owner` 而 mini 那一步还没做时，不重试、不另记一行、不再报。
 - DSH 自身的上线按 `service-code` 的“部署 DSH 自己”。
+
+server 上的服务（`host.services.finding`，标题以 `[服务不健康]`、`[反复重启]`、`[新问题]`、部署结果或 `[已恢复]` 开头）是你的，修复全程在容器里做完，结论不写 `needs-owner`：
+
+- 证据：`~/.dsh/host-services/<服务>/status` 和 `/log`；要最新的就写 `status <服务>` 请求（请求和结果的写法见 `service-code` 的“server 上的服务”）。
+- 修：进程卡住、健康检查失败而代码没问题时，`restart <服务>`；代码缺陷就在 `~/src/<仓库>` 改、补测试、推到 `main`，等 `result` 或事件说 `deployed`。`rolled-back`、`build-failed` 说明这次修法没上线，接着修再推；要退回旧版本写 `deploy <服务> <旧 SHA>`。
+- 复查照第 3 节量产出，`global-awareness` 的产出是 `/layers` 里各图层的 `updatedAt` 和 `count` 按周期前进。
+- `[已恢复]` 只说明问题没再出现：台账里对应的那行若是 `fixed-unverified`，按产出复查后改成 `fixed`；没有对应的行就记一行 `wontfix`（自愈）。
 
 ## 5. 汇报
 

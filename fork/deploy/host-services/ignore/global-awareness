@@ -1,0 +1,10 @@
+# Log lines of global-awareness that are not findings (fork/deploy/RUNBOOK.md, "Host services"). Installed as
+# /etc/host-services/ignore/global-awareness. One Python regular expression per line, searched in "<level> <msg> (src=<src>)".
+# Transient upstream trouble the next scheduled run retries, carried over from the mini's ga-watch journal rules.
+^warn dropped invalid upstream items\b
+^warn stream ended by upstream\b
+^warn upstream http error\b
+^warn gdelt-geo: newest slots all unavailable, walking back\b
+^warn gdelt-geo: slot unavailable
+# Sources whose key this host does not have (CLOUDFLARE_API_TOKEN, WINDY_WEBCAMS_KEY, the OpenAQ key): they fail every run.
+^(warn|error) source failed \(src=(cloudflare-radar|windy-webcams|openaq[a-z-]*)\)
