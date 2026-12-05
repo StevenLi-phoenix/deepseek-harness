@@ -490,6 +490,10 @@ export class AuditLog {
       lastActivityAt: now,
       actions: [],
     }
+    if (session !== current) {
+      // An idle Session's audit is finished; only the open ones stay in memory.
+      for (const [owner, live] of this.#live) if (now - live.lastActivityAt >= SESSION_IDLE_MS) this.#live.delete(owner)
+    }
     this.#live.set(note.owner, session)
     session.actions.push({ t: now, tool: note.tool, label: note.label, tab: note.tab })
     session.lastActivityAt = now

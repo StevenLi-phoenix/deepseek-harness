@@ -105,7 +105,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('closes a denied popup without
       debug: () => {}, info: () => {}, warn: (format, ...args: unknown[]) => { warnings.push([format, ...args].map(String).join(' ')) },
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1,MAP mail.google.com 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1,MAP mail.google.com 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
     })
@@ -196,7 +196,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('refuses a full strip of worki
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -257,7 +257,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('evicts enough idle job tabs t
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       isSessionRunning: session => running.has(session),
@@ -301,7 +301,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('honors the configured cap wit
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       isSessionRunning: session => session === 'busy',
@@ -347,7 +347,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('keeps a working Session’s p
       debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -430,7 +430,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('can evict an unclaimed blank 
       debug: () => {}, info, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -515,7 +515,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('reads employer links from eve
       debug: () => {}, info: (format, ...args: unknown[]) => { infos.push([format, ...args].map(String).join(' ')) }, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
       now: () => clock,
@@ -915,7 +915,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('ranks a job tab no call has u
       debug: () => {}, info: () => {}, warn: () => {},
     }, new ActionGuard(), {
       launch: async (profile, options) => await chromium.launchPersistentContext(profile, { ...options,
-        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server'],
+        args: ['--host-resolver-rules=MAP *.example.test 127.0.0.1', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic'],
       }),
       probe: { listProcesses: async () => [] },
     })
