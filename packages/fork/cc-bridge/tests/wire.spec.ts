@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { addressPath, buildFrame, encodeAddress, escapeBody, keyPath, parseWrapper, readPeerToken, wrapMessage } from '../src/wire.ts'
+import { addressPath, buildFrame, encodeAddress, escapeBody, keyPath, parseWrapper, pidDomain, readPeerToken, wrapMessage } from '../src/wire.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -60,5 +60,26 @@ describe('wire', () => {
     const frame = buildFrame('hi', 'uds:/a.sock', 'dsh-agent')
     expect(frame).toMatchObject({ msgV: 1, type: 'user', priority: 'next', from: 'uds:/a.sock' })
     expect(parseWrapper((frame['message'] as { content: string }).content)?.body).toBe('hi')
+  })
+})
+
+describe('pidDomain', () => {
+  it('is darwin on macOS, as Claude Code writes it there', async () => {
+    expect(await pidDomain('darwin')).toBe('darwin')
+  })
+
+  it('joins the machine id and the pid namespace on Linux, as Claude Code compares them', async () => {
+    expect(await pidDomain('linux', () => Promise.resolve('abc123\n'), () => Promise.resolve('pid:[4026532549]'))).toBe('linux:abc123:pid:[4026532549]')
+  })
+
+  it('leaves an unreadable machine id or namespace empty, as in a container without /etc/machine-id', async () => {
+    const missing = (): Promise<string> => Promise.reject(new Error('ENOENT'))
+    expect(await pidDomain('linux', missing, () => Promise.resolve('pid:[1]'))).toBe('linux::pid:[1]')
+    expect(await pidDomain('linux', missing, missing)).toBe('linux::')
+  })
+
+  it('reads this host by default', async () => {
+    expect(await pidDomain()).toMatch(process.platform === 'linux' ? /^linux:[0-9a-f]*:pid:\[\d+\]$/u : /^darwin$/u)
+    expect(await pidDomain('linux')).toMatch(/^linux:[0-9a-f]*:(?:pid:\[\d+\])?$/u)
   })
 })

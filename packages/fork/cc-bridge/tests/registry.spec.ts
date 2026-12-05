@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { Registry, processStart, publicView, type StartOf } from '../src/registry.ts'
+import { Registry, procProcessStart, procStatStart, processStart, psProcessStart, publicView, startReader, type StartOf } from '../src/registry.ts'
 
 const roots: string[] = []
 afterEach(() => {
@@ -157,12 +157,25 @@ describe('Registry.resolve', () => {
 })
 
 describe('processStart', () => {
-  it('reads the start time of a running process', async () => {
-    expect(await processStart(process.pid)).toMatch(/\d{4}$/u)
+  it('reads the start time of a running process the way Claude Code writes it on this platform', async () => {
+    expect(await processStart(process.pid)).toMatch(process.platform === 'linux' ? /^\d+$/u : /\d{4}$/u)
   })
 
   it('resolves undefined for a pid that does not exist', async () => {
     expect(await processStart(2 ** 31 - 2)).toBeUndefined()
+    expect(await psProcessStart(2 ** 31 - 2)).toBeUndefined()
+    expect(await procProcessStart(2 ** 31 - 2)).toBeUndefined()
+  })
+
+  it('uses /proc on Linux and ps elsewhere', () => {
+    expect(startReader('linux')).toBe(procProcessStart)
+    expect(startReader('darwin')).toBe(psProcessStart)
+  })
+
+  it('takes the 22nd field of /proc/<pid>/stat, after a command name that holds spaces and parentheses', () => {
+    const fields = Array.from({ length: 30 }, (_, index) => String(index + 3))
+    expect(procStatStart(`16621 (claude (a) b) ${fields.join(' ')}`)).toBe('22')
+    expect(procStatStart('16621 (claude) S 1')).toBeUndefined()
   })
 })
 

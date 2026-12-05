@@ -25,7 +25,7 @@ export function plain(text: string, limit: number): string {
 export function senderLabel(from: SessionView): string {
   const name = plain(from.name, 80)
   const where = from.cwd === undefined ? '' : ` working in ${plain(from.cwd, 120)}`
-  return `a Claude Code session on this Mac named "${name}" (pid ${String(from.pid)}${where}), the owner's own coding agent running in the owner's account`
+  return `a Claude Code session on this host named "${name}" (pid ${String(from.pid)}${where}), the owner's own coding agent running in the owner's account`
 }
 
 /**

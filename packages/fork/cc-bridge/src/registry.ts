@@ -1,7 +1,7 @@
 /**
  * The Claude Code sessions of this account, read from `~/.claude/sessions/<pid>.json`. A record counts
- * when its process is alive and its start time equals `ps -o lstart=` under `LC_ALL=C TZ=UTC`, the
- * liveness test Claude Code itself uses.
+ * when its process is alive and its start time equals the `procStart` Claude Code wrote, read the way
+ * Claude Code reads it on this platform (`processStart`).
  */
 
 import { execFile } from 'node:child_process'
@@ -31,16 +31,53 @@ export interface SessionRecord extends SessionView {
 export type StartOf = (pid: number) => Promise<string | undefined>
 
 /**
- * `ps -o lstart=` for one pid, or undefined when it does not exist.
- * @param pid - process id to look up.
- * @returns the trimmed `lstart` text (UTC, C locale), or undefined when `ps` fails or prints nothing.
+ * The start time of a process as Claude Code records it on Linux: the 22nd field of `/proc/<pid>/stat`
+ * (clock ticks after boot), counted after the parenthesised command name, which may hold spaces.
+ * @param stat - the text of `/proc/<pid>/stat`.
+ * @returns the field, or undefined when the text has fewer fields.
  */
-export const processStart: StartOf = pid => new Promise((resolve) => {
+export function procStatStart(stat: string): string | undefined {
+  const field = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  return field === undefined || field === '' ? undefined : field
+}
+
+/**
+ * `ps -o lstart=` for one pid under `LC_ALL=C TZ=UTC`, Claude Code's `procStart` on macOS.
+ * @param pid - process id to look up.
+ * @returns the trimmed `lstart` text, or undefined when `ps` fails or prints nothing.
+ */
+export const psProcessStart: StartOf = pid => new Promise((resolve) => {
   execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' }, timeout: 2000 }, (error, stdout) => {
     const text = stdout.trim()
     resolve(error === null && text !== '' ? text : undefined)
   })
 })
+
+/**
+ * Claude Code's `procStart` on Linux, from `/proc/<pid>/stat`.
+ * @param pid - process id to look up.
+ * @returns the start field, or undefined when the process does not exist.
+ */
+export const procProcessStart: StartOf = async (pid) => {
+  try {
+    return procStatStart(await readFile(`/proc/${String(pid)}/stat`, 'utf8'))
+  } catch (_error) {
+    // ENOENT: no such process; any other read failure leaves the start unknown, so the record does not count.
+    return undefined
+  }
+}
+
+/**
+ * How Claude Code reads a process start time on a platform.
+ * @param platform - a `process.platform` value.
+ * @returns `procProcessStart` on Linux, `psProcessStart` elsewhere.
+ */
+export function startReader(platform: NodeJS.Platform): StartOf {
+  return platform === 'linux' ? procProcessStart : psProcessStart
+}
+
+/** The start time of a process in the form Claude Code writes as `procStart` on this platform; undefined when it does not exist. */
+export const processStart: StartOf = startReader(process.platform)
 
 /** Kinds that take messages from the agent; daemons and spares do not. */
 const LISTABLE = new Set(['interactive', 'bg'])

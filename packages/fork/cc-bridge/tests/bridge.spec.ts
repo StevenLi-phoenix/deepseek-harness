@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -9,7 +9,7 @@ import { PeerHub } from '../src/hub.ts'
 import { processStart } from '../src/registry.ts'
 import { resolveSessionsDir, senderLabel, sessionForModel } from '../src/session-text.ts'
 import { parseWrapper } from '../src/wire.ts'
-import { FakeSession, fakeTmux, tempDirs, until } from './helpers.ts'
+import { FakeSession, fakeClaude, fakeTmux, tempDirs, until } from './helpers.ts'
 
 const contexts: Context[] = []
 const cleanups: (() => Promise<void> | void)[] = []
@@ -30,6 +30,8 @@ interface Options {
 
 async function mount(options: Options = {}) {
   const dirs = tempDirs()
+  const claude = fakeClaude()
+  cleanups.push(() => { rmSync(claude.root, { recursive: true, force: true }) })
   const session = new FakeSession(dirs.socks, dirs.sessionsDir, 'worker')
   await session.start({ procStart: await processStart(session.pid) })
   cleanups.push(async () => { await session.stop(); rmSync(dirs.root, { recursive: true, force: true }) })
@@ -47,10 +49,10 @@ async function mount(options: Options = {}) {
   if (notifier !== null) ctx.provide('ownerNotifier', notifier as never)
   const config: Bridge.Config = {
     enabled: true, stateDir: dirs.stateDir, sessionsDir: dirs.sessionsDir, peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
-    spawn: true, tmux: '/nonexistent/tmux', commandPath: '/usr/bin:/bin', command: '/nonexistent/claude', workDir: dirs.root, model: 'sonnet', maxSessions: 3, ...options.config,
+    spawn: true, tmux: '/nonexistent/tmux', commandPath: '/usr/bin:/bin', command: claude.path, workDir: dirs.root, model: 'sonnet', maxSessions: 3, ...options.config,
   }
   await ctx.plugin(Bridge, config)
-  await until(() => logs.some(line => line.includes('inbox ')))
+  await until(() => logs.some(line => line.includes('inbox ')), 10_000)
   const call = async (
     agent: unknown,
     name: string,
@@ -67,7 +69,7 @@ async function mount(options: Options = {}) {
     // The runtime replaces the result of an aborted call with its own `Error: ...` text.
     return block.text.startsWith('Error: ') ? { error: block.text } : JSON.parse(block.text) as Record<string, unknown>
   }
-  return { ctx, session, dirs, told, logs, call, inbox: `${dirs.stateDir}/cc.sock` }
+  return { ctx, session, dirs, told, logs, call, claude, inbox: `${dirs.stateDir}/cc.sock` }
 }
 
 describe('cc tools', () => {
@@ -163,7 +165,7 @@ describe('inbound messages', () => {
     const { inbox, session, told } = await mount()
     await session.sendTo(inbox, 'the build is green; anything else?')
     await until(() => told.length === 1)
-    expect(told[0]!.from).toBe(`a Claude Code session on this Mac named "worker" (pid ${String(process.ppid)} working in /work/app), the owner's own coding agent running in the owner's account`)
+    expect(told[0]!.from).toBe(`a Claude Code session on this host named "worker" (pid ${String(process.ppid)} working in /work/app), the owner's own coding agent running in the owner's account`)
     // The chat Session marks the turn it starts as not the owner's, by this origin.
     expect(told[0]!.origin).toBe('cc')
     expect(told[0]!.text).toContain('not from the owner')
@@ -272,14 +274,73 @@ describe('cc_start', () => {
     expect(tmux.sessions()).toEqual(['worker'])
   })
 
-  it('refuses a relative commandPath entry or tmux path before it mounts anything', () => {
+  it('refuses a relative commandPath entry or tmux path before it mounts anything', async () => {
     const config = (changed: Partial<Bridge.Config>): Bridge.Config => ({
       enabled: true, stateDir: '/s', sessionsDir: '', peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
       spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command: '/c', workDir: '/w', model: 'sonnet', maxSessions: 3, ...changed,
     })
-    expect(() => { Bridge.apply(new Context(), config({ commandPath: '/usr/bin:bin' })) })
-      .toThrow('cc-bridge: commandPath entry "bin" must be an absolute directory')
-    expect(() => { Bridge.apply(new Context(), config({ tmux: 'bin/tmux' })) }).toThrow('cc-bridge: tmux "bin/tmux" must be an absolute path or a bare name')
+    await expect(Bridge.apply(new Context(), config({ commandPath: '/usr/bin:bin' })))
+      .rejects.toThrow('cc-bridge: commandPath entry "bin" must be an absolute directory')
+    await expect(Bridge.apply(new Context(), config({ tmux: 'bin/tmux' }))).rejects.toThrow('cc-bridge: tmux "bin/tmux" must be an absolute path or a bare name')
+  })
+
+  it('says plainly that the login stopped working, starts nothing, and asks for the owner', async () => {
+    const { call, logs, tmux, claude } = await mountWithTmux()
+    claude.setLogin('expired')
+    const result = await call(CHAT, 'cc_start', { name: 'worker' })
+    expect(result).toEqual({
+      error: 'Claude Code on this host is not signed in, or its login no longer works (Claude Code 2.1.314 could not answer a request (exit 1: '
+        + 'Failed to authenticate: OAuth session expired and could not be refreshed)). Only the owner can fix this. Tell the owner once, in your answer, '
+        + 'what is missing; do not call cc_start again for it until the owner says it is fixed.',
+    })
+    expect(tmux.sessions()).toEqual([])
+    expect(logs).toContainEqual(expect.stringContaining('cc_start "worker" not started: Claude Code on this host is not signed in'))
+    expect(claude.calls()).toContainEqual('-p --model sonnet --no-session-persistence Reply with exactly: OK')
+  })
+
+  it('says plainly that Claude Code is gone when it disappears after mount', async () => {
+    const { call, claude } = await mountWithTmux()
+    rmSync(claude.path)
+    const gone = /^Claude Code is not installed or does not run on this host \(.*--version exited 127: .*\)\. Only the owner can fix/u
+    expect(await call(CHAT, 'cc_start', { name: 'worker' })).toMatchObject({ error: expect.stringMatching(gone) as string })
+  })
+})
+
+describe('when Claude Code cannot serve the bridge at mount', () => {
+  async function mountBare(command: string) {
+    const dirs = tempDirs()
+    cleanups.push(() => { rmSync(dirs.root, { recursive: true, force: true }) })
+    const ctx = new Context()
+    contexts.push(ctx)
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (m) => { logs.push(m.args.map(String).join(' ')) } })
+    ctx.provide('systemPrompt', { tools: () => () => {} } as never)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolRegistry)
+    await ctx.plugin(Bridge, {
+      enabled: true, stateDir: dirs.stateDir, sessionsDir: dirs.sessionsDir, peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
+      spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command, workDir: dirs.root, model: 'sonnet', maxSessions: 3,
+    })
+    await until(() => logs.some(line => line.includes('are not offered')), 10_000)
+    return { ctx, logs, dirs }
+  }
+
+  it('offers no tool and logs that Claude Code does not run', async () => {
+    const { ctx, logs, dirs } = await mountBare('/nonexistent/claude-dsh')
+    expect(ctx.tools.getAll().map(schema => schema.name).filter(name => name.startsWith('cc_'))).toEqual([])
+    expect(logs).toContainEqual(expect.stringContaining('cc-bridge: Claude Code is not installed or does not run on this host (/nonexistent/claude-dsh --version exited 127'))
+    expect(existsSync(dirs.stateDir)).toBe(false)
+  })
+
+  it('offers no tool and logs that the service account is not signed in', async () => {
+    const claude = fakeClaude()
+    cleanups.push(() => { rmSync(claude.root, { recursive: true, force: true }) })
+    claude.setLogin('signed-out')
+    const { ctx, logs } = await mountBare(claude.path)
+    expect(ctx.tools.getAll().map(schema => schema.name).filter(name => name.startsWith('cc_'))).toEqual([])
+    expect(logs).toContainEqual(expect.stringContaining(
+      'cc-bridge: Claude Code on this host is not signed in, or its login no longer works (Claude Code 2.1.314 reports no login for',
+    ))
   })
 
   it('sends the first task once the session is up', async () => {
