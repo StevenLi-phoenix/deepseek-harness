@@ -168,9 +168,20 @@ print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/s
     [[ "$url" != */subagents/prompt ]] || route=subprompt
     python3 -c 'import json,sys
 r = json.loads(sys.argv[1])["payload"]["args"]["request"]
-print(sys.argv[2], r.get("sessionId") or r.get("childSessionId"), r["requestId"], r.get("mode") or r.get("delivery"), r["content"][0]["text"].replace("\n", " "))' "$data" "$route" >>"$FAKE/calls"
+sid = r.get("sessionId") or r.get("childSessionId")
+if r["content"]:
+    print(sys.argv[2], sid, r["requestId"], r.get("mode") or r.get("delivery"), r["content"][0]["text"].replace("\n", " "))
+else:
+    print("activate", sid, r["mode"])' "$data" "$route" >>"$FAKE/calls"
     sid=$(python3 -c 'import json,sys; r = json.loads(sys.argv[1])["payload"]["args"]["request"]; print(r.get("sessionId") or r.get("childSessionId"))' "$data")
-    if [ "$route" = prompt ] && awk -v id="$sid" '$1 == id && $2 != "-" { found = 1 } END { exit !found }' "$FAKE/sessions" 2>/dev/null; then
+    # An empty steer loads the Session and is refused, as session/prompt does; the subagent route delivers only through a
+    # loaded tree root (a child's parent here), as after a restart.
+    if [ "$route" = prompt ] && python3 -c 'import json,sys; r = json.loads(sys.argv[1])["payload"]["args"]["request"]; sys.exit(0 if r["mode"] == "steer" and not r["content"] else 1)' "$data"; then
+      echo "$sid" >>"$FAKE/live-roots"
+      echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","details":{"reason":"NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT"}}}}'
+    elif [ "$route" = subprompt ] && ! grep -qxF "$(awk -v id="$sid" '$1 == id { print $2 }' "$FAKE/sessions")" "$FAKE/live-roots" 2>/dev/null; then
+      echo '{"result":{"ok":false,"error":{"code":"subagent/delivery-unavailable","message":"subagent tree root is not live"}}}'
+    elif [ "$route" = prompt ] && awk -v id="$sid" '$1 == id && $2 != "-" { found = 1 } END { exit !found }' "$FAKE/sessions" 2>/dev/null; then
       echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"owned by subagent routing"}}}'
     elif grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
       echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"busy"}}}'
@@ -522,6 +533,8 @@ serve resume DRAIN_S=0
 [ "$(count '^prompt ')" = 1 ] && [ "$(count '^subprompt ')" = 1 ] && ! called 'prompt child-b' && ! called '^prompt child-c' \
   || fail "each resumable Session must be prompted exactly once, a subagent through the subagent route"
 grep -q '^subprompt child-c untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a subagent's resumption must be a queued subagent delivery"
+[ "$(line_of '^activate idle-parent steer')" -lt "$(line_of '^subprompt child-c')" ] && ! called '^activate root-a' \
+  || fail "a subagent's idle tree root must be loaded, by a refused empty steer, before the delivery; a root Session needs none"
 [ "$(line_of '^prompt root-a')" -gt "$(line_of 'systemctl restart')" ] || fail "the Sessions must be prompted after the restart"
 grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a resumption must be a queued prompt that turn-taint reads as untrusted, saying why"
 titles | grep -q '重启打断了 4 个回合.*已让 2 个会话' || fail "the report must say how many turns were cut and resumed: $(titles)"

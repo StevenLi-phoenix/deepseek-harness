@@ -96,13 +96,23 @@ drain_turns() {
 }
 
 # Append to <file> the Sessions whose turns run now, which the coming restart ends, as
-# `<session id> <parent id or -> <preset> <root|subagent>` lines; a Session already listed stays listed once. The ids are the
-# process's own Remote API answer; a Session whose id holds other characters than letters, digits and `_.:-` is listed under
-# the id `-` and is never prompted. usage: record_cut <file>
+# `<session id> <parent id or -> <preset> <root|subagent> <tree root id or ->` lines (the tree root is the subagent's top
+# ancestor, found through the listed parents); a Session already listed stays listed once. The ids are the process's own
+# Remote API answer; a Session whose id holds other characters than letters, digits and `_.:-` is listed under the id `-` and
+# is never prompted. usage: record_cut <file>
 record_cut() {
   api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
 import json, re, sys
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+items = json.load(sys.stdin)["result"]["value"]["items"]
+parents = {str(item.get("sessionId")): str(item.get("parentSessionId") or "") for item in items}
+def tree_root(sid):
+    for _ in range(32):
+        parent = parents.get(sid, "")
+        if not parent:
+            return sid
+        sid = parent
+    return ""
 path = sys.argv[1]
 try:
     with open(path) as handle:
@@ -113,7 +123,7 @@ known = set(recorded) - {"-"}
 # Unreadable ids cannot be told apart, so a later restart of the same run lists only as many more as it sees beyond them.
 unreadable = -recorded.count("-")
 with open(path, "a") as out:
-    for item in json.load(sys.stdin)["result"]["value"]["items"]:
+    for item in items:
         if not item.get("running"):
             continue
         sid = str(item.get("sessionId") or "")
@@ -121,6 +131,8 @@ with open(path, "a") as out:
         parent = parent if parent == "-" or ID.fullmatch(parent) else "-"
         preset = re.sub(r"[^A-Za-z0-9_.-]", "", str(((item.get("projections") or {}).get("values") or {}).get("agentPreset") or ""))[:32]
         kind = "subagent" if item.get("origin") == "subagent" else "root"
+        root = tree_root(sid) if kind == "subagent" else ""
+        root = root if root and root != sid and ID.fullmatch(root) else "-"
         if not ID.fullmatch(sid):
             unreadable += 1
             if unreadable <= 0:
@@ -128,7 +140,7 @@ with open(path, "a") as out:
             sid = "-"
         elif sid in known:
             continue
-        out.write("%s %s %s %s\n" % (sid, parent, preset or "?", kind))
+        out.write("%s %s %s %s %s\n" % (sid, parent, preset or "?", kind, root))
         known.add(sid)' "$1" || log "could not list the running turns before the restart"
 }
 
@@ -137,14 +149,29 @@ with open(path, "a") as out:
 # from this prompt. Either way a resumed turn has no owner-only rights the cut one may have had.
 RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的部署重启打断了，进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
 
+# Load a root Session's Agent into the process without starting a turn: session/prompt resumes the Agent first and then refuses
+# an empty steer (`NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT`) before touching its inbox. The subagent route delivers only through
+# a live tree root, and after a restart an idle root (a job lead that dispatched its workers and ended its turn) is not live
+# until something loads it. usage: activate_root <root session id>
+activate_root() {
+  local answer
+  answer=$(api session/prompt "{\"request\":{\"requestId\":\"untrusted:dsh-upgrade:activate-$(/usr/bin/python3 -I -c 'import uuid; print(uuid.uuid4())')\",\"sessionId\":\"$1\",\"mode\":\"steer\",\"content\":[]}}" 2>/dev/null </dev/null) || answer=
+  case "$answer" in
+    *NO_CONTINUABLE_FAILURE_OR_PENDING_INPUT* | *'"ok":true'*) ;;
+    *) log "loading the tree root $1 got an unexpected answer: $(printf '%s' "$answer" | tr -cd 'A-Za-z0-9_./:" -' | cut -c1-160)" >&2 ;;
+  esac
+}
+
 # Prompt one cut Session to continue and print `ok` or the refusal's code: a root through `session/prompt`, a subagent through
-# `subagents/prompt` (session/prompt refuses subagent Sessions; the subagent route delivers through the child's creation root).
-# An answer that means the process is not ready to take it (no answer, `gateway/internal`, `subagent/delivery-unavailable`,
-# `session/writer-held`) is tried again, RESUME_TRIES times in all, RESUME_RETRY_S apart. usage: resume_one <id> <root|subagent>
+# `subagents/prompt` after loading its tree root (session/prompt refuses subagent Sessions; the subagent route delivers through
+# the child's live creation root). An answer that means the process is not ready to take it (no answer, `gateway/internal`,
+# `subagent/delivery-unavailable`, `session/writer-held`) is tried again, RESUME_TRIES times in all, RESUME_RETRY_S apart.
+# usage: resume_one <id> <root|subagent> [<tree root id or ->]
 resume_one() {
-  local sid=$1 kind=$2 try=1 method=session/prompt body verdict
+  local sid=$1 kind=$2 root=${3:--} try=1 method=session/prompt body verdict
   [ "$kind" != subagent ] || method=subagents/prompt
   while :; do
+    [ "$kind" != subagent ] || [ "$root" = - ] || activate_root "$root"
     body=$(/usr/bin/python3 -I -c 'import json, sys, uuid
 request = {"requestId": "untrusted:dsh-upgrade:%s" % uuid.uuid4(), "content": [{"type": "text", "text": sys.argv[3]}]}
 if sys.argv[2] == "subagent":
@@ -186,16 +213,16 @@ print(re.sub(r"[^A-Za-z0-9_./-]", "", str(code or "refused"))[:60] or "refused")
 # refusal is reported, not retried. usage: resume_cut <file>
 # shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
 resume_cut() {
-  local sid parent preset kind ids=' ' presets='' resumed='' left='' failed='' verdict cut=0 ok=0
+  local sid parent preset kind root ids=' ' presets='' resumed='' left='' failed='' verdict cut=0 ok=0
   RESUME_NOTE='' RESUME_DETAIL=''
   [ -s "$1" ] || return 0
-  while read -r sid parent preset kind; do ids+="$sid "; done <"$1"
-  while read -r sid parent preset kind; do
+  while read -r sid parent preset kind root; do ids+="$sid "; done <"$1"
+  while read -r sid parent preset kind root; do
     cut=$((cut + 1))
     presets+="${presets:+ }$preset"
     if [ "$sid" = - ]; then failed+="${failed:+,}-:unreadable-id"; continue; fi
     if [ "$parent" != - ] && [[ "$ids" == *" $parent "* ]]; then left+="${left:+,}$sid"; continue; fi
-    verdict=$(resume_one "$sid" "${kind:-root}" </dev/null)
+    verdict=$(resume_one "$sid" "${kind:-root}" "${root:--}" </dev/null)
     if [ "$verdict" = ok ]; then
       resumed+="${resumed:+,}$sid"
       ok=$((ok + 1))
