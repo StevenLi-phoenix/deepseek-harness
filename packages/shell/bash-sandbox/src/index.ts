@@ -178,14 +178,15 @@ export class SandboxBashExecutor extends LocalBashExecutor {
   /**
    * Wrap one shell command via the `ctx.sandbox` provider. Provider errors
    * propagate unchanged; the returned argv is handed directly to the local
-   * executor's subprocess path.
+   * executor's subprocess path. The confined argv is the local executor's
+   * command argv, so a configured `oomScoreAdj` applies inside the sandbox.
    * @param command - shell source for the confined inner `bash -c`.
    * @param policy - resolved confined execution policy.
    * @param signal - cancellation of confinement preparation.
    * @returns the provider's exact argv and settlement-classification facts.
    */
   private confine(command: string, policy: SandboxPolicy, signal?: AbortSignal): Promise<ConfinedArgv> {
-    return this.ctx.sandbox.confine(['bash', '-c', command], policy, signal)
+    return this.ctx.sandbox.confine(this.commandArgv(command), policy, signal)
   }
 }
 

@@ -37,6 +37,25 @@ const DEFAULT_GRACE_MS = 3_000
 /** Default per-stream spill cap (the `maxSpillBytes` config). */
 const DEFAULT_MAX_SPILL_BYTES = 64 * 1024 * 1024
 
+/** Highest `oom_score_adj` Linux accepts; a process may raise its own value up to it without privilege. */
+export const MAX_OOM_SCORE_ADJ = 1000
+
+/**
+ * Prefix an argv so that, on Linux, the command and every process it starts carry
+ * `oom_score_adj` = `adjustment`, making the kernel's out-of-memory killer choose
+ * them before the harness. A `/bin/sh` writes its own `/proc/self/oom_score_adj`
+ * and `exec`s the argv, so the pid, exit status, and signals stay the argv's; a
+ * write the kernel refuses is silent and the command still runs.
+ * @param argv - the command's exact argv.
+ * @param adjustment - 1 through {@link MAX_OOM_SCORE_ADJ}; 0 leaves the argv unchanged.
+ * @param platform - the host platform; any other than Linux leaves the argv unchanged.
+ * @returns the argv to spawn.
+ */
+export function oomScoreArgv(argv: readonly string[], adjustment: number, platform: NodeJS.Platform = process.platform): readonly string[] {
+  if (adjustment === 0 || platform !== 'linux') return argv
+  return ['/bin/sh', '-c', `{ echo ${String(adjustment)} >/proc/self/oom_score_adj; } 2>/dev/null; exec "$@"`, 'sh', ...argv]
+}
+
 /** Validated plugin configuration with live command budgets. */
 export interface Config {
   /** Default working directory for commands (default: process.cwd()). */
@@ -51,6 +70,8 @@ export interface Config {
   maxSpillBytes: Volatile<number>
   /** Grace period for kill escalation and inherited pipes; at most `MAX_TIMER_DELAY_MS`. */
   graceMs: Volatile<number>
+  /** Linux `oom_score_adj` each command starts with (0 through 1000); 0 keeps the harness's own value. */
+  oomScoreAdj: Volatile<number>
 }
 
 /** Project a settled collect-mode reader into the final CollectedOutput shape. */
@@ -104,6 +125,7 @@ export class LocalBashExecutor extends ShellExecutor {
     maxOutputBytes: z.number().default(64_000).volatile(),
     maxSpillBytes: z.number().default(DEFAULT_MAX_SPILL_BYTES).volatile(),
     graceMs: z.number().default(DEFAULT_GRACE_MS).volatile(),
+    oomScoreAdj: z.natural().max(MAX_OOM_SCORE_ADJ).default(0).volatile(),
   })
 
   constructor(ctx: Context, readonly config: Config) {
@@ -185,7 +207,16 @@ export class LocalBashExecutor extends ShellExecutor {
   }
 
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
-    return this.executeArgv(spec, ['bash', '-c', spec.command])
+    return this.executeArgv(spec, this.commandArgv(spec.command))
+  }
+
+  /**
+   * The argv of one public command: `bash -c`, with the configured `oomScoreAdj` on Linux.
+   * @param command - the shell source.
+   * @returns the argv a subclass spawns or confines.
+   */
+  protected commandArgv(command: string): readonly string[] {
+    return oomScoreArgv(['bash', '-c', command], this.config.oomScoreAdj.get())
   }
 
   /**

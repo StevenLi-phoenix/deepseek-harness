@@ -248,6 +248,7 @@ function selfTest(yaml) {
     { id: 'sysmon' },
     { id: 'qq' },
     { id: 'qq-login' },
+    { id: 'bash-sandbox', name: 'x', config: { timeoutMs: 60000 } },
   ]
   const rows = layerRows(composed, overrides)
   const byId = Object.fromEntries(rows.map(row => [row.id, row]))
@@ -258,6 +259,7 @@ function selfTest(yaml) {
   expect(isDeepStrictEqual(byId.sysmon.config, { mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }] }), 'arrays replace')
   expect(isDeepStrictEqual(mergeConfig({ macmonPath: '/x', cacheMs: 1 }, { macmonPath: null }), { cacheMs: 1 }), 'null removes')
   expect(byId.qq.disabled === true && byId.qq.config === undefined, 'a row without config stays without one')
+  expect(isDeepStrictEqual(byId['bash-sandbox'].config, { timeoutMs: 60000, oomScoreAdj: 1000 }), 'the shell commands get the out-of-memory score')
   expect(yaml.stringify(rows, { customTags: [JS_TAG] }).includes("!!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'"), 'the !!js tag survives')
   let missing
   try { layerRows([], overrides) } catch (error) { missing = error }

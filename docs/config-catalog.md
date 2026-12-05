@@ -466,7 +466,7 @@ export interface Config {
 
 - `inject`: `subprocess`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/shell/bash-local/src/index.ts:41`](../packages/shell/bash-local/src/index.ts)
+- `source`: [`packages/shell/bash-local/src/index.ts:60`](../packages/shell/bash-local/src/index.ts)
 
 ```ts config-catalog
 /** Validated plugin configuration with live command budgets. */
@@ -483,6 +483,8 @@ export interface Config {
   maxSpillBytes: Volatile<number>
   /** Grace period for kill escalation and inherited pipes; at most `MAX_TIMER_DELAY_MS`. */
   graceMs: Volatile<number>
+  /** Linux `oom_score_adj` each command starts with (0 through 1000); 0 keeps the harness's own value. */
+  oomScoreAdj: Volatile<number>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-bash-local -->
@@ -6872,15 +6874,23 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-courses`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-courses/src/index.ts:34`](../packages/fork/tool-courses/src/index.ts)
+- `source`: [`packages/fork/tool-courses/src/index.ts:36`](../packages/fork/tool-courses/src/index.ts)
 
 ```ts config-catalog
-/** Plugin configuration; it only affects `courses_capture_pages`. */
+/** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
 export interface Config {
   /** Absolute directory of the capture files; defaults to `$DSH_HOME/data/courses/captures`. */
   capturesDir?: string
   /** Deadline of one page, from opening it to a stable capture, in milliseconds. */
   timeoutMs: number
+  /** Absolute install directory of the courses collector; `courses_run_collector` registers only when it is set. */
+  collectorDir?: string
+  /** Absolute directory of the collector's report files; defaults to `$DSH_HOME/data/courses`. */
+  reportsDir?: string
+  /** Longest collector run, in milliseconds; the run is stopped after it. */
+  collectorTimeoutMs: number
+  /** Most bytes of the collector's printed output kept for the answer, per stream. */
+  collectorOutputBytes: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->

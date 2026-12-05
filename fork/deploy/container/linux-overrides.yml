@@ -3,6 +3,12 @@
 # the mini). Each row names only the keys it changes; `null` removes a key. linux-overrides.mjs turns this file into the
 # image's deployment layer (each row's composed config with these keys merged in) and merges the same keys into the
 # owner's rows of the same id once per version of this file, keeping the owner's other keys.
+# The agents' shell commands start with the highest out-of-memory score, so when the container runs out of memory the
+# kernel kills an agent's command (a compiler, a test run) before the service or its Chromium (RUNBOOK, "Agent
+# environment").
+- id: bash-sandbox
+  config:
+    oomScoreAdj: 1000
 - id: headless-browser
   config:
     chromiumSandbox: true
