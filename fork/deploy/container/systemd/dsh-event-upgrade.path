@@ -1,0 +1,15 @@
+# Starts dsh-event-upgrade.service when an upgrade request exists in the DSH volume (.dsh/upgrade/request: the agent writes
+# it in the container as /Users/dsh-runtime/.dsh/upgrade/request, the operator through `upgrade.sh request`). Enabling this
+# unit ties it to dsh-event.service, as the health timer is: it starts and stops with the service. A request left while it
+# was stopped is served when it starts. See fork/deploy/RUNBOOK.md, "Linux container host", "Upgrades".
+[Unit]
+Description=Upgrade requests of the dsh-event compose project
+PartOf=dsh-event.service
+After=dsh-event.service
+
+[Path]
+PathExists=/var/lib/docker/volumes/dsh-event_dsh-home/_data/.dsh/upgrade/request
+Unit=dsh-event-upgrade.service
+
+[Install]
+WantedBy=dsh-event.service

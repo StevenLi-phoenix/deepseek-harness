@@ -91,6 +91,7 @@ jobs:
           python3 fork/deploy/check-github-identity.py
           fork/deploy/check-deploy-dsh.sh
           fork/deploy/check-self-upgrade.sh
+          fork/deploy/container/check-upgrade.sh
           fork/deploy/check-prune-builds.sh
           fork/deploy/check-journal-gate.sh
           fork/courses-collector/run-bs-tests.sh
