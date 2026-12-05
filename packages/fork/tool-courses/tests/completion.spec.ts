@@ -208,8 +208,12 @@ describe('the verdict on a held run', () => {
     if (!verdict.outstanding) throw new Error('expected outstanding work')
     expect(verdict.summary).toBe('2 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1, ambiguous 1. Open: nyu-ml-assignment-1, nyu-ml-quiz-9')
     expect(verdict.continuation).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: ')
-    expect(verdict.continuation).toContain('then run courses_run_collector again: the check reads only a collector run made after your writes.')
+    // The changed entry carries the courses_observe call built from the report; the ambiguous one has none.
+    expect(verdict.continuation).toContain('\n  send: courses_observe {"id":"nyu-ml-hw5","expected_version":3,"url":"","observed":"Collector report of 2026-12-05T11:13:50+00:00: \\"Homework 5\\" as the platform shows it","due_at":"2026-12-06T23:59:00-05:00","requirements":"new"}\n- nyu-ml-quiz-9')
+    expect(verdict.continuation).toContain('Then run courses_run_collector once: the check reads only a collector run made after your writes, and this report is the newest.')
     expect(verdict.continuation).toContain('record why with courses_accept_outstanding')
+    const byHand = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'l', write: { step: 'send', args: { id: 'r' }, byHand: ['weight: no courses_observe argument writes it'] } }] }, {}, goal, 'daily', settings)
+    expect(byHand).toMatchObject({ continuation: expect.stringContaining('- k · l\n  send: courses_observe {"id":"r"}\n  by hand: weight: no courses_observe argument writes it\n') as string })
   })
 
   it('accepts an entry with a recorded reason only while the entry is unchanged and a write cannot resolve it', () => {

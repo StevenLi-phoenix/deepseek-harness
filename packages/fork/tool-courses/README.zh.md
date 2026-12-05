@@ -46,7 +46,7 @@ kind: "package-reference"
 | `completion.maxRounds` | `8`（1–50） | 一次被保持开启的运行在第一轮之后最多可续行的 Round 数 |
 | `completion.listChars` | `8000`（1000–50000） | 一次续行所带未完成清单、以及拒绝或最终报告所带摘要的最多字符数 |
 
-列出的定时任务投递一次（一条点名其 id 的 `schedule` 消息），本插件就通过 `ctx.goals`（[`dsh-goal`](../../goal/goal/README.zh.md)）把这次运行变成其会话的 goal，目标里写明报告，Round 上限为 `maxRounds`；上一次运行已完成或已停止的 goal 会被替换，仍在运行的会被沿用，不归本插件的 goal 保持不动（记日志）。本插件注册完成检查 `courses-sync`，它读磁盘上的报告（从不读模型的话）：早于本次运行的报告、dry run 或无法读取的文件都算没有报告；否则每个不是 `unchanged` 的项、每条消失或未读的记录、每门 `failed`、需要渲染页面或在没有列出项时需要处理的课程，以及每条 `to_read`，都算未完成，除非 `courses_accept_outstanding` 在本次运行中为其当前形态记录了原因（之前运行记录的原因不算）。只有平台本身让它无法解决的条目（未读、未比较、需要渲染页面、需要处理、失败、消失）可以直接接受；写入即可解决的条目（changed、backfill、link、create、ambiguous、待读）只有在报告生成后课程服务拒绝了点名其记录或页面的 `courses_observe` 写入时才能接受。本插件把这些拒绝（最近 200 条）保存在 `<reportsDir>/collector-write-refusals.json`，把已接受的原因保存在各报告旁的 `<report>.accepted.json`。只要还有未完成的条目，`ctx.goals.complete()` 就拒绝，[`dsh-goal-round-driver`](../../goal/goal-round-driver/README.zh.md) 带着未完成条目继续该会话；没有时，驱动器完成该 goal；到达上限时以仍未完成的内容阻塞该 goal。[事件总线](../event-bus/README.zh.md)在 goal 停止时把这次运行的报告发给主 agent，只发一次。
+列出的定时任务投递一次（一条点名其 id 的 `schedule` 消息），本插件就通过 `ctx.goals`（[`dsh-goal`](../../goal/goal/README.zh.md)）把这次运行变成其会话的 goal，目标里写明报告，Round 上限为 `maxRounds`；上一次运行已完成或已停止的 goal 会被替换，仍在运行的会被沿用，不归本插件的 goal 保持不动（记日志）。本插件注册完成检查 `courses-sync`，它读磁盘上的报告（从不读模型的话）：早于本次运行的报告、dry run 或无法读取的文件都算没有报告；否则每个不是 `unchanged` 的项、每条消失或未读的记录、每门 `failed`、需要渲染页面或在没有列出项时需要处理的课程，以及每条 `to_read`，都算未完成，除非 `courses_accept_outstanding` 在本次运行中为其当前形态记录了原因（之前运行记录的原因不算）。只有平台本身让它无法解决的条目（未读、未比较、需要渲染页面、需要处理、失败、消失）可以直接接受；写入即可解决的条目（changed、backfill、link、create、ambiguous、待读）只有在报告生成后课程服务拒绝了点名其记录或页面的 `courses_observe` 写入时才能接受。本插件把这些拒绝（最近 200 条）保存在 `<reportsDir>/collector-write-refusals.json`，把已接受的原因保存在各报告旁的 `<report>.accepted.json`。只要还有未完成的条目，`ctx.goals.complete()` 就拒绝，[`dsh-goal-round-driver`](../../goal/goal-round-driver/README.zh.md) 带着未完成条目继续该会话，每条附上由报告构造、能解决它的 `courses_observe` 调用（`src/proposed-writes.ts`：记录的 id 和版本、每个不同字段在平台上的值，平台已不再显示的写 `none`，新增附件作为 materials，条目的 `write` 字段，新建时用 evidence 和 identity，并先 `courses_find`；超过 1500 字符的文本指向报告中的位置），让一个 Round 直接发送这些写入，而不是逐条重新读取；没有时，驱动器完成该 goal；到达上限时以仍未完成的内容阻塞该 goal。[事件总线](../event-bus/README.zh.md)在 goal 停止时把这次运行的报告发给主 agent，只发一次。
 
 -----
 
@@ -67,6 +67,7 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | 插件入口与配置：课程服务挂载后注册课程工具，headless 浏览器也挂载后注册 `courses_capture_pages` 和 `courses_run_collector` |
 | [`src/read-tools.ts`](src/read-tools.ts) | 四个读工具：给模型看的文字与发出的调用 |
 | [`src/write-tools.ts`](src/write-tools.ts) | 两个写工具：给模型看的文字与各自构造的请求 |
+| [`src/proposed-writes.ts`](src/proposed-writes.ts) | 由报告构造、能解决一个采集器报告条目的 `courses_observe` 调用 |
 | [`src/dates.ts`](src/dates.ts) | 写工具的日期参数：规范成带偏移的 ISO 8601，或拒绝并说明该发什么 |
 | [`src/register.ts`](src/register.ts) | 把读写工具注册成真正的工具：输出形状、日志、失败回答、request id |
 | [`src/write-outcome.ts`](src/write-outcome.ts) | 派生的 request id 与写入回答（已保存，或待协调的冲突） |

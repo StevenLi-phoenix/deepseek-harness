@@ -21,6 +21,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { COLLECTOR_REPORTS } from './run-collector.ts'
 import { errorText } from './tool-args.ts'
+import { proposedWrite, type ProposedWrite } from './proposed-writes.ts'
 
 /** The reports a held run can be judged by: the daily run's and the six-hour run's. */
 export const HELD_REPORTS = ['daily', 'assignments'] as const
@@ -81,6 +82,8 @@ export interface OutstandingEntry {
   readonly recordId?: string
   /** The platform item's own page. */
   readonly url?: string
+  /** The `courses_observe` call built from the report that resolves the entry, when one write does. */
+  readonly write?: ProposedWrite
 }
 
 /**
@@ -159,7 +162,7 @@ function fieldsLine(fields: unknown): string {
 }
 
 /** The outstanding line of one platform item that is not unchanged. */
-function itemEntry(area: string, course: string, item: Json): OutstandingEntry {
+function itemEntry(area: string, course: string, item: Json, readAt: string, reportPath: string): OutstandingEntry {
   const outcome = str(item['outcome'])
   const record = isRecord(item['record']) ? ` · record ${str(item['record']['id'])}` : ''
   const candidates = records(item['candidates']).map(candidate => str(candidate['id'])).filter(id => id !== '')
@@ -173,12 +176,14 @@ function itemEntry(area: string, course: string, item: Json): OutstandingEntry {
   const detail = parts.filter(part => part !== '').join('; ')
   const recordId = isRecord(item['record']) ? str(item['record']['id']) : ''
   const url = str(item['url'])
+  const write = proposedWrite(course, item, readAt, reportPath)
   return {
     key: str(item['key']),
     kind: outcome,
     line: `${outcome} · ${area}/${course} · "${short(item['title'])}"${record}${detail === '' ? '' : `: ${detail}`}`,
     ...recordId === '' ? {} : { recordId },
     ...url === '' ? {} : { url },
+    ...write === undefined ? {} : { write },
   }
 }
 
@@ -196,13 +201,15 @@ function covers(acceptance: Acceptance | undefined, entry: OutstandingEntry, sin
  * Every piece of work a collector report leaves to the agent, in report order: items that are not unchanged,
  * vanished records, unread items, courses that failed or need a rendered page or action, and changes to read.
  * @param report - the parsed report JSON.
- * @returns the entries.
+ * @param reportPath - the report file, named in a proposed write for text too long to copy.
+ * @returns the entries, each item with the write that resolves it when one does.
  * @throws Error when the value is not a collector report.
  */
-export function outstandingOf(report: unknown): ReadReport {
+export function outstandingOf(report: unknown, reportPath = 'the collector report'): ReadReport {
   if (!isRecord(report) || typeof report['read_at'] !== 'string' || !isRecord(report['areas'])) {
     throw new Error('the file is not a collector report (no read_at or areas)')
   }
+  const readAt = report['read_at']
   const entries: OutstandingEntry[] = []
   for (const [area, areaValue] of Object.entries(report['areas'])) {
     if (!isRecord(areaValue) || !isRecord(areaValue['courses'])) continue
@@ -210,7 +217,7 @@ export function outstandingOf(report: unknown): ReadReport {
       if (!isRecord(value)) continue
       const before = entries.length
       for (const item of records(value['items'])) {
-        if (str(item['outcome']) !== 'unchanged') entries.push(itemEntry(area, course, item))
+        if (str(item['outcome']) !== 'unchanged') entries.push(itemEntry(area, course, item, readAt, reportPath))
       }
       for (const gone of records(value['vanished'])) {
         const record = isRecord(gone['record']) ? gone['record'] : {}
@@ -229,7 +236,7 @@ export function outstandingOf(report: unknown): ReadReport {
     const what = str(change['action']) || (Array.isArray(change['changed']) ? `changed ${change['changed'].map(field => str(field)).join(', ')}` : '')
     entries.push({ key: `to_read:${str(change['key'])}`, kind: 'to_read', line: `to read · ${str(change['area'])}/${str(change['course'])} · ${str(change['kind'])} ${what} · "${short(change['title'])}" (ack key ${str(change['key'])})` })
   }
-  return { readAt: report['read_at'], dryRun: report['dry_run'] === true, entries }
+  return { readAt, dryRun: report['dry_run'] === true, entries }
 }
 
 /**
@@ -297,6 +304,14 @@ function countsLine(entries: readonly OutstandingEntry[]): string {
   return [...counts].map(([kind, count]) => `${kind} ${count}`).join(', ')
 }
 
+/** One entry of a continuation: its line, and the write that resolves it with any differences left to do by hand. */
+function entryBlock(entry: OutstandingEntry): string {
+  const head = `- ${entry.key} · ${entry.line}`
+  if (entry.write === undefined) return head
+  const call = `\n  ${entry.write.step}: courses_observe ${JSON.stringify(entry.write.args)}`
+  return `${head}${call}${entry.write.byHand.map(note => `\n  by hand: ${note}`).join('')}`
+}
+
 /**
  * Judge one held run from its report and the recorded acceptances.
  * @param read - the report's entries, or the reason there is no usable report.
@@ -340,9 +355,12 @@ export function judgeRun(
   return {
     outstanding: true,
     summary: `${head}${kept.length === 0 ? '' : `; ${kept.length} accepted`}. Open: ${boundedList(open.map(entry => entry.key), settings.listChars, ', ', whole)}`,
-    continuation: `${head}. Each line is an entry key, then what is left:\n${boundedList(open.map(entry => `- ${entry.key} · ${entry.line}`), settings.listChars, '\n', whole)}\n\n`
-      + 'Write each into the course records as the sync instructions say, acknowledge the to_read entries you handled, '
-      + `then run ${call} again: the check reads only a collector run made after your writes. `
+    continuation: `${head}. Each entry is its key and what is left, then, where one write resolves it, the courses_observe call `
+      + 'built from the report (the record\'s id and version, the platform\'s values, "none" for a value the platform no longer shows):\n'
+      + `${boundedList(open.map(entryBlock), settings.listChars, '\n', whole)}\n\n`
+      + 'Send those calls as given, after the step each names; before a call replaces record text that is not the platform\'s, keep that text '
+      + 'in a courses_save_memo. Write the other entries as the sync instructions say and acknowledge the to_read entries you handled. '
+      + `Then run ${call} once: the check reads only a collector run made after your writes, and this report is the newest. `
       + 'For an entry you cannot resolve (an item the platform does not let you read, a page that never loads, a sign-in only the owner can do, '
       + 'or a write the courses service refused), record why with courses_accept_outstanding; the check then counts it as accounted for and '
       + 'the final report names it with your reason. An entry a write resolves is accepted only after the courses service refused that write.',
@@ -360,7 +378,8 @@ export function evaluateHeldRun(goal: GoalView, settings: Pick<CompletionSetting
   if (report === undefined) return undefined
   let read: ReadReport | { problem: string }
   try {
-    read = outstandingOf(JSON.parse(readFileSync(join(settings.reportsDir, COLLECTOR_REPORTS[report]), 'utf8')))
+    const path = join(settings.reportsDir, COLLECTOR_REPORTS[report])
+    read = outstandingOf(JSON.parse(readFileSync(path, 'utf8')), path)
   } catch (error: unknown) {
     read = { problem: errorText(error) }
   }
