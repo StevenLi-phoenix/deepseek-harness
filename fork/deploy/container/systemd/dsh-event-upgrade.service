@@ -1,6 +1,7 @@
-# Serves one upgrade request of the dsh-event compose project (upgrade.sh serve): take the request, pull the image of that
-# commit, wait for running turns, set DSH_IMAGE_TAG, restart dsh-event.service, and roll back an image that does not stay
-# healthy. Started by dsh-event-upgrade.path; it fails when the upgrade failed or was rolled back. Settings:
+# Serves one upgrade request of the dsh-event compose project (upgrade.sh serve): take the request, and deploy that commit by
+# the cheapest path its changes allow: its fork files into the live build (no build), its changed plugins from the hot
+# artifact into the live build with a reload (hot), or its image with a restart and a rollback when it does not stay healthy
+# (restart). Started by dsh-event-upgrade.path; it fails when the upgrade failed or was rolled back. Settings:
 # /etc/dsh-event/upgrade.env (see fork/deploy/RUNBOOK.md, "Linux container host", "Upgrades").
 [Unit]
 Description=Upgrade of the dsh-event image on request
@@ -14,8 +15,8 @@ EnvironmentFile=-/etc/dsh-event/upgrade.env
 ExecStart=/usr/local/libexec/dsh-event/upgrade.sh serve
 StateDirectory=dsh-event-upgrade
 StateDirectoryMode=0700
-# Longer than the default waits together (image 45 min, drain 10 min, health and settle 7 min, the same again to roll back);
-# raise it with them.
+# Longer than the default waits together (hot artifact 20 min, image 45 min, drain 10 min, health and settle 7 min, the same
+# again to roll back); raise it with them.
 TimeoutStartSec=2h
 ProtectSystem=full
 PrivateTmp=yes

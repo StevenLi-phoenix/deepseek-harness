@@ -48,7 +48,8 @@ FROM node:${NODE_VERSION}-${DEBIAN_RELEASE}-slim AS runtime
 ARG DSH_COMMIT
 LABEL org.opencontainers.image.source="https://github.com/StevenLi-phoenix/deepseek-harness" \
       org.opencontainers.image.description="DSH fork event service" \
-      org.opencontainers.image.revision="${DSH_COMMIT}"
+      org.opencontainers.image.revision="${DSH_COMMIT}" \
+      dsh.live-build="1"
 ARG TARGETARCH
 ARG UV_VERSION=0.13.13
 ARG UV_SHA256_AMD64=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
@@ -93,13 +94,18 @@ RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dir
 # The service account keeps the mini's name, uid aside, and its home path: the fork bundles name /Users/dsh-runtime/...
 # workspaces, and a home copied from the mini lands at the same paths.
 # Scripts written on the mini load the build from /Users/Shared/dsh/current (its playwright-core, for one); here that
-# path is a link to the image's build.
+# path links to /tmp/dsh-current, which the entrypoint points at the build the service runs: the host's live build
+# (/opt/dsh/live, mounted read-only by compose.yaml; live-prefix.sh) or this image's. In the image it names this image's
+# build, for the check below and for the services that do not start through the entrypoint.
 RUN groupadd --system --gid 10001 dsh-runtime \
  && useradd --system --uid 10001 --gid 10001 --home-dir /Users/dsh-runtime --no-create-home --shell /bin/bash dsh-runtime \
  && install -d -o 10001 -g 10001 -m 700 /Users/dsh-runtime \
- && install -d -m 755 /Users/Shared/dsh \
- && ln -s /opt/dsh/app /Users/Shared/dsh/current
-COPY fork/deploy/container/entrypoint.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml fork/deploy/container/check-agent-tools.sh /opt/dsh/container/
+ && install -d -m 755 /Users/Shared/dsh /opt/dsh/live \
+ && ln -s /opt/dsh/app /tmp/dsh-current \
+ && ln -s /tmp/dsh-current /Users/Shared/dsh/current
+COPY fork/deploy/container/entrypoint.sh fork/deploy/container/live-prefix.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml fork/deploy/container/check-agent-tools.sh /opt/dsh/container/
+# The commit this image was built from, which a live build must have been seeded from to be used (live-prefix.sh).
+RUN printf '%s\n' "${DSH_COMMIT}" > /opt/dsh/container/revision
 COPY --from=build /opt/dsh/container/linux-layer /opt/dsh/container/linux-layer
 COPY fork/deploy/home.cordis.patch.yml /opt/dsh/container/home.cordis.patch.yml
 # PATH: the gh shim in .dsh/bin, then the system directories, then the agent's own scripts (~/bin) and user-level tools
