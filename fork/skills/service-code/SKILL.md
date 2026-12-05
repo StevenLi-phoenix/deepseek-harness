@@ -1,6 +1,6 @@
 ---
 name: service-code
-description: 修改并上线 mini 和 server 上服务和主人 App 的代码：发现或被告知 bili-svc、烤肉（kaorou）、autocut、asr、kaorou-potoken、global-awareness、AMS/intake、disk-watch、qq-recorder、DSH 自身、QuotaPulse 的 bug 或要加功能，“真正能修的只有源头那边”时用。告诉你每个服务的源码在哪、怎么测、怎么部署、怎么回滚。你有这些服务的代码写权限，不用等主人动手。
+description: 修改并上线 mini 和 server 上服务和主人 App 的代码：发现或被告知 bili-svc、烤肉（kaorou）、autocut、asr、kaorou-potoken、global-awareness、AMS/intake、disk-watch、qq-recorder、DSH 自身、QuotaPulse 的 bug 或要加功能，“真正能修的只有源头那边”时用。告诉你每个服务的源码在哪、怎么测、怎么部署、怎么回滚，以及在 server 的容器里怎样经 `service-ops` 查 mini 上服务的状态、日志，重启和部署它们（含 journal-gate、openwrt-dsh-watch 和微信网关 dsh-gw）。你有这些服务的代码写权限，不用等主人动手。
 ---
 
 # 改服务代码
@@ -40,8 +40,30 @@ ams ctl restart <id>
 
 - **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`）在这里拿不到源码。
 - **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`${VLLM_DIGEST_URL%/v1}/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
+- **在 mini 上查状态、看日志、重启、部署**：用 shell 里的 `service-ops` 命令。mini 上的 service-ops 服务（`https://ams-intake.tailc2559b.ts.net/service-ops`）代你执行，只有这四个动作，输出一个 JSON；token 由命令自己取，你不用碰：
+  - `service-ops <服务> status`：AMS 状态、health、在跑的提交（`commit`）、运行时长、最近重启。
+  - `service-ops <服务> logs`：最近 200 行日志，密钥形状的值已打码。
+  - `service-ops <服务> restart`：重启并等 health；`service-ops <服务> restart dry-run` 只报告会执行什么。
+  - `service-ops <服务> deploy <完整 40 位 SHA>`：mini 从下表的仓库取这个提交（它必须在部署分支上，或是部署分支最新提交的后继），按 mini 上写死的部署配方装好、重启、等 health；health 不过就自动回滚到上一个提交。部署配方不从仓库读，推上去的提交改得了代码，改不了部署步骤。
+
+  结果看 `outcome`：`deployed`、`already-running`、`restarted` 是成了；`rolled-back` 是新提交没起来，服务已回到 `commit` 且健康（读 `logs` 和 `recipe_output` 找原因，修好再部署）；`restart-failed`、`rollback-failed` 是服务现在不对，`healthy` 说它此刻是否健康；`rejected` 是请求不合规则（不在名单、SHA 不对、该服务没有部署）；`busy` 是同一服务上一个请求还没结束，或网关里主人的回合正在进行，几分钟后再试；`unreachable`、`unauthorized`、`no-token` 是通道本身坏了，告诉主人。每次 restart 和 deploy 也作为 `host.service-ops.info`（成功）或 `host.service-ops.warn`（失败）事件进通知台；你自己的重启也会让告警闸门报一次“刚重启”。
+
+  | 服务 | 能 deploy 的仓库 · 部署分支 |
+  |---|---|
+  | `autocut-worker` | `StevenLi-phoenix/autocut` · `feat/dsh-integration` |
+  | `kaorou-api` `kaorou-daemon` `kaorou-cookies` | `StevenLi-phoenix/translate_upload_yt_bilibili` · `main`；部署任一个就三个一起装、按序重启，daemon 会等在跑的烧录结束 |
+  | `journal-gate` | `StevenLi-phoenix/deepseek-harness` · `main`（mini 上只检出 `fork/deploy`，脚本直接从检出运行） |
+  | `openwrt-dsh-watch` | `StevenLi-phoenix/openwrt-dsh-watch` · `main`（直接从检出运行） |
+  | `asr` `bili-svc` `digest-llm` `kaorou-potoken` `orm-tile-cache` `intake` `ams-watch` | 只有 status、logs、restart：还没有 GitHub 远程或 mini 上的部署配方 |
+  | `dsh-gw`（openwrt-1 上的微信网关容器，不是 AMS 服务） | 没有部署；status 带看门狗最新的全量快照，restart 是 `docker restart dsh-gw`，主人的回合进行中会被拒绝 |
+
+  部署和重启前先看在飞任务：烤肉 `$KAOROU_API_URL/jobs`，autocut `$AUTOCUT_WORKER_URL/v1/jobs`。
 
 - **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
+
+mini 上的服务在这里做完 = 修复推到部署分支、`service-ops <服务> deploy <SHA>` 得到 `deployed`、再用 status、logs 和服务的产出验过。这些服务由你运维，不交给主人。
+
+做不到的只剩上表“只有 status、logs、restart”那几个服务的部署：修复推到默认分支后，记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：服务、提交、缺的是什么（GitHub 远程或 mini 上的部署配方）。同一件事不重试、不重复报。容器到 mini 只有 service-ops 这一条通道：你不去找 ssh 密钥、改网络或给自己加权限。
 
 ### server 上的服务（host-services）
 
@@ -53,8 +75,6 @@ ams ctl restart <id>
 - **部署**：在 `~/src/<仓库>` 改、测、推到 `main` 即可，主机每分钟查一次 `main`，新提交两分钟内上线（`git archive` 后用仓库里的 `Dockerfile` 构建，健康检查过了还要稳定 30 秒）。部署失败的提交不会自动重试：推一个修好的提交，或用 `deploy` 请求指定提交。回滚 = `deploy <服务> <上一个好的 SHA>`，或 `git revert` 后推上去。
 - **验收**：`result` 是 `deployed` 只说明进程起来了、`/health` 回 200；服务做没做成事要看它的产出。`global-awareness` 看 `https://global.tailc2559b.ts.net/layers` 里各图层的 `updatedAt` 和 `count` 有没有按各自的周期前进（`opensky-flights`、`digitraffic-ships` 每 5 分钟，`aisstream-ships`、`wikipedia-edits` 是持续的流）。
 - 配置（环境变量、内存上限）和密钥在主机上（`/srv/host-services/compose.yaml`、`/etc/host-services/<服务>.env`），你改不了；需要改时写清改什么、为什么，交给主人。
-
-做不到的：读 AMS 状态和服务日志，部署、重启或回滚 mini 上的服务。碰到这一步时，做完 = 能做的都做完（修复已推到默认分支、测试通过、health 现状查过），记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：一条消息写清服务、证据（health 的返回、告警的关键行、提交）和需要在 mini 上做的那一步（例如“在 mini 上部署 `<repo>` 的 `<commit>` 并重启 `<id>`”）。同一件事不重试、不重复报；之后同一原因的告警，台账里已有就不再报。要不要给容器开一条到 mini 的通道由主人决定，你不去找 ssh 密钥、改网络或给自己加权限。
 
 ## 流程
 
