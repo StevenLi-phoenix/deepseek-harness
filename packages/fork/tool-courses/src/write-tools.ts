@@ -212,7 +212,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       title: { type: 'string', description: 'The platform title; required for a new task.' },
       category: { type: 'string', enum: [...CATEGORIES], description: 'For a new task: assignment (default), quiz, discussion, reading, project, or other.' },
       due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00); "none" when the page shows no date.' },
-      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset.' },
+      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset; "none" when the platform shows no late window.' },
       opens_at: { type: 'string', description: 'When the platform starts accepting work or opens the item (availability start), ISO 8601 with offset; "none" when it no longer shows one.' },
       closes_at: { type: 'string', description: 'When the platform stops accepting work (availability end), ISO 8601 with offset; "none" when it no longer shows one.' },
       source_url: { type: 'string', description: 'The item\'s own page (the assignment folder, quiz, or Gradescope assignment), not a list page; replaces the saved requirements link.' },
@@ -258,7 +258,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       const handed = materials(args['materials'])
       const facts: Record<string, unknown> = {
         ...text(args['due_at']).toLowerCase() === 'none' ? { due_at: null } : text(args['due_at']) === '' ? {} : { due_at: text(args['due_at']) },
-        ...text(args['late_at']) === '' ? {} : { late_at: text(args['late_at']) },
+        ...dateOrNone(args['late_at'], 'late_at'),
         ...dateOrNone(args['opens_at'], 'opens_at'),
         ...dateOrNone(args['closes_at'], 'closes_at'),
         ...text(args['source_url']) === '' ? {} : { source_url: text(args['source_url']) },
