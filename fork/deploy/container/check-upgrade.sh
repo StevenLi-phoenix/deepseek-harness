@@ -131,7 +131,7 @@ upgrade() {
   env PATH="$WORK/bin:$PATH" FAKE="$FAKE" WEB_TOKEN="$WEB_TOKEN" COMPOSE_DIR="$WORK/srv" VOLUME_DIR="$VOL" \
     STATE_DIRECTORY="$WORK/state" UPGRADE_ENV="$WORK/none.env" SERVICE_UID="$(id -u)" SERVICE_GID="$(id -g)" \
     REQUEST_SETTLE_S=0 IMAGE_WAIT_S=2 IMAGE_POLL_S=1 PULL_TIMEOUT_S=10 DRAIN_S=30 DRAIN_POLL_S=0 HEALTH_WAIT_S=2 \
-    HEALTH_POLL_S=1 SETTLE_S=0 REQUEST_POLL_S=1 ${vars[@]+"${vars[@]}"} "$WORK/libexec/upgrade.sh" "$@"
+    HEALTH_POLL_S=1 SETTLE_S=0 REQUEST_POLL_S=1 STUCK_WAIT_S=0 ${vars[@]+"${vars[@]}"} "$WORK/libexec/upgrade.sh" "$@"
 }
 
 # serve <case>: runs `upgrade.sh serve`; leaves the exit code in RC and its output in OUT.
@@ -197,7 +197,8 @@ ln "$WORK/elsewhere" "$VOL/.dsh/upgrade/request"
 refused hardlink
 grep -q '2 links' "$OUT" || fail "a hard-linked request must say why"
 
-# A linked request directory: nothing in its target is read or written.
+# A linked request directory: nothing in its target is read or written, and the link moves aside, since the path unit
+# follows it and would start the upgrade again at once.
 reset
 rm -rf "$VOL/.dsh/upgrade"
 mkdir -p "$WORK/outside"
@@ -206,14 +207,19 @@ ln -s "$WORK/outside" "$VOL/.dsh/upgrade"
 serve linked-dir
 [ "$RC" = 0 ] && [ "$(events)" = 1 ] || fail "a linked request directory must be refused and reported (rc $RC)"
 [ "$(cat "$WORK/outside/request")" = "$NEW" ] && [ ! -e "$WORK/outside/result" ] || fail "a linked request directory must leave its target alone"
+[ ! -L "$VOL/.dsh/upgrade" ] && ls -d "$VOL"/.dsh/upgrade.rejected-* >/dev/null 2>&1 || fail "a linked request directory must move aside"
 ! called restart && ! called pull || fail "a linked request directory must change nothing"
 unchanged linked-dir
 
-# A volume that is not the service user's: refused and logged; its .env is not trusted for the operator token either.
+# A volume that is not the service user's: refused and logged; nothing in it can be moved or trusted, not even the
+# operator token, so the run waits STUCK_WAIT_S before the path unit starts it again.
 reset
 write_request "$NEW"
-serve other-owner SERVICE_UID=$(($(id -u) + 1))
-[ "$RC" = 0 ] && [ "$(events)" = 0 ] || fail "a request directory of another owner must be refused, and no token read from it (rc $RC)"
+STUCK_START=$SECONDS
+serve other-owner SERVICE_UID=$(($(id -u) + 1)) STUCK_WAIT_S=2
+[ "$RC" = 1 ] && [ "$(events)" = 0 ] || fail "a request directory of another owner must be refused, and no token read from it (rc $RC)"
+[ $((SECONDS - STUCK_START)) -ge 2 ] || fail "a request that stays must hold the next run back"
+grep -q 'could not be moved aside' "$OUT" || fail "a request that stays must say so"
 [ -e "$VOL/.dsh/upgrade/request" ] && [ ! -e "$VOL/.dsh/upgrade/result" ] || fail "a request directory of another owner must not be touched"
 grep -q 'does not belong to uid' "$OUT" || fail "a request directory of another owner must say why"
 ! called restart && ! called pull || fail "a request directory of another owner must change nothing"

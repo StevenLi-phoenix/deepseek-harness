@@ -51,6 +51,7 @@ HEALTH_POLL_S=${HEALTH_POLL_S:-5}
 SETTLE_S=${SETTLE_S:-120}
 REQUEST_WAIT_S=${REQUEST_WAIT_S:-$((IMAGE_WAIT_S + PULL_TIMEOUT_S + DRAIN_S + 2 * (HEALTH_WAIT_S + SETTLE_S) + 600))}
 REQUEST_POLL_S=${REQUEST_POLL_S:-5}
+STUCK_WAIT_S=${STUCK_WAIT_S:-60}
 STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-event-upgrade}
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=fork/deploy/upgrade-common.sh
@@ -60,7 +61,7 @@ log() { printf '%s dsh-upgrade: %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "$*" >&2; exit 1; }
 
 for name in REQUEST_MAX_BYTES REQUEST_SETTLE_S IMAGE_WAIT_S IMAGE_POLL_S PULL_TIMEOUT_S DRAIN_S DRAIN_POLL_S HEALTH_WAIT_S \
-    HEALTH_POLL_S SETTLE_S REQUEST_WAIT_S REQUEST_POLL_S SERVICE_UID SERVICE_GID; do
+    HEALTH_POLL_S SETTLE_S REQUEST_WAIT_S REQUEST_POLL_S STUCK_WAIT_S SERVICE_UID SERVICE_GID; do
   case "${!name}" in '' | *[!0-9]*) die "$name must be a whole number, got '${!name}'" ;; esac
 done
 
@@ -80,6 +81,10 @@ FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 class Refused(Exception):
     pass
+
+
+class Stuck(Refused):
+    """A refusal that leaves the request where the path unit sees it."""
 
 
 def open_dir(names, create=False):
@@ -132,7 +137,19 @@ def read_file(directory, name, size):
 
 
 def take():
-    directory = open_dir((".dsh", "upgrade"))
+    try:
+        directory = open_dir((".dsh", "upgrade"))
+    except Refused as refused:
+        # The path unit follows links, so a request behind this directory would start the unit again and again: the
+        # directory moves aside, inside .dsh and without following it.
+        try:
+            home = open_dir((".dsh",))
+            if home is None:
+                raise Refused(".dsh vanished")
+            os.rename("upgrade", "upgrade.rejected-%d" % os.getpid(), src_dir_fd=home, dst_dir_fd=home)
+        except (Refused, OSError) as error:
+            raise Stuck("%s, and it could not be moved aside (%s)" % (refused, error))
+        raise Refused("%s; it was moved aside" % refused)
     if directory is None:
         return "none"
     try:
@@ -193,7 +210,7 @@ try:
         try:
             print(take())
         except Refused as refused:
-            print("rejected %s" % refused)
+            print("%s %s" % ("stuck" if isinstance(refused, Stuck) else "rejected", refused))
     elif command == "write" and args and args[0] in ("result", "request"):
         write(args[0], args[1:])
     elif command == "read" and len(args) == 1 and args[0] == "result":
@@ -418,6 +435,14 @@ serve() {
       REQUEST=-
       report rejected "DSH 部署请求被拒绝：${taken#rejected }；什么也没做。请求只能是一行 main 或完整的 40 位提交 SHA。"
       return 0
+      ;;
+    'stuck '*)
+      # The path unit starts this again at once; the wait keeps that to one report per STUCK_WAIT_S.
+      REQUEST=-
+      report rejected "DSH 部署请求被拒绝：${taken#stuck }；什么也没做。"
+      log "waiting ${STUCK_WAIT_S}s before the path unit may start this again"
+      sleep "$STUCK_WAIT_S"
+      return 1
       ;;
     'ok '*) REQUEST=${taken#ok } ;;
     *) die "unexpected answer from the request reader" ;;
