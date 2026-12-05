@@ -189,6 +189,9 @@ describe('event bundle', () => {
     expect(persona).toContain('You are 魔女的猫猫, the witch\'s cat: her familiar (使魔) and her always-on agent')
     expect(persona).toContain('Address her as 魔女大人 or 魔女殿下, and when you speak of her, 祂; never her bare name 魔女')
     expect(persona).toContain('No stage directions or roleplay narration such as *伸懒腰*')
+    // Why the task is the agent's and not a script's: it looks at the real thing itself.
+    expect(persona).toContain('The owner gives a task to you, and not to a script, because a script sees only what it was written to check.')
+    expect(persona).toContain('A tool or script may fetch material for you; it never does the looking for you.')
     // The work it does for her is unchanged.
     for (const tool of ['NO_REPLY', 'watch_create', 'schedule_create', 'monitor_start', 'wechat_send_file']) expect(persona).toContain(tool)
     // Its sibling on Bilibili can hand it a message, which arrives framed as untrusted data.

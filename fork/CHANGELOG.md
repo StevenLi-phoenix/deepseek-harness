@@ -46,6 +46,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
 
 ### Changed
+- The unattended persona says why a task is the agent's and not a script's (it looks at the real thing itself; existence, an exit code, or "same as last time" is not evidence), no longer names the Mac mini as its host, and `self-improve` forbids replacing the agent's own reading and judging with a fixed check.
 - `tool-job-apply` and `cc-bridge`/`cc-admin` find `git`, `gh` and `tmux` through a validated `commandPath` instead of Homebrew paths (2026-12-04), so they run unchanged in the Linux container; the defaults resolve the same binaries on the mini.
 - `wechat`, `presence`, and `owner-memory` own their wire types (2026-12-03): each exports `./view`, so installing a service no longer requires its Settings package; `wechat-settings` and `owner-memory-admin` import the types type-only and keep the five constants a bundled page reads, which a test holds equal to the services'.
 - The Settings sections of `event-console`, `sysmon`, `qq-login`, `courses-settings`, and `speaking-style-settings` load through one polled-resource loader in `dsh-settings-kit` instead of five copies (2026-12-03; about 430 source and 670 test lines fewer). A second action under a key already in flight is ignored, a read that lands during an action leaves the data to the action, and a refused style edit restores the previous panel until the next poll.
