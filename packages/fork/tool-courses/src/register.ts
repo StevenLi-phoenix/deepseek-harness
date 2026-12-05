@@ -47,15 +47,25 @@ export type RefusalSink = (operation: string, body: Record<string, unknown>, err
 /** Checks a built write before it is sent: a problem to answer instead of sending, or undefined to send it. */
 export type WriteVet = (operation: string, body: Readonly<Record<string, unknown>>, agent: Agent | undefined) => string | undefined
 
+/** What a write tool tells, or asks, the rest of the plugin. */
+export interface WriteHooks {
+  /** Told of each write the courses service refused (not of arguments the tool refused itself). */
+  readonly refused?: RefusalSink
+  /** Checks each built write before it is sent; its problem is the answer, and nothing is sent. */
+  readonly vet?: WriteVet
+  /** Told of each write the courses service saved (not of a version conflict). */
+  readonly saved?: (operation: string) => void
+}
+
 /**
  * Register a write tool: the request carries a request id, so an identical retry gets the first outcome again.
  * @param scoped - the context with the courses service.
  * @param courses - the courses service.
  * @param spec - the tool.
- * @param refused - told of each write the courses service refused (not of arguments the tool refused itself).
- * @param vet - checks each built write before it is sent; its problem is the answer, and nothing is sent.
+ * @param hooks - what the write tells, or asks, the rest of the plugin.
  */
-export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec, refused?: RefusalSink, vet?: WriteVet): void {
+export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec, hooks: WriteHooks = {}): void {
+  const { refused, vet, saved } = hooks
   scoped.tools.register(defineTool({
     name: spec.name,
     description: spec.description,
@@ -74,6 +84,7 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
         const request = given === '' ? requestId(spec.operation, body) : given
         const outcome = writeOutcome(await courses.api.call(spec.operation, { ...body, request_id: request }, exec.signal))
         scoped.logger.info(`tool-courses: ${spec.operation} ${String(body['id'])} (${request}): ${JSON.stringify(outcome)}`)
+        if (!(typeof outcome === 'object' && outcome !== null && !Array.isArray(outcome) && outcome['conflict'] === true)) saved?.(spec.operation)
         return outcome
       } catch (error: unknown) {
         scoped.logger.warn(`tool-courses: ${spec.operation} failed: ${errorText(error)}`)

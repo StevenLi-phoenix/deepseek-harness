@@ -362,7 +362,8 @@ export function judgeRun(
       + `${boundedList(open.map(entryBlock), settings.listChars, '\n', whole)}\n\n`
       + 'Send those calls as given, after the step each names; before a call replaces record text that is not the platform\'s, keep that text '
       + 'in a courses_save_memo. Write the other entries as the sync instructions say and acknowledge the to_read entries you handled. '
-      + `Then run ${call} once: the check reads only a collector run made after your writes, and this report is the newest. `
+      + `When the round ends, the check runs the collector again itself if you wrote tasks after this report; run ${call} yourself only to `
+      + 'see a result within the round. '
       + 'For an entry you cannot resolve (an item the platform does not let you read, a page that never loads, a sign-in only the owner can do, '
       + 'or a write the courses service refused), record why with courses_accept_outstanding; the check then counts it as accounted for and '
       + 'the final report names it with your reason. An entry a write resolves is accepted only after the courses service refused that write.',
@@ -373,9 +374,12 @@ export function judgeRun(
  * Read and judge one held run.
  * @param goal - the goal of the run.
  * @param settings - reports directory and list bound.
+ * @param counts - decides whether the round a report ends counts toward the cap; without it every round counts.
  * @returns the verdict, or undefined for a goal this check does not own.
  */
-export function evaluateHeldRun(goal: GoalView, settings: Pick<CompletionSettings, 'listChars' | 'reportsDir'>): GoalCheckVerdict | undefined {
+export function evaluateHeldRun(
+  goal: GoalView, settings: Pick<CompletionSettings, 'listChars' | 'reportsDir'>, counts?: RoundCounter,
+): GoalCheckVerdict | undefined {
   const report = heldReportOf(goal.objective)
   if (report === undefined) return undefined
   let read: ReadReport | { problem: string }
@@ -385,7 +389,73 @@ export function evaluateHeldRun(goal: GoalView, settings: Pick<CompletionSetting
   } catch (error: unknown) {
     read = { problem: errorText(error) }
   }
-  return judgeRun(read, readAcceptances(acceptancesPath(settings.reportsDir, report)), goal, report, settings)
+  const accepted = readAcceptances(acceptancesPath(settings.reportsDir, report))
+  const verdict = judgeRun(read, accepted, goal, report, settings)
+  if (!verdict.outstanding || counts === undefined || 'problem' in read || read.dryRun || Date.parse(read.readAt) < goal.createdAt) return verdict
+  const open = read.entries.filter(entry => !covers(accepted[entry.key], entry, goal.createdAt)).length
+  return counts(goal.id, { readAt: read.readAt, open }) ? verdict : { ...verdict, countsTowardLimit: false }
+}
+
+/** How much a collector report of a held run left open. */
+export interface RunMeasure {
+  readonly readAt: string
+  readonly open: number
+}
+
+/** Whether the round a measure ends counts toward the round cap. */
+export type RoundCounter = (goalId: string, measure: RunMeasure) => boolean
+
+/**
+ * A round of a held run counts toward the round cap unless a collector report newer than the one before it leaves
+ * fewer entries open: the cap stops a run that does not converge. The first report of a run has nothing to compare
+ * with, so its round counts. Measures live in this process; after a restart the next round counts.
+ * @returns the counter; one report judged several times gives the same answer.
+ */
+export function roundCounter(): RoundCounter {
+  const runs = new Map<string, { previous: RunMeasure | undefined; last: RunMeasure }>()
+  return (goalId, measure) => {
+    const known = runs.get(goalId)
+    const track = known === undefined || known.last.readAt !== measure.readAt ? { previous: known?.last, last: measure } : known
+    runs.set(goalId, track)
+    return track.previous === undefined || track.last.open >= track.previous.open
+  }
+}
+
+/**
+ * The collector run time of a report file.
+ * @param path - the report file.
+ * @returns epoch milliseconds, or 0 when the file has no run time or cannot be read.
+ */
+export function reportReadAt(path: string): number {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    const readAt = isRecord(parsed) ? Date.parse(str(parsed['read_at'])) : Number.NaN
+    return Number.isNaN(readAt) ? 0 : readAt
+  } catch {
+    // No report yet, or one cut by a crash: every write is newer than it.
+    return 0
+  }
+}
+
+/** The arguments a held run's collector rerun uses, by report: those of the schedule's own run. */
+export const HELD_RUN_ARGS: Readonly<Record<HeldReport, Readonly<Record<string, unknown>>>> = {
+  daily: {},
+  assignments: { report: 'assignments', areas: ['assignments', 'quizzes', 'gradescope'] },
+}
+
+/** A collector run outside a tool call; the scope holding the shared browser offers it. */
+export type CollectorRerun = (args: Record<string, unknown>, signal: AbortSignal) => Promise<Readonly<Record<string, unknown>>>
+
+/** What the held runs ask of the rest of the plugin. */
+export interface HeldRunHooks {
+  /** A task write was saved now, so the newest report may be stale. */
+  wrote(): void
+  /**
+   * Offer the collector run the completion check uses when task writes are newer than the report.
+   * @param run - the run.
+   * @returns the disposer that withdraws it.
+   */
+  offerRerun(run: CollectorRerun): () => void
 }
 
 /** The JSON value of the line `<name>: <json>` of a schedule framing, or undefined. */
@@ -449,12 +519,36 @@ export function openHeldRun(ctx: Context, agent: Agent, schedule: HeldSchedule, 
  * Register the check, the run opener, and `courses_accept_outstanding` once the goal service is mounted.
  * @param ctx - the preset scope's context.
  * @param settings - the held schedules and their bounds.
+ * @returns the hooks the write tools and the collector scope report to: saved task writes and the collector run.
  */
-export function registerCompletion(ctx: Context, settings: CompletionSettings): void {
+export function registerCompletion(ctx: Context, settings: CompletionSettings): HeldRunHooks {
+  let lastWriteAt = 0
+  // A rerun reads every write made before it starts, whatever time its report carries.
+  let lastRerunAt = 0
+  // The newest offer is used; a reloaded collector scope offers its run before the retiring one withdraws its own.
+  const offers = new Set<CollectorRerun>()
+  const stop = new AbortController()
+  ctx.effect(() => () => {
+    stop.abort()
+  }, 'tool-courses: stop held-run collector reruns')
+  const counts = roundCounter()
   ctx.inject(['goals', 'agents'], (scoped) => {
     const check: GoalCompletionCheck = {
       name: COURSES_CHECK,
-      evaluate: (_agent, goal) => evaluateHeldRun(goal, settings),
+      evaluate: (_agent, goal) => evaluateHeldRun(goal, settings, counts),
+      refresh: async (_agent, goal) => {
+        const report = heldReportOf(goal.objective)
+        const run = [...offers].at(-1)
+        if (report === undefined || run === undefined) return
+        const file = COLLECTOR_REPORTS[report]
+        const readAt = reportReadAt(join(settings.reportsDir, file))
+        if (lastWriteAt <= Math.max(readAt, lastRerunAt)) return
+        lastRerunAt = Date.now()
+        scoped.logger.info(`tool-courses: task writes up to ${new Date(lastWriteAt).toISOString()} are newer than ${file}; running the collector for goal ${goal.id} before judging it`)
+        const answer = await run(HELD_RUN_ARGS[report], stop.signal)
+        if ('error' in answer) scoped.logger.warn(`tool-courses: the collector run for goal ${goal.id} failed: ${String(answer.error)}`)
+        else scoped.logger.info(`tool-courses: the collector run for goal ${goal.id} rewrote ${file}`)
+      },
     }
     scoped.effect(() => scoped.goals.registerCompletionCheck(check), 'tool-courses: courses sync completion check')
     scoped.on('session/event', (session: Session, event: SessionEvent) => {
@@ -506,6 +600,17 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
     },
     presentCall: args => ({ card: 'generic', title: `Accept ${args.items.length} outstanding course entries`, kind: 'edit' }),
   }))
+  return {
+    wrote: () => {
+      lastWriteAt = Date.now()
+    },
+    offerRerun: (run) => {
+      offers.add(run)
+      return () => {
+        offers.delete(run)
+      }
+    },
+  }
 }
 
 /** Most entries in one acceptance call. */

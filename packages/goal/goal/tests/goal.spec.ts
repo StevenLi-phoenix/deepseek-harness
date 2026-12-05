@@ -878,6 +878,46 @@ describe('GoalService completion checks', () => {
     expect(ctx.goals.evaluateCompletion(agent)).toBeUndefined()
   })
 
+  it('refreshes every check that can, logging a failed refresh, and frees a round only when every open check measured progress', async () => {
+    const { ctx, agent } = await harness()
+    const warn = vi.spyOn(ctx.logger, 'warn')
+    const seen: string[] = []
+    await ctx.goals.refreshCompletion(agent)
+    let progress = { a: true, b: true }
+    ctx.goals.registerCompletionCheck({
+      name: 'a',
+      refresh: async (_agent, goal) => {
+        seen.push(`a:${goal.objective}`)
+        await Promise.resolve()
+      },
+      evaluate: () => ({ outstanding: true, summary: 'a open', continuation: 'a', ...progress.a ? { countsTowardLimit: false } : {} }),
+    })
+    ctx.goals.registerCompletionCheck({
+      name: 'b',
+      refresh: async () => {
+        await Promise.reject(new Error('collector down'))
+      },
+      evaluate: () => ({ outstanding: true, summary: 'b open', continuation: 'b', ...progress.b ? { countsTowardLimit: false } : {} }),
+    })
+    ctx.goals.registerCompletionCheck({
+      name: 'c',
+      refresh: async () => {
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is the case under test.
+        await Promise.reject('plain')
+      },
+      evaluate: () => undefined,
+    })
+    ctx.goals.registerCompletionCheck({ name: 'd', evaluate: () => ({ outstanding: false, summary: 'd done' }) })
+    ctx.goals.create(agent, { objective: 'sync' })
+    await ctx.goals.refreshCompletion(agent)
+    expect(seen).toEqual(['a:sync'])
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('goals: completion check "b" could not refresh for session'))
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/completion check "c" could not refresh .*: plain$/u))
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: true, summary: 'a open\nb open', continuation: 'a\n\nb', countsTowardLimit: false })
+    progress = { a: true, b: false }
+    expect(ctx.goals.evaluateCompletion(agent)).not.toHaveProperty('countsTowardLimit')
+  })
+
   it('leaves goals no check owns to their caller, and has no verdict without a goal', async () => {
     const { ctx, agent } = await harness()
     ctx.goals.registerCompletionCheck({ name: 'other', evaluate: () => undefined })

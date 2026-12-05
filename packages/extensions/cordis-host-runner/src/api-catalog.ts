@@ -2911,6 +2911,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the combined verdict, or `undefined` when no goal is current or no check owns it.',
       },
       {
+        signature: 'async refreshCompletion(agent: Agent): Promise<void>',
+        description: 'Let every registered completion check with a `refresh` bring its data up to date for the current goal. A rejection is logged and does not stop the others.',
+        parameters: [{ name: 'agent', description: 'owning live agent.' }],
+        returns: 'resolves when every refresh settled; at once when no goal is current.',
+      },
+      {
         signature: '@Remote(\'complete\') complete(agent: Agent, ref: GoalRef): GoalView',
         description: 'Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while every owning check reports nothing outstanding.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
@@ -9946,11 +9952,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'GoalCheckVerdict',
-    declaration: 'export type GoalCheckVerdict = {\n    readonly outstanding: false;\n    readonly summary: string;\n} | {\n    readonly outstanding: true;\n    readonly summary: string;\n    readonly continuation: string;\n};',
+    declaration: 'export type GoalCheckVerdict = {\n    readonly outstanding: false;\n    readonly summary: string;\n} | {\n    readonly outstanding: true;\n    readonly summary: string;\n    readonly continuation: string;\n    readonly countsTowardLimit?: boolean;\n};',
   },
   {
     name: 'GoalCompletionCheck',
-    declaration: 'export interface GoalCompletionCheck {\n    readonly name: string;\n    evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined;\n}',
+    declaration: 'export interface GoalCompletionCheck {\n    readonly name: string;\n    refresh?(agent: Agent, goal: GoalView): Promise<void>;\n    evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined;\n}',
   },
   {
     name: 'GoalId',

@@ -23,9 +23,9 @@ import type {} from '@deepseek-ai/dsh-headless-browser'
 import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { registerCapture } from './capture-pages.ts'
-import { HELD_REPORTS, heldWriteVet, recordRefusal, registerCompletion, type HeldSchedule } from './completion.ts'
+import { HELD_REPORTS, heldWriteVet, recordRefusal, registerCompletion, type HeldRunHooks, type HeldSchedule } from './completion.ts'
 import { deadlinesTool, findTool, getTool, syncTool } from './read-tools.ts'
-import { registerRead, registerWrite, type RefusalSink, type WriteVet } from './register.ts'
+import { registerRead, registerWrite, type WriteHooks } from './register.ts'
 import { COLLECTOR_KILL_GRACE_MS, registerCollector } from './run-collector.ts'
 import { memoTool, observeTool, progressTool, syncRunTool } from './write-tools.ts'
 
@@ -94,28 +94,35 @@ export function apply(ctx: Context, config: Config): void {
   const { collectorDir } = config
   const held = config.completion.schedules
   const reportsDir = config.reportsDir ?? dshPath('data', 'courses')
-  let refused: RefusalSink | undefined
-  let vet: WriteVet | undefined
+  let writeHooks: WriteHooks = {}
+  let heldRuns: HeldRunHooks | undefined
   if (held.length > 0) {
     if (collectorDir === undefined) throw new Error('tool-courses: completion.schedules needs collectorDir')
     if (new Set(held.map(schedule => schedule.id)).size !== held.length) throw new Error('tool-courses: completion.schedules repeats a schedule id')
-    registerCompletion(ctx, { ...config.completion, reportsDir })
-    // A refused task write is the evidence that lets courses_accept_outstanding accept the entry it leaves open.
-    refused = async (operation, body, error) => {
-      if (operation === 'save_task_observation') await recordRefusal(reportsDir, body, error, new Date())
+    const hooks = registerCompletion(ctx, { ...config.completion, reportsDir })
+    heldRuns = hooks
+    writeHooks = {
+      // A refused task write is the evidence that lets courses_accept_outstanding accept the entry it leaves open.
+      refused: async (operation, body, error) => {
+        if (operation === 'save_task_observation') await recordRefusal(reportsDir, body, error, new Date())
+      },
+      vet: heldWriteVet(ctx, reportsDir),
+      // A saved task write makes the report stale: the check reruns the collector before it judges the next round.
+      saved: (operation) => {
+        if (operation === 'save_task_observation') hooks.wrote()
+      },
     }
-    vet = heldWriteVet(ctx, reportsDir)
   }
   ctx.inject(['courses'], (scoped) => {
     const courses: Courses = scoped.courses
     for (const spec of [deadlinesTool(courses), findTool(courses), getTool(courses), syncTool(courses)]) registerRead(scoped, spec)
-    for (const spec of [progressTool(), memoTool(), observeTool(), syncRunTool()]) registerWrite(scoped, courses, spec, refused, vet)
+    for (const spec of [progressTool(), memoTool(), observeTool(), syncRunTool()]) registerWrite(scoped, courses, spec, writeHooks)
   })
   ctx.inject(['courses', 'headlessBrowserJobBridge'], (scoped) => {
     const { browser } = scoped.headlessBrowserJobBridge
     registerCapture(scoped, async () => await browser.keepalivePage(), settings)
     if (collectorDir === undefined) return
-    registerCollector(scoped, async domain => await browser.cookies(domain), {
+    const run = registerCollector(scoped, async domain => await browser.cookies(domain), {
       collectorDir,
       reportsDir: config.reportsDir ?? dshPath('data', 'courses'),
       capturesDir: settings.capturesDir,
@@ -124,5 +131,7 @@ export function apply(ctx: Context, config: Config): void {
       outputBytes: config.collectorOutputBytes,
       graceMs: COLLECTOR_KILL_GRACE_MS,
     })
+    const held = heldRuns
+    if (held !== undefined) scoped.effect(() => held.offerRerun(run), 'tool-courses: collector reruns of held runs')
   })
 }

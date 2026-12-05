@@ -84,7 +84,7 @@ view.activation                        // 'armed' | 'disarmed' — not persisted
 
 ### 完成检查
 
-插件可以让自己的数据（而不是模型或人的一句话）决定它拥有的 goal 何时完成。`ctx.goals.registerCompletionCheck({ name, evaluate })` 返回 disposer；在 `ctx.effect()` 内调用它。以已在用的名称注册的检查会取而代之，直到它被处置，因此重新加载的插件与其正在退役的副本不会对同一 goal 判定两次。`evaluate(agent, goal)` 同步运行，对不归它管的 goal 返回 `undefined`，否则返回判定：`{ outstanding: false, summary }`，或 `{ outstanding: true, summary, continuation }`，其中 `continuation` 为模型列出待做的工作。只要有一个拥有该 goal 的检查报告未完成工作，`complete` 就以 `GOAL_COMPLETION_REFUSED` 和摘要失败，无论调用方是谁（模型的 `update_goal`、Remote API、插件）；抛出异常的检查按未完成工作处理。`ctx.goals.evaluateCompletion(agent)` 返回所有拥有该 goal 的检查的合并判定，`dsh-goal-round-driver` 用它自行完成 goal，并把未完成工作放进下一个 Round。
+插件可以让自己的数据（而不是模型或人的一句话）决定它拥有的 goal 何时完成。`ctx.goals.registerCompletionCheck({ name, evaluate })` 返回 disposer；在 `ctx.effect()` 内调用它。以已在用的名称注册的检查会取而代之，直到它被处置，因此重新加载的插件与其正在退役的副本不会对同一 goal 判定两次。`evaluate(agent, goal)` 同步运行，对不归它管的 goal 返回 `undefined`，否则返回判定：`{ outstanding: false, summary }`，或 `{ outstanding: true, summary, continuation }`，其中 `continuation` 为模型列出待做的工作。只要有一个拥有该 goal 的检查报告未完成工作，`complete` 就以 `GOAL_COMPLETION_REFUSED` 和摘要失败，无论调用方是谁（模型的 `update_goal`、Remote API、插件）；抛出异常的检查按未完成工作处理。`ctx.goals.evaluateCompletion(agent)` 返回所有拥有该 goal 的检查的合并判定，`dsh-goal-round-driver` 用它自行完成 goal，并把未完成工作放进下一个 Round。检查还可以定义 `refresh(agent, goal)`，`ctx.goals.refreshCompletion(agent)` 会等待每个拥有该 goal 的检查的 `refresh`（失败只记日志），让驱动器判定前检查的数据是最新的；有未完成工作的判定在检查度量到刚结束的 Round 有进展时可带 `countsTowardLimit: false`，合并判定只在所有仍有未完成工作的检查都这么说时保留它。
 
 -----
 

@@ -29,6 +29,8 @@ import {
   outstandingOf,
   readAcceptances,
   readRefusals,
+  reportReadAt,
+  roundCounter,
   recordRefusal,
   refusalsPath,
   MAX_REFUSALS,
@@ -215,7 +217,7 @@ describe('the verdict on a held run', () => {
     expect(verdict.continuation).toContain('- nyu-ml-assignment-1 · changed · assignments/ml · "Homework 5" · record nyu-ml-hw5: due_at: ')
     // The changed entry carries the courses_observe call built from the report; the ambiguous one has none.
     expect(verdict.continuation).toContain('\n  send: courses_observe {"id":"nyu-ml-hw5","expected_version":3,"url":"","observed":"Collector report of 2026-12-05T11:13:50+00:00: \\"Homework 5\\" as the platform shows it","due_at":"2026-12-06T23:59:00-05:00","requirements":"new"}\n- nyu-ml-quiz-9')
-    expect(verdict.continuation).toContain('Then run courses_run_collector once: the check reads only a collector run made after your writes, and this report is the newest.')
+    expect(verdict.continuation).toContain('When the round ends, the check runs the collector again itself if you wrote tasks after this report; run courses_run_collector yourself only to see a result within the round.')
     expect(verdict.continuation).toContain('record why with courses_accept_outstanding')
     const byHand = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'l', write: { step: 'send', args: { id: 'r' }, byHand: ['weight: no courses_observe argument writes it'] } }] }, {}, goal, 'daily', settings)
     expect(byHand).toMatchObject({ continuation: expect.stringContaining('- k · l\n  send: courses_observe {"id":"r"}\n  by hand: weight: no courses_observe argument writes it\n') as string })
@@ -251,11 +253,35 @@ describe('the verdict on a held run', () => {
     const many = { ...fresh, entries: Array.from({ length: 200 }, (_, index) => ({ key: `item-${index}`, kind: 'backfill', line: `backfill · assignments/ml · "Item ${index}": ${'x'.repeat(40)}` })) }
     const verdict = judgeRun(many, {}, goal, 'daily', settings)
     if (!verdict.outstanding) throw new Error('expected outstanding work')
-    expect(verdict.continuation.length).toBeLessThan(settings.listChars + 1200)
+    expect(verdict.continuation.length).toBeLessThan(settings.listChars + 1400)
     expect(verdict.continuation).toMatch(/… and \d+ more \(\/data\/courses\/collector-report.json has every item\)/u)
     expect(verdict.summary.length).toBeLessThan(settings.listChars + 300)
     const tiny = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'x'.repeat(2000) }] }, {}, goal, 'daily', settings)
     expect(tiny.outstanding && tiny.continuation).toContain('x'.repeat(2000))
+  })
+})
+
+describe('the run time of a report file', () => {
+  it('reads read_at, and is 0 for a file without one or that cannot be read', async () => {
+    const path = join(dir, 'times.json')
+    expect(reportReadAt(path)).toBe(0)
+    await writeFile(path, JSON.stringify({ read_at: '2026-12-05T16:48:00Z' }))
+    expect(reportReadAt(path)).toBe(Date.parse('2026-12-05T16:48:00Z'))
+    await writeFile(path, JSON.stringify({ read_at: 'soon' }))
+    expect(reportReadAt(path)).toBe(0)
+    await writeFile(path, JSON.stringify(['not a report']))
+    expect(reportReadAt(path)).toBe(0)
+  })
+})
+
+describe('the round counter', () => {
+  it('counts the first report of a run and any that leaves as much open, the same way for one report judged twice', () => {
+    const counts = roundCounter()
+    expect(counts('g', { readAt: 'a', open: 5 })).toBe(true)
+    expect(counts('g', { readAt: 'b', open: 3 })).toBe(false)
+    expect(counts('g', { readAt: 'b', open: 3 })).toBe(false)
+    expect(counts('g', { readAt: 'c', open: 3 })).toBe(true)
+    expect(counts('other', { readAt: 'a', open: 1 })).toBe(true)
   })
 })
 
@@ -371,7 +397,7 @@ describe('a held courses sync with the goal service and driver', () => {
     await Promise.allSettled(contexts.splice(0).map(context => context.fiber.dispose()))
   })
 
-  async function mount(script: ScriptEntry[], maxRounds: number) {
+  async function mount(script: ScriptEntry[], maxRounds: number, collector?: string) {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
@@ -379,8 +405,12 @@ describe('a held courses sync with the goal service and driver', () => {
     await ctx.plugin(GoalRoundDriver)
     const api = vi.fn(async () => await Promise.resolve({ id: 'saved', version: 1 }))
     ctx.provide('courses', { api: { call: api }, timeZone: 'America/New_York' } as never)
+    if (collector !== undefined) {
+      const cookies = async () => await Promise.resolve({ toHeader: 'session=1', cookies: [{ value: '1' }] })
+      ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage: vi.fn(), cookies } } as never)
+    }
     await ctx.plugin(ToolCourses, {
-      collectorDir: '/opt/courses-collector',
+      collectorDir: collector ?? '/opt/courses-collector',
       reportsDir: dir,
       completion: { schedules: [{ id: DAILY, report: 'daily' }, { id: SIX_HOURLY, report: 'assignments' }], maxRounds, listChars: 4000 },
     } as ToolCourses.Config)
@@ -579,6 +609,74 @@ describe('a held courses sync with the goal service and driver', () => {
     const bare = await mount([], 1)
     await writeReport(report('2026-12-04T11:00:00Z', [item]))
     await expect(bare.observe({ id: 'nyu-ml-hw5', expected_version: 3, url: 'https://x', observed: 'page', due_at: '2026-11-29T23:59' })).resolves.toMatchObject({ value: { id: 'saved' } })
+  })
+
+  it('reruns the collector itself after the round\'s writes, and counts a round toward the cap only when it left as much open', async () => {
+    // The launcher copies the report the test prepared into the path the run names, and logs each run.
+    const collector = join(dir, 'collector')
+    await mkdir(collector, { recursive: true })
+    await writeFile(join(collector, 'courses-collector-daily.sh'), '#!/bin/sh\ncp "$(dirname "$0")/next.json" "$2" && echo run >> "$(dirname "$0")/runs.log" && echo digest\n', { mode: 0o755 })
+    // Each prepared report is stamped before the round's write, so the write is newer than the report it replaces.
+    const prepare = async (entries: unknown[]): Promise<void> => {
+      writeFileSync(join(collector, 'next.json'), JSON.stringify(report(new Date().toISOString(), entries)))
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const second = { ...CHANGED, key: 'nyu-ml-assignment-2', record: { ...CHANGED.record, id: 'nyu-ml-hw6' } }
+    const write = async () => await test.observe({ id: 'nyu-ml-hw5', expected_version: 3, url: 'https://x', observed: 'page', title: 'Homework 5' })
+    const test = await mount([
+      async () => {
+        await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'active')
+        writeReportNow(report(new Date().toISOString(), [CHANGED, second]))
+        await new Promise(resolve => setTimeout(resolve, 5))
+        await prepare([CHANGED, second])
+        await write()
+        await test.save_memo({ title: 'A memo is not a task write' })
+        return 'first turn: wrote, did not rerun'
+      },
+      async () => {
+        await prepare([CHANGED])
+        await write()
+        return 'round one: one more written'
+      },
+      async () => {
+        await prepare([CHANGED])
+        await write()
+        return 'round two: nothing more resolved'
+      },
+    ], 1, collector)
+    await writeReport(report('2026-12-04T11:00:00Z', [CHANGED]))
+    const info = vi.spyOn(test.ctx.logger, 'info')
+    test.deliver(DAILY)
+
+    const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+    expect(final).toMatchObject({ roundsStarted: 2, maxGoalRounds: 2 })
+    expect((await readFile(join(collector, 'runs.log'), 'utf8')).trim().split('\n')).toHaveLength(3)
+    const operations = test.agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])
+    expect(operations).toEqual(['create', 'edit', 'block'])
+    const lines = info.mock.calls.map(call => String(call[0]))
+    expect(lines).toContainEqual(expect.stringMatching(/^tool-courses: task writes up to .* are newer than collector-report\.json;/u))
+    expect(lines).toContainEqual(expect.stringMatching(/^tool-courses: the collector run for goal .* rewrote collector-report\.json$/u))
+  })
+
+  it('logs a collector rerun that fails, and judges the run on the report it has', async () => {
+    const collector = join(dir, 'broken-collector')
+    await mkdir(collector, { recursive: true })
+    await writeFile(join(collector, 'courses-collector-daily.sh'), '#!/bin/sh\necho down >&2\nexit 3\n', { mode: 0o755 })
+    const test = await mount([
+      async () => {
+        await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'active')
+        writeReportNow(report(new Date().toISOString(), [CHANGED]))
+        await new Promise(resolve => setTimeout(resolve, 5))
+        await test.observe({ id: 'nyu-ml-hw5', expected_version: 3, url: 'https://x', observed: 'page', title: 'Homework 5' })
+        return 'wrote'
+      },
+    ], 1, collector)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    test.deliver(DAILY)
+    await vi.waitFor(() => {
+      const failed = /^tool-courses: the collector run for goal .* failed: The collector exited with 3: down/u
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(failed))
+    })
   })
 
   it('answers a failed acceptance as an error, and names the call', async () => {

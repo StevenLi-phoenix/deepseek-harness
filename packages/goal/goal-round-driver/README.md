@@ -88,7 +88,7 @@ The retained prompt is one text block: the JSON-quoted objective and `round/maxG
 
 ### Goals a completion check owns
 
-Before each round the driver asks `ctx.goals.evaluateCompletion(agent)`. A verdict with nothing outstanding completes the goal without another round; an outstanding one puts its `continuation` into the round prompt, which then says that the check decides completion instead of telling the model to mark the goal complete; at the round cap the `round-limit` blocker message ends with `Outstanding: ` and the check's summary.
+Before each round the driver awaits `ctx.goals.refreshCompletion(agent)` and then asks `ctx.goals.evaluateCompletion(agent)`; a goal change that lands during the refresh makes it judge again at the next pass. A verdict with `countsTowardLimit: false` after a round raises `maxGoalRounds` by one through `ctx.goals.edit` (once per round, logged), so a round the check measured as progress does not count toward the cap, which stops only a run that does not converge. A verdict with nothing outstanding completes the goal without another round; an outstanding one puts its `continuation` into the round prompt, which then says that the check decides completion instead of telling the model to mark the goal complete; at the round cap the `round-limit` blocker message ends with `Outstanding: ` and the check's summary.
 
 </details>
 
