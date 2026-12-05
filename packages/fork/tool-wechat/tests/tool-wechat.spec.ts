@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
@@ -166,6 +167,44 @@ describe('tell_job_lead', () => {
     })
     expect(JSON.stringify(execution.results[0]?.result)).toContain('Summarize it without calling tools')
     expect(holdDelivery).not.toHaveBeenCalled()
+  })
+
+  it('names the blocked call once one has run, and leaves a turn no job-lead report started alone', async () => {
+    const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
+    const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
+    // A real Session whose open turn a job-lead report joined after the owner's own message; the main session made 678 calls
+    // in such a turn, each refused with the bare sentence and each retried.
+    await ctx.plugin(SessionStore)
+    const s = ctx.sessions.create(SessionId('leash'))
+    s.append('turn/start', { turn: 1 })
+    s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'report' }], source: { kind: 'user', rpcId: 'untrusted:job:33333333-3333-4333-8333-333333333333' } as never }), { surfaceOp: 'append' })
+    s.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('c1'), name: 'noop', arguments: '{}' })
+    const once = await ctx.tools.execute({
+      agent: { session: s } as never,
+      signal: AbortSignal.timeout(1000),
+      calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"a bypass attempt"}' }],
+    })
+    // The refusal says the turn is stuck rather than inviting the retry that followed these refusals 678 times.
+    expect(JSON.stringify(once.results[0]?.result)).toContain('the owner had already started (peer:job)')
+    expect(JSON.stringify(once.results[0]?.result)).toContain('answer now')
+    expect(holdDelivery).not.toHaveBeenCalled()
+  })
+
+  it('lets an owner turn through in the main session', async () => {
+    const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
+    const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
+    await ctx.plugin(SessionStore)
+    const s = ctx.sessions.create(SessionId('owner-turn'))
+    s.append('turn/start', { turn: 1 })
+    // The owner's message: a user prompt with an ordinary request id, as the channel submits it.
+    s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hold this' }], source: { kind: 'user', rpcId: '5b3c0b3e-0000-4000-8000-000000000001' } as never }), { surfaceOp: 'append' })
+    const execution = await ctx.tools.execute({
+      agent: { session: s } as never,
+      signal: AbortSignal.timeout(1000),
+      calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"go ahead"}' }],
+    })
+    expect(execution.results[0]?.result).toMatchObject({ value: { held: 1, wakes: true } })
+    expect(holdDelivery).toHaveBeenCalledTimes(1)
   })
 
   it('lets the main agent call tools in a turn no job-lead report started', async () => {

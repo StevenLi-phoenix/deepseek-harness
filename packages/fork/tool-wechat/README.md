@@ -34,7 +34,7 @@ Add the row to the plugin list of the agent preset that should send files, in a 
 
 With `deferOnly: true`, the preset gets only `defer_deliver`. Otherwise `wechat_send` is registered only with `chat.delivery: hybrid`, and `wechat_send_file` uses the channel's `maxMediaBytes` limit (25 MiB by default).
 
-When the [relay has a job-lead target](../owner-relay/README.md#use-this-package), only the current WeChat main Session is offered `tell_job_lead(text)`. It can queue job instructions on a clean owner turn only. A turn woken by a job-lead report cannot dispatch tools.
+When the [relay has a job-lead target](../owner-relay/README.md#use-this-package), only the current WeChat main Session is offered `tell_job_lead(text)`. It can queue job instructions on a clean owner turn only. A turn woken by a job-lead report cannot dispatch tools, and its refusal names the turn's origin, so a turn that also carries the owner's own message answers instead of retrying the tool.
 
 -----
 
