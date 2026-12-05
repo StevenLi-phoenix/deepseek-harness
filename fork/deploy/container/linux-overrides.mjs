@@ -253,7 +253,7 @@ function selfTest(yaml) {
   const rows = layerRows(composed, overrides)
   const byId = Object.fromEntries(rows.map(row => [row.id, row]))
   const expect = (condition, what) => { if (!condition) throw new Error(`linux-overrides self-test: ${what}`) }
-  expect(isDeepStrictEqual(byId['headless-browser'].config, { maxTabs: 20, screenReads: false, chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 6144 }), 'the layer keeps the bundle keys')
+  expect(isDeepStrictEqual(byId['headless-browser'].config, { maxTabs: 20, screenReads: false, chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 2048 }), 'the layer keeps the bundle keys')
   expect(byId['web-search-searxng'].config.baseURL === 'http://searxng:8080', 'a row inside a group is found')
   expect(byId.voice.config.asr.enabled === false && byId.voice.config.asr.baseUrl instanceof JsExpr && byId.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested keys merge')
   expect(isDeepStrictEqual(byId.sysmon.config, { mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }] }), 'arrays replace')
@@ -290,7 +290,7 @@ function selfTest(yaml) {
   const { text, changes } = mergeOwner(yaml, owned, overrides)
   const merged = Object.fromEntries(yaml.parse(text, { customTags: [JS_TAG] }).map(row => [row.id, row]))
   expect(text.includes('# the owner patch') && text.includes('# owner choice'), 'comments stay')
-  expect(isDeepStrictEqual(merged['headless-browser'].config, { maxTabs: 12, chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 6144 }), 'owner keys stay and the override key wins')
+  expect(isDeepStrictEqual(merged['headless-browser'].config, { maxTabs: 12, chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 2048 }), 'owner keys stay and the override key wins')
   expect(merged.voice.config.asr.enabled === true && merged.voice.config.asr.baseUrl instanceof JsExpr && merged.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested owner keys merge, a scalar in the path becomes a map')
   expect(isDeepStrictEqual(merged.sysmon.config, {
     macmonPath: '/Users/dsh-runtime/bin/macmon', cacheMs: 5000, mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }],

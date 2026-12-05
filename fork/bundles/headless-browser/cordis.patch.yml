@@ -31,7 +31,8 @@
       # they touch, autoGif saves each Session's actions as GIFs (one per turn) beside them, and recordTypedText keeps
       # what was typed as it is, password fields and credential fills included. The job-application mounts drive this
       # browser and record into the same archive. Everything lives under $DSH_HOME/data/headless-browser/audits;
-      # auditMaxMB deletes the oldest past 6 GiB (about a day of job-application work, fork/deploy/RUNBOOK.md
+      # auditMaxMB deletes the oldest past 2 GiB, which the container host's free disk (about 10 GB, mostly taken by
+      # images) bounds; at the measured rate that is about half a day of job-application work (fork/deploy/RUNBOOK.md
       # "Browser recordings"). Turn one off with auditMode: off or autoGif: false; change the ceiling with auditMaxMB.
       config:
         screenReads: false
@@ -41,4 +42,4 @@
         auditMode: audit
         autoGif: true
         recordTypedText: true
-        auditMaxMB: 6144
+        auditMaxMB: 2048
