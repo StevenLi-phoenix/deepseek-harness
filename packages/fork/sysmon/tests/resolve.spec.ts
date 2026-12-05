@@ -33,7 +33,7 @@ describe('createSampler', () => {
     const log = logger()
     const sampler = createSampler({ platform: 'macos', macmonPath: '/nonexistent/sysmon-test/macmon', mounts: [], cacheMs: 0 }, log)
     expect((await sampler.sample()).sources).toEqual({ platform: 'macos', macmon: 'missing' })
-    expect(log.info).toHaveBeenCalledWith('sysmon: macos sampler, volumes none')
+    expect(log.info).toHaveBeenCalledWith('sysmon: macos sampler, volumes none, snapshots cached 0 ms')
     expect(log.warn).not.toHaveBeenCalled()
   })
 
@@ -42,7 +42,7 @@ describe('createSampler', () => {
     const sampler = createSampler({ platform: 'linux', ignoredMacmonPath: '/Users/dsh-runtime/bin/macmon', mounts: [{ mount: '/', label: 'System disk' }], cacheMs: 0 }, log)
     expect((await sampler.sample()).sources.platform).toBe('linux')
     expect(log.warn).toHaveBeenCalledWith('sysmon: macmonPath /Users/dsh-runtime/bin/macmon is ignored on Linux; remove it from the sysmon row')
-    expect(log.info).toHaveBeenCalledWith('sysmon: linux sampler, volumes /')
+    expect(log.info).toHaveBeenCalledWith('sysmon: linux sampler, volumes /, snapshots cached 0 ms')
     const quiet = logger()
     createSampler({ platform: 'linux', ignoredMacmonPath: undefined, mounts: [], cacheMs: 0 }, quiet)
     expect(quiet.warn).not.toHaveBeenCalled()

@@ -101,7 +101,7 @@ describe('sysmon through the real Loader', () => {
     if (snapshot.sources.platform !== 'macos') throw new Error(`expected the macOS sampler, got ${snapshot.sources.platform}`)
     expect(snapshot.memory.limit).toBeNull()
     expect(snapshot.memory.estimate).toBe(snapshot.sources.macmon === 'ok' ? null : 'no-macmon')
-    expect(app.logs).toContain(`sysmon: macos sampler, volumes ${app.scratch}, /nonexistent/dsh-sysmon-composition`)
+    expect(app.logs).toContain(`sysmon: macos sampler, volumes ${app.scratch}, /nonexistent/dsh-sysmon-composition, snapshots cached 0 ms`)
   })
 
   it.runIf(process.platform === 'linux')('answers from /proc and /sys on Linux, exactly, with whatever limit and sensors the kernel shows', { timeout: 30_000 }, async () => {
