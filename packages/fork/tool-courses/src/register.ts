@@ -40,21 +40,26 @@ export function registerRead(scoped: Context, spec: ReadSpec): void {
   }))
 }
 
+/** Called with a write the courses service refused: its operation, request body and error text. */
+export type RefusalSink = (operation: string, body: Record<string, unknown>, error: string) => Promise<void>
+
 /**
  * Register a write tool: the request carries a request id, so an identical retry gets the first outcome again.
  * @param scoped - the context with the courses service.
  * @param courses - the courses service.
  * @param spec - the tool.
+ * @param refused - told of each write the courses service refused (not of arguments the tool refused itself).
  */
-export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec): void {
+export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec, refused?: RefusalSink): void {
   scoped.tools.register(defineTool({
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,
     output: { schema: { type: 'json' }, render: renderJson },
     async execute(args, exec): Promise<JsonValue> {
+      let body: Record<string, unknown> | undefined
       try {
-        const body = spec.build(args as Record<string, unknown>)
+        body = spec.build(args as Record<string, unknown>)
         const given = text((args as Record<string, unknown>)['request_id'])
         const request = given === '' ? requestId(spec.operation, body) : given
         const outcome = writeOutcome(await courses.api.call(spec.operation, { ...body, request_id: request }, exec.signal))
@@ -62,6 +67,11 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
         return outcome
       } catch (error: unknown) {
         scoped.logger.warn(`tool-courses: ${spec.operation} failed: ${errorText(error)}`)
+        if (body !== undefined && refused !== undefined) {
+          await refused(spec.operation, body, errorText(error)).catch((cause: unknown) => {
+            scoped.logger.warn(`tool-courses: could not keep the refusal of ${spec.operation}: ${errorText(cause)}`)
+          })
+        }
         return { error: errorText(error) }
       }
     },

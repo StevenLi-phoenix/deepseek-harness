@@ -77,14 +77,40 @@ export interface OutstandingEntry {
   /** Outcome or kind, for the counts. */
   readonly kind: string
   readonly line: string
+  /** The record a platform item is compared with, when it has one. */
+  readonly recordId?: string
+  /** The platform item's own page. */
+  readonly url?: string
 }
+
+/**
+ * Entry kinds the platform itself keeps from being resolved by a write: an unread or uncompared item, a course that
+ * failed or needs a rendered page, a record the platform no longer lists. Any other entry is work a write resolves, so
+ * it is accepted only after the courses service refused its write.
+ */
+export const UNRESOLVABLE_KINDS: ReadonlySet<string> = new Set(['not_read', 'not_compared', 'needs_ui', 'needs_action', 'failed', 'vanished'])
 
 /** A reason the agent recorded for an entry it cannot resolve; it holds while the entry's line is unchanged. */
 export interface Acceptance {
   readonly reason: string
   readonly fingerprint: string
   readonly at: string
+  /** The courses service's refusal of the entry's write, for an entry a write would otherwise resolve. */
+  readonly refused?: string
 }
+
+/** A write of a task the courses service refused, kept so an entry it leaves open can be accepted. */
+export interface WriteRefusal {
+  /** The task id the write named. */
+  readonly record?: string
+  /** The page URLs the write named (`url`, `source_url`). */
+  readonly urls: readonly string[]
+  readonly error: string
+  readonly at: string
+}
+
+/** Most refusals kept. */
+export const MAX_REFUSALS = 200
 
 /** The accepted entries of one report, by key. */
 export type Acceptances = Readonly<Record<string, Acceptance>>
@@ -145,11 +171,20 @@ function itemEntry(area: string, course: string, item: Json): OutstandingEntry {
   }
   if (candidates.length > 0) parts.push(`candidates ${candidates.join(', ')}`)
   const detail = parts.filter(part => part !== '').join('; ')
+  const recordId = isRecord(item['record']) ? str(item['record']['id']) : ''
+  const url = str(item['url'])
   return {
     key: str(item['key']),
     kind: outcome,
     line: `${outcome} · ${area}/${course} · "${short(item['title'])}"${record}${detail === '' ? '' : `: ${detail}`}`,
+    ...recordId === '' ? {} : { recordId },
+    ...url === '' ? {} : { url },
   }
+}
+
+/** Whether an acceptance covers an entry: the entry is unchanged, and the platform or a refused write keeps it open. */
+function covers(acceptance: Acceptance | undefined, entry: OutstandingEntry): acceptance is Acceptance {
+  return acceptance?.fingerprint === fingerprintOf(entry) && (UNRESOLVABLE_KINDS.has(entry.kind) || acceptance.refused !== undefined)
 }
 
 /**
@@ -230,7 +265,8 @@ export function readAcceptances(path: string): Acceptances {
   const accepted: Record<string, Acceptance> = {}
   for (const [key, value] of Object.entries(parsed['accepted'])) {
     if (isRecord(value) && typeof value['reason'] === 'string' && typeof value['fingerprint'] === 'string' && typeof value['at'] === 'string') {
-      accepted[key] = { reason: value['reason'], fingerprint: value['fingerprint'], at: value['at'] }
+      const refused = value['refused']
+      accepted[key] = { reason: value['reason'], fingerprint: value['fingerprint'], at: value['at'], ...typeof refused === 'string' ? { refused } : {} }
     }
   }
   return accepted
@@ -287,7 +323,7 @@ export function judgeRun(
   const kept: string[] = []
   for (const entry of read.entries) {
     const acceptance = accepted[entry.key]
-    if (acceptance?.fingerprint === fingerprintOf(entry)) kept.push(`${entry.key} (${acceptance.reason})`)
+    if (covers(acceptance, entry)) kept.push(`${entry.key} (${acceptance.reason})`)
     else open.push(entry)
   }
   const keptLine = kept.length === 0 ? '' : `; ${kept.length} accepted with a reason: ${kept.join('; ')}`
@@ -302,8 +338,9 @@ export function judgeRun(
     continuation: `${head}. Each line is an entry key, then what is left:\n${boundedList(open.map(entry => `- ${entry.key} · ${entry.line}`), settings.listChars, '\n', whole)}\n\n`
       + 'Write each into the course records as the sync instructions say, acknowledge the to_read entries you handled, '
       + `then run ${call} again: the check reads only a collector run made after your writes. `
-      + 'For an entry you cannot resolve (the courses service refuses the write, a page that never loads, a sign-in only the owner can do), '
-      + 'record why with courses_accept_outstanding; the check then counts it as accounted for and the final report names it with your reason.',
+      + 'For an entry you cannot resolve (an item the platform does not let you read, a page that never loads, a sign-in only the owner can do, '
+      + 'or a write the courses service refused), record why with courses_accept_outstanding; the check then counts it as accounted for and '
+      + 'the final report names it with your reason. An entry a write resolves is accepted only after the courses service refused that write.',
   }
 }
 
@@ -412,7 +449,7 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
   })
   ctx.tools.register(defineTool({
     name: 'courses_accept_outstanding',
-    description: 'Record why an entry the courses check still lists cannot be resolved in this sync, so the check counts it as accounted for: the courses service refuses the write, the page never loads, only the owner can sign in, the item is unreadable to the account. Use the entry keys exactly as the check lists them. A reason holds while the entry stays the same; a new difference in it needs a new reason. Every accepted entry and its reason is in the final report to the owner, so never accept work you could still do.',
+    description: 'Record why an entry the courses check still lists cannot be resolved in this sync, so the check counts it as accounted for. Only two kinds of entry can be accepted: one the platform keeps you from resolving (not read, not compared, needs a rendered page, needs action, failed, vanished: the page never loads, only the owner can sign in, the item is unreadable to the account), and one whose courses_observe write the courses service refused (answered an error) after the report was made. An entry a write resolves (changed, backfill, link, create, ambiguous, to read) is refused here until such a refusal exists: write it instead. Use the entry keys exactly as the check lists them. A reason holds while the entry stays the same; a new difference in it needs a new reason. Every accepted entry and its reason is in the final report to the owner.',
     parameters: {
       report: { type: 'string', enum: [...HELD_REPORTS], description: 'The report the entries come from: daily (default) or assignments.' },
       items: {
@@ -459,9 +496,12 @@ export async function acceptOutstanding(args: Record<string, unknown>, settings:
   const read = outstandingOf(JSON.parse(readFileSync(join(settings.reportsDir, COLLECTOR_REPORTS[report]), 'utf8')))
   const path = acceptancesPath(settings.reportsDir, report)
   const accepted: Record<string, Acceptance> = { ...readAcceptances(path) }
+  const since = Date.parse(read.readAt)
+  const refusals = readRefusals(refusalsPath(settings.reportsDir)).filter(refusal => Date.parse(refusal.at) >= since)
   const byKey = new Map(read.entries.map(entry => [entry.key, entry]))
   const done: string[] = []
   const unknown: string[] = []
+  const writable: string[] = []
   for (const item of items) {
     const key = str(item['key']).trim()
     const reason = str(item['reason']).trim()
@@ -470,16 +510,78 @@ export async function acceptOutstanding(args: Record<string, unknown>, settings:
       unknown.push(key === '' ? '(empty key)' : key)
       continue
     }
-    accepted[key] = { reason, fingerprint: fingerprintOf(entry), at: now.toISOString() }
+    const refusal = UNRESOLVABLE_KINDS.has(entry.kind) ? undefined : refusals.find(candidate => refusedFor(candidate, entry))
+    if (!UNRESOLVABLE_KINDS.has(entry.kind) && refusal === undefined) {
+      writable.push(key)
+      continue
+    }
+    const evidence = refusal === undefined ? {} : { refused: refusal.error }
+    accepted[key] = { reason, fingerprint: fingerprintOf(entry), at: now.toISOString(), ...evidence }
     done.push(key)
   }
   // Acceptances of entries the report no longer lists are dropped, so the file only holds what can still apply.
   const current = Object.fromEntries(Object.entries(accepted).filter(([key]) => byKey.has(key)))
   await writeFileAtomic(path, `${JSON.stringify({ version: 1, accepted: current }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
-  const open = read.entries.filter(entry => current[entry.key]?.fingerprint !== fingerprintOf(entry)).length
+  const open = read.entries.filter(entry => !covers(current[entry.key], entry)).length
   return {
     accepted: done,
     ...(unknown.length === 0 ? {} : { not_listed: unknown, note: 'These keys are not outstanding in the report, or had no reason; use the keys exactly as the check lists them.' }),
+    ...(writable.length === 0 ? {} : {
+      write_instead: writable,
+      write_note: 'A write resolves these entries, and the courses service refused none of their writes since this report: write them with courses_observe (a memo first for record text that is not the platform\'s), then run the collector again.',
+    }),
     still_outstanding: open,
   }
+}
+
+/** Whether a refused write named the entry's record or page. */
+function refusedFor(refusal: WriteRefusal, entry: OutstandingEntry): boolean {
+  const byRecord = entry.recordId !== undefined && refusal.record === entry.recordId
+  return byRecord || (entry.url !== undefined && refusal.urls.includes(entry.url))
+}
+
+/**
+ * The file that keeps the refused task writes, beside the reports.
+ * @param reportsDir - directory of the reports.
+ * @returns the path.
+ */
+export function refusalsPath(reportsDir: string): string {
+  return join(reportsDir, 'collector-write-refusals.json')
+}
+
+/**
+ * The refused task writes; a missing or unreadable file holds none.
+ * @param path - the refusal file.
+ * @returns the refusals, oldest first.
+ */
+export function readRefusals(path: string): WriteRefusal[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    // No file yet, or one cut by a crash: no refusal is known, so no writable entry can be accepted.
+    return []
+  }
+  return (isRecord(parsed) ? records(parsed['refusals']) : []).flatMap((value) => {
+    const urls = Array.isArray(value['urls']) ? value['urls'].filter((url): url is string => typeof url === 'string') : []
+    const record = str(value['record'])
+    return typeof value['error'] === 'string' && typeof value['at'] === 'string'
+      ? [{ ...record === '' ? {} : { record }, urls, error: value['error'], at: value['at'] }]
+      : []
+  })
+}
+
+/**
+ * Keep one refused `courses_observe` write, so the entry it leaves open can be accepted with the refusal as evidence.
+ * @param reportsDir - directory of the reports.
+ * @param body - the write's request body.
+ * @param error - the courses service's answer.
+ * @param now - the time to record.
+ */
+export async function recordRefusal(reportsDir: string, body: Record<string, unknown>, error: string, now: Date): Promise<void> {
+  const path = refusalsPath(reportsDir)
+  const record = str(body['id'])
+  const urls = [str(body['url']), str(body['source_url'])].filter(url => url !== '')
+  const refusals = [...readRefusals(path), { ...record === '' ? {} : { record }, urls, error: error.slice(0, 500), at: now.toISOString() }]
+  await writeFileAtomic(path, `${JSON.stringify({ version: 1, refusals: refusals.slice(-MAX_REFUSALS) }, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 })
 }

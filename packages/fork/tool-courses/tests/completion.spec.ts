@@ -28,6 +28,10 @@ import {
   openHeldRun,
   outstandingOf,
   readAcceptances,
+  readRefusals,
+  recordRefusal,
+  refusalsPath,
+  MAX_REFUSALS,
 } from '../src/completion.ts'
 import * as ToolCourses from '../src/index.ts'
 
@@ -77,6 +81,7 @@ const CHANGED = {
 const UNCHANGED = { key: 'nyu-ml-assignment-2', outcome: 'unchanged', title: 'Homework 4', record: { id: 'nyu-ml-hw4' } }
 const CREATE = {
   key: 'nyu-ml-quiz-9',
+  url: 'https://brightspace.example/quiz/9',
   outcome: 'ambiguous',
   title: `Quiz ${'very long '.repeat(20)}`,
   record: null,
@@ -207,13 +212,16 @@ describe('the verdict on a held run', () => {
     expect(verdict.continuation).toContain('record why with courses_accept_outstanding')
   })
 
-  it('accepts an entry with a recorded reason only while the entry is unchanged, and passes when nothing else is left', () => {
+  it('accepts an entry with a recorded reason only while the entry is unchanged and a write cannot resolve it', () => {
     const quiz = fresh.entries[1]!
     const change = fresh.entries[0]!
     const accepted = {
-      [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: 'now' },
-      [change.key]: { reason: 'old reason', fingerprint: 'stale', at: 'then' },
+      [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: 'now', refused: 'HTTP 400' },
+      [change.key]: { reason: 'old reason', fingerprint: 'stale', at: 'then', refused: 'HTTP 400' },
     }
+    // An acceptance of an entry a write resolves, with no refused write behind it, does not count.
+    expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: 'now' } }, goal, 'daily', settings))
+      .toMatchObject({ outstanding: true, summary: expect.stringContaining('Open: nyu-ml-assignment-1, nyu-ml-quiz-9') as string })
     expect(judgeRun(fresh, accepted, goal, 'daily', settings)).toEqual(expect.objectContaining({
       outstanding: true,
       summary: '1 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1; 1 accepted. Open: nyu-ml-assignment-1',
@@ -230,11 +238,29 @@ describe('the verdict on a held run', () => {
     const many = { ...fresh, entries: Array.from({ length: 200 }, (_, index) => ({ key: `item-${index}`, kind: 'backfill', line: `backfill · assignments/ml · "Item ${index}": ${'x'.repeat(40)}` })) }
     const verdict = judgeRun(many, {}, goal, 'daily', settings)
     if (!verdict.outstanding) throw new Error('expected outstanding work')
-    expect(verdict.continuation.length).toBeLessThan(settings.listChars + 800)
+    expect(verdict.continuation.length).toBeLessThan(settings.listChars + 1200)
     expect(verdict.continuation).toMatch(/… and \d+ more \(\/data\/courses\/collector-report.json has every item\)/u)
     expect(verdict.summary.length).toBeLessThan(settings.listChars + 300)
     const tiny = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'x'.repeat(2000) }] }, {}, goal, 'daily', settings)
     expect(tiny.outstanding && tiny.continuation).toContain('x'.repeat(2000))
+  })
+})
+
+describe('refused writes', () => {
+  it('reads none from a missing or broken file, skips malformed entries, and keeps the newest refusals', async () => {
+    const path = refusalsPath(dir)
+    expect(readRefusals(path)).toEqual([])
+    await writeFile(path, '{"version":1,')
+    expect(readRefusals(path)).toEqual([])
+    await writeFile(path, JSON.stringify({ version: 1, refusals: [{ error: 'e', at: 'a', urls: ['u', 3] }, { error: 1 }, 'x'] }))
+    expect(readRefusals(path)).toEqual([{ urls: ['u'], error: 'e', at: 'a' }])
+    await writeFile(path, JSON.stringify([]))
+    expect(readRefusals(path)).toEqual([])
+    for (let index = 0; index < MAX_REFUSALS + 3; index += 1) await recordRefusal(dir, { id: `task-${index}` }, `HTTP 400 ${'x'.repeat(600)}`, new Date(0))
+    const kept = readRefusals(path)
+    expect(kept).toHaveLength(MAX_REFUSALS)
+    expect(kept[0]).toMatchObject({ record: 'task-3', urls: [] })
+    expect(kept[0]!.error).toHaveLength(500)
   })
 })
 
@@ -250,21 +276,39 @@ describe('recorded acceptances', () => {
     expect(() => readAcceptances(dir)).toThrow()
   })
 
-  it('records reasons for listed entries, refuses unknown keys and empty reasons, and drops entries the report no longer lists', async () => {
-    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE]))
+  it('records reasons for listed entries, refuses unknown keys, empty reasons and writable work, and drops entries the report no longer lists', async () => {
+    const unread = { status: 'needs_action', courses: { dp: { status: 'needs_action', uncompared: [{ key: 'dp-topic-4', title: 'Forum', reason: 'topics answer 403' }] } } }
+    await writeReport(report('2026-12-05T11:13:50+00:00', [CHANGED, CREATE], { areas: { discussions: unread } }))
     const path = acceptancesPath(dir, 'daily')
     await writeFile(path, JSON.stringify({ version: 1, accepted: { gone: { reason: 'r', fingerprint: 'f', at: 'a' } } }))
-    const answer = await acceptOutstanding({ items: [{ key: 'nyu-ml-quiz-9', reason: ' the quiz list never renders ' }, { key: 'nope', reason: 'x' }, { key: 'nyu-ml-assignment-1', reason: ' ' }, { reason: 'no key' }] }, { reportsDir: dir }, new Date('2026-12-05T12:00:00Z'))
+    // A refusal from before this report does not count; one after it, of the quiz's page, does.
+    await recordRefusal(dir, { url: CREATE.url }, 'HTTP 400 before the report', new Date('2026-12-05T11:00:00Z'))
+    await recordRefusal(dir, { id: 'other-task', url: 'https://elsewhere', source_url: CREATE.url }, 'HTTP 400: ZodError', new Date('2026-12-05T11:20:00Z'))
+    const answer = await acceptOutstanding({
+      items: [
+        { key: 'nyu-ml-quiz-9', reason: ' the service refuses the write ' },
+        { key: 'not_read:dp-topic-4', reason: 'the forum answers 403' },
+        { key: 'nyu-ml-assignment-1', reason: 'too much work' },
+        { key: 'nope', reason: 'x' },
+        { key: 'nyu-ml-assignment-1', reason: ' ' },
+        { reason: 'no key' },
+      ],
+    }, { reportsDir: dir }, new Date('2026-12-05T12:00:00Z'))
     expect(answer).toEqual({
-      accepted: ['nyu-ml-quiz-9'],
+      accepted: ['nyu-ml-quiz-9', 'not_read:dp-topic-4'],
       not_listed: ['nope', 'nyu-ml-assignment-1', '(empty key)'],
       note: 'These keys are not outstanding in the report, or had no reason; use the keys exactly as the check lists them.',
+      write_instead: ['nyu-ml-assignment-1'],
+      write_note: 'A write resolves these entries, and the courses service refused none of their writes since this report: write them with courses_observe (a memo first for record text that is not the platform\'s), then run the collector again.',
       still_outstanding: 1,
     })
-    const saved = JSON.parse(await readFile(path, 'utf8')) as { accepted: Record<string, { reason: string; at: string }> }
-    expect(Object.keys(saved.accepted)).toEqual(['nyu-ml-quiz-9'])
-    expect(saved.accepted['nyu-ml-quiz-9']).toMatchObject({ reason: 'the quiz list never renders', at: '2026-12-05T12:00:00.000Z' })
-    expect(await acceptOutstanding({ report: 'daily', items: [{ key: 'nyu-ml-assignment-1', reason: 'the service answers HTTP 400' }] }, { reportsDir: dir }, new Date())).toEqual({ accepted: ['nyu-ml-assignment-1'], still_outstanding: 0 })
+    const saved = JSON.parse(await readFile(path, 'utf8')) as { accepted: Record<string, { reason: string; at: string; refused?: string }> }
+    expect(Object.keys(saved.accepted)).toEqual(['nyu-ml-quiz-9', 'not_read:dp-topic-4'])
+    expect(saved.accepted['nyu-ml-quiz-9']).toEqual(expect.objectContaining({ reason: 'the service refuses the write', at: '2026-12-05T12:00:00.000Z', refused: 'HTTP 400: ZodError' }))
+    expect(saved.accepted['not_read:dp-topic-4']).not.toHaveProperty('refused')
+    expect(readAcceptances(path)['nyu-ml-quiz-9']?.refused).toBe('HTTP 400: ZodError')
+    await recordRefusal(dir, { id: 'nyu-ml-hw5' }, 'HTTP 409', new Date('2026-12-05T12:01:00Z'))
+    expect(await acceptOutstanding({ report: 'daily', items: [{ key: 'nyu-ml-assignment-1', reason: 'the service answers HTTP 409' }] }, { reportsDir: dir }, new Date())).toEqual({ accepted: ['nyu-ml-assignment-1'], still_outstanding: 0 })
     await expect(acceptOutstanding({ items: [] }, { reportsDir: dir }, new Date())).rejects.toThrow('items takes 1 to 100 entries')
     await expect(acceptOutstanding({ report: 'assignments', items: [{ key: 'k', reason: 'r' }] }, { reportsDir: dir }, new Date())).rejects.toThrow()
   })
@@ -307,7 +351,8 @@ describe('a held courses sync with the goal service and driver', () => {
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(GoalService)
     await ctx.plugin(GoalRoundDriver)
-    ctx.provide('courses', { api: { call: vi.fn() }, timeZone: 'America/New_York' } as never)
+    const api = vi.fn(async () => await Promise.resolve({ id: 'saved', version: 1 }))
+    ctx.provide('courses', { api: { call: api }, timeZone: 'America/New_York' } as never)
     await ctx.plugin(ToolCourses, {
       collectorDir: '/opt/courses-collector',
       reportsDir: dir,
@@ -324,8 +369,11 @@ describe('a held courses sync with the goal service and driver', () => {
         : `[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(id)}`
       agent.followup(createUserMessage({ content: [{ type: 'text', text: framing }], source: { kind: 'schedule' } }))
     }
+    const call = async (name: string, args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(name), name, arguments: JSON.stringify(args) }] })).results[0]!.result
+    const observe = async (args: unknown) => await call('courses_observe', args)
+    const save_memo = async (args: unknown) => await call('courses_save_memo', args)
     const accept = async (args: unknown) => (await agent.ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
-    return { ctx, adapter, agent, deliver, accept }
+    return { ctx, adapter, agent, deliver, accept, observe, save_memo, api }
   }
 
   async function goalWhere(ctx: Context, agent: Parameters<Context['goals']['get']>[0], predicate: (goal: GoalView | undefined) => boolean): Promise<GoalView | undefined> {
@@ -392,7 +440,14 @@ describe('a held courses sync with the goal service and driver', () => {
       'Synced; one quiz list never renders.',
     ], 4)
     await writeReport(report('2026-12-04T11:00:00Z', [CREATE]))
-    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the quiz list never renders' }] })).resolves.toMatchObject({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } })
+    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the quiz list never renders' }] }))
+      .resolves.toMatchObject({ value: { accepted: [], write_instead: ['nyu-ml-quiz-9'] } })
+    // The courses service refuses the agent's write of the quiz; that refusal lets the entry be accepted.
+    test.api.mockRejectedValueOnce(new Error('courses save_task_observation failed with HTTP 400'))
+    await expect(test.observe({ expected_version: 0, url: CREATE.url, observed: 'Quiz page', course: 'ml', title: 'Quiz', due_at: 'none' }))
+      .resolves.toMatchObject({ value: { error: 'courses save_task_observation failed with HTTP 400' } })
+    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the courses service refuses the quiz with HTTP 400' }] }))
+      .resolves.toMatchObject({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } })
     test.ctx.on('session/event', (session, event) => {
       if (session === test.agent.session && event.type === 'turn/start') writeReportNow(report(new Date(Date.now() + 1000).toISOString(), [CREATE]))
     })
@@ -441,6 +496,18 @@ describe('a held courses sync with the goal service and driver', () => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not hold schedule'))
     })
     await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+  })
+
+  it('keeps only refused task writes, and a refusal it cannot keep costs only a log line', async () => {
+    const test = await mount([], 1)
+    const warn = vi.spyOn(test.ctx.logger, 'warn')
+    test.api.mockRejectedValueOnce(new Error('memo refused'))
+    await expect(test.save_memo({ title: 'note' })).resolves.toMatchObject({ value: { error: 'memo refused' } })
+    expect(readRefusals(refusalsPath(dir))).toEqual([])
+    await mkdir(refusalsPath(dir))
+    test.api.mockRejectedValueOnce(new Error('HTTP 400'))
+    await expect(test.observe({ id: 'task-1', expected_version: 2, url: 'https://x', observed: 'page', due_at: 'none' })).resolves.toMatchObject({ value: { error: 'HTTP 400' } })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not keep the refusal of save_task_observation'))
   })
 
   it('answers a failed acceptance as an error, and names the call', async () => {

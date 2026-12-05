@@ -23,9 +23,9 @@ import type {} from '@deepseek-ai/dsh-headless-browser'
 import { dshPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import z from '@deepseek-ai/schemastery'
 import { registerCapture } from './capture-pages.ts'
-import { HELD_REPORTS, registerCompletion, type HeldSchedule } from './completion.ts'
+import { HELD_REPORTS, recordRefusal, registerCompletion, type HeldSchedule } from './completion.ts'
 import { deadlinesTool, findTool, getTool, syncTool } from './read-tools.ts'
-import { registerRead, registerWrite } from './register.ts'
+import { registerRead, registerWrite, type RefusalSink } from './register.ts'
 import { COLLECTOR_KILL_GRACE_MS, registerCollector } from './run-collector.ts'
 import { memoTool, observeTool, progressTool, syncRunTool } from './write-tools.ts'
 
@@ -93,15 +93,21 @@ export function apply(ctx: Context, config: Config): void {
   const settings = { capturesDir: config.capturesDir ?? dshPath('data', 'courses', 'captures'), timeoutMs: config.timeoutMs }
   const { collectorDir } = config
   const held = config.completion.schedules
+  const reportsDir = config.reportsDir ?? dshPath('data', 'courses')
+  let refused: RefusalSink | undefined
   if (held.length > 0) {
     if (collectorDir === undefined) throw new Error('tool-courses: completion.schedules needs collectorDir')
     if (new Set(held.map(schedule => schedule.id)).size !== held.length) throw new Error('tool-courses: completion.schedules repeats a schedule id')
-    registerCompletion(ctx, { ...config.completion, reportsDir: config.reportsDir ?? dshPath('data', 'courses') })
+    registerCompletion(ctx, { ...config.completion, reportsDir })
+    // A refused task write is the evidence that lets courses_accept_outstanding accept the entry it leaves open.
+    refused = async (operation, body, error) => {
+      if (operation === 'save_task_observation') await recordRefusal(reportsDir, body, error, new Date())
+    }
   }
   ctx.inject(['courses'], (scoped) => {
     const courses: Courses = scoped.courses
     for (const spec of [deadlinesTool(courses), findTool(courses), getTool(courses), syncTool(courses)]) registerRead(scoped, spec)
-    for (const spec of [progressTool(), memoTool(), observeTool(), syncRunTool()]) registerWrite(scoped, courses, spec)
+    for (const spec of [progressTool(), memoTool(), observeTool(), syncRunTool()]) registerWrite(scoped, courses, spec, refused)
   })
   ctx.inject(['courses', 'headlessBrowserJobBridge'], (scoped) => {
     const { browser } = scoped.headlessBrowserJobBridge
