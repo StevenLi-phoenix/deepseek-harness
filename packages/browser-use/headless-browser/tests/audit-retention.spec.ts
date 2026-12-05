@@ -186,7 +186,7 @@ describe('the audit retention', () => {
 
 describe('the recorder\'s password masking', () => {
   it('masks password fields unless told to record them as they are', () => {
-    expect(auditSource('bundle')).toContain('"maskPasswords":true')
-    expect(auditSource('bundle', false)).toContain('"maskPasswords":false')
+    expect(auditSource('bundle')).toContain('"recordTypedText":false')
+    expect(auditSource('bundle', true)).toContain('"recordTypedText":true')
   })
 })

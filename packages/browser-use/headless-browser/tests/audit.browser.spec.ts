@@ -114,9 +114,8 @@ describe.skipIf(!AVAILABLE)('the audit recorder in a real page', () => {
     const opened = await browser.open(`${base}/`)
     await browser.auditTab(opened.tab, audit)
     audit.note({ owner: 'session-2', tool: 'headless_browser_type', label: 'Type "hunter2-secret" into #password', tab: opened.tab })
-    await browser.fill({ selector: '#password' }, 'hunter2-secret')
     await browser.fill({ selector: '#email' }, 'person@example.com')
-    // rrweb sends a field's last value when the focus moves on.
+    // The last field filled keeps its value although the focus never leaves it.
     await browser.fill({ selector: '#password' }, 'hunter2-secret')
     const gifs = new SessionGifs({ dir: join(root, 'gifs'), log: ctx.logger })
     await gifs.capture('session-2', await browser.page(opened.tab), { label: 'Type into #email' })

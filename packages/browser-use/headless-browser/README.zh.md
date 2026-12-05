@@ -129,7 +129,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 `audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签，记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里。一段录制流到 40 MB 就不再增长。`jobApply` 挂载的调用记进共享浏览器的审计，记在它指定或打开的标签页上，归在 worker 的 Session 下。
 
-审计里有什么：被录制页面显示过的一切，包括 agent 或页面填进字段的值，存在 `auditDir` 下，任何能读这个目录的东西都能读到。`recordTypedText` 关闭时，rrweb 遮蔽密码框，标签只写目标；开启时，录制流里是原样输入的密码框值（包括 credential 工具填的），标签带上 `headless_browser_type` 输入的文字。
+审计里有什么：被录制页面显示过的一切，包括 agent 或页面填进字段的值，存在 `auditDir` 下，任何能读这个目录的东西都能读到。`recordTypedText` 关闭时，rrweb 遮蔽密码框，在焦点离开字段时才记录它的值，标签只写目标；开启时，录制流里是输入当时的每一个值，包括密码框和 credential 工具填的值，标签带上 `headless_browser_type` 输入的文字。
 
 `autoGif` 开启时，`headless_browser_gif` 会加帧的每个浏览器动作（打开、点击、输入、按键、悬停、拖拽、滚动、截图、上传、脚本、调整尺寸）在调用返回时再给它的标签页截一帧，加进它所属 Session 的自动 GIF，标记和那个工具画的一样；不调用任何工具，模型也读不到它。一个 Session 的帧截下就写到磁盘上，在它的一轮结束时、空闲五分钟后、每满 100 帧时以及插件关闭时，写成 `<auditDir>/gifs/<Session id>-<时间>.gif`，旁边一个 `.json` 写明 Session、起止时间和帧数；同一时间只合成一个 GIF。服务停下时没写出的帧在下次启动时写出，所以只会丢掉那一刻正在写的那一帧。GIF 拍的是当时的屏幕，页面显示什么它就有什么，`recordTypedText` 开启时标签带着输入的文字。审计页在每段审计旁列出它的 GIF，没有对应审计的 GIF 单独列出；`GET /headless-browser/audits/gifs` 和 `/headless-browser/audits/gif?id=…` 只回答主人。`headless_browser_gif` 照旧可用，用它自己的录制。
 

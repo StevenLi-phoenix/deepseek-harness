@@ -113,8 +113,11 @@ export interface AuditStartOptions {
   readonly binding: string
   readonly flushMs: number
   readonly flushEvents: number
-  /** Replace each character of a password field's value with `*`, as rrweb does by default; true when omitted. */
-  readonly maskPasswords?: boolean
+  /**
+   * Record what is typed as it is: password fields unmasked, and every input event instead of a field's value only when
+   * it is committed (focus leaving it), so the last field filled before a tab closes is kept too. Off when omitted.
+   */
+  readonly recordTypedText?: boolean
 }
 
 /** The rrweb recorder as its bundle exposes it in the isolated world. */
@@ -160,8 +163,8 @@ export function startAudit(options: AuditStartOptions): void {
     recordCanvas: false,
     collectFonts: false,
     inlineStylesheet: true,
-    maskInputOptions: { password: options.maskPasswords !== false },
-    sampling: { mousemove: 50, mouseInteraction: true, scroll: 100, media: 800, input: 'last' },
+    maskInputOptions: { password: options.recordTypedText !== true },
+    sampling: { mousemove: 50, mouseInteraction: true, scroll: 100, media: 800, input: options.recordTypedText === true ? 'all' : 'last' },
   })
   setInterval(flush, options.flushMs)
   addEventListener('pagehide', flush, { capture: true })
@@ -171,11 +174,11 @@ export function startAudit(options: AuditStartOptions): void {
 /**
  * The recorder script: the rrweb record bundle, then {@link startAudit}.
  * @param bundle - the rrweb record bundle's source.
- * @param maskPasswords - whether password fields' values are masked.
+ * @param recordTypedText - whether what is typed is recorded as it is ({@link AuditStartOptions.recordTypedText}).
  * @returns the script for the isolated world.
  */
-export function auditSource(bundle: string, maskPasswords = true): string {
-  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, maskPasswords }
+export function auditSource(bundle: string, recordTypedText = false): string {
+  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText }
   return `${bundle}\n;(${startAudit.toString()})(${JSON.stringify(options)});`
 }
 
@@ -308,8 +311,8 @@ export interface AuditLogOptions {
   /** Other recordings the retention bounds together with the audits, in one age and one size. */
   readonly others?: RetainedRecordings
   /**
-   * Record password fields' values as they are instead of masked. The shipped recorder masks them otherwise; a
-   * {@link source} given here decides for itself.
+   * Record what is typed as it is ({@link AuditStartOptions.recordTypedText}). The shipped recorder masks password fields
+   * and records a field's value when it is committed otherwise; a {@link source} given here decides for itself.
    */
   readonly recordTypedText?: boolean
   /** The recorder script, read once on the first install; the shipped rrweb bundle and {@link startAudit} by default. */
@@ -453,7 +456,7 @@ export class AuditLog {
   constructor(options: AuditLogOptions) {
     this.#dir = options.dir
     this.#log = options.log
-    this.#source = options.source ?? (async () => auditSource(await readRecordBundle(), options.recordTypedText !== true))
+    this.#source = options.source ?? (async () => auditSource(await readRecordBundle(), options.recordTypedText === true))
     this.#maxStreamBytes = options.maxStreamBytes ?? MAX_STREAM_BYTES
     this.#retention = options.retention
     this.#others = options.others

@@ -2978,9 +2978,9 @@ export interface Config {
    */
   autoGif?: boolean
   /**
-   * Record what was typed as it is: password fields' values in the audit's DOM recording, and the text
-   * `headless_browser_type` typed in the audit's action labels and on GIF frames. Off, password fields are masked and
-   * labels name only the target.
+   * Record what was typed as it is: every value as it is typed in the audit's DOM recording, password fields
+   * included, and the text `headless_browser_type` typed in the audit's action labels and on GIF frames. Off, password
+   * fields are masked, a field's value is recorded when the focus leaves it, and labels name only the target.
    * @default false
    */
   recordTypedText?: boolean
