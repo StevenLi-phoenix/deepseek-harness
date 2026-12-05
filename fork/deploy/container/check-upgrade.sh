@@ -17,7 +17,12 @@
 #     reloaded; one an agent holds is restarted on the new files; an artifact that fails verification changes nothing; a
 #     missing artifact falls back to the restart path;
 #   - a path only the image carries, and a commit not on main, take the restart path; a restart that rolls back restores the
-#     live build too.
+#     live build too;
+#   - a request is "at least this commit": without its image, the newest descendant on main with both artifacts, never an
+#     ancestor or a commit off main, also one whose artifacts appear during the wait; nothing when the running commit
+#     contains it; the hot path replaces only plugins whose source changed, however the builds differ;
+#   - after a settled deployment, the other images of the two repositories, their dangling ones and the other live builds go,
+#     keeping the running and previous ones, an image in use, and another repository's.
 # The owner check on the request file itself needs root, so it is covered through the directory's owner.
 # usage: check-upgrade.sh
 set -euo pipefail
@@ -47,7 +52,7 @@ cat >"$WORK/bin/docker" <<'FAKEDOCKER'
 #!/bin/bash
 set -euo pipefail
 echo "docker $*" >>"$FAKE/calls"
-key_of() { case "$1" in *-hot:*) echo "hot-${1##*:}" ;; *) echo "img-${1##*:}" ;; esac; }
+key_of() { case "$1" in dangling-*) echo "$1" ;; *-hot:*) echo "hot-${1##*:}" ;; *) echo "img-${1##*:}" ;; esac; }
 label() { sed -n "s/^$2=//p" "$1/labels" 2>/dev/null | tail -n 1; }
 running_dir() { echo "$FAKE/local/$(cat "$FAKE/running")"; }
 case "$1" in
@@ -68,10 +73,33 @@ case "$1" in
     ;;
   image)
     case "$2" in
-      inspect) name=$(printf '%s' "$4" | sed 's/.*Labels "\([^"]*\)".*/\1/'); label "$FAKE/local/$(key_of "$5")" "$name" ;;
-      rm) rm -rf "${FAKE:?}/local/$(key_of "$3")" ;;
+      inspect)
+        dir=$FAKE/local/$(key_of "$5")
+        case "$4" in
+          *Labels*) name=$(printf '%s' "$4" | sed 's/.*Labels "\([^"]*\)".*/\1/'); label "$dir" "$name" ;;
+          # A tag that is a link to another image's directory is another tag of that image.
+          *.Id*) [ -d "$dir" ] || exit 1; echo "sha256:$(basename "$(cd -P "$dir" && pwd)")" ;;
+          *.Created*) [ -d "$dir" ] || exit 1; label "$dir" created ;;
+          *RepoDigests*) [ -d "$dir" ] || exit 1; label "$dir" repodigests ;;
+        esac
+        ;;
+      # An image listed in $FAKE/in-use is held by a container, so docker refuses to remove it.
+      rm)
+        ! grep -qx "$(key_of "$3")" "$FAKE/in-use" 2>/dev/null || { echo "conflict: image is being used by a container" >&2; exit 1; }
+        rm -rf "${FAKE:?}/local/$(key_of "$3")"
+        ;;
+      # Local images: the tags of one repository, or the dangling ones (dangling-* directories, with their repodigests label).
+      ls)
+        if [[ " $* " == *" dangling=true "* ]]; then
+          for dir in "$FAKE"/local/dangling-*; do [ ! -e "$dir" ] || echo "${dir##*/}"; done
+        else
+          case "${@: -1}" in *-hot) kind=hot ;; *) kind=img ;; esac
+          for dir in "$FAKE"/local/"$kind"-*; do [ ! -e "$dir" ] || echo "${dir##*/"$kind"-}"; done
+        fi
+        ;;
     esac
     ;;
+  manifest) [ -d "$FAKE/registry/$(key_of "$3")" ] ;;
   pull)
     key=$(key_of "${@: -1}")
     [ -d "$FAKE/registry/$key" ] || { echo "Error response from daemon: manifest unknown" >&2; exit 1; }
@@ -205,7 +233,8 @@ printf '#!/bin/sh\ncat "$FAKE/kernel" 2>/dev/null || true\n' >"$WORK/bin/journal
 command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/flock"
 chmod +x "$WORK"/bin/*
 
-# The origin repository: C0 a base, C1 docs, a skill and the courses collector (no build), C2 a plugin's source (hot), C3 the
+# The origin repository: C0 a base, C1 docs, a skill and the courses collector (no build), C2 a plugin's source and another
+# plugin's README and tests (hot, one plugin), C3 the
 # container's entrypoint (image only), C4 the lockfile (restart); BRANCH a hot change that is not on main.
 ORIGIN=$WORK/origin
 commit() { git -C "$ORIGIN" add -A && git -C "$ORIGIN" -c user.name=check -c user.email=check@example.invalid commit -qm "$1" && git -C "$ORIGIN" rev-parse HEAD; }
@@ -215,6 +244,7 @@ git -C "$ORIGIN" config uploadpack.allowFilter true
 put pnpm-lock.yaml lock-0
 put packages/fork/wechat/package.json '{"name":"@deepseek-ai/dsh-wechat"}'
 put packages/fork/wechat/src/index.ts wechat-0
+put packages/fork/presence/package.json '{"name":"@deepseek-ai/dsh-presence"}'
 put fork/deploy/setup-profile.sh 'echo setup'
 put fork/deploy/github-identity.py 'print(0)'
 put fork/deploy/container/entrypoint.sh entrypoint-0
@@ -228,6 +258,8 @@ put docs/notes.md docs-1
 put fork/courses-collector/collect.py 'print(1)'
 C1=$(commit no-build)
 put packages/fork/wechat/src/index.ts wechat-1
+put packages/fork/presence/README.md presence-docs-1
+put packages/fork/presence/tests/presence.spec.ts presence-test-1
 C2=$(commit hot)
 put fork/deploy/container/entrypoint.sh entrypoint-1
 C3=$(commit image)
@@ -262,7 +294,8 @@ image() {
 }
 
 # hot <commit> <wechat file> [COMMIT override] [label revision override] [tamper]: the commit's artifact in the registry, as
-# the workflow packs it: a changed wechat and an unchanged presence.
+# the workflow packs it: a changed wechat and a presence whose source did not change but whose build differs from the image's,
+# as client bundles built twice do.
 hot() {
   local dir=$FAKE/registry/hot-$1 pack
   pack=$WORK/pack-$RANDOM
@@ -271,7 +304,7 @@ hot() {
   echo '{"name":"@deepseek-ai/dsh-wechat"}' >"$pack/wechat/package/package.json"
   echo "$2" >"$pack/wechat/package/lib/index.js"
   echo '{"name":"@deepseek-ai/dsh-presence"}' >"$pack/presence/package/package.json"
-  echo presence-0 >"$pack/presence/package/lib/index.js"
+  echo presence-rebuilt >"$pack/presence/package/lib/index.js"
   tar -czf "$dir/fs/hot/deepseek-ai-dsh-wechat-1.0.0.tgz" -C "$pack/wechat" package
   tar -czf "$dir/fs/hot/deepseek-ai-dsh-presence-1.0.0.tgz" -C "$pack/presence" package
   echo "${3:-$1}" >"$dir/fs/hot/COMMIT"
@@ -289,6 +322,7 @@ SEARXNG_IMAGE_TAG=2026.12.4-e734a72f5"
 # running, an empty live directory that compose mounts, and every commit's image and the hot commits' artifacts.
 reset() {
   rm -rf "${VOL:-$WORK/none}" "$WORK/srv" "$FAKE" "$LIVE"
+  rm -f "$WORK/state/previous-image" "$WORK/state/previous-app"
   VOL=$WORK/vol
   mkdir -p "$VOL/.dsh/upgrade" "$WORK/srv" "$FAKE/registry" "$FAKE/local" "$LIVE"
   printf 'OTHER=1\nEVENT_INGEST_TOKEN_OPERATOR=%s\n' "$OPERATOR_TOKEN" >"$VOL/.dsh/.env"
@@ -506,6 +540,69 @@ unchanged missing
 [ "$(grep -c "docker pull -q .*:$LATER" "$FAKE/calls")" -ge 2 ] || fail "an image that never appears must be tried again"
 [ "$(result outcome)" = image-timeout ] && [ "$(events)" = 1 ] || fail "an image that never appears must be reported"
 
+# A request means "at least this commit": without its image, the newest commit of origin/main that descends from it and has
+# both an image and a hot artifact; C4 has no artifact, and BRANCH, off main, has both but never counts.
+reset
+rm -rf "${FAKE:?}/registry/img-$C2"
+hot "$C3" wechat-1
+image "$BRANCH" "$BRANCH" wechat-1 skill-1
+hot "$BRANCH" wechat-1
+write_request "$C2"
+serve descendant
+[ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = restart ] || fail "a commit without an image must deploy a descendant (rc $RC, $(result outcome))"
+[ "$(result request)" = "$C2" ] && [ "$(result sha)" = "$C3" ] && [ "$(sed -n 's/^DSH_IMAGE_TAG=//p' "$WORK/srv/.env")" = "$C3" ] \
+  || fail "the descendant deployed must be the newest on main with both artifacts (got $(result sha))"
+result message | grep -q "请求的 ${C2:0:12} 没有镜像.*${C3:0:12}" && titles | grep -q "${C2:0:12} 没有镜像" || fail "the result and the event must say which commit was deployed instead, and why"
+! called "docker pull -q .*:$BRANCH" && ! called "docker pull -q .*:$C4" || fail "a commit off main, or one without its artifact, must not be deployed"
+
+# Never an ancestor: C3 without an image, C4 without an artifact, and C2 (both, but older) waits until the bound.
+reset
+rm -rf "${FAKE:?}/registry/img-$C3"
+write_request "$C3"
+serve no-ancestor
+[ "$RC" = 1 ] && [ "$(result outcome)" = image-timeout ] || fail "an ancestor must never stand in for the request (rc $RC, $(result outcome) $(result sha))"
+! called "docker pull -q .*:$C2" && ! called "manifest inspect .*:$C2" || fail "an ancestor must not even be looked at"
+unchanged no-ancestor
+
+# A descendant whose artifact appears during the wait is deployed once it does.
+reset
+rm -rf "${FAKE:?}/registry/img-$C2" "${FAKE:?}/registry/img-$C3"
+( sleep 2; hot "$C4" wechat-1 ) &
+write_request "$C2"
+serve descendant-later IMAGE_WAIT_S=10
+wait
+[ "$(result outcome)" = deployed ] && [ "$(result sha)" = "$C4" ] || fail "a descendant that gets its artifacts during the wait must be deployed (got $(result outcome) $(result sha))"
+
+# The commit that runs already contains the request: nothing to do.
+live_at "$C3"
+rm -rf "${FAKE:?}/registry/img-$C1"
+write_request "$C1"
+serve contained
+[ "$RC" = 0 ] && [ "$(result outcome)" = already-running ] && result message | grep -q '已经包含' || fail "a request the running commit contains must be already-running (rc $RC, $(result outcome))"
+! called restart || fail "a request the running commit contains must not restart"
+
+# After a settled restart deployment: images of the two repositories but the new one and the previous one (the rollback
+# target) go, with the dangling ones pulled from them; an image a container uses, and anything of another repository, stay.
+reset
+cp -R "$FAKE/registry/img-$C0" "$FAKE/local/img-$C0"
+cp -R "$FAKE/registry/img-$C1" "$FAKE/local/img-$C1"
+cp -R "$FAKE/registry/hot-$C2" "$FAKE/local/hot-$C2"
+mkdir -p "$FAKE/local/dangling-1" "$FAKE/local/dangling-2"
+echo 'repodigests=ghcr.io/stevenli-phoenix/dsh-event@sha256:aa' >"$FAKE/local/dangling-1/labels"
+echo 'repodigests=docker.io/searxng/searxng@sha256:bb' >"$FAKE/local/dangling-2/labels"
+echo "img-$C1" >"$FAKE/in-use"
+ln -s "img-$NEW" "$FAKE/local/img-main"
+write_request "$NEW"
+serve cleanup
+[ "$(result outcome)" = deployed ] || fail "the deployment must succeed before the cleanup ($(result outcome))"
+[ -d "$FAKE/local/img-$NEW" ] && [ -d "$FAKE/local/img-$OLD" ] && [ -L "$FAKE/local/img-main" ] || fail "the cleanup must keep the running image, its other tags, and the previous one"
+[ ! -d "$FAKE/local/img-$C0" ] && [ ! -d "$FAKE/local/hot-$C2" ] && [ ! -d "$FAKE/local/dangling-1" ] || fail "the cleanup must remove the other images of the two repositories and their dangling ones"
+[ -d "$FAKE/local/img-$C1" ] && [ -d "$FAKE/local/dangling-2" ] || fail "the cleanup must leave an image in use, and another repository's, alone"
+[[ "$(result cleaned)" == 'images:3 live:0 '* ]] && titles | grep -q '清理了 3 个旧镜像' || fail "the cleanup must report what it removed (got '$(result cleaned)')"
+[ "$(cat "$WORK/state/previous-image")" = "$OLD" ] || fail "the restart must record its rollback target for later cleanups"
+[ "$(grep -n 'systemctl restart' "$FAKE/calls" | cut -d: -f1)" -lt "$(grep -n "docker image rm .*:$C0" "$FAKE/calls" | cut -d: -f1)" ] \
+  || fail "the cleanup must come after the deployment settled"
+
 # An unexpected failure still reports: here .env cannot be replaced.
 reset
 write_request "$NEW"
@@ -688,10 +785,16 @@ write_request "$C0"
 serve no-mount
 [ "$(result outcome)" = already-running ] && ! called restart || fail "a container without the live mount must not be restarted to switch"
 
-# no-build: docs, a skill and the courses collector.
+# no-build: docs, a skill and the courses collector. Of three older live builds and a partial seeding, the cleanup keeps the
+# newest as the previous one.
 live_at "$C0"
+for epoch in 50 70; do cp -R "$LIVE/app-$C0-100" "$LIVE/app-$C1-$epoch"; done
+mkdir -p "$LIVE/.seed-9"
 write_request "$C1"
 serve no-build
+[ -d "$LIVE/app-$C1-70" ] && [ ! -e "$LIVE/app-$C1-50" ] && [ ! -e "$LIVE/.seed-9" ] && [ -d "$(app)" ] \
+  || fail "a fast path must keep the running live build and the newest other one, and remove the rest"
+[[ "$(result cleaned)" == 'images:0 live:2 '* ]] || fail "the cleanup must count the live builds it removed (got '$(result cleaned)')"
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = no-build ] || fail "a docs and skill change must take the no-build path (rc $RC, $(result path))"
 [ "$(cat "$(app)/fork/skills/demo/SKILL.md")" = skill-1 ] || fail "the no-build path must put the commit's skill into the live build"
 [ -f "$(app)/fork/courses-collector/collect.py" ] || fail "the no-build path must put the commit's courses collector into the live build"
@@ -712,7 +815,7 @@ write_request "$C2"
 serve hot
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = hot ] || fail "a plugin change must take the hot path (rc $RC, $(result outcome) $(result path))"
 [ "$(wechat)" = wechat-1 ] || fail "the hot path must replace the changed plugin's files"
-[ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave an unchanged plugin alone"
+[ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave a plugin whose source did not change alone, however its build differs"
 [ "$(count 'reconcile applied wechat-1')" = 1 ] || fail "the hot path must reconcile once, after the files changed"
 ! called restart && ! called session/list || fail "the hot path must not restart or wait for turns"
 ! called '^prompt ' || fail "the hot path cuts no turn, so it must prompt no Session"
@@ -772,7 +875,7 @@ write_request "$C2"
 serve no-artifact
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = restart ] || fail "a missing artifact must fall back to the restart path (rc $RC, $(result outcome))"
 [ "$(state image)" = "$C2" ] && [ "$(sed -n 's/^DSH_IMAGE_TAG=//p' "$WORK/srv/.env")" = "$C2" ] || fail "the restart path must move the tag and the live build to the image"
-[ ! -e "$LIVE/app-$C1-100" ] && [ "$(cat "$FAKE/prefix")" = "$(app)" ] || fail "the restart path must start from the new live build and remove the old one"
+[ -e "$LIVE/app-$C1-100" ] && [ "$(cat "$FAKE/prefix")" = "$(app)" ] || fail "the restart path must start from the new live build and keep the previous one"
 
 # A path only the image carries takes the restart path, as does a lockfile change.
 live_at "$C2"
