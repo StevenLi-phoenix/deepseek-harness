@@ -211,23 +211,33 @@ def rich_plain(value: Any, base: str | None = None) -> str | None:
     return None
 
 
+_LINE_MARK = re.compile(r'^[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+|\d{1,3}[.)][ \t]+)', re.M)
+_WHITESPACE = re.compile(r'\s+')
+
+
+def _comparable(value: str | None) -> str:
+    """Text with the extraction's markup reduced: HTML to plain text, entities resolved, NFKC, invisible characters,
+    line markers (headings, list bullets and numbers) and the `*` and `|` marks removed; whitespace kept."""
+    if not value:
+        return ''
+    text = plain_text(value) if _MARKUP.search(value) else unescape(value)
+    text = _INVISIBLE.sub('', unicodedata.normalize('NFKC', text))
+    return _LINE_MARK.sub('', text).replace('*', '').replace('|', ' ')
+
+
 def normalize_text(value: str | None) -> str:
     """Instructions as comparable text.
 
-    HTML is reduced with `plain_text`, entities are resolved, Unicode is NFKC-normalized (a non-breaking space
-    becomes a space), soft hyphens, zero-width characters and the `*` emphasis marks are removed, and every
-    whitespace run becomes one space with the ends trimmed. Case, punctuation, digits, words and link URLs are
-    kept, so a changed word or sentence still differs, while a re-wrapped paragraph or the same text saved as
-    HTML does not.
+    HTML is reduced with `plain_text`, entities are resolved, Unicode is NFKC-normalized, soft hyphens and zero-width
+    characters are removed, the extraction's markup is dropped (heading marks, list bullets and numbers at a line
+    start, `*` emphasis, `|` cell separators), and all whitespace is removed. Words, digits, punctuation, case and
+    link URLs are kept, so a changed word or sentence still differs, while wrapping, spacing, a missing space at a
+    block boundary, list or table layout, or the same text saved as HTML does not.
 
     @param value: Platform or record text; None and empty are the same.
     @returns: The normalized text.
     """
-    if not value:
-        return ''
-    text = plain_text(value) if _MARKUP.search(value) else unescape(value)
-    text = _INVISIBLE.sub('', unicodedata.normalize('NFKC', text)).replace('*', '')
-    return ' '.join(text.split())
+    return _WHITESPACE.sub('', _comparable(value))
 
 
 def normalize_title(value: str | None) -> str:
@@ -262,27 +272,32 @@ def same_title(left: str | None, right: str | None) -> bool:
 
 
 def excerpt(before: str | None, after: str | None, *, context: int = 160, limit: int = 800) -> dict[str, str]:
-    """The span where two texts differ after `normalize_text`, with context on both sides, for telling the owner.
+    """The passage where two texts differ under `normalize_text`, with context on both sides, for telling the owner.
+
+    The difference is located ignoring whitespace, so a wrapping change before it does not move it.
 
     @param before: Earlier text.
     @param after: Current text.
-    @param context: Characters kept before and after the differing span.
+    @param context: Characters kept before and after the differing passage.
     @param limit: Longest excerpt per side; a longer one ends with an ellipsis.
-    @returns: `before` and `after` excerpts; an ellipsis marks text cut at either end.
+    @returns: `before` and `after` excerpts with whitespace collapsed; an ellipsis marks text cut at either end.
     """
-    a, b = normalize_text(before), normalize_text(after)
+    a, b = (' '.join(_comparable(text).split()) for text in (before, after))
+    # Positions of the non-space characters, so the first and last difference ignore whitespace.
+    ia, ib = [i for i, c in enumerate(a) if c != ' '], [i for i, c in enumerate(b) if c != ' ']
     prefix = 0
-    while prefix < min(len(a), len(b)) and a[prefix] == b[prefix]:
+    while prefix < min(len(ia), len(ib)) and a[ia[prefix]] == b[ib[prefix]]:
         prefix += 1
     suffix = 0
-    while suffix < min(len(a), len(b)) - prefix and a[-1 - suffix] == b[-1 - suffix]:
+    while suffix < min(len(ia), len(ib)) - prefix and a[ia[-1 - suffix]] == b[ib[-1 - suffix]]:
         suffix += 1
-    start = max(0, prefix - context)
 
-    def cut(text: str) -> str:
-        end = min(len(text), len(text) - suffix + context)
+    def cut(text: str, index: list[int]) -> str:
+        first = index[prefix] if prefix < len(index) else len(text)
+        last = index[len(index) - suffix - 1] + 1 if len(index) - suffix > prefix else first
+        start, end = max(0, first - context), min(len(text), last + context)
         piece = text[start:end]
         if len(piece) > limit:
             piece, end = piece[:limit], start + limit
         return ('…' if start else '') + piece + ('…' if end < len(text) else '')
-    return {'before': cut(a), 'after': cut(b)}
+    return {'before': cut(a, ia), 'after': cut(b, ib)}

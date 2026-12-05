@@ -217,16 +217,19 @@ def _record_diff(row: dict[str, Any], item: TaskEvidence, unread: dict[str, str]
 
 
 def _mark_backfills(fields: dict[str, Any], prior: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
-    """Mark a field the record never held as a backfill when the platform showed the same value before this run (or
-    this is the item's first sight): the record lacked it, the platform did not change it."""
+    """Mark a difference the platform did not make as a backfill: a field the record never held, or a title or
+    instructions the record words differently, while the platform shows what it showed on the previous run (or this
+    is the item's first sight). A date or submission status that differs from the record is never a backfill."""
     for name, change in fields.items():
-        if change.get('kind') != 'added':
-            continue
         if name == 'attachments':
             before = {entry['name'] for entry in (prior or {}).get('attachments') or ()}
             same = prior is None or all(entry['name'] in before for entry in change['added'])
-        else:
+        elif change.get('kind') == 'added' or name == 'title':
             same = prior is None or (name in prior and prior[name] == current.get(name))
+        elif name == 'requirements':
+            same = prior is None or (name in prior and normalize_text(prior[name]) == normalize_text(current.get(name)))
+        else:
+            continue
         if same:
             change['backfill'] = True
     return fields

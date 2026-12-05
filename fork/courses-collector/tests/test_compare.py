@@ -293,7 +293,21 @@ class ComparisonTests(unittest.TestCase):
         self.assertNotIn('backfill', item['fields']['opens_at'])
         text = human_summary(report)
         self.assertIn('Items are counted once each, by outcome; fields are counted separately.', text)
-        self.assertIn('Fields: 1 changed on the platform or against the record, 1 backfills', text)
+        self.assertIn('Fields: 1 real changes (on the platform, or a date or status the record has wrong), 1 backfills', text)
+
+    def test_record_wording_the_platform_never_changed_is_a_backfill_and_a_platform_rewrite_is_a_change(self):
+        identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}
+        self.task('lab', 'Homework 2', due='2026-12-04T23:59:00-05:00', identity=identity,
+                  requirements='Agent summary: submit the report.')
+        self.folders(folder(21, 'Homework Assignment 2', html='<p>Submit the report as a PDF.</p>'))
+        item = self.item(self.run_areas('assignments'), KEY.format(21))
+        self.assertEqual(item['outcome'], 'backfill')
+        self.assertTrue(item['fields']['requirements']['backfill'] and item['fields']['title']['backfill'])
+        self.folders(folder(21, 'Homework Assignment 2', html='<p>Submit the report as a Word file.</p>'))
+        item = self.item(self.run_areas('assignments', at=LATER), KEY.format(21))
+        self.assertEqual(item['outcome'], 'changed')
+        self.assertNotIn('backfill', item['fields']['requirements'])
+        self.assertIn('Word', item['platform_changes']['requirements']['excerpt']['after'])
 
     def test_digest_lists_what_to_act_on_with_records_values_passages_and_reasons(self):
         identity = {'platform': 'brightspace', 'course_id': '900001', 'task_id': '21'}

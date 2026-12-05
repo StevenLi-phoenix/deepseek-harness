@@ -442,7 +442,10 @@ def _value(value: Any) -> str:
 
 
 def _field_lines(name: str, change: dict[str, Any], prefix: str = "") -> list[str]:
-    tag = " (backfill: the record never held it)" if change.get("backfill") else ""
+    tag = ""
+    if change.get("backfill"):
+        tag = (" (backfill: the record never held it)" if change.get("kind") == "added"
+               else " (backfill: the record words it differently; the platform did not change it)")
     if name == "requirements":
         quote = change.get("excerpt") or {}
         return [f"      {prefix}{name} {change['kind']}{tag}:",
@@ -500,8 +503,9 @@ def digest(report: dict[str, Any], report_path: str | None = None) -> str:
              + f", read {report['read_at']}" + (f"; full report {report_path}" if report_path else ""),
              "Items are counted once each, by outcome; fields are counted separately.",
              f"Totals: {_count_line(counts)}.",
-             f"Fields: {counts['fields_changed']} changed on the platform or against the record, {counts['fields_backfilled']} "
-             f"backfills (the record never held them and the platform did not change them); {counts['to_read']} to read.",
+             f"Fields: {counts['fields_changed']} real changes (on the platform, or a date or status the record has wrong), "
+             f"{counts['fields_backfilled']} backfills (the record never held them or words them differently, and the platform "
+             f"did not change them); {counts['to_read']} to read.",
              "Status: " + " · ".join(f"{area} {group['status']}" for area, group in report["areas"].items())]
     for area, group in report["areas"].items():
         for slug, row in group["courses"].items():
