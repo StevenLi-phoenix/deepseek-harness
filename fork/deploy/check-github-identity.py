@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +65,50 @@ class TokenTest(unittest.TestCase):
     def test_a_bot_repository_without_an_app_in_the_map_stops(self) -> None:
         with self.assertRaises(gi.IdentityError):
             gi.mint_token({"bot": ["a/b"]}, "a/b")
+
+
+class RealGhTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.shim = os.path.join(self.dir.name, "github-identity.py")
+        self.homebrew = self.executable("homebrew-gh")
+        self.debian = self.executable("debian-gh")
+        self.missing = os.path.join(self.dir.name, "missing-gh")
+        self.link = os.path.join(self.dir.name, "gh")
+        open(self.shim, "w").close()
+        os.symlink(self.shim, self.link)
+
+    def executable(self, name: str) -> str:
+        path = os.path.join(self.dir.name, name)
+        with open(path, "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def test_an_explicit_dsh_real_gh_wins(self) -> None:
+        self.assertEqual(gi.real_gh({"DSH_REAL_GH": "/x/gh"}, (self.homebrew,), self.shim), "/x/gh")
+
+    def test_without_dsh_real_gh_the_first_existing_location_answers(self) -> None:
+        self.assertEqual(gi.real_gh({}, (self.missing, self.debian, self.homebrew), self.shim), self.debian)
+
+    def test_the_shim_itself_is_never_the_real_gh(self) -> None:
+        self.assertEqual(gi.real_gh({}, (self.link, self.debian), self.shim), self.debian)
+        with self.assertRaises(SystemExit) as raised:
+            gi.real_gh({"DSH_REAL_GH": self.link}, (self.debian,), self.shim)
+        self.assertIn("is this shim", str(raised.exception.code))
+
+    def test_no_real_gh_stops_with_one_actionable_line(self) -> None:
+        with self.assertRaises(SystemExit) as raised:
+            gi.real_gh({}, (self.missing, self.link), self.shim)
+        message = str(raised.exception.code)
+        self.assertNotIn("\n", message)
+        self.assertIn(self.missing, message)
+        self.assertIn("DSH_REAL_GH", message)
+
+    def test_the_known_locations_cover_homebrew_and_debian(self) -> None:
+        self.assertEqual(gi.REAL_GH_CANDIDATES[0], "/opt/homebrew/bin/gh")
+        self.assertIn("/usr/bin/gh", gi.REAL_GH_CANDIDATES)
 
 
 if __name__ == "__main__":

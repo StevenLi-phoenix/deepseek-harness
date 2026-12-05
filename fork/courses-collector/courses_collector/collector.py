@@ -1,35 +1,65 @@
-"""Read individual areas, reconcile stored evidence, and prepare a compact report."""
+"""Read every area, compare every platform item with its record and previous state, and write the report.
+
+The report is raw material for the agent, not a verdict: each platform item has one outcome with the fields that
+differ and the paths of its current and previous snapshots, archive changes and changed items stay listed under
+`to_read` until acknowledged, and a course is `checked` only when every item it lists was compared.
+"""
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
-import re
-from typing import Callable
-from urllib.parse import parse_qs, urlsplit
+from typing import Any
 
 from . import assignments as legacy
 from .areas import AreaReader
+from .compare import TaskSource, brightspace_source, compare_course, gradescope_source, quiz_source
 from .config import Config
-from .gradescope import GRADESCOPE_ORIGIN, Gradescope, read_gradescope
-from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
+from .gradescope import Gradescope, read_gradescope
+from .model import Attachment, Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
 from .pages import FolderTitle, approved_capture_course
-from .store import Courses, stable_url
+from .snapshots import Snapshots
+from .store import Courses
+from .text import plain_text
 from .transport import MAX_FILE, Brightspace, ResponseTooLarge
 
 AREAS = ("assignments", "announcements", "content", "grades", "discussions", "quizzes", "materials", "gradescope")
+TASK_AREAS = ("assignments", "quizzes", "gradescope")
+STATUS_ORDER = ("checked", "needs_action", "needs_ui", "failed")
+SCHEMA_VERSION = 2
+# courses_record_sync keeps a detail of up to this many characters.
+SYNC_DETAIL_LIMIT = 16_000
+COUNT_KEYS = ("platform_items", "compared", "changed", "linked", "created", "not_compared", "vanished")
+_FOLDER_FIELDS = ("title", "due_at", "opens_at", "closes_at", "requirements", "attachments", "hidden")
 
 
 def assignment_url(origin: str, course: Course, folder_id: str) -> str:
     return f"{origin}/d2l/lms/dropbox/user/folder_submit_files.d2l?db={folder_id}&ou={course.org_unit_id}"
 
 
+def _page_task(task: TaskEvidence, course: Course) -> TaskEvidence:
+    reason = "the rendered assignment list shows no instructions, attachments, availability dates or hidden flag"
+    fields = _FOLDER_FIELDS + (("submission_status",) if course.assignment_submissions else ())
+    unread = [(name, reason) for name in ("opens_at", "closes_at", "requirements", "attachments", "hidden")]
+    if not task.due_known:
+        unread.append(("due_at", "the rendered row shows no due date"))
+    return replace(task, kind="assignment", fields=fields, unread=tuple(unread),
+                   submission_status=task.submission_status if course.assignment_submissions else "unknown")
+
+
 def read_assignments(client: Brightspace, course: Course, page_reader) -> Reading:
+    """Read every assignment folder of a course, hidden, group and past-due ones included.
+
+    @param client: Brightspace reader.
+    @param course: Configured course.
+    @param page_reader: Rendered-list reader for submission rows the API refuses, or None.
+    @returns: One task per folder with every field the API gives; a field it could not read is in `unread`.
+    """
     api_path = "/d2l/api/le/" + client.le_version
     result = legacy.read_course(course.org_unit_id, "", lambda path, _: client.get_json(api_path + path),
                                 attachment_base=client.base_url + api_path,
                                 read_submissions=course.assignment_submissions)
-    folders = [row for row in result.get("folders", []) if not row["hidden"]]
+    folders = result.get("folders", [])
     source = "api"
     fallback = None
     failure = None
@@ -44,9 +74,8 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
             tasks = page_reader.assignment_task_rows(course)
             if not tasks:
                 raise ReadError("no verified assignment rows")
-            if not course.assignment_submissions:
-                tasks = [TaskEvidence(t.platform_id, t.title, t.url, t.due_at, due_known=t.due_known) for t in tasks]
-            return Reading(tasks=tasks, source="page", fallback_http=403, count=len(tasks))
+            tasks = [_page_task(task, course) for task in tasks]
+            return Reading(tasks=tasks, source="page", fallback_http=403, count=len(tasks), listing_complete=False)
         except ReadError as error:
             return Reading(source="page", fallback_http=403, failure=NeedsUI(f"listing API HTTP 403; {error}", 403))
     needs_page = [row for row in folders if row.get("needs_ui")]
@@ -70,157 +99,23 @@ def read_assignments(client: Brightspace, course: Course, page_reader) -> Readin
     tasks = []
     for row in folders:
         platform_id = str(row["folder_id"])
+        unread = dict(row["unread"])
         status = row["status"]
         if row.get("needs_ui"):
             status = page_status.get(platform_id, "unknown")
-        due_at = row["due_at"]
-        due_known = row["due_known"]
-        if not due_known:
+            if status == "unknown":
+                unread["submission_status"] = f"{row['reason']}; not resolved on the rendered list"
+        if not row["due_known"]:
             failure = failure or ReadError("assignment due date missing or malformed")
+            unread["due_at"] = "due date missing or malformed in the API answer"
+        fields = _FOLDER_FIELDS + (("submission_status",) if course.assignment_submissions and not row["hidden"] else ())
+        attachments = tuple(Attachment(item["name"], item["size"], item["url"]) for item in row["attachments"])
         tasks.append(TaskEvidence(platform_id, row["name"], assignment_url(client.base_url, course, platform_id),
-                                  due_at, status, due_known))
+                                  row["due_at"], status, row["due_known"], kind="assignment",
+                                  opens_at=row["opens_at"], closes_at=row["closes_at"],
+                                  requirements=row["requirements"], attachments=attachments, hidden=row["hidden"],
+                                  group=row["group"], fields=fields, unread=tuple(sorted(unread.items()))))
     return Reading(tasks=tasks, source=source, fallback_http=fallback, count=len(tasks), failure=failure or needs_ui)
-
-
-def _normalize_instant(value: str | None) -> datetime | None:
-    if value is None:
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if parsed.tzinfo is not None:
-            return parsed
-    except (AttributeError, ValueError):
-        pass
-    raise ReadError("invalid saved or observed deadline")
-
-
-@dataclass(frozen=True)
-class TaskSource:
-    """Identity rules for matching one platform's task evidence to saved tasks."""
-
-    label: str
-    platforms: tuple[str, ...]
-    course_keys: tuple[str, ...]
-    id_infix: str
-    # Returns the platform task ID a saved source link names in this course, or None.
-    link_task_id: Callable[[str], str | None]
-
-
-def brightspace_source(course: Course, origin: str) -> TaskSource:
-    """Match Brightspace dropbox folders by explicit identity, then by a same-course folder link.
-
-    @param course: Configured course.
-    @param origin: Brightspace origin.
-    @returns: Matching rules for Brightspace assignment evidence.
-    """
-    def link_task_id(url: str):
-        try:
-            parts = urlsplit(url)
-            q = parse_qs(parts.query, max_num_fields=64)
-        except ValueError:
-            return None
-        if (f"{parts.scheme}://{parts.netloc}" == origin and
-                parts.path in ("/d2l/lms/dropbox/user/folder_submit_files.d2l",
-                               "/d2l/lms/dropbox/user/folder_user_view_feedback.d2l") and
-                q.get("ou") == [str(course.org_unit_id)] and len(q.get("db", ())) == 1):
-            return q["db"][0]
-        return None
-    return TaskSource("Brightspace", ("brightspace", "d2l"), (str(course.org_unit_id), course.id),
-                      "-assignment-", link_task_id)
-
-
-def gradescope_source(course: Course) -> TaskSource:
-    """Match Gradescope assignments by explicit identity, then by a same-course assignment link.
-
-    @param course: Configured course with a Gradescope course ID.
-    @returns: Matching rules for Gradescope assignment evidence.
-    """
-    prefix = f"/courses/{course.gradescope_course_id}/assignments/"
-
-    def link_task_id(url: str):
-        try:
-            parts = urlsplit(url)
-        except ValueError:
-            return None
-        if f"{parts.scheme}://{parts.netloc}" != GRADESCOPE_ORIGIN or not parts.path.startswith(prefix):
-            return None
-        return parts.path[len(prefix):].split("/")[0] or None
-    return TaskSource("Gradescope", ("gradescope",), (str(course.gradescope_course_id), course.id),
-                      "-gradescope-", link_task_id)
-
-
-def _matching_saved(rows: dict[str, dict], course: Course, evidence: TaskEvidence, source: TaskSource):
-    explicit, exact_links = [], []
-    for row in rows.values():
-        identity = row.get("platform_identity")
-        platform = identity.get("platform") if isinstance(identity, dict) else None
-        if isinstance(platform, str) and platform.casefold() in source.platforms:
-            if (identity.get("course_id") in source.course_keys
-                    and identity.get("task_id") == evidence.platform_id):
-                explicit.append(row)
-            # A different explicit identity on the same platform is never overridden by a link.
-            continue
-        links = row.get("source_links") or []
-        if not isinstance(links, list):
-            raise ReadError("invalid saved source links")
-        for link in links:
-            if (not isinstance(link, dict) or not isinstance(link.get("url"), str)
-                    or link.get("kind") not in ("requirements", "submission", "evidence")):
-                continue
-            if source.link_task_id(link["url"]) == evidence.platform_id:
-                exact_links.append(row)
-                break
-    candidates = explicit or exact_links
-    if len(candidates) == 1:
-        return candidates[0], False
-    if candidates:
-        exact = [row for row in candidates if row.get("course_id") == course.id
-                 and row.get("title") == evidence.title]
-        if len(exact) == 1:
-            return exact[0], False
-        return None, True
-    return None, False
-
-
-def _task_diffs(rows: dict[str, dict], course: Course, readings: list[TaskEvidence], source: TaskSource):
-    changes, unchanged, unmatched, ambiguous = [], [], [], []
-    seen = set()
-    for task in readings:
-        if task.platform_id in seen or not re.fullmatch(r"[1-9][0-9]{0,19}", task.platform_id):
-            raise ReadError("repeated or invalid assignment platform id")
-        seen.add(task.platform_id)
-        row, tied = _matching_saved(rows, course, task, source)
-        platform_id = course.id + source.id_infix + task.platform_id
-        if tied:
-            ambiguous.append({"id": platform_id, "url": stable_url(task.url),
-                              "reason": f"multiple saved tasks share this {source.label} identity"})
-            continue
-        if row is None:
-            # Kept out of the summary. Operator can reconcile by actual source, not guess from the slug.
-            unmatched.append({"id": platform_id, "url": stable_url(task.url)})
-            continue
-        task_id, version = row["id"], row["version"]
-        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,199}", task_id):
-            raise ReadError("invalid saved task id")
-        diff = {}
-        if task.due_known:
-            due = row.get("due_at")
-            if _normalize_instant(due) != _normalize_instant(task.due_at):
-                diff["due_at"] = {"before": due, "after": task.due_at}
-        old_sub = row.get("submission_status") or "unknown"
-        if old_sub not in ("submitted", "not_submitted", "unknown"):
-            raise ReadError("invalid saved submission status")
-        verified = row.get("submission_verified") is True
-        if task.submission_status in ("submitted", "not_submitted") and (old_sub != task.submission_status or not verified):
-            # A submission once verified elsewhere is not erased by an empty LMS status.
-            if not (old_sub == "submitted" and verified and task.submission_status == "not_submitted"):
-                diff["submission_status"] = {"before": old_sub, "after": task.submission_status}
-        if diff:
-            changes.append({"id": task_id, "platform_id": platform_id, "version": version,
-                            "url": stable_url(task.url), "fields": diff})
-        elif task.due_known and task.submission_status != "unknown" and verified and old_sub == task.submission_status:
-            unchanged.append(task_id)
-    return changes, unchanged, unmatched, ambiguous
 
 
 class FileOverLimit(Exception):
@@ -252,19 +147,80 @@ def _save_item(brightspace: Brightspace, courses: Courses, course: Course,
     return courses.material(course, replace(item, file=data, download_path=None), when)
 
 
+_TIME_KEYS = ("modified_at", "posted_at", "created_at", "released_at", "starts_at", "due_at")
+
+
+def _archive_snapshot(item: Material, observed_at: str) -> dict[str, Any]:
+    value: dict[str, Any] = {"key": item.id, "kind": item.kind, "title": item.title, "url": item.url,
+                             "text": item.plain, "observed_at": observed_at}
+    value.update({key: item.metadata[key] for key in sorted(item.metadata)
+                  if key not in ("platform_id", "links", "body_format") and isinstance(item.metadata[key], (str, int, float, bool))})
+    return value
+
+
+def _replaced_snapshot(item: Material, old: dict[str, Any] | None) -> dict[str, Any] | None:
+    if old is None:
+        return None
+    content = old.get("content")
+    text = plain_text(content) if isinstance(content, str) and item.metadata.get("body_format") == "html" else content
+    return {"key": item.id, "kind": item.kind, "title": old.get("title"), "url": old.get("url"), "text": text,
+            "observed_at": None, "from": "the archived record this run replaced"}
+
+
+def _archive_change(area: str, course: Course, item: Material, action: str, snapshots: Snapshots,
+                    courses: Courses, observed_at: str) -> dict[str, Any]:
+    snapshots.record(item.id, _archive_snapshot(item, observed_at),
+                     fallback_previous=_replaced_snapshot(item, courses.replaced.get(item.id)))
+    time = next((item.metadata[key] for key in _TIME_KEYS if isinstance(item.metadata.get(key), str)), None)
+    return {"key": item.id, "id": item.id, "type": "archive", "area": area, "course": course.slug, "kind": item.kind,
+            "action": action, "title": item.title, "url": item.url, "time": time, "record_id": item.id,
+            "snapshot": snapshots.paths(item.id)}
+
+
+def _status(statuses) -> str:
+    return max(statuses, key=STATUS_ORDER.index, default="checked")
+
+
+def _sum_counts(rows) -> dict[str, int]:
+    return {key: sum(row.get("counts", {}).get(key, 0) for row in rows) for key in COUNT_KEYS}
+
+
+def _source(area: str, course: Course, origin: str) -> TaskSource:
+    if area == "gradescope":
+        return gradescope_source(course)
+    return quiz_source(course, origin) if area == "quizzes" else brightspace_source(course, origin)
+
+
 def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace, courses: Courses,
-            page_reader=None, *, gradescope: Gradescope | None = None, read_at: str | None = None) -> dict:
+            page_reader=None, *, gradescope: Gradescope | None = None, read_at: str | None = None,
+            snapshots: Snapshots | None = None) -> dict:
+    """Read the selected areas of every configured course and build the report.
+
+    @param config: Collector configuration.
+    @param selected: Areas to read, a subset of `AREAS`.
+    @param brightspace: Brightspace reader.
+    @param courses: Courses service client.
+    @param page_reader: Rendered-list reader, or None.
+    @param gradescope: Gradescope reader, or None without `GS_COOKIE`.
+    @param read_at: This run's read time.
+    @param snapshots: Snapshot store; an in-memory one when None.
+    @returns: The report (see report.schema.json).
+    """
     if not selected or len(set(selected)) != len(selected) or set(selected) - set(AREAS):
         raise ValueError("invalid selected areas")
     when = read_at or datetime.now(timezone.utc).isoformat()
-    result = {"schema_version": 1, "read_at": when, "dry_run": courses.dry_run,
-              "source_url": brightspace.base_url, "areas": {}}
+    snapshots = snapshots if snapshots is not None else Snapshots(None)
+    result: dict[str, Any] = {"schema_version": SCHEMA_VERSION, "read_at": when, "dry_run": courses.dry_run,
+                              "source_url": brightspace.base_url,
+                              "snapshots": str(snapshots.root) if snapshots.root is not None else None,
+                              "areas": {}}
     readers = AreaReader(brightspace, page_reader)
+    identity_claims: dict[str, set[str]] = {course.id: set() for course in config.courses}
     for area in selected:
-        area_report = {"status": "checked", "count": 0, "courses": {}}
+        area_report: dict[str, Any] = {"status": "checked", "count": 0, "courses": {}}
         result["areas"][area] = area_report
         for course in config.courses:
-            failures = []
+            failures: list[ReadError] = []
             try:
                 if area == "assignments":
                     reading = read_assignments(brightspace, course, page_reader)
@@ -276,11 +232,11 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                 fallback = "page fallback:" in str(error)
                 reading = Reading(source="page" if fallback else "api",
                                   fallback_http=error.http_status if fallback else None, failure=error)
-            summary = {"status": "checked", "source": reading.source,
-                       "count": reading.count if reading.count is not None else len(reading.records),
-                       "fallback_http": reading.fallback_http, "http_status": None, "reason": None,
-                       "changes": [], "skips": list(reading.skips), "task_changes": [], "checked_ids": [],
-                       "unmatched_tasks": [], "ambiguous_tasks": []}
+            summary: dict[str, Any] = {
+                "status": "checked", "source": reading.source,
+                "count": reading.count if reading.count is not None else len(reading.records),
+                "fallback_http": reading.fallback_http, "http_status": None, "reason": None,
+                "changes": [], "skips": list(reading.skips), "checked_ids": []}
             area_report["courses"][course.slug] = summary
             if reading.failure:
                 failures.append(reading.failure)
@@ -299,7 +255,9 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                     action = _save_item(brightspace, courses, course, item, when)
                     eligible_files += item.download_path is not None
                     if action != "unchanged":
-                        summary["changes"].append({"id": item.id, "action": action})
+                        change = _archive_change(area, course, item, action, snapshots, courses, when)
+                        summary["changes"].append(change)
+                        snapshots.flag(change, when)
                 except FileOverLimit:
                     summary["skips"].append({"id": item.id, "reason": "file exceeds the 100 MiB size limit"})
                 except FileDownloadHTTPError as error:
@@ -316,44 +274,118 @@ def collect(config: Config, selected: tuple[str, ...], brightspace: Brightspace,
                 if len(file_errors) * 5 > eligible_files:
                     failures.append(ReadError(f"{len(file_errors)}/{eligible_files} file downloads returned HTTP errors (more than 20%)",
                                               file_errors[0].http_status))
-            if reading.tasks:
-                try:
-                    rows = courses.inventory(course, "task")
-                    source = (gradescope_source(course) if area == "gradescope"
-                              else brightspace_source(course, brightspace.base_url))
-                    diffs, checked, unmatched, ambiguous = _task_diffs(rows, course, reading.tasks, source)
-                    summary.update(task_changes=diffs, checked_ids=checked, unmatched_tasks=unmatched,
-                                   ambiguous_tasks=ambiguous)
-                except ReadError as error:
-                    failures.append(error)
+            if area in TASK_AREAS and reading.source != "config":
+                _compare(area, course, reading, summary, failures, brightspace, courses, snapshots, when,
+                         identity_claims[course.id])
+            status = "checked"
             if failures:
                 hard_errors = [error for error in failures if not isinstance(error, NeedsUI)]
                 status = "failed" if hard_errors else "needs_ui"
-                summary.update(status=status,
-                               http_status=next((e.http_status for e in hard_errors or failures if e.http_status), None),
+                summary.update(http_status=next((e.http_status for e in hard_errors or failures if e.http_status), None),
                                reason="; ".join(dict.fromkeys(str(e) for e in failures)))
-                if status == "failed" or area_report["status"] == "checked":
-                    area_report["status"] = status
+            elif summary.get("counts", {}).get("not_compared"):
+                status = "needs_action"
+                summary["reason"] = f"{summary['counts']['not_compared']} platform items not compared"
+            summary["status"] = status
+            area_report["status"] = _status([area_report["status"], status])
             area_report["count"] += summary["count"]
+        if area in TASK_AREAS:
+            area_report["counts"] = _sum_counts(area_report["courses"].values())
     needed = getattr(page_reader.capture, "needed", []) if page_reader is not None else []
     slugs = {str(course.org_unit_id): course.slug for course in config.courses}
     result["pages_needed"] = [
         {"area": page["area"], "course": slugs[approved_capture_course(brightspace.base_url, page["area"], page["url"])],
          "url": page["url"]} for page in needed]
-    result["ok"] = all(value["status"] == "checked" for value in result["areas"].values())
-    return result
+    result["channels"] = {course.slug: [dict(channel) for channel in course.channels] for course in config.courses}
+    result["to_read"] = snapshots.pending()
+    return _finish(result)
 
 
-def _area_status(courses: dict) -> str:
-    statuses = {row["status"] for row in courses.values()}
-    return "failed" if "failed" in statuses else "needs_ui" if "needs_ui" in statuses else "checked"
+def _compare(area: str, course: Course, reading: Reading, summary: dict[str, Any], failures: list[ReadError],
+             brightspace: Brightspace, courses: Courses, snapshots: Snapshots, when: str,
+             claims: set[str]) -> None:
+    listed = bool(reading.tasks) or reading.failure is None or isinstance(reading.failure, NeedsUI)
+    uncompared = [{"key": item.id, "title": item.title, "url": item.url,
+                   "reason": "the rendered quiz list shows no dates or instructions"}
+                  for item in reading.records if area == "quizzes" and reading.source == "page"]
+    summary.update(items=[], vanished=[], uncompared=uncompared,
+                   counts={key: 0 for key in COUNT_KEYS})
+    if not listed:
+        return
+    try:
+        rows = courses.inventory(course, "task")
+
+        def record_materials(row: dict[str, Any]) -> list[str] | None:
+            if row.get("materials") is not None:
+                return row["materials"]
+            try:
+                return courses.task_materials(row["id"])
+            except ReadError:
+                return None
+        compared = compare_course(rows, course, reading.tasks, _source(area, course, brightspace.base_url),
+                                  snapshots, when, listing_complete=reading.listing_complete and reading.failure is None,
+                                  identity_claims=claims, record_materials=record_materials)
+    except ReadError as error:
+        failures.append(error)
+        return
+    compared["counts"]["platform_items"] += len(uncompared)
+    compared["counts"]["not_compared"] += len(uncompared)
+    summary.update(items=compared["items"], vanished=compared["vanished"], checked_ids=compared["checked_ids"],
+                   counts=compared["counts"])
+    for change in compared["pending"]:
+        snapshots.flag({**change, "area": area}, when)
+
+
+def _sync_detail(report: dict[str, Any]) -> str:
+    lines = []
+    for area, group in report["areas"].items():
+        counts = group.get("counts")
+        head = f"{area}: {group['status']}"
+        if counts:
+            head += (f"; {counts['platform_items']} platform items, {counts['compared']} compared, "
+                     f"{counts['changed']} changed, {counts['linked']} to link, {counts['created']} to create, "
+                     f"{counts['not_compared']} not compared, {counts['vanished']} vanished")
+        lines.append(head)
+        for slug, row in group["courses"].items():
+            if row["status"] != "checked":
+                prefix = "needs_ui: " if row["status"] == "needs_ui" else ""
+                lines.append(f"  {prefix}{slug} {row['status']}: {row['reason']}")
+            for item in row.get("items", []):
+                if item["outcome"] == "ambiguous" or "not_compared" in item:
+                    why = "ambiguous" if item["outcome"] == "ambiguous" else ", ".join(sorted(item["not_compared"]))
+                    lines.append(f"  {slug} not compared {item['key']} ({why})")
+            for item in row.get("uncompared", []):
+                lines.append(f"  {slug} not compared {item['key']} ({item['reason']})")
+    text = "\n".join(lines)
+    return text if len(text) <= SYNC_DETAIL_LIMIT else text[:SYNC_DETAIL_LIMIT - 40] + "\n… (cut; see the collector report)"
+
+
+def _finish(report: dict[str, Any]) -> dict[str, Any]:
+    """Recompute the totals, the suggested courses_record_sync arguments, and `ok` from the areas."""
+    task_groups = [group for area, group in report["areas"].items() if area in TASK_AREAS]
+    report["counts"] = {**_sum_counts([{"counts": group.get("counts", {})} for group in task_groups]),
+                        "to_read": len(report.get("to_read", []))}
+    checked_ids = []
+    for group in report["areas"].values():
+        for row in group["courses"].values():
+            checked_ids.extend(row.get("checked_ids", []))
+    report["record_sync"] = {
+        "checked": [area for area, group in report["areas"].items() if group["status"] == "checked"],
+        "failed": [area for area, group in report["areas"].items() if group["status"] != "checked"],
+        "checked_ids": list(dict.fromkeys(checked_ids))[:500],
+        "url": report["source_url"],
+        "detail": _sync_detail(report),
+    }
+    report["ok"] = all(group["status"] == "checked" for group in report["areas"].values())
+    return report
 
 
 def merge_reports(previous: dict, current: dict) -> dict:
     """Fold a narrower rerun into the earlier report of the same day.
 
-    Each area and course the rerun read replaces the earlier entry; area statuses, counts and `ok`
-    are recomputed; `pages_needed` keeps earlier entries the rerun did not read plus the rerun's own.
+    Each area and course the rerun read replaces the earlier entry; area statuses, counts, `record_sync` and `ok`
+    are recomputed; `pages_needed` keeps earlier entries the rerun did not read plus the rerun's own; `to_read` is
+    the rerun's, which already holds every unacknowledged change.
 
     @param previous: The earlier full report.
     @param current: The rerun's report.
@@ -371,18 +403,41 @@ def merge_reports(previous: dict, current: dict) -> dict:
         for course, row in group["courses"].items():
             target["courses"][course] = row
             reread.add((area, course))
-        target["status"] = _area_status(target["courses"])
+        target["status"] = _status(row["status"] for row in target["courses"].values())
         target["count"] = sum(row["count"] for row in target["courses"].values())
+        if area in TASK_AREAS:
+            target["counts"] = _sum_counts(target["courses"].values())
     merged["pages_needed"] = ([page for page in previous.get("pages_needed", []) if (page["area"], page["course"]) not in reread]
                               + current["pages_needed"])
+    merged["to_read"] = current["to_read"]
     merged["merged"] = [*previous.get("merged", []), {"read_at": current["read_at"], "areas": list(current["areas"]),
                         "courses": sorted({course for group in current["areas"].values() for course in group["courses"]})}]
-    merged["ok"] = all(group["status"] == "checked" for group in merged["areas"].values())
-    return merged
+    return _finish(merged)
+
+
+def _field_line(name: str, change: dict[str, Any]) -> str:
+    if name in ("requirements",):
+        return f"{name} {change['kind']}"
+    if name == "attachments":
+        parts = [f"+{entry['name']}" for entry in change.get("added", [])]
+        parts += [f"-{entry['name']}" for entry in change.get("removed", [])]
+        return f"{name} {' '.join(parts)}"
+    return f"{name} {change.get('before')!s} -> {change.get('after')!s}"
 
 
 def human_summary(report: dict) -> str:
-    lines = ["Courses collector " + ("DRY RUN (no writes)" if report["dry_run"] else "report")]
+    """The report in a few lines: the count line, each area's status, and every item that needs the agent.
+
+    Platform titles and texts stay in the JSON report; the summary names items by key.
+
+    @param report: Collector report.
+    @returns: Text for stdout.
+    """
+    counts = report["counts"]
+    lines = ["Courses collector " + ("DRY RUN (no writes)" if report["dry_run"] else "report"),
+             (f"counts: {counts['platform_items']} platform items, {counts['compared']} compared, "
+              f"{counts['changed']} changed, {counts['linked']} to link, {counts['created']} to create, "
+              f"{counts['not_compared']} not compared, {counts['vanished']} vanished; {counts['to_read']} to read")]
     for area, group in report["areas"].items():
         details = []
         for course, row in group["courses"].items():
@@ -403,13 +458,21 @@ def human_summary(report: dict) -> str:
             for item in row["skips"]:
                 reason = "no_id (see report)" if item["reason"].startswith("no_id:") else item["reason"]
                 lines.append(f"  {course} skipped {item['id']}: {reason}")
-            for task in row["task_changes"]:
-                fields = ", ".join(f"{key} {v['before']!s} -> {v['after']!s}" for key, v in task["fields"].items())
-                lines.append(f"  {course} observe {task['id']} v{task['version']}: {fields}")
-            for task in row["ambiguous_tasks"]:
-                lines.append(f"  {course} ambiguous {task['id']}: {task['reason']}")
-            if row["unmatched_tasks"]:
-                lines.append(f"  {course} {len(row['unmatched_tasks'])} unmatched assignment IDs (see report)")
+            for item in row.get("items", []):
+                if item["outcome"] == "unchanged":
+                    continue
+                record = item.get("record") or {}
+                target = f" -> {record['id']} v{record['version']}" if record else ""
+                fields = [_field_line(name, change) for name, change in item.get("fields", {}).items()]
+                fields += [f"platform {_field_line(name, change)}" for name, change in item.get("platform_changes", {}).items()]
+                fields += [f"not compared {name}" for name in item.get("not_compared", {})]
+                lines.append(f"  {course} {item['outcome']} {item['key']}{target}" + (": " + "; ".join(fields) if fields else ""))
+            for item in row.get("vanished", []):
+                lines.append(f"  {course} vanished {item['key']} (record {item['record']['id']})")
+            for item in row.get("uncompared", []):
+                lines.append(f"  {course} not compared {item['key']}: {item['reason']}")
+    for item in report.get("to_read", []):
+        lines.append(f"to read: {item['key']} ({item['type']}, {item.get('action') or ', '.join(item.get('changed', []))}, first seen {item['first_seen']})")
     if report["pages_needed"]:
         pages = ", ".join(f"{page['area']}/{page['course']}" for page in report["pages_needed"])
         lines.append(f"pages to capture with courses_capture_pages: {pages}")

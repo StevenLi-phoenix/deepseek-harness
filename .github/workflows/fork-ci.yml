@@ -5,7 +5,8 @@
 # lists them). This file is fork-owned and uses GitHub-hosted runners only.
 # On main, runs never cancel each other: a run in progress finishes, and GitHub
 # keeps only the newest pending push behind it. On a pull request the newest
-# push replaces the run before it.
+# push replaces the run before it. `Fork upstream sync` dispatches a run on a sync
+# branch after it pushes there with GITHUB_TOKEN, which starts no pull-request run.
 name: Fork CI
 
 on:
@@ -41,8 +42,8 @@ jobs:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
 
-      # The archive gate compares against the previous main head, or the pull
-      # request's base, so it needs history.
+      # The archive gate compares against the previous main head, the pull
+      # request's base, or for a dispatched run main, so it needs history.
       - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
@@ -80,17 +81,20 @@ jobs:
 
       - name: Run static gates
         env:
-          DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: pnpm run check:ci:static
 
-      # The fork's own script checks: the public repository names no owner, and the deploy scripts and the
-      # courses collector keep their offline regression checks green between deploys.
+      # The fork's own script checks: the public repository names no owner, and the deploy scripts, the upstream
+      # sync's finish step and the courses collector keep their offline regression checks green between deploys.
       - name: Run the fork's script checks
         run: |
           node fork/deploy/check-owner-names.mjs
+          python3 fork/deploy/check-github-identity.py
           fork/deploy/check-deploy-dsh.sh
           fork/deploy/check-self-upgrade.sh
+          fork/deploy/container/check-upgrade.sh
           fork/deploy/check-prune-builds.sh
+          fork/deploy/check-upstream-sync.sh
           fork/deploy/check-journal-gate.sh
           fork/courses-collector/run-bs-tests.sh
 

@@ -2,7 +2,7 @@
   "name": "@deepseek-ai/sysmon",
   "version": "0.2.2-rc.3",
   "private": true,
-  "description": "Profile layer for the event service's system monitor: Settings -> System status: this Mac's CPU, memory, power, temperature, and disks.",
+  "description": "Profile layer for the event service's system monitor: Settings -> System status: the host's CPU, memory, power, temperature, and disks.",
   "dsh": {
     "bundle": {
       "patch": [

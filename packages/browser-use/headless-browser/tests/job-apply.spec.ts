@@ -540,6 +540,38 @@ it.skipIf(!existsSync(chromium.executablePath()))('reads employer links from eve
   }
 }, 120_000)
 
+it('attaches a tailored résumé PDF under dist/resumes/<variant id>/ by its own name and refuses anything else there', async () => {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'dsh-job-upload-tailored-'))
+  try {
+    const id = 'AbCdEfGhIjKlMnOpQrSt_-'
+    const variant = join(root, 'dist', 'resumes', id)
+    const pdf = Buffer.from('%PDF-1.7 synthetic tailored')
+    mkdirSync(variant, { recursive: true })
+    mkdirSync(join(root, 'private'))
+    writeFileSync(join(variant, 'Example_Resume.pdf'), pdf)
+    writeFileSync(join(variant, 'letter.docx'), Buffer.from([80, 75, 3, 4, 0]))
+    writeFileSync(join(variant, 'fake.pdf'), 'not a PDF')
+    writeFileSync(join(root, 'private', 'resume.pdf'), pdf)
+    symlinkSync(join(root, 'private', 'resume.pdf'), join(variant, 'linked.pdf'))
+    mkdirSync(join(root, 'elsewhere'))
+    writeFileSync(join(root, 'elsewhere', 'Example_Resume.pdf'), pdf)
+    symlinkSync(join(root, 'elsewhere'), join(root, 'dist', 'resumes', 'ZyXwVuTsRqPoNmLkJiHgFe'))
+    const uploads = new JobApplyUploads({ coverLetterRoot: root, uploadFiles: { 'Resume.pdf': 'private/resume.pdf' } }, 1, new Context().logger)
+    expect(uploads.dirs).toEqual([join(root, 'private'), join(root, 'cover_letters'), join(root, 'dist', 'resumes')])
+    expect(await uploads.resolve([`dist/resumes/${id}/Example_Resume.pdf`])).toMatchObject([
+      { path: join(variant, 'Example_Resume.pdf'), name: 'Example_Resume.pdf', payload: { name: 'Example_Resume.pdf', mimeType: 'application/pdf', buffer: pdf } },
+    ])
+    for (const path of [
+      `dist/resumes/${id}/letter.docx`, `dist/resumes/${id}/fake.pdf`, `dist/resumes/${id}/linked.pdf`, `dist/resumes/${id}/../${id}/Example_Resume.pdf`,
+      'dist/resumes/ZyXwVuTsRqPoNmLkJiHgFe/Example_Resume.pdf', 'dist/resumes/short/Example_Resume.pdf', `dist/resumes/${id}/sub/Example_Resume.pdf`,
+      `dist/resumes/${id}/.hidden.pdf`, `dist/${id}/Example_Resume.pdf`, `/dist/resumes/${id}/Example_Resume.pdf`, 'dist/resumes/Example_Resume.pdf',
+    ]) {
+      await expect(uploads.resolve([path]), path).rejects.toThrow()
+    }
+    await expect(uploads.resolve(['dist/other.pdf'])).rejects.toThrow('or the dist/resumes/ PDF job_resume_tailor returned')
+  } finally { rmSync(root, { force: true, recursive: true }) }
+})
+
 it('refuses an upload policy whose names are not exact PDFs mapped under private/ in a canonical root', () => {
   const log = new Context().logger
   for (const config of [
@@ -669,7 +701,9 @@ describe('the job-apply browser scope', () => {
     // A job tab is always new, so it never leaves a page, and the scope never opens a tab it does not protect.
     expect(Object.keys(tool('headless_browser_tabs').parameters['properties'] as object)).toEqual([])
     expect(tool('headless_browser_click').parameters['required']).toEqual(['tab'])
-    expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({ files: { description: 'Only Resume.pdf or a cover_letters/<name>.pdf/.docx path.' } })
+    expect(tool('headless_browser_upload').parameters['properties']).toMatchObject({
+      files: { description: 'Only Resume.pdf, a cover_letters/<name>.pdf/.docx path, or a dist/resumes/<id>/<name>.pdf path from job_resume_tailor.' },
+    })
   })
 
   it('mounts only the tools that look and navigate when read-only, for an inbox triage worker', async () => {

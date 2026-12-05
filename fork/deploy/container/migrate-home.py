@@ -39,7 +39,9 @@ INCLUDE = [
     'bili',                      # the bili account Session's workspace
     'qqbot',                     # the QQ bot Sessions' workspace
     'src',                       # the agent's own clones (service-code skill)
-    'bin/claude-dsh',            # cc-bridge's Claude Code launcher
+    'Codes',                     # a course repository the course tasks work in
+    'opt/courses-collector',     # the courses sync's collector (not the rest of opt: the local models)
+    'bin',                       # the agent's own scripts and cc-bridge's Claude Code launcher (claude-dsh)
     '.claude',                   # Claude Code settings and login of the service account (cc-bridge)
     '.claude.json',
     '.config/claude-code',
@@ -48,15 +50,26 @@ INCLUDE = [
     '.gitconfig',
     '.ssh',
     'logs/self-improve.md',      # ledgers the self-improve and ams-repair skills append to
+    'logs/.self-improve-triage.json',
+    'logs/repair-queue.md',
     'logs/repair-queue-done.md',
+    'logs/subagent-pains.md',
     'logs/github-identity.log',
+    'logs/bs-session.log',       # the Brightspace session's ledger (courses sync)
+    'logs/dsh-sync-conflict',    # the sync tasks' conflicts, dry runs and last result
+    'logs/dsh-sync-dry.log',
+    'logs/dsh-sync-result.txt',
 ]
 # Ledger archives next to repair-queue-done.md: logs/repair-queue-done.archive-*.md.
 INCLUDE_LOG_PREFIX = 'repair-queue-done.archive-'
 # Left out wherever they occur: dependencies and caches that are rebuilt, and Finder's files.
 EXCLUDE_NAMES = {'node_modules', '.venv', '__pycache__', '.pnpm-store', '.DS_Store'}
-# Left out by path: the sockets and pid files of the running service on the old host.
-EXCLUDE_PATHS = {'.dsh/run'}
+# Left out by path: the sockets and pid files of the running service on the old host, and the macOS programs in bin
+# (macmon, and godot, a link into a macOS application bundle).
+EXCLUDE_PATHS = {'.dsh/run', 'bin/macmon', 'bin/godot'}
+# A Python virtual environment (a directory holding pyvenv.cfg, whatever its name, such as Codes/<repo>/.venv-tch) is
+# left out wherever it occurs: its interpreter and compiled packages are the old host's.
+VENV_MARKER = 'pyvenv.cfg'
 # Left out of a Chromium user-data directory (one with a `Default` profile beside Chromium's own files, such as
 # .dsh/data/headless-browser/profile): the locks of the browser that ran on the old host, and the caches Chromium rebuilds.
 # Sign-ins, Local and Session Storage, IndexedDB, Service Worker and Cache API data, preferences and the databases stay.
@@ -148,6 +161,8 @@ def walk_tree(root, rel, select=True, chromium=None):
         st = os.lstat(path)
     except FileNotFoundError:
         log('vanished while listing, skipped: %s' % rel)
+        return
+    if select and stat.S_ISDIR(st.st_mode) and os.path.lexists(os.path.join(path, VENV_MARKER)):
         return
     if rel:
         yield rel, st

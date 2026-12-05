@@ -248,6 +248,7 @@ function selfTest(yaml) {
     { id: 'sysmon' },
     { id: 'qq' },
     { id: 'qq-login' },
+    { id: 'bash-sandbox', name: 'x', config: { timeoutMs: 60000 } },
   ]
   const rows = layerRows(composed, overrides)
   const byId = Object.fromEntries(rows.map(row => [row.id, row]))
@@ -255,8 +256,10 @@ function selfTest(yaml) {
   expect(isDeepStrictEqual(byId['headless-browser'].config, { maxTabs: 20, screenReads: false, chromiumSandbox: true }), 'the layer keeps the bundle keys')
   expect(byId['web-search-searxng'].config.baseURL === 'http://searxng:8080', 'a row inside a group is found')
   expect(byId.voice.config.asr.enabled === false && byId.voice.config.asr.baseUrl instanceof JsExpr && byId.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested keys merge')
-  expect(!('macmonPath' in byId.sysmon.config) && byId.sysmon.config.mounts.length === 2, 'null removes and arrays replace')
+  expect(isDeepStrictEqual(byId.sysmon.config, { mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }] }), 'arrays replace')
+  expect(isDeepStrictEqual(mergeConfig({ macmonPath: '/x', cacheMs: 1 }, { macmonPath: null }), { cacheMs: 1 }), 'null removes')
   expect(byId.qq.disabled === true && byId.qq.config === undefined, 'a row without config stays without one')
+  expect(isDeepStrictEqual(byId['bash-sandbox'].config, { timeoutMs: 60000, oomScoreAdj: 1000 }), 'the shell commands get the out-of-memory score')
   expect(yaml.stringify(rows, { customTags: [JS_TAG] }).includes("!!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'"), 'the !!js tag survives')
   let missing
   try { layerRows([], overrides) } catch (error) { missing = error }
@@ -289,10 +292,14 @@ function selfTest(yaml) {
   expect(text.includes('# the owner patch') && text.includes('# owner choice'), 'comments stay')
   expect(isDeepStrictEqual(merged['headless-browser'].config, { maxTabs: 12, chromiumSandbox: true }), 'owner keys stay and the override key wins')
   expect(merged.voice.config.asr.enabled === true && merged.voice.config.asr.baseUrl instanceof JsExpr && merged.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested owner keys merge, a scalar in the path becomes a map')
-  expect(isDeepStrictEqual(merged.sysmon.config, { cacheMs: 5000, mounts: [{ mount: '/', label: 'Root' }, { mount: '/Users/dsh-runtime', label: 'Data' }] }), 'macmonPath is removed and mounts replaced')
+  expect(isDeepStrictEqual(merged.sysmon.config, {
+    macmonPath: '/Users/dsh-runtime/bin/macmon', cacheMs: 5000, mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }],
+  }), 'owner keys stay and mounts are replaced')
   expect(merged.qq.disabled === undefined && merged['qq-login'].disabled === true, 'disabled is changed only where the owner sets it')
   expect(merged['web-search-searxng'].config === undefined, 'a row without config gets none; the layer supplies it')
-  expect(changes.length === 6, `six changes reported, got ${changes.length}: ${changes.join(', ')}`)
+  expect(changes.length === 5, `five changes reported, got ${changes.length}: ${changes.join(', ')}`)
+  const removed = mergeOwner(yaml, owned, [{ id: 'sysmon', config: { macmonPath: null } }])
+  expect(removed.changes.join() === 'sysmon.macmonPath (removed)' && !removed.text.includes('macmonPath'), 'null removes an owner key')
   expect(mergeOwner(yaml, text, overrides).changes.length === 0, 'a second merge changes nothing')
   expect(mergeOwner(yaml, '', overrides).changes.length === 0, 'an empty patch stays empty')
   let rejected

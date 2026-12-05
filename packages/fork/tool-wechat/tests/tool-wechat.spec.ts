@@ -1,5 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createUserMessage, LlmAdapter, markAgentLoopRequest, ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
@@ -16,9 +18,10 @@ async function mount(
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
+  await ctx.plugin(LlmRuntime)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
-  ctx.provide('agents', { list: () => agents } as never)
+  ctx.provide('agents', { list: () => agents, get: (id: string) => agents.find(agent => agent.session.id === id) } as never)
   ctx.provide('ownerNotifier', notifier as never)
   await ctx.plugin(ToolWechat, config)
   const run = async (name: string, args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('send-call'), name, arguments: JSON.stringify(args) }] })).results[0]!.result
@@ -164,8 +167,54 @@ describe('tell_job_lead', () => {
       signal: AbortSignal.timeout(1000),
       calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"a bypass attempt"}' }],
     })
-    expect(JSON.stringify(execution.results[0]?.result)).toContain('Summarize it without calling tools')
+    expect(JSON.stringify(execution.results[0]?.result)).toContain(JSON.stringify(ToolWechat.JOB_REPORT_REFUSAL).slice(1, -1))
     expect(holdDelivery).not.toHaveBeenCalled()
+  })
+
+  it('names the blocked call once one has run, and leaves a turn no job-lead report started alone', async () => {
+    const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
+    const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
+    // A real Session whose open turn a job-lead report joined after the owner's own message; the main session made 678 calls
+    // in such a turn, each refused with the bare sentence and each retried.
+    await ctx.plugin(SessionStore)
+    const report = createUserMessage({ content: [{ type: 'text', text: 'report' }], source: { kind: 'user', rpcId: 'untrusted:job:33333333-3333-4333-8333-333333333333' } as never })
+    const call = async (session: unknown) => ctx.tools.execute({
+      agent: { session } as never,
+      signal: AbortSignal.timeout(1000),
+      calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"a bypass attempt"}' }],
+    })
+    const s = ctx.sessions.create(SessionId('leash'))
+    s.append('turn/start', { turn: 1 })
+    s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hold this' }], source: { kind: 'user', rpcId: '5b3c0b3e-0000-4000-8000-000000000002' } as never }), { surfaceOp: 'append' })
+    s.append('user/message', report, { surfaceOp: 'append' })
+    s.append('tool/call', { turn: 1, step: 1, callId: ToolCallId('c1'), name: 'noop', arguments: '{}' })
+    const once = await call(s)
+    // The refusal says the turn is stuck rather than inviting the retry that followed these refusals 678 times.
+    expect(JSON.stringify(once.results[0]?.result)).toContain('the owner had already started (owner+peer:job)')
+    expect(JSON.stringify(once.results[0]?.result)).toContain('answer now')
+    // A turn only the report started gets the report-only refusal: the text is the whole answer.
+    const only = ctx.sessions.create(SessionId('report-only'))
+    only.append('turn/start', { turn: 1 })
+    only.append('user/message', report, { surfaceOp: 'append' })
+    expect(JSON.stringify((await call(only)).results[0]?.result)).toContain(JSON.stringify(ToolWechat.JOB_REPORT_REFUSAL).slice(1, -1))
+    expect(holdDelivery).not.toHaveBeenCalled()
+  })
+
+  it('lets an owner turn through in the main session', async () => {
+    const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
+    const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
+    await ctx.plugin(SessionStore)
+    const s = ctx.sessions.create(SessionId('owner-turn'))
+    s.append('turn/start', { turn: 1 })
+    // The owner's message: a user prompt with an ordinary request id, as the channel submits it.
+    s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hold this' }], source: { kind: 'user', rpcId: '5b3c0b3e-0000-4000-8000-000000000001' } as never }), { surfaceOp: 'append' })
+    const execution = await ctx.tools.execute({
+      agent: { session: s } as never,
+      signal: AbortSignal.timeout(1000),
+      calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"go ahead"}' }],
+    })
+    expect(execution.results[0]?.result).toMatchObject({ value: { held: 1, wakes: true } })
+    expect(holdDelivery).toHaveBeenCalledTimes(1)
   })
 
   it('lets the main agent call tools in a turn no job-lead report started', async () => {
@@ -178,6 +227,75 @@ describe('tell_job_lead', () => {
     })
     expect(execution.results[0]?.result).toMatchObject({ value: { held: 1, wakes: true } })
     expect(holdDelivery).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a turn that relays a job-lead report', () => {
+  const text = (index: number, value: string): StreamChunk[] => [
+    { type: 'block-start', index, blockType: 'text' },
+    { type: 'text-delta', index, text: value },
+    { type: 'block-end', index, block: { type: 'text', text: value } },
+  ]
+  const tool = (index: number): StreamChunk[] => {
+    const block: ContentBlock = { type: 'tool-call', id: ToolCallId('noop'), name: 'bash', arguments: '{"command":"true"}' }
+    return [{ type: 'block-start', index, blockType: 'tool-call' }, { type: 'block-end', index, block }]
+  }
+  const STOP: StreamChunk = { type: 'finish', reason: { kind: 'tool-calls' } as never }
+
+  /** Scripted provider stream that records whether it was closed before its end. */
+  class Scripted extends LlmAdapter {
+    closedEarly = false
+    constructor(private readonly chunks: StreamChunk[]) { super() }
+    async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+      let completed = false
+      try {
+        yield* this.chunks
+        completed = true
+      } finally {
+        this.closedEarly = !completed
+      }
+    }
+  }
+
+  async function bench(chunks: StreamChunk[]) {
+    const agents = [{ session: { id: 'report' } }, { session: { id: 'owner' } }]
+    const h = await mount({ isJobLeadReport: (session: { id: string }) => session.id === 'report' }, {}, agents)
+    const logs: string[] = []
+    h.ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(String(line.args[0])) } })
+    const adapter = new Scripted(chunks)
+    h.ctx.llm.registerAdapter(['mock'], adapter)
+    const run = async (sessionId: string | undefined, loop = true) => {
+      const request: GenerateOptions = { provider: 'mock', model: 'm', messages: [], ...sessionId === undefined ? {} : { sessionId: sessionId as never } }
+      const out: StreamChunk[] = []
+      for await (const chunk of h.ctx.llm.stream(loop ? markAgentLoopRequest(request) : request)) out.push(chunk)
+      return out
+    }
+    return { run, adapter, logs }
+  }
+
+  it('ends a response at the tool call that follows its text, so a NO_REPLY answer costs one model request', async () => {
+    const { run, adapter, logs } = await bench([...text(0, 'NO_REPLY'), ...tool(1), STOP])
+    expect(await run('report')).toEqual([...text(0, 'NO_REPLY'), { type: 'finish', reason: { kind: 'stop' } }])
+    expect(adapter.closedEarly).toBe(true)
+    expect(logs).toContain('tool-wechat: ended a response of Session report at a tool call after its text: the turn relays a job-lead report')
+  })
+
+  it('leaves the response alone in any other turn, outside the agent loop, and for an unknown Session', async () => {
+    const all = [...text(0, 'on it'), ...tool(1), STOP]
+    for (const [sessionId, loop] of [['owner', true], ['report', false], [undefined, true], ['gone', true]] as const) {
+      const { run, logs } = await bench(all)
+      expect(await run(sessionId, loop)).toEqual(all)
+      expect(logs.filter(line => line.startsWith('tool-wechat: ended'))).toEqual([])
+    }
+  })
+
+  it('lets a tool call with no text before it reach the refusal, and passes a text-only answer whole', async () => {
+    const toolFirst = [...text(0, '  '), ...tool(1), STOP]
+    expect(await (await bench(toolFirst)).run('report')).toEqual(toolFirst)
+    const textOnly = [...text(0, 'Two applications need you today.'), { type: 'finish', reason: { kind: 'stop' } } as StreamChunk]
+    const answer = await bench(textOnly)
+    expect(await answer.run('report')).toEqual(textOnly)
+    expect(answer.adapter.closedEarly).toBe(false)
   })
 })
 

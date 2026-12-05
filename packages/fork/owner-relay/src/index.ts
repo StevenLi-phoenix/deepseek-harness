@@ -14,11 +14,13 @@ import { BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import type { SessionId, Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { JOB_LEAD, JobLeadRoute } from './job-lead.ts'
-import { contentText, decideRelay, relayFallbackNote, truncateForwardedText, type RelayAnswer, type RelayDecision } from './rules.ts'
+import { JobLeadReports } from './job-lead-reports.ts'
+import { contentText, decideRelay, relayFallbackNote, type RelayAnswer, type RelayDecision } from './rules.ts'
 
 export type * from './rules.ts'
 
 const DEFAULT_FORWARD_BYTES = 8 * 1024
+const MINUTE = 60_000
 
 /** Host configuration of the dedicated job-lead route. */
 export interface Config {
@@ -26,6 +28,12 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
+  /** After the job lead's `OWNER:` items reach the main agent, later ones wait this long and go together. */
+  jobLeadOwnerCoalesceMs?: number
+  /** The job lead had no running turn this long: the newest of its held answers goes to the main agent as one digest. */
+  jobLeadQuietMs?: number
+  /** The longest a held job-lead answer waits for the lead to go quiet before the digest goes anyway. */
+  jobLeadDigestMaxMs?: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -95,12 +103,16 @@ export class OwnerRelay extends Service {
   static Config: z<Config> = z.object({
     jobLeadSessionId: z.string(),
     jobLeadMaxForwardBytes: z.natural().min(32).description('UTF-8 byte limit for forwarded job-lead text, including its truncation marker. Defaults to 8192.'),
+    jobLeadOwnerCoalesceMs: z.natural().min(1000).description('After the job lead\'s OWNER: lines reach the main agent, later ones wait this long and go together. Defaults to 300000 (5 minutes).'),
+    jobLeadQuietMs: z.natural().min(1000).description('The job lead had no running turn this long: the newest of its other answers goes to the main agent as one digest. Defaults to 900000 (15 minutes).'),
+    jobLeadDigestMaxMs: z.natural().min(1000).description('The longest a held job-lead answer waits for the lead to go quiet. Defaults to 14400000 (4 hours).'),
   })
 
   /** The sole target of the job-lead route, updated when a replacement is committed. */
   get jobLeadSessionId(): SessionId | undefined { return this.jobLead.sessionId }
 
   private readonly jobLead: JobLeadRoute
+  private readonly jobLeadReports: JobLeadReports
   private readonly maxForwardBytes: number
   private readonly channels = new Map<string, RelayChannel>()
   /** Claiming channel per Session. */
@@ -117,15 +129,36 @@ export class OwnerRelay extends Service {
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'ownerRelay')
     this.maxForwardBytes = config.jobLeadMaxForwardBytes ?? DEFAULT_FORWARD_BYTES
-    this.jobLead = new JobLeadRoute(ctx, config.jobLeadSessionId, this.maxForwardBytes, (work) => { this.background.track(work) })
+    const track = (work: Promise<void>): void => { this.background.track(work) }
+    this.jobLead = new JobLeadRoute(ctx, config.jobLeadSessionId, this.maxForwardBytes, track)
+    this.jobLeadReports = new JobLeadReports({
+      timing: {
+        ownerCoalesceMs: config.jobLeadOwnerCoalesceMs ?? 5 * MINUTE,
+        quietMs: config.jobLeadQuietMs ?? 15 * MINUTE,
+        digestMaxMs: config.jobLeadDigestMaxMs ?? 240 * MINUTE,
+      },
+      maxForwardBytes: this.maxForwardBytes,
+      tell: text => this.jobLead.tellMainAgent(text),
+      sessionId: () => this.jobLead.sessionId,
+      track,
+      log: ctx.logger,
+    })
     if (this.jobLead.enabled) {
-      ctx.effect(() => this.registerChannel({
-        name: JOB_LEAD,
-        deliver: async ({ text }) => {
-          await this.jobLead.tellMainAgent(truncateForwardedText(text, this.maxForwardBytes))
-          return 'sent'
-        },
-      }), 'ownerRelay.jobLead()')
+      ctx.effect(() => {
+        const unregister = this.registerChannel({
+          name: JOB_LEAD,
+          deliver: ({ text }) => {
+            this.jobLeadReports.take(text)
+            return Promise.resolve('kept')
+          },
+          onTurnStart: () => { this.jobLeadReports.turnStarted() },
+          onTurnEnd: () => { this.jobLeadReports.turnEnded() },
+        })
+        return () => {
+          unregister()
+          this.jobLeadReports.dispose()
+        }
+      }, 'ownerRelay.jobLead()')
     }
     ctx.effect(() => async () => {
       await this.background.drain()
@@ -220,6 +253,7 @@ export class OwnerRelay extends Service {
     const reason = event.data.reason
     if (owner === JOB_LEAD && reason.kind === 'error'
       && (reason.error.code === CONTEXT_WINDOW_EXCEEDED_CODE || reason.error.code === 'context overflow')) {
+      this.jobLeadReports.turnEnded()
       this.jobLead.recover(session, reason.error.code)
       return
     }

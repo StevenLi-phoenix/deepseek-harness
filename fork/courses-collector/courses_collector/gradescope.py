@@ -211,8 +211,15 @@ def dashboard_reading(rows: list[DashboardRow], gradescope_course_id: int) -> Re
                 omitted += 1
             continue
         due = _instant(row.due_times[0]) if row.due_times else None
+        status = _status(row)
+        unread = []
+        if not row.due_times:
+            unread.append(('due_at', 'the dashboard row shows no due date'))
+        if status == 'unknown':
+            unread.append(('submission_status', 'the dashboard status cell is not a known submission state'))
         tasks.append(TaskEvidence(row.assignment_id, row.title, assignment_url(gradescope_course_id, row.assignment_id),
-                                  due, _status(row), due_known=bool(row.due_times)))
+                                  due, status, due_known=bool(row.due_times), kind='gradescope',
+                                  fields=('title', 'due_at', 'submission_status'), unread=tuple(unread)))
     if omitted:
         skips.append({"id": "gradescope-rows-omitted", "reason": f"no_id: {omitted} more rows omitted"})
     if not tasks:

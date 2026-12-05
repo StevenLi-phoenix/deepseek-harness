@@ -1,5 +1,5 @@
 ---
-description: "主人主 agent 的课程工具，基于 ctx.courses：courses_deadlines、courses_find、courses_get、courses_sync，主人的写操作 courses_set_progress、courses_save_memo，平台实读的写操作 courses_observe、courses_record_sync，以及 courses_capture_pages：用共享的 headless 浏览器为课程采集器保存 Brightspace 列表页；每个任务一行，每次写都带 expected_version，同样的重试用同一个 request id。"
+description: "主人主 agent 的课程工具，基于 ctx.courses：courses_deadlines、courses_find、courses_get、courses_sync，主人的写操作 courses_set_progress、courses_save_memo，平台实读的写操作 courses_observe、courses_record_sync，courses_capture_pages：用共享的 headless 浏览器为课程采集器保存 Brightspace 列表页，以及 courses_run_collector：用浏览器的 Brightspace 和 Gradescope 登录会话运行采集器，不让模型看到它们；每个任务一行，每次写都带 expected_version，同样的重试用同一个 request id。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在微信上问 agent“我还有什么 DDL”“那个 lab 交了吗”，或者告诉它“HW3 做完了”，它会按你的课程记录回答并更新记录，每个任务一行。你的进度和备忘保留你自己的话并做版本检查，别处做的修改不会被覆盖。日期和提交状态只来自平台页面。课程采集器无法通过 API 读取某个 Brightspace 列表时，agent 用 DSH 已登录的浏览器把这个页面采集成文件交给采集器读取；agent 只看到行数。
+在微信上问 agent“我还有什么 DDL”，或者告诉它“HW3 做完了”，它会按你的课程记录回答并更新记录，每个任务一行。你的进度和备忘保留你自己的话；日期和提交状态只来自平台页面。agent 用一次调用运行课程采集器，DSH 已登录的浏览器把 Brightspace 和 Gradescope 的登录会话直接交给采集器，agent 从不看到 Cookie。采集器读不到某个 Brightspace 列表时，agent 把这个页面采集成文件交给采集器读取，自己只看到行数。
 
 ## 目录
 
@@ -32,12 +32,16 @@ kind: "package-reference"
   name: '@deepseek-ai/dsh-tool-courses'
 ```
 
-`courses_capture_pages` 只在同一进程还挂载了共享的 [`@deepseek-ai/dsh-headless-browser`](../../browser-use/headless-browser/README.zh.md)（它的 `ctx.headlessBrowserJobBridge`）时注册；其他工具从不需要它。服务地址、token 和时区属于 `courses`；插件自己的配置只影响页面采集：
+`courses_capture_pages` 只在同一进程还挂载了共享的 [`@deepseek-ai/dsh-headless-browser`](../../browser-use/headless-browser/README.zh.md)（它的 `ctx.headlessBrowserJobBridge`）时注册，`courses_run_collector` 还要求设置了 `collectorDir`；其他工具两者都不需要。服务地址、token 和时区属于 `courses`；插件自己的配置只影响页面采集和采集器运行：
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `capturesDir` | `$DSH_HOME/data/courses/captures` | 采集文件所在的绝对路径目录，按仅属主可访问（`0700`）创建；相对路径在加载时报错 |
+| `capturesDir` | `$DSH_HOME/data/courses/captures` | 采集文件所在的绝对路径目录，按仅属主可访问（`0700`）创建；相对路径在加载时报错。采集器运行时从这里读采集文件 |
 | `timeoutMs` | `20000`（1000–120000） | 单个页面从打开到采集稳定的期限，单位毫秒 |
+| `collectorDir` | 无 | [课程采集器](../../../fork/courses-collector/README.zh.md)的安装目录（绝对路径），内有 `courses-collector-daily.sh`；设置后才注册 `courses_run_collector`。event bundle 设为 `/Users/dsh-runtime/opt/courses-collector` |
+| `reportsDir` | `$DSH_HOME/data/courses` | 采集器报告文件所在的绝对路径目录 |
+| `collectorTimeoutMs` | `1200000`（60000–3600000） | 一次采集器运行的最长时间，单位毫秒；超时后停止其进程组（先 SIGTERM，5 秒后 SIGKILL） |
+| `collectorOutputBytes` | `16384`（1024–1048576） | 采集器 stdout（保留开头）和 stderr（保留结尾）各自最多保留的字节数 |
 
 -----
 
@@ -51,9 +55,11 @@ kind: "package-reference"
 
 `courses_capture_pages` 先把每一项与其区域在 `https://brightspace.nyu.edu` 上的固定入口路由比对（assignments `/d2l/lms/dropbox/user/folders_list.d2l?ou=<ou>`、quizzes `/d2l/lms/quizzing/user/quizzes_list.d2l?ou=<ou>`、grades `/d2l/lms/grades/my_grades/main.d2l?ou=<ou>`、discussions `/d2l/le/<ou>/discussions/List`、content 和 materials `/d2l/le/content/<ou>/Home`；`<ou>` 为 1 到 19 位、不以 0 开头的数字，其他部分不得有任何不同），有一项不符就在动用浏览器之前拒绝整次调用，并写明该项的下标。然后逐页借用浏览器的离屏 keepalive 页面（不在标签页模型里，所以从不占用标签页），加载路由，每 125 ms 执行一次 [`src/capture-script.ts`](src/capture-script.ts) 的采集脚本，直到出现可见主区域、没有密码框、没有加载中的采集，并且连续 450 ms 保持不变，或超过 `timeoutMs`。页面停在别的 URL、出现密码框、返回 200 以外的状态，或超出采集器的上限（1000 行，每行 64 个单元格或 128 个链接，每行 65536 字符）都算失败。采集成功的页面写入 `<capturesDir>/<area>-<ou>.json`（`0600`，先写临时文件再改名），内容为 `{ "schema_version": 1, "area", "url", "final_url", "status", "captured_at", "capture" }`；没采集成功的页面（包括被取消的）会删掉旧文件，采集器因此不会解析过期的采集。每次尝试后都关闭页面，每页记一行日志，写明区域、org unit 和行数或失败原因，从不记页面文字。
 
+`courses_run_collector` 先按固定规则检查每个参数：`report` 为 `daily`（`collector-report.json`）、`assignments`（`collector-report-assignments.json`）或 `check`（`collector-report-check.json`）之一，位于 `reportsDir`；`areas` 为采集器的八个区域名；`courses` 为 1 到 50 个由小写字母、数字和连字符组成的课程短名；`ack` 为 1 到 200 个采集器快照库的键，只能单独使用或与 `dry_run` 同用；不得重复，也不接受其他参数。被拒的调用写明参数名，不动用浏览器也不运行启动脚本。然后在进程内通过 `ctx.headlessBrowserJobBridge.browser.cookies()`（`headless_browser_cookies` 调用的同一方法）读取 headless 浏览器中 `brightspace.nyu.edu` 的 Cookie（必需），运行包含 gradescope 区域时再读 `gradescope.com` 的（缺少时回答带一条说明）。它用 `spawn` 和参数数组（不经 shell）启动 `<collectorDir>/courses-collector-daily.sh`，工作目录为 `collectorDir`，自成进程组，环境为 `@deepseek-ai/dsh-subprocess` 的 `scrubbedParentEnv()`（不含名字带 `KEY`、`TOKEN`、`SECRET`、`PASSWORD` 的变量和 `DSH_*`）加上 `DSH_HOME`，以及作为 `BS_COOKIE` 和 `GS_COOKIE` 的 Cookie 请求头。启动脚本自己的选项带上报告路径和 `--captures <capturesDir>`，采集器因此读取 `courses_capture_pages` 写下的采集文件。输出进入回答之前，其中每个 8 个字符及以上的 Cookie 值和每个 Cookie 请求头都替换为 `‹cookie›`。卸载插件会停止正在运行的采集器。每次调用记一行日志，写明类型、退出码和耗时，从不记 Cookie 或输出文字。
+
 | 文件 | 作用 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口与配置：课程服务挂载后注册课程工具，headless 浏览器也挂载后注册 `courses_capture_pages` |
+| [`src/index.ts`](src/index.ts) | 插件入口与配置：课程服务挂载后注册课程工具，headless 浏览器也挂载后注册 `courses_capture_pages` 和 `courses_run_collector` |
 | [`src/read-tools.ts`](src/read-tools.ts) | 四个读工具：给模型看的文字与发出的调用 |
 | [`src/write-tools.ts`](src/write-tools.ts) | 两个写工具：给模型看的文字与各自构造的请求 |
 | [`src/register.ts`](src/register.ts) | 把读写工具注册成真正的工具：输出形状、日志、失败回答、request id |
@@ -62,6 +68,7 @@ kind: "package-reference"
 | [`src/format.ts`](src/format.ts) | 任务行、同步行和不可信数据包裹 |
 | [`src/capture-pages.ts`](src/capture-pages.ts) | `courses_capture_pages`：路由检查、稳定等待循环和采集文件 |
 | [`src/capture-script.ts`](src/capture-script.ts) | 采集器的采集文件所带的 DOM 采集脚本 |
+| [`src/run-collector.ts`](src/run-collector.ts) | `courses_run_collector`：参数检查、Cookie、子进程和回答 |
 
 这是 fork 本地包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。
 
@@ -84,7 +91,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-调用方 Agent 的 preset 挂载了这个包且 `ctx.courses` 存在时，有八个工具 schema。`courses_deadlines`（可选 `days`、`course`、`include_overdue`）列出往后要截止的未完成任务，过期的连同迟交窗口一起列，并要求模型说“last update <时间>”（该任务自己的页面上次被读取的时间），同步失败时告诉主人从何时开始但不把更早的读数说成过期，说日期或状态过期之前先调 `courses_sync`，要实时核对就用 headless 浏览器读页面、把不同之处用 `courses_observe` 存下，没有浏览器时直说并给出来源链接；它还说明截止提醒不需要定时任务，而提到课程任务的定时任务在触发时要用 `courses_get` 复核，到时已完成的任务不再提。`courses_find`（必填 `text`，可选 `course`）搜索任务，包括已完成的。`courses_get`（必填 `id`）显示一个任务和它的版本。`courses_sync`（可选 `runs`，默认 3）按区域列出最近几次同步各读了什么（checked、not_checked、failed，带那次运行写下的说明），新鲜度问题据此回答，不看任务自己的 last-update 时间。`courses_set_progress`（必填 `id`、`expected_version`、`status`、`evidence`；可选主人说出的 `percent`、`completed_work`、`remaining_work`、`request_id`）说明它从不改提交状态、已提交的任务设为 `completed`、分部分完成的任务按部分算进度，以及完成的任务不再提醒。`courses_save_memo`（说明不得把“日期过期了”这类猜测存成备忘；必填 `title`；可选 `body`、`category`、`course`、`task_id`、`planned_at`、`id`、`expected_version`、`request_id`）保存一条备忘。`courses_observe`（必填 `expected_version`、`url`、`observed`；可选 `id`、`course`、`title`、`due_at`（没有日期写 `none`）、`late_at`、`deadline_certainty`、`submission_status`、`requirements`、`materials`、`date_warning`（写 `none` 清除））把 agent 自己在平台页面上读到的内容存成平台证据（materials 追加到已存的材料上；改日期时同时送当前的作业说明和警告）：只送与记录不同的字段，或在用一个短词 `courses_find` 确认缺失后新建任务（`expected_version: 0`，带课程、标题和 due_at）。`courses_record_sync`（必填 `detail`；可选 `checked`、`failed` 区域、`checked_ids`、`url`、`scope`）给一轮读取收尾，失败的也记，让记录显示上次读取的时间。挂载了 headless 浏览器时还有第九个 schema：`courses_capture_pages`（必填 `pages`，1 到 20 项，每项含 `area`（`assignments`、`discussions`、`quizzes`、`grades`、`content`、`materials`）和 `url`）说明要把采集器 `pages_needed` 里的项原样传入，它只打开并读取这些页面，内容写进采集器的文件而不交给模型，需要登录的页面要等主人登录。
+调用方 Agent 的 preset 挂载了这个包且 `ctx.courses` 存在时，有八个工具 schema。`courses_deadlines`（可选 `days`、`course`、`include_overdue`）列出往后要截止的未完成任务，过期的连同迟交窗口一起列，并要求模型说“last update <时间>”（该任务自己的页面上次被读取的时间），同步失败时告诉主人从何时开始但不把更早的读数说成过期，说日期或状态过期之前先调 `courses_sync`，要实时核对就用 headless 浏览器读页面、把不同之处用 `courses_observe` 存下，没有浏览器时直说并给出来源链接；它还说明截止提醒不需要定时任务，而提到课程任务的定时任务在触发时要用 `courses_get` 复核，到时已完成的任务不再提。`courses_find`（必填 `text`，可选 `course`）搜索任务，包括已完成的。`courses_get`（必填 `id`）显示一个任务和它的版本。`courses_sync`（可选 `runs`，默认 3）按区域列出最近几次同步各读了什么（checked、not_checked、failed，带那次运行写下的说明），新鲜度问题据此回答，不看任务自己的 last-update 时间。`courses_set_progress`（必填 `id`、`expected_version`、`status`、`evidence`；可选主人说出的 `percent`、`completed_work`、`remaining_work`、`request_id`）说明它从不改提交状态、已提交的任务设为 `completed`、分部分完成的任务按部分算进度，以及完成的任务不再提醒。`courses_save_memo`（说明不得把“日期过期了”这类猜测存成备忘；必填 `title`；可选 `body`、`category`、`course`、`task_id`、`planned_at`、`id`、`expected_version`、`request_id`）保存一条备忘。`courses_observe`（必填 `expected_version`、`url`、`observed`；可选 `id`、`course`、`title`、`category`（新任务用，默认 `assignment`）、`due_at`（没有日期写 `none`）、`late_at`、`opens_at` 和 `closes_at`（写 `none` 清除）、`deadline_certainty`、`submission_status` 及可选的 `submission_url`、`requirements`（写 `none` 清除）、`materials`、`source_url`（该项自己的页面）、`platform_identity`（`platform`、`course_id`、`task_id`）、`date_warning`（写 `none` 清除））把平台显示的内容（agent 自己读到的，或取自课程采集器报告的）存成平台证据（materials 追加到已存的材料上；改日期时同时送当前的作业说明和警告；采集器提出关联时，把它给的写入字段放在同一次调用里）：只送与记录不同的字段，或在用一个短词 `courses_find` 确认缺失后新建任务（`expected_version: 0`，带课程、标题和 due_at）。`courses_record_sync`（必填 `detail`；可选 `checked`、`failed` 区域、`checked_ids`、`url`、`scope`）给一轮读取收尾，失败的也记，让记录显示上次读取的时间。挂载了 headless 浏览器时还有第九个 schema：`courses_capture_pages`（必填 `pages`，1 到 20 项，每项含 `area`（`assignments`、`discussions`、`quizzes`、`grades`、`content`、`materials`）和 `url`）说明要把采集器 `pages_needed` 里的项原样传入，它只打开并读取这些页面，内容写进采集器的文件而不交给模型，需要登录的页面要等主人登录。同时设置了 `collectorDir` 时还有第十个：`courses_run_collector`（可选 `report`（`daily`、`assignments`、`check`）、`areas`（采集器的八个区域）、`courses`、`merge_report`、`dry_run`、`ack`）说明它用 headless 浏览器已登录的会话运行课程采集器，模型从不看到也不传递 Cookie，回答是采集器的摘要和报告路径，无法启动或运行失败时回答带采集器消息的错误，`ack` 只把处理过的变更从 `to_read` 移除。
 
 #### Token 影响
 
@@ -98,11 +105,11 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-读操作回答一个文本块，包在 `<course_records trust="untrusted">` 里，后面跟一句说明这些文字是数据、不是指令：一行标题，每个任务一行（`- [<id> v<version>] <课程> · <标题> — due <时间>; late submissions until <时间>; progress <状态>; submission <状态> (seen on the platform | not verified); parts done <n>/<m>; last update <时间>; <链接名>: <url>`），无日期任务的数量，以及同步行；`courses_get` 另加版本、剩余工作和要求摘录，各截到 600 字符。写操作回答 JSON：`{ "saved": true, "id", "version" }`、`{ "conflict": true, "current_version", "changed_fields", "next" }` 或 `{ "error" }`（token 缺失或被拒时说明不要重试）。`courses_capture_pages` 回答 `{ "captured": [{ "area", "url", "rows" }], "failed": [{ "area", "url", "error" }] }`，不含页面文字；或回答 `{ "error" }`，写明被拒那一项的下标。
+读操作回答一个文本块，包在 `<course_records trust="untrusted">` 里，后面跟一句说明这些文字是数据、不是指令：一行标题，每个任务一行（`- [<id> v<version>] <课程> · <标题> — due <时间>; late submissions until <时间>; progress <状态>; submission <状态> (seen on the platform | not verified); parts done <n>/<m>; last update <时间>; <链接名>: <url>`），无日期任务的数量，以及同步行；`courses_get` 另加版本、剩余工作和要求摘录，各截到 600 字符。写操作回答 JSON：`{ "saved": true, "id", "version" }`、`{ "conflict": true, "current_version", "changed_fields", "next" }` 或 `{ "error" }`（token 缺失或被拒时说明不要重试）。`courses_capture_pages` 回答 `{ "captured": [{ "area", "url", "rows" }], "failed": [{ "area", "url", "error" }] }`，不含页面文字；或回答 `{ "error" }`，写明被拒那一项的下标。`courses_run_collector` 回答 `{ "exit_code": 0, "summary", "report" }`（`ack` 调用没有 `report`），浏览器没有 Gradescope 会话时带 `"notes"`；或回答带采集器消息的 `{ "error", "exit_code" }`：按名字指出被拒的参数、浏览器没有 `brightspace.nyu.edu` 的会话、启动脚本在其路径上不存在、非零退出，或运行到期被停止。回答里没有任何 Cookie 值；摘要按采集器的输出用键指代各项。
 
 #### Token 影响
 
-10 个任务的 DDL 列表约 400 token；一个带摘录的任务最多约 500；写入回答几十个；采集回答每页约 30。它们留在 Session 历史里直到压缩。
+10 个任务的 DDL 列表约 400 token；一个带摘录的任务最多约 500；写入回答几十个；采集回答每页约 30；采集器回答约 100，摘要每列一项再加约 15，最多 `collectorOutputBytes`。它们留在 Session 历史里直到压缩。
 
 #### KV Cache 影响
 

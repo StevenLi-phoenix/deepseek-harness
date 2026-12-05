@@ -10,7 +10,6 @@ from urllib.parse import parse_qs, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from .model import Course, Material, ReadError, Reading, TaskEvidence
-from .page_rows import DUE as _DUE, parse_status_cell
 
 _PATHS = {
     'content': '/d2l/le/content/{ou}/Home',
@@ -21,6 +20,9 @@ _PATHS = {
     'grades': '/d2l/lms/grades/my_grades/main.d2l?ou={ou}',
 }
 _ID = re.compile(r'[1-9][0-9]{0,18}\Z')
+_DUE = re.compile(r"Due on ([A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2} [AP]M)")
+_STATUS_NONE = re.compile(r"Not\s+Submitted", re.I)
+_STATUS_CELL = re.compile(r"[1-9]\d*\s+Submissions?(?:\s*,\s*\d+\s+Files?)?", re.I)
 _HOST = re.compile(r'[a-z0-9][a-z0-9.-]*[a-z0-9]\Z')
 _EMPTY = {
     'assignments': {'no assignments found', 'there are no assignments'},
@@ -56,6 +58,18 @@ class FolderTitle:
     # None when the API lists the title more than once; such a folder matches only by link.
     title: str | None
     group: bool = False
+
+
+def parse_status_cell(cell: str) -> str:
+    """Read one rendered completion-status cell, never surrounding text or navigation.
+
+    @param cell: The cell's text.
+    @returns: `not_submitted`, `submitted`, or `unknown` for anything else.
+    """
+    value = ' '.join(cell.split())
+    if _STATUS_NONE.fullmatch(value):
+        return 'not_submitted'
+    return 'submitted' if _STATUS_CELL.fullmatch(value) else 'unknown'
 
 
 def _title_key(text: str) -> str:

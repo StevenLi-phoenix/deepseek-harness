@@ -468,7 +468,7 @@ export interface Config {
 
 - `inject`: `subprocess`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/shell/bash-local/src/index.ts:41`](../packages/shell/bash-local/src/index.ts)
+- `source`: [`packages/shell/bash-local/src/index.ts:60`](../packages/shell/bash-local/src/index.ts)
 
 ```ts config-catalog
 /** Validated plugin configuration with live command budgets. */
@@ -485,6 +485,8 @@ export interface Config {
   maxSpillBytes: Volatile<number>
   /** Grace period for kill escalation and inherited pipes; at most `MAX_TIMER_DELAY_MS`. */
   graceMs: Volatile<number>
+  /** Linux `oom_score_adj` each command starts with (0 through 1000); 0 keeps the harness's own value. */
+  oomScoreAdj: Volatile<number>
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-bash-local -->
@@ -4437,7 +4439,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:24`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:26`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -4446,6 +4448,12 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
+  /** After the job lead's `OWNER:` items reach the main agent, later ones wait this long and go together. */
+  jobLeadOwnerCoalesceMs?: number
+  /** The job lead had no running turn this long: the newest of its held answers goes to the main agent as one digest. */
+  jobLeadQuietMs?: number
+  /** The longest a held job-lead answer waits for the lead to go quiet before the digest goes anyway. */
+  jobLeadDigestMaxMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
@@ -6363,15 +6371,21 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:23`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts:24`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
 export interface Config {
-  /** Absolute path of the macmon binary (power, temperature, memory); unset tries `<home>/bin/macmon`, then `/opt/homebrew/bin/macmon`. */
+  /**
+   * macOS only: absolute path of the macmon binary (power, temperature, memory); unset tries `<home>/bin/macmon`, then
+   * `/opt/homebrew/bin/macmon`. Ignored with a warning on Linux.
+   */
   macmonPath?: string
-  /** Volumes to show, in order; a mount that cannot be read is skipped and reported. */
-  mounts: SysmonMount[]
+  /**
+   * Volumes to show, in order; a mount that cannot be read is skipped and reported, and mounts on one filesystem are
+   * shown once. Unset: `/System/Volumes/Data` and `/Volumes/MiniSSD` on macOS, `/` on Linux.
+   */
+  mounts?: SysmonMount[] | undefined
   /** How long a snapshot is served from cache, in milliseconds. */
   cacheMs: number
 }
@@ -6862,15 +6876,23 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-courses`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-courses/src/index.ts:34`](../packages/fork/tool-courses/src/index.ts)
+- `source`: [`packages/fork/tool-courses/src/index.ts:36`](../packages/fork/tool-courses/src/index.ts)
 
 ```ts config-catalog
-/** Plugin configuration; it only affects `courses_capture_pages`. */
+/** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
 export interface Config {
   /** Absolute directory of the capture files; defaults to `$DSH_HOME/data/courses/captures`. */
   capturesDir?: string
   /** Deadline of one page, from opening it to a stable capture, in milliseconds. */
   timeoutMs: number
+  /** Absolute install directory of the courses collector; `courses_run_collector` registers only when it is set. */
+  collectorDir?: string
+  /** Absolute directory of the collector's report files; defaults to `$DSH_HOME/data/courses`. */
+  reportsDir?: string
+  /** Longest collector run, in milliseconds; the run is stopped after it. */
+  collectorTimeoutMs: number
+  /** Most bytes of the collector's printed output kept for the answer, per stream. */
+  collectorOutputBytes: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-courses -->
@@ -7011,7 +7033,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:18`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:19`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7032,6 +7054,16 @@ interface Config {
    * `/usr/bin` on Debian.
    */
   commandPath?: string
+  /** HTTPS endpoint `job_resume_tailor` posts a job description to (`apply` only); the Host's `RESUME_TAILOR_PAT` authorizes it. */
+  tailorEndpoint?: string
+  /** HTTPS origin the tailored PDF must be downloaded from; a PDF link to any other origin is refused. */
+  tailorSiteOrigin?: string
+  /** Employer-facing PDF name used when the download's `content-disposition` names no safe one. */
+  tailorFileName?: string
+  /** Time budget in milliseconds for the variant request and the PDF download together. */
+  tailorTimeoutMs?: number
+  /** Largest tailored PDF accepted, in bytes. */
+  tailorMaxBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->
@@ -7625,7 +7657,7 @@ export interface FetchDigestConfig {
 ## `@deepseek-ai/dsh-tool-wechat`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/tool-wechat/src/index.ts:27`](../packages/fork/tool-wechat/src/index.ts)
+- `source`: [`packages/fork/tool-wechat/src/index.ts:36`](../packages/fork/tool-wechat/src/index.ts)
 
 ```ts config-catalog
 /** Which WeChat tools a preset row exposes. */

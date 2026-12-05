@@ -3,6 +3,12 @@
 # the mini). Each row names only the keys it changes; `null` removes a key. linux-overrides.mjs turns this file into the
 # image's deployment layer (each row's composed config with these keys merged in) and merges the same keys into the
 # owner's rows of the same id once per version of this file, keeping the owner's other keys.
+# The agents' shell commands start with the highest out-of-memory score, so when the container runs out of memory the
+# kernel kills an agent's command (a compiler, a test run) before the service or its Chromium (RUNBOOK, "Agent
+# environment").
+- id: bash-sandbox
+  config:
+    oomScoreAdj: 1000
 - id: headless-browser
   config:
     chromiumSandbox: true
@@ -15,13 +21,12 @@
       baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'
     tts:
       ffmpegPath: /usr/bin/ffmpeg
-# No macmon on Linux: the power and temperature card stays empty.
+# One volume: the host disk that holds DSH's home. The container's overlay root sits on the same disk, so listing `/` too
+# would show it twice.
 - id: sysmon
   config:
-    macmonPath: null
     mounts:
-      - { mount: /, label: Root }
-      - { mount: /Users/dsh-runtime, label: Data }
+      - { mount: /Users/dsh-runtime, label: 'Server disk (DSH data)' }
 - id: qq
   disabled: true
 - id: qq-login

@@ -51,9 +51,12 @@ services:
         required: true
       - path: ./remote-services.env
         required: false
-    # The service account's whole home (DSH_HOME is its .dsh): the only state, and the only mount.
+    # The service account's whole home (DSH_HOME is its .dsh): the only state the container writes. The host's live build
+    # (DSH_LIVE_DIR, written only by the host's upgrade unit) is mounted read-only; the entrypoint starts from it when it
+    # was seeded from this image, and from the image's own build otherwise, including when the directory is empty or new.
     volumes:
       - dsh-home:/Users/dsh-runtime
+      - ${DSH_LIVE_DIR:-/var/lib/dsh-event/live}:/opt/dsh/live:ro
     # dsh-event:3081 is the name disk-watch posts to on the compose network. The entrypoint adds one --trusted-host per
     # name in DSH_TRUSTED_HOSTS (remote-services.env), by default 127.0.0.1:3081 and localhost:3081; add the tailnet
     # names that reach this host there, as the mini's LaunchDaemon lists them.

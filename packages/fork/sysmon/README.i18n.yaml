@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/sysmon/README.md
 /:
-  en: ceb4324840ec6058
-  zh: b816be4e5ebfaba6
+  en: 14440a91385d1065
+  zh: 73ade711af3bc67f
 /deepseek-ai-dsh-sysmon:
   en: d50cc4288b2d2eb5
   zh: 7fd5ff0fe7dddb88
 /deepseek-ai-dsh-sysmon/summary:
-  en: ce46ef43fc2d8064
-  zh: 4ef61633b931124a
+  en: f2757f2c430755cc
+  zh: 44a4b8d3346fa244
 /deepseek-ai-dsh-sysmon/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
 /deepseek-ai-dsh-sysmon/use-this-package:
-  en: 5c1e0aea3532c35f
-  zh: 79b544aca31a55bb
+  en: bf276acfbe26b843
+  zh: 074ce51560ca5b42
 /deepseek-ai-dsh-sysmon/understand-the-implementation:
-  en: 6d87becb71b1ea71
-  zh: c9bcaf490ab24729
+  en: 440e98c9126865eb
+  zh: 1d8d2c9d4bc4e426
 /deepseek-ai-dsh-sysmon/further-exploration:
   en: ff7dcd0266d914f6
   zh: 0d3f37c3f49c0999
@@ -30,8 +30,8 @@
   en: ca75c51c89c2c9b0
   zh: a18013b9ffbc0b06
 /deepseek-ai-dsh-sysmon/known-limitations-and-deferred-work:
-  en: 13709ec778193a5f
-  zh: 09fb37ebbe64aaa9
+  en: 44ef775d651aaf5c
+  zh: c73c04166e888b91
 /deepseek-ai-dsh-sysmon/known-limitations-and-deferred-work/dev-note:
-  en: 7cd9754444a30550
-  zh: ab074a1639e132f7
+  en: 9f2f17c9958bbcbd
+  zh: 251bbac61528d2a7

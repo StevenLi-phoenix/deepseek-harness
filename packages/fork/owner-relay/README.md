@@ -32,7 +32,14 @@ Mount the relay at the profile root before its channels. The event bundle mounts
   name: '@deepseek-ai/dsh-owner-relay'
 ```
 
-Set `config.jobLeadSessionId` in a private profile overlay to seed the persistent root on the `job-lead` preset. Only its last assistant text is relayed via `ownerNotifier.tellMainAgent`, and a final `NO_REPLY` sends nothing. There is no direct notification or fallback if the main agent cannot be reached. Without an ID, this route is off. Set `config.jobLeadMaxForwardBytes` to cap each forwarded text (including any failure detail) at a UTF-8 byte limit, 8192 bytes by default; a shortened text ends in `…[truncated N bytes]`. Raw tool results are not forwarded.
+Set `config.jobLeadSessionId` in a private profile overlay to seed the persistent root on the `job-lead` preset. Without an ID, this route is off. The relay takes the last assistant text of each job-lead turn (a final `NO_REPLY` gives nothing) and passes it to the main agent through `ownerNotifier.tellMainAgent` in two ways, so the number of main-agent turns depends on time, not on how many answers the lead writes:
+
+| Part of the answer | When the main agent gets it | Config key (default) |
+|---|---|---|
+| Each line that begins with `OWNER:` (an employer step, a verification, a decision, or a deadline inside 24 hours, which only the owner can take) | At once; lines that arrive within the window after a forward wait and go together at its end | `jobLeadOwnerCoalesceMs` (300000, 5 minutes) |
+| Everything else | As one digest, the newest held answer with the number of earlier ones, once the lead has had no running turn for `jobLeadQuietMs`, or `jobLeadDigestMaxMs` after the first held answer while the lead keeps running | `jobLeadQuietMs` (900000, 15 minutes), `jobLeadDigestMaxMs` (14400000, 4 hours) |
+
+A held answer that is not the newest is not forwarded; it stays in the job lead's Session log, which the digest names and the Web UI shows. A forward the main agent cannot take is logged and kept: owner lines go again when their window ends, a digest after `jobLeadDigestMaxMs`. There is no direct notification or fallback to the owner. `config.jobLeadMaxForwardBytes` caps each forwarded text (including any failure detail) at a UTF-8 byte limit, 8192 bytes by default; a shortened text ends in `…[truncated N bytes]`. Raw tool results are not forwarded.
 
 When a job-lead turn ends with the structured context-overflow code, the relay switches to a fresh Session in the same directory and preset and sends a brief prompt to continue from the job repo, tracker, and issues. It archives the old Session without deleting or renaming its log; if activity prevents archiving, it closes only the Agent, leaving any schedules attached and reporting their IDs. The profile patch is never edited: the relay atomically saves the current target and reset history in `$DSH_HOME/data/owner-relay/job-lead.json` and reads it at startup ahead of the profile seed. The relay performs at most one reset per 30 minutes and three per rolling 24 hours, and sends each reset notice and the first denial at the daily limit only to the main agent.
 
@@ -92,6 +99,7 @@ The relay depends on `@deepseek-ai/dsh-event-bus` for `failureDetail` and `isSil
 |---|---|
 | [`src/index.ts`](src/index.ts) | The service: channels, claims, the event follower, delivery, fallback, and logs |
 | [`src/job-lead.ts`](src/job-lead.ts) | The job-lead route: its state, `tellMainAgent`, and the replacement of an overflowed Session |
+| [`src/job-lead-reports.ts`](src/job-lead-reports.ts) | What the main agent hears from the job lead: `OWNER:` lines at once within a coalescing window, the rest as one digest when the lead goes quiet |
 | [`src/rules.ts`](src/rules.ts) | Pure rules: `contentText`, `decideRelay`, and the fallback note |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md). Unit tests drive the service with channel doubles; the wechat, event-bus, and bili tests mount it with the real plugins.
@@ -131,7 +139,7 @@ At Fri 2026-10-23 19:42 (America/New_York), the Bilibili account's Session (its 
 
 #### Token effect
 
-One shared note per fallback: the answer plus a one-line frame. Ordinary replies to channels do not add model context; the job-lead route delivers a bounded text to the main agent.
+One shared note per fallback: the answer plus a one-line frame. Ordinary replies to channels do not add model context. The job-lead route adds one main-agent turn per owner-line window and one per digest, each a bounded text; a job-lead run of any number of applications adds the digest once.
 
 #### KV Cache effect
 
@@ -143,7 +151,8 @@ Append-only: the note is injected into the chat Session before its next step, af
 
 - **Claims live in memory** — a Session is relayed only while its channel is registered and has claimed it; a turn that ends while the channel's plugin restarts is not relayed.
 - **One channel per Session** — a second claim moves the Session to the new channel.
-- **No durable answers** — the relay stores nothing; an answer in flight when the host stops is lost unless its channel had queued it (wechat's outbox does).
+- **No durable answers** — the relay stores nothing; an answer in flight when the host stops is lost unless its channel had queued it (wechat's outbox does). Job-lead owner lines and held answers that were not forwarded at shutdown are logged by count and stay only in the job lead's Session log.
+- **The digest carries the newest job-lead answer** — the lead's earlier answers of a run reach the main agent only through their `OWNER:` lines; the job-lead preset makes every answer a complete current report for that reason.
 - **The fallback needs the notifier** — without `ctx.ownerNotifier`, or for the notifier's own channel, an undelivered answer is only logged.
 
 <a id="dev-note"></a>

@@ -16,6 +16,7 @@ import { SANDBOX_UNAVAILABLE, SandboxProvider, SandboxUnavailableError } from '@
 import type { ConfinedArgv, SandboxExecutionPolicy, SandboxMode, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox'
+import { oomScoreArgv } from '@deepseek-ai/dsh-bash-local'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import type { SubprocessHandle, SubprocessOutputReader } from '@deepseek-ai/dsh-subprocess'
 import { classifyDenial } from '../src/helpers.ts'
@@ -103,6 +104,16 @@ function executionPolicy(mode: SandboxMode, workspaceRoot = resolve(process.cwd(
 }
 
 describe('the provider hand-off', () => {
+  it('confines the local executor\'s command argv, so a configured oomScoreAdj applies inside the sandbox', async () => {
+    const { ctx, bash, calls } = await setup({ mode: 'read-only', oomScoreAdj: 300 })
+    try {
+      await run(bash, bash.resolve({ command: 'true' }))
+      expect(calls[0]?.argv).toEqual(oomScoreArgv(['bash', '-c', 'true'], 300))
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('reports caller cancellation when a failed launch result is read after abort', async () => {
     const { ctx, bash } = await setup({}, () => passthrough(['node']))
     const controller = new AbortController()

@@ -1,15 +1,17 @@
 /**
- * One system status sample and the cache in front of it. Every probe is a
- * seam (tests replace them), every failure becomes a null field or a
+ * One system status sample and the cache in front of it. The platform's own
+ * sources (memory, power, temperature) come from a {@link PlatformSampler};
+ * CPU ticks, load, uptimes, and disks come from Node on every platform. Every
+ * probe is a seam (tests replace them), every failure becomes a null field or a
  * `sources`/`skippedMounts` entry, and a sample never rejects. A source that
  * stops or resumes working is logged once per change, not once per request.
  */
 
-import { existsSync, statfsSync } from 'node:fs'
-import { cpus, freemem, homedir, loadavg, totalmem, uptime } from 'node:os'
-import { join } from 'node:path'
-import { nodeExecFile, runMacmon, type ExecFile, type MacmonReading } from './macmon.ts'
-import type { CpuReading, DiskReading, MacmonStatus, MemoryReading, SkipReason, SkippedMount, SysmonSnapshot } from './snapshot.ts'
+import { statfsSync } from 'node:fs'
+import { cpus, loadavg, uptime } from 'node:os'
+import type {
+  CpuReading, DiskReading, MemoryReading, PowerReading, SkipReason, SkippedMount, SysmonSnapshot, SysmonSources, TemperatureSensor,
+} from './snapshot.ts'
 
 /** One volume to show. */
 export interface SysmonMount {
@@ -19,19 +21,10 @@ export interface SysmonMount {
   label: string
 }
 
-/** The Mac mini's internal user-data volume and the owner's external SSD. */
-export const DEFAULT_MOUNTS: readonly SysmonMount[] = [
-  { mount: '/System/Volumes/Data', label: 'Internal' },
-  { mount: '/Volumes/MiniSSD', label: 'MiniSSD' },
-]
-
-/** Where Homebrew installs macmon. */
-export const HOMEBREW_MACMON = '/opt/homebrew/bin/macmon'
-
 /** A forced refresh still reuses a sample younger than this. */
 export const MIN_FRESH_MS = 2000
 
-/** A previous sample older than this is too old to measure CPU usage against; the sample's own window is used instead. */
+/** A previous sample older than this is too old to measure CPU usage (or RAPL power) against; the sample's own window is used instead. */
 export const CPU_BASELINE_MAX_AGE_MS = 30_000
 
 /** A CPU window shorter than this per core is too coarse for the 10 ms tick counters. */
@@ -42,45 +35,59 @@ export interface CpuTimes {
   readonly times: { readonly user: number; readonly nice: number; readonly sys: number; readonly idle: number; readonly irq: number }
 }
 
-/** What `statfs` answers, in blocks. */
+/** What `statfs` answers, in blocks and inodes. */
 export interface FsStats {
   readonly bsize: number
   readonly blocks: number
+  readonly bfree: number
   readonly bavail: number
+  readonly files: number
+  readonly ffree: number
 }
 
-/** Host probes; tests replace any of them. */
+/** Host probes every platform shares; tests replace any of them. */
 export interface Probes {
-  readonly exec: ExecFile
-  readonly exists: (path: string) => boolean
   readonly cpus: () => readonly CpuTimes[]
   readonly loadavg: () => readonly number[]
-  readonly totalmem: () => number
-  readonly freemem: () => number
+  /** Seconds since the machine booted. */
   readonly uptime: () => number
+  /** Seconds since this process started. */
+  readonly processUptime: () => number
   readonly statfs: (path: string) => FsStats
-  readonly homedir: () => string
   readonly now: () => number
 }
 
 /** The real probes. */
 export const NODE_PROBES: Probes = {
-  exec: nodeExecFile,
-  exists: existsSync,
   cpus,
   loadavg,
-  totalmem,
-  freemem,
   uptime,
+  processUptime: () => process.uptime(),
   statfs: path => statfsSync(path),
-  homedir,
   now: () => Date.now(),
 }
 
-/** The slice of the Cordis logger this module writes to. */
+/** The slice of the Cordis logger this package writes to. */
 export interface SamplerLogger {
   info(message: string): void
   warn(message: string): void
+}
+
+/** What a platform sampler reads from its own sources. */
+export interface PlatformReading {
+  readonly memory: MemoryReading
+  readonly power: PowerReading | null
+  readonly temperature: readonly TemperatureSensor[]
+  readonly sources: SysmonSources
+}
+
+/** One platform's memory, power, and temperature reader (macmon on macOS, `/proc` and `/sys` on Linux). */
+export interface PlatformSampler {
+  /**
+   * Take one reading. It may take a measuring window (macmon's run, RAPL's counters), across which CPU usage is measured too.
+   * @returns the reading; never rejects.
+   */
+  read(): Promise<PlatformReading>
 }
 
 /** Summed tick counters of all cores, in milliseconds. */
@@ -126,14 +133,22 @@ function skipReason(error: unknown): SkipReason {
   return 'unreadable'
 }
 
+/** Two mounts report the same filesystem when every size and inode count `statfs` gives matches. */
+function sameFilesystem(a: FsStats, b: FsStats): boolean {
+  return a.bsize === b.bsize && a.blocks === b.blocks && a.bfree === b.bfree && a.bavail === b.bavail
+    && a.files === b.files && a.ffree === b.ffree
+}
+
 /**
- * Read each configured mount with `statfs`.
+ * Read each configured mount with `statfs`. A mount whose filesystem an
+ * earlier mount already reported (a container's overlay root and a volume on
+ * the same host disk) joins that row's `otherMounts` instead of repeating it.
  * @param mounts - volumes in display order.
  * @param statfs - the `statfs` seam.
- * @returns readings of the mounts that could be read, and the rest with why.
+ * @returns readings of the mounts that could be read, one per filesystem, and the rest with why.
  */
 export function readDisks(mounts: readonly SysmonMount[], statfs: Probes['statfs']): { disks: DiskReading[]; skipped: SkippedMount[] } {
-  const disks: DiskReading[] = []
+  const read: Array<{ stats: FsStats; disk: DiskReading & { otherMounts: string[] } }> = []
   const skipped: SkippedMount[] = []
   for (const { mount, label } of mounts) {
     let stats: FsStats
@@ -149,15 +164,19 @@ export function readDisks(mounts: readonly SysmonMount[], statfs: Probes['statfs
       skipped.push({ mount, label, reason: 'unreadable' })
       continue
     }
-    disks.push({ mount, label, total, used: total - free, free })
+    const same = read.find(entry => sameFilesystem(entry.stats, stats))
+    if (same !== undefined) {
+      same.disk.otherMounts.push(mount)
+      continue
+    }
+    read.push({ stats, disk: { mount, label, total, used: total - free, free, otherMounts: [] } })
   }
-  return { disks, skipped }
+  return { disks: read.map(entry => entry.disk), skipped }
 }
 
 /** Sampler settings. */
 export interface SamplerOptions {
-  /** Explicit macmon path; unset tries `<home>/bin/macmon`, then Homebrew's. */
-  readonly macmonPath?: string | undefined
+  readonly platform: PlatformSampler
   readonly mounts: readonly SysmonMount[]
   /** How long a snapshot is served from cache, in milliseconds. */
   readonly cacheMs: number
@@ -165,12 +184,27 @@ export interface SamplerOptions {
   readonly probes?: Partial<Probes>
 }
 
-function attempt<T>(probe: () => T, fallback: T): T {
+/**
+ * Run a probe that may throw.
+ * @param probe - the probe.
+ * @param fallback - the value when it throws.
+ * @returns the probe's value, or the fallback.
+ */
+export function attempt<T>(probe: () => T, fallback: T): T {
   try {
     return probe()
   } catch {
     return fallback
   }
+}
+
+/** Last logged state of a mount, so changes are logged once. */
+type MountState = SkipReason | 'ok' | { readonly sameAs: string }
+
+const SKIP_REASONS: ReadonlySet<string> = new Set<SkipReason>(['not found', 'not permitted', 'unreadable'])
+
+function mountStateText(state: MountState): string {
+  return typeof state === 'string' ? state : `same filesystem as ${state.sameAs}`
 }
 
 /** Samples the Host on demand, caches the snapshot, and shares a sample in flight. */
@@ -179,23 +213,11 @@ export class SystemSampler {
   private cached: { readonly at: number; readonly snapshot: SysmonSnapshot } | undefined
   private inFlight: Promise<SysmonSnapshot> | undefined
   private previousCpu: { readonly at: number; readonly ticks: CpuTicks } | undefined
-  /** Last logged macmon state and per-mount skip reason, so changes are logged once. */
-  private loggedMacmon: MacmonStatus | undefined
-  private readonly loggedMounts = new Map<string, SkipReason | 'ok'>()
+  private readonly loggedMounts = new Map<string, string>()
 
-  /** @param options - mounts, cache age, logger, and probe overrides. */
+  /** @param options - the platform sampler, mounts, cache age, logger, and probe overrides. */
   constructor(private readonly options: SamplerOptions) {
     this.probes = { ...NODE_PROBES, ...options.probes }
-  }
-
-  /**
-   * The macmon binary to run.
-   * @returns the configured path, else `<home>/bin/macmon` when it exists, else Homebrew's.
-   */
-  macmonPath(): string {
-    if (this.options.macmonPath !== undefined) return this.options.macmonPath
-    const own = join(attempt(() => this.probes.homedir(), '/'), 'bin', 'macmon')
-    return attempt(() => this.probes.exists(own), false) ? own : HOMEBREW_MACMON
   }
 
   /**
@@ -217,21 +239,18 @@ export class SystemSampler {
 
   /**
    * Take one uncached sample. CPU usage is measured from the previous sample
-   * when it is recent, else across this sample's macmon run (about 600 ms).
+   * when it is recent, else across the platform reading's own window.
    * @returns the snapshot; never rejects.
    */
   async sample(): Promise<SysmonSnapshot> {
     const { probes } = this
     const before = cpuTicks(attempt(() => probes.cpus(), []))
-    const path = this.macmonPath()
-    const macmon = await runMacmon(probes.exec, path)
+    const reading = await this.options.platform.read()
     const at = probes.now()
     const after = cpuTicks(attempt(() => probes.cpus(), []))
     const recent = this.previousCpu !== undefined && at - this.previousCpu.at <= CPU_BASELINE_MAX_AGE_MS
     const usage = cpuUsage(recent ? this.previousCpu?.ticks : before, after)
     this.previousCpu = { at, ticks: after }
-    this.logMacmon(macmon.status, path, macmon.status === 'ok' ? '' : macmon.reason)
-    const reading: MacmonReading | undefined = macmon.status === 'ok' ? macmon.reading : undefined
     const { disks, skipped } = readDisks(this.options.mounts, probes.statfs)
     this.logMounts(disks, skipped)
     const load = attempt(() => probes.loadavg(), [])
@@ -242,45 +261,38 @@ export class SystemSampler {
     }
     return {
       sampledAt: at,
-      uptime: attempt(() => probes.uptime(), 0),
+      uptime: { service: attempt(() => probes.processUptime(), 0), host: attempt(() => probes.uptime(), 0) },
       cpu,
-      memory: this.memory(reading),
-      power: reading?.power ?? null,
-      temperature: reading?.temperature ?? null,
+      memory: reading.memory,
+      power: reading.power,
+      temperature: reading.temperature,
       disks,
       skippedMounts: skipped,
-      sources: { macmon: macmon.status },
+      sources: reading.sources,
     }
-  }
-
-  private memory(reading: MacmonReading | undefined): MemoryReading {
-    if (reading?.memory) return { ...reading.memory, approximate: false }
-    const total = attempt(() => this.probes.totalmem(), 0)
-    const free = attempt(() => this.probes.freemem(), 0)
-    return { total, used: Math.max(0, total - free), swapTotal: null, swapUsed: null, approximate: true }
-  }
-
-  private logMacmon(status: MacmonStatus, path: string, reason: string): void {
-    if (status === this.loggedMacmon) return
-    const first = this.loggedMacmon === undefined
-    this.loggedMacmon = status
-    const { logger } = this.options
-    if (status === 'missing') logger.info(`sysmon: macmon not found at ${path}; power and temperature are not shown (brew install macmon)`)
-    else if (status === 'failed') logger.warn(`sysmon: macmon at ${path} gave no reading (${reason}); power and temperature are not shown`)
-    else if (!first) logger.info(`sysmon: macmon at ${path} reads again`)
   }
 
   private logMounts(disks: readonly DiskReading[], skipped: readonly SkippedMount[]): void {
+    const states: Array<[string, MountState]> = [
+      ...disks.flatMap(({ mount, otherMounts }): Array<[string, MountState]> => [
+        [mount, 'ok'],
+        ...otherMounts.map((other): [string, MountState] => [other, { sameAs: mount }]),
+      ]),
+      ...skipped.map(({ mount, reason }): [string, MountState] => [mount, reason]),
+    ]
     const { logger } = this.options
-    for (const { mount } of disks) {
+    for (const [mount, state] of states) {
+      const text = mountStateText(state)
       const previous = this.loggedMounts.get(mount)
-      this.loggedMounts.set(mount, 'ok')
-      if (previous !== undefined && previous !== 'ok') logger.info(`sysmon: ${mount} reads again`)
-    }
-    for (const { mount, reason } of skipped) {
-      if (this.loggedMounts.get(mount) === reason) continue
-      this.loggedMounts.set(mount, reason)
-      logger.warn(`sysmon: ${mount} skipped (${reason})`)
+      if (previous === text) continue
+      this.loggedMounts.set(mount, text)
+      if (state === 'ok') {
+        if (previous !== undefined && SKIP_REASONS.has(previous)) logger.info(`sysmon: ${mount} reads again`)
+      } else if (typeof state === 'string') {
+        logger.warn(`sysmon: ${mount} skipped (${state})`)
+      } else {
+        logger.info(`sysmon: ${mount} is on the ${text}; shown once`)
+      }
     }
   }
 }

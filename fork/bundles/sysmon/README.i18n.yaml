@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write fork/bundles/sysmon/README.md
 /:
-  en: 8f4c68f0a77e362e
-  zh: 99b131f170231161
+  en: f06506f9f8645593
+  zh: 4dca98c793e32628
 /deepseek-ai-sysmon:
   en: 7c1e203a457b40d6
   zh: ef469fad9d095e55
 /deepseek-ai-sysmon/summary:
-  en: ad05df21660c0e9b
-  zh: cc9327a09432d4e7
+  en: f9a4ba62e6620650
+  zh: 34b7b6d131a0f651
 /deepseek-ai-sysmon/table-of-contents:
   en: 5db0ae01d50cb0e4
   zh: da127c656e81b685
@@ -24,8 +24,8 @@
   en: 0b5d639b24c9e036
   zh: fb2e3805db4e770a
 /deepseek-ai-sysmon/use-this-package/what-it-needs:
-  en: 192667b3a87f2a5d
-  zh: 5ce34b8b80802c4b
+  en: ab631d28ed58aee3
+  zh: b79ad8818b93b7b7
 /deepseek-ai-sysmon/understand-the-implementation:
   en: 2a02f537d13ecd69
   zh: 7dbd05e4251ff9e9

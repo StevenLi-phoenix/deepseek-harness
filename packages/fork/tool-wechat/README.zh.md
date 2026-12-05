@@ -34,7 +34,7 @@ kind: "package-reference"
 
 设 `deferOnly: true` 时，预设只有 `defer_deliver`。否则，`wechat_send` 仅在 `chat.delivery: hybrid` 时才注册，`wechat_send_file` 使用通道的 `maxMediaBytes` 上限（默认 25 MiB）。
 
-[中继配置了 job-lead 目标](../owner-relay/README.zh.md#use-this-package)时，只有当前的微信主 Session 提供 `tell_job_lead(text)`，且仅能在没有外部输入混入的 owner 轮次中转述求职指示。job-lead 报告唤起的轮次不能执行工具。
+[中继配置了 job-lead 目标](../owner-relay/README.zh.md#use-this-package)时，只有当前的微信主 Session 提供 `tell_job_lead(text)`，且仅能在没有外部输入混入的 owner 轮次中转述求职指示。job-lead 报告开启或加入的轮次不能执行工具。只由报告开启的轮次，拒绝语是 `JOB_REPORT_REFUSAL`（工具不运行；文字就是全部回答，或者恰好是 `NO_REPLY`）；同时带着主人自己消息的轮次，拒绝语写明这个轮次的来源，于是模型会直接作答，而不是重试工具。这两种轮次里已经写出文字的模型回复都会在第一个工具调用处结束，所以这一轮只花一次模型请求，被拒的调用也不会再引出下一次请求；还没写文字就先调用工具的回复，仍会走到拒绝。
 
 -----
 
@@ -44,7 +44,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-挂载的作用域解析出 `ctx.ownerNotifier` 后，插件最多注册三个 `defineTool` 定义。`wechat_send`（仅当 `ctx.ownerNotifier.delivery()` 为 `hybrid` 时；每次通道被提供时读取，所以配置重载会注册或撤掉它）把文字、`urgent` 和调用方 Session 的 id 交给 `WechatChannel.sendText()`，返回已发出或在等的条数和窗口里剩余的回复数，或拒绝的原因（这一轮的上限、窗口的最后一个名额、空文字、`text` 投递）。`wechat_send_file` 把路径交给 `WechatChannel.sendFile()`，原样返回结果；`defer_deliver` 先检查 `until` 是带 UTC 偏移的 ISO 8601（不带偏移的时间会被按宿主所在时区解读，而模型看不到这个时区），再把文字和解析出的时间交给 `WechatChannel.holdDelivery()`，并把扣住的时间以 ISO 文本返回。通道把文字连同释放时间存进发件箱，并为最早的一条挂一个定时器；醒来会提前释放，owner 自己发消息不会。发文件时，通道检查路径是绝对路径、指向 `maxMediaBytes` 以内的非空普通文件，占用当前回复窗口（最后一个名额留给文字回复），用新生成的 AES-128 密钥加密文件、上传到微信 CDN，再经与文字回复相同的串行路径给 owner 发一个图片、视频或文件条目。不进任何队列；每次发送都记录类型、名称、大小和路径。
+挂载的作用域解析出 `ctx.ownerNotifier` 后，插件最多注册三个 `defineTool` 定义。`wechat_send`（仅当 `ctx.ownerNotifier.delivery()` 为 `hybrid` 时；每次通道被提供时读取，所以配置重载会注册或撤掉它）把文字、`urgent` 和调用方 Session 的 id 交给 `WechatChannel.sendText()`，返回已发出或在等的条数和窗口里剩余的回复数，或拒绝的原因（这一轮的上限、窗口的最后一个名额、空文字、`text` 投递）。`wechat_send_file` 把路径交给 `WechatChannel.sendFile()`，原样返回结果；`defer_deliver` 先检查 `until` 是带 UTC 偏移的 ISO 8601（不带偏移的时间会被按宿主所在时区解读，而模型看不到这个时区），再把文字和解析出的时间交给 `WechatChannel.holdDelivery()`，并把扣住的时间以 ISO 文本返回。通道把文字连同释放时间存进发件箱，并为最早的一条挂一个定时器；醒来会提前释放，owner 自己发消息不会。发文件时，通道检查路径是绝对路径、指向 `maxMediaBytes` 以内的非空普通文件，占用当前回复窗口（最后一个名额留给文字回复），用新生成的 AES-128 密钥加密文件、上传到微信 CDN，再经与文字回复相同的串行路径给 owner 发一个图片、视频或文件条目。不进任何队列；每次发送都记录类型、名称、大小和路径。对只转述报告的轮次（由 `WechatChannel.isJobLeadReport()` 按这一轮的来源判断），工具守卫拒绝每个调用；一个 `llm/stream` 监听器经 `ctx.agents` 找到 agent 循环请求所属的 Session：回复里出现非空白的文字增量之后，一旦有 `tool-call` 块开始，就以 `finish: stop` 结束回复并释放供应商的流，并带 Session id 记一行日志。记入日志的 assistant 消息就是模型写出的文字，这也是模型在这一步能看到的全部内容。
 
 | 文件 | 作用 |
 |---|---|

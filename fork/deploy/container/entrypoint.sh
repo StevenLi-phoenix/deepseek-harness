@@ -1,13 +1,15 @@
 #!/bin/bash
-# Start the event service in the container: refresh the profile links from the image's build (as the mini's switch step
-# does) with the Linux deployment layer after the shipped bundles, merge the Linux overrides into the owner's rows of the
+# Start the event service in the container: pick the build (the host's live build for this image, or the image's own;
+# live-prefix.sh) and point /tmp/dsh-current, which /Users/Shared/dsh/current names, at it; refresh the profile links from that
+# build (as the mini's switch step does) with the Linux deployment layer after the shipped bundles, merge the Linux overrides into the owner's rows of the
 # same ids once per overrides version (linux-overrides.mjs), clear Chromium profile locks a copy or an earlier container
 # left, place the home patch on a home that has none, and run `dsh event` on the container's own address. The Web server
 # refuses a wildcard bind, so it binds the container's interface address and the host publishes that port on 127.0.0.1.
 # Arguments go to `dsh event` (compose.yaml passes --trusted-host), after one --trusted-host per name in DSH_TRUSTED_HOSTS
 # (space- or comma-separated; unset: the loopback names of the published port).
 set -euo pipefail
-PREFIX=/opt/dsh/app
+PREFIX=$(/opt/dsh/container/live-prefix.sh)
+ln -sfn "$PREFIX" /tmp/dsh-current
 umask 077
 mkdir -p "$DSH_HOME" "$HOME/work"
 "$PREFIX/fork/deploy/setup-profile.sh" "$DSH_HOME" "$PREFIX" /opt/dsh/container/linux-layer

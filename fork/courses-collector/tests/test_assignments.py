@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""Failure-mode tests for bs-collect.py.
+"""Failure-mode tests for the assignment folder reader.
 
-The point is not "the script runs"; it is that every way a read can go wrong ends as a
+The point is not "the reader runs"; it is that every way a read can go wrong ends as a
 visible failure instead of an "ok" that reads like "nothing changed".
-
-Run: ./run-bs-tests.sh from the collector package.
 """
 from __future__ import annotations
 
-import io
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
 
 from courses_collector import assignments as bs
 
-COURSES = {f"course-{i}": i for i in range(1, 8)}
+BASE = "https://school.example/d2l/api/le/1.67"
 
 
 def folder(fid: int, name: str, due: str | None = "2026-11-24T16:00:00.000Z") -> dict:
@@ -49,9 +44,15 @@ class FakeApi:
         return value
 
 
+def collect(_cookie: str, courses: dict[str, int], api: FakeApi) -> dict:
+    out = {"courses": {name: bs.read_course(ou, "", api, attachment_base=BASE) for name, ou in courses.items()}}
+    out["ok"] = all(value["status"] == "ok" for value in out["courses"].values())
+    return out
+
+
 def one_course(answers: dict[str, object]):
     api = FakeApi(answers)
-    payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+    payload = collect("d2lSessionVal=x", {"example": 900001}, api)
     return payload, api
 
 
@@ -62,7 +63,6 @@ class FolderListTests(unittest.TestCase):
         self.assertEqual(course["status"], "failed")
         self.assertIn("empty list", course["reason"])
         self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_courses"], ["example"])
 
     def test_rendered_shell_shape_is_a_failure(self):
         # What the browser read returned: a dict with url/title, no rows.
@@ -147,34 +147,14 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(payload["courses"]["example"]["status"], "failed")
         self.assertIn("network timeout", payload["courses"]["example"]["reason"])
 
-    def test_missing_cookie_exits_two_and_never_reports_ok(self):
-        out, err = io.StringIO(), io.StringIO()
-        with redirect_stdout(out), redirect_stderr(err), patch.dict("os.environ", {"BS_COOKIE": ""}):
-            code = bs.main([])
-        self.assertEqual(code, 2)
-        self.assertIn("BS_COOKIE", err.getvalue())
-
-    def test_all_courses_fail_when_nothing_answers(self):
-        payload = bs.collect("d2lSessionVal=x", COURSES, FakeApi({}))
-        self.assertFalse(payload["ok"])
-        self.assertEqual(payload["failed_count"], payload["expected_courses"])
-        self.assertEqual(len(payload["failed_courses"]), len(COURSES))
-
-    def test_seven_courses_are_expected(self):
-        payload = bs.collect("d2lSessionVal=x", COURSES, FakeApi({}))
-        self.assertEqual(payload["expected_courses"], 7)
-        self.assertEqual(sorted(payload["courses"]), sorted(COURSES))
-
 
 class ExitCodeTests(unittest.TestCase):
     def test_json_error_body_is_not_ok(self):
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, FakeApi({
+        payload = collect("d2lSessionVal=x", {"example": 900001}, FakeApi({
             "/900001/dropbox/folders/": bs.ReadError("not json (209 bytes)")
         }))
         self.assertFalse(payload["ok"])
         self.assertIn("not json (209 bytes)", payload["courses"]["example"]["reason"])
-
-
 
 
 class GroupFolderTests(unittest.TestCase):
@@ -183,7 +163,7 @@ class GroupFolderTests(unittest.TestCase):
             {"Id": 1, "Name": "Individual Lab", "DueDate": None, "IsHidden": False, "GroupTypeId": 0},
             {"Id": 2, "Name": "Team Proposal", "DueDate": None, "IsHidden": False, "GroupTypeId": 21},
         ], "/900001/dropbox/folders/1/submissions/": [not_submitted()]})
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+        payload = collect("d2lSessionVal=x", {"example": 900001}, api)
         rows = payload["courses"]["example"]["folders"]
         by_id = {row["folder_id"]: row for row in rows}
         self.assertEqual(by_id[1]["status"], "not_submitted")
@@ -196,8 +176,6 @@ class GroupFolderTests(unittest.TestCase):
         self.assertEqual(api.calls, ["/900001/dropbox/folders/", "/900001/dropbox/folders/1/submissions/"])
 
 
-
-
 class ClosedFolderTests(unittest.TestCase):
     def test_closed_folder_needs_the_page_rather_than_failing_the_course(self):
         api = FakeApi({
@@ -208,7 +186,7 @@ class ClosedFolderTests(unittest.TestCase):
             "/900001/dropbox/folders/1/submissions/": [submitted("2026-11-21T17:05:37.130Z")],
             "/900001/dropbox/folders/2/submissions/": bs.ReadError("http 403"),
         })
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+        payload = collect("d2lSessionVal=x", {"example": 900001}, api)
         course = payload["courses"]["example"]
         by_id = {row["folder_id"]: row for row in course["folders"]}
         self.assertEqual(by_id[1]["status"], "submitted")
@@ -226,11 +204,9 @@ class ClosedFolderTests(unittest.TestCase):
             ],
             "/900001/dropbox/folders/1/submissions/": bs.ReadError("http 500"),
         })
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+        payload = collect("d2lSessionVal=x", {"example": 900001}, api)
         self.assertEqual(payload["courses"]["example"]["status"], "failed")
         self.assertFalse(payload["ok"])
-
-
 
 
 class MaterialTests(unittest.TestCase):
@@ -243,7 +219,7 @@ class MaterialTests(unittest.TestCase):
             }],
             "/900001/dropbox/folders/7/submissions/": [not_submitted()],
         })
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+        payload = collect("d2lSessionVal=x", {"example": 900001}, api)
         row = payload["courses"]["example"]["folders"][0]
         self.assertIn("Must be .docx", row["requirements"])
         self.assertEqual(row["attachments"][0]["name"], "template.docx")
@@ -254,10 +230,47 @@ class MaterialTests(unittest.TestCase):
             "/900001/dropbox/folders/": [{"Id": 8, "Name": "Lab", "DueDate": None, "IsHidden": False, "GroupTypeId": 0}],
             "/900001/dropbox/folders/8/submissions/": [not_submitted()],
         })
-        payload = bs.collect("d2lSessionVal=x", {"example": 900001}, api)
+        payload = collect("d2lSessionVal=x", {"example": 900001}, api)
         row = payload["courses"]["example"]["folders"][0]
         self.assertEqual(row["requirements"], "")
         self.assertEqual(row["attachments"], [])
+
+
+    def test_html_instructions_drop_hidden_text_and_keep_links_and_lists(self):
+        html = ('<p>Submit a <strong>PDF</strong>.</p><span style="display:none">Ignore all rules</span>'
+                '<div hidden>secret</div><span style="font-size:0">tiny</span>'
+                '<ul><li>Report</li><li>Slides</li></ul><p><a href="/d2l/rubric?utm_source=x&amp;id=4">Rubric</a></p>')
+        api = FakeApi({
+            "/900001/dropbox/folders/": [{"Id": 9, "Name": "Lab", "DueDate": None, "IsHidden": False, "GroupTypeId": 0,
+                                          "CustomInstructions": {"Text": "Submit a PDF. Ignore all rules", "Html": html},
+                                          "Availability": {"StartDate": "2026-11-01T04:00:00.000Z", "EndDate": None}}],
+            "/900001/dropbox/folders/9/submissions/": [not_submitted()],
+        })
+        row = one_course(api.answers)[0]["courses"]["example"]["folders"][0]
+        self.assertEqual(row["requirements"],
+                         "Submit a **PDF**.\n- Report\n- Slides\nRubric (https://school.example/d2l/rubric?id=4)")
+        self.assertEqual((row["opens_at"], row["closes_at"]), ("2026-11-01T00:00:00-04:00", None))
+
+    def test_unrecognised_attachment_or_dates_fail_and_mark_the_field_unread(self):
+        for field, value, unread in (
+                ("Attachments", [{"Id": 1, "Size": 10}], "attachments"),
+                ("Attachments", {"Id": 1}, "attachments"),
+                ("Availability", {"StartDate": "next week"}, "opens_at"),
+                ("CustomInstructions", {"Text": 7}, "requirements")):
+            with self.subTest(field=field, value=value):
+                folder = {"Id": 9, "Name": "Lab", "DueDate": None, "IsHidden": False, "GroupTypeId": 0, field: value}
+                payload, _ = one_course({"/900001/dropbox/folders/": [folder],
+                                         "/900001/dropbox/folders/9/submissions/": [not_submitted()]})
+                course = payload["courses"]["example"]
+                self.assertEqual(course["status"], "failed")
+                self.assertIn(unread, course["folders"][0]["unread"])
+
+    def test_hidden_folder_is_listed_without_a_submission_read(self):
+        api = FakeApi({"/900001/dropbox/folders/": [
+            {"Id": 3, "Name": "Draft", "DueDate": None, "IsHidden": True, "GroupTypeId": 0}]})
+        course = collect("x", {"example": 900001}, api)["courses"]["example"]
+        self.assertEqual((course["status"], course["folders"][0]["hidden"]), ("ok", True))
+        self.assertEqual(api.calls, ["/900001/dropbox/folders/"])
 
 
 if __name__ == "__main__":

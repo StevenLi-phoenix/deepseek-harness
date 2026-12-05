@@ -8,13 +8,18 @@
     "read_at",
     "dry_run",
     "source_url",
+    "snapshots",
     "areas",
     "pages_needed",
+    "channels",
+    "to_read",
+    "counts",
+    "record_sync",
     "ok"
   ],
   "properties": {
     "schema_version": {
-      "const": 1
+      "const": 2
     },
     "read_at": {
       "type": "string",
@@ -125,6 +130,240 @@
     },
     "ok": {
       "type": "boolean"
+    },
+    "snapshots": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Snapshot store directory."
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform_items",
+        "compared",
+        "changed",
+        "linked",
+        "created",
+        "not_compared",
+        "vanished"
+      ],
+      "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+      "properties": {
+        "platform_items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "linked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "not_compared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "vanished": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "to_read": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "to_read": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "type",
+          "course",
+          "title",
+          "url",
+          "snapshot",
+          "first_seen",
+          "last_seen"
+        ],
+        "description": "A change waiting for the agent: an archived record that is new or changed (type archive: announcement, content, discussion, quiz, grade or material, with action, time and record_id) or a platform item whose state changed since the previous run (type platform_item, with changed fields). It stays until `--ack <key>`.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "enum": [
+              "archive",
+              "platform_item"
+            ]
+          },
+          "area": {
+            "type": "string"
+          },
+          "course": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "new",
+              "changed"
+            ]
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "time": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "record_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshot": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "current",
+              "previous"
+            ],
+            "description": "Files of the item's newest and previous platform state (plain text, hidden elements removed); null in memory or before a first change.",
+            "properties": {
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "previous": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "first_seen": {
+            "type": "string"
+          },
+          "last_seen": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "channels": {
+      "type": "object",
+      "description": "Each course's Slack and Discord channels from the configuration, for the agent's own reading.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "platform",
+            "name",
+            "url"
+          ],
+          "properties": {
+            "platform": {
+              "enum": [
+                "slack",
+                "discord"
+              ]
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "url": {
+              "type": "string",
+              "format": "uri",
+              "pattern": "^https://"
+            }
+          }
+        }
+      }
+    },
+    "record_sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checked",
+        "failed",
+        "checked_ids",
+        "url",
+        "detail"
+      ],
+      "description": "courses_record_sync arguments as the collector sees the run. The agent moves an area to failed when it could not carry out a write for it, and to checked only after it resolved every item named in detail.",
+      "properties": {
+        "checked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checked_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 500
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 16000
+        }
+      }
     }
   },
   "$defs": {
@@ -140,6 +379,7 @@
         "status": {
           "enum": [
             "checked",
+            "needs_action",
             "needs_ui",
             "failed"
           ]
@@ -157,6 +397,54 @@
           "additionalProperties": {
             "$ref": "#/$defs/course"
           }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "platform_items",
+            "compared",
+            "changed",
+            "linked",
+            "created",
+            "not_compared",
+            "vanished"
+          ],
+          "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+          "properties": {
+            "platform_items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "compared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "linked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "created": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_compared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "vanished": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_read": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
         }
       }
     },
@@ -172,15 +460,13 @@
         "reason",
         "changes",
         "skips",
-        "task_changes",
-        "checked_ids",
-        "unmatched_tasks",
-        "ambiguous_tasks"
+        "checked_ids"
       ],
       "properties": {
         "status": {
           "enum": [
             "checked",
+            "needs_action",
             "needs_ui",
             "failed"
           ]
@@ -221,23 +507,105 @@
         },
         "changes": {
           "type": "array",
+          "description": "Archive records this run saved as new or changed; each is also in to_read.",
           "items": {
             "type": "object",
-            "additionalProperties": false,
             "required": [
-              "id",
-              "action"
+              "key",
+              "type",
+              "course",
+              "title",
+              "url",
+              "snapshot",
+              "first_seen",
+              "last_seen"
             ],
+            "description": "A change waiting for the agent: an archived record that is new or changed (type archive: announcement, content, discussion, quiz, grade or material, with action, time and record_id) or a platform item whose state changed since the previous run (type platform_item, with changed fields). It stays until `--ack <key>`.",
             "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
               "id": {
                 "type": "string",
                 "minLength": 1
+              },
+              "type": {
+                "enum": [
+                  "archive",
+                  "platform_item"
+                ]
+              },
+              "area": {
+                "type": "string"
+              },
+              "course": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
               },
               "action": {
                 "enum": [
                   "new",
                   "changed"
                 ]
+              },
+              "changed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "type": "string"
+              },
+              "time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "record_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "snapshot": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "current",
+                  "previous"
+                ],
+                "description": "Files of the item's newest and previous platform state (plain text, hidden elements removed); null in memory or before a first change.",
+                "properties": {
+                  "current": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "previous": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "first_seen": {
+                "type": "string"
+              },
+              "last_seen": {
+                "type": "string"
               }
             }
           }
@@ -263,148 +631,11 @@
             }
           }
         },
-        "task_changes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "platform_id",
-              "version",
-              "url",
-              "fields"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "platform_id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "version": {
-                "type": "integer",
-                "minimum": 1
-              },
-              "url": {
-                "type": "string",
-                "format": "uri",
-                "pattern": "^https://"
-              },
-              "fields": {
-                "type": "object",
-                "minProperties": 1,
-                "additionalProperties": false,
-                "properties": {
-                  "due_at": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "before",
-                      "after"
-                    ],
-                    "properties": {
-                      "before": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      },
-                      "after": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "format": "date-time"
-                      }
-                    }
-                  },
-                  "submission_status": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "before",
-                      "after"
-                    ],
-                    "properties": {
-                      "before": {
-                        "enum": [
-                          "unknown",
-                          "submitted",
-                          "not_submitted"
-                        ]
-                      },
-                      "after": {
-                        "enum": [
-                          "unknown",
-                          "submitted",
-                          "not_submitted"
-                        ]
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
         "checked_ids": {
           "type": "array",
           "items": {
             "type": "string",
             "minLength": 1
-          }
-        },
-        "unmatched_tasks": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "url"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "url": {
-                "type": "string",
-                "format": "uri",
-                "pattern": "^https://"
-              }
-            }
-          }
-        },
-        "ambiguous_tasks": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "id",
-              "url",
-              "reason"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "minLength": 1
-              },
-              "url": {
-                "type": "string",
-                "format": "uri",
-                "pattern": "^https://"
-              },
-              "reason": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
           }
         },
         "file_downloads": {
@@ -425,9 +656,349 @@
               "minimum": 0
             }
           }
+        },
+        "items": {
+          "type": "array",
+          "description": "Assignments, quizzes and Gradescope areas: one entry per platform item.",
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        },
+        "vanished": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "kind",
+              "platform_id",
+              "record",
+              "snapshot"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "kind": {
+                "type": "string"
+              },
+              "platform_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "record": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "version",
+                  "title",
+                  "due_at"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "due_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "snapshot": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "current",
+                  "previous"
+                ],
+                "description": "Files of the item's newest and previous platform state (plain text, hidden elements removed); null in memory or before a first change.",
+                "properties": {
+                  "current": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "previous": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "uncompared": {
+          "type": "array",
+          "description": "Platform items listed without the fields a comparison needs (a rendered quiz list).",
+          "items": {
+            "type": "object",
+            "required": [
+              "key",
+              "title",
+              "url",
+              "reason"
+            ]
+          }
+        },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "platform_items",
+            "compared",
+            "changed",
+            "linked",
+            "created",
+            "not_compared",
+            "vanished"
+          ],
+          "description": "platform_items = compared + created + not_compared; changed and linked count items among them; vanished counts saved records whose platform item is gone.",
+          "properties": {
+            "platform_items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "compared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "changed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "linked": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "created": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not_compared": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "vanished": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "to_read": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "kind",
+        "platform_id",
+        "title",
+        "url",
+        "identity",
+        "outcome",
+        "matched_by",
+        "record",
+        "snapshot"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "assignment",
+            "quiz",
+            "gradescope"
+          ]
+        },
+        "platform_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "identity": {
+          "type": "object",
+          "description": "The platform_identity this item has in the courses service."
+        },
+        "outcome": {
+          "enum": [
+            "unchanged",
+            "changed",
+            "link",
+            "create",
+            "ambiguous",
+            "not_compared"
+          ]
+        },
+        "matched_by": {
+          "enum": [
+            "identity",
+            "link",
+            "title",
+            null
+          ]
+        },
+        "record": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "version",
+                "title",
+                "due_at"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "due_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version",
+              "title",
+              "due_at"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "due_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "fields": {
+          "type": "object",
+          "description": "Differences from the saved task, by field name.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "One field's difference: before/after with kind added (the earlier side was empty), removed (the platform shows none now) or changed; requirements add `excerpt` {before, after} around the difference and keep both full plain texts; attachments list `added` (and `removed` against the previous platform state)."
+          }
+        },
+        "platform_changes": {
+          "type": "object",
+          "description": "Differences from the previous platform state, by field name.",
+          "additionalProperties": {
+            "type": "object",
+            "description": "One field's difference: before/after with kind added (the earlier side was empty), removed (the platform shows none now) or changed; requirements add `excerpt` {before, after} around the difference and keep both full plain texts; attachments list `added` (and `removed` against the previous platform state)."
+          }
+        },
+        "not_compared": {
+          "type": "object",
+          "description": "Fields the platform shows that this run could not read, with the reason.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "write": {
+          "type": "object",
+          "description": "courses_observe arguments that attach this item to its record: platform_identity, or source_url, or submission_status with submission_url."
+        },
+        "evidence": {
+          "type": "object",
+          "description": "Every field the platform showed, the full instructions as plain text included; present unless the outcome is unchanged."
+        },
+        "snapshot": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "current",
+            "previous"
+          ],
+          "description": "Files of the item's newest and previous platform state (plain text, hidden elements removed); null in memory or before a first change.",
+          "properties": {
+            "current": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "previous": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
         }
       }
     }
   },
-  "description": "needs_ui means an API permission gap required rendered evidence that could not be verified. The daily run records the area under courses_record_sync.failed with detail starting needs_ui: and does not alert solely for this state."
+  "description": "A course is checked only when every platform item it lists was compared; needs_action names items that were not (ambiguous, or a field unread); needs_ui is a permission gap that needs a rendered page; failed is a read error. Every status other than checked goes to courses_record_sync.failed. The report is data for the agent, not a verdict: the exit code only says whether it was written."
 }
