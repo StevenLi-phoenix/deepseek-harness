@@ -20,7 +20,7 @@ description: 修改并上线 mini 上服务和主人 App 的代码：发现或�
 | `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
 | `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
-| `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 推到 `main` 后把该目录的文件复制到 `/Users/dsh-runtime/opt/courses-collector`（覆盖同名文件，不删别的），再用 `courses_run_collector`（`dry_run: true`、`areas: ["assignments"]`、`courses: ["<一门课>"]`、`report: "check"`）跑一次确认报告完整（`check` 写单独的报告，不覆盖当天的报告；工具自己把浏览器的登录会话交给采集器，不要在 shell 里读 Cookie 或直接跑启动脚本）；不重启 DSH |
+| `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 它随 DSH 的构建发布：`/Users/dsh-runtime/opt/courses-collector` 链接到正在跑的构建里的这个目录（只读），推到 `main` 后像下方“部署 DSH 自己”那样部署（只改采集器走免构建），部署完再用 `courses_run_collector`（`dry_run: true`、`areas: ["assignments"]`、`courses: ["<一门课>"]`、`report: "check"`）跑一次确认报告完整（`check` 写单独的报告，不覆盖当天的报告；工具自己把浏览器的登录会话交给采集器，不要在 shell 里读 Cookie 或直接跑启动脚本）；不重启 DSH |
 
 `service.toml` 在 `/Users/dsh-runtime/.ams/services/<id>/service.toml`，配置写这里，密钥用 `ams secret set`。各仓库 RUNBOOK 里的 `~/services/x`、`~/Codes/x` 对你来说就是 `/Users/Shared/ams-src/x`。
 
@@ -89,7 +89,7 @@ ams ctl start dsh-upgrade
 
 **`Linux`：server 上的容器。** 容器和主机都不构建：主机上的部署单元看你请求的提交和正在跑的提交之间改了哪些文件（和 mini 同一套分类），走代价最低的那条路，结果里的 `path=` 告诉你走了哪条：
 
-- **`no-build`（免构建）**：只改了文档、skill、`fork/deploy/` 下的脚本或 `fork/courses-collector/`。主机直接从 git 取这个提交的文件放进 DSH 正在跑的构建，重新链接 skill，大约一分钟内生效，不重启，你的回合和其他会话都不断。采集器仍按上表自己复制到 `~/opt/courses-collector`。
+- **`no-build`（免构建）**：只改了文档、skill、`fork/deploy/` 下的脚本或 `fork/courses-collector/`。主机直接从 git 取这个提交的文件放进 DSH 正在跑的构建，重新链接 skill，大约一分钟内生效，不重启，你的回合和其他会话都不断，采集器也一样（`~/opt/courses-collector` 指向构建里的那份）。
 - **`hot`（热更新）**：还改了能热替换的 fork 插件（`wechat`、`owner-relay`、`voice`、`presence`、`content-guard`、`event-console`、设置页等）。CI 的 `Fork hot plugins` 给每个推到 `main` 的提交打一个插件包，推送后大约 6 分钟主机拿到并校验，只替换改了的插件、让框架重新加载它们，进程不重启。新插件起不来，主机会把旧文件放回去重新加载，结果是 `rolled-back`，`message=` 里带加载错误。改的插件正被活着的 agent 用着（`tool-*`、`owner-memory`、`event-bus`、`qq`、`bili` 等）时，主机等回合结束后在新文件上重启容器，不等镜像。
 - **`restart`（换镜像重启）**：其他改动，包括框架、依赖、bundle 和 profile、`setup-profile.sh`、容器自己的文件（`fork/deploy/container/` 里进镜像的那些、`disk-watch.mjs`、home patch），以及不在 `main` 上的提交。等这个提交的镜像（CI 通常 15–35 分钟，最多等 45 分钟），最多等 10 分钟让回合结束，然后重启；新镜像起不来或不稳定会自动换回旧镜像。
 

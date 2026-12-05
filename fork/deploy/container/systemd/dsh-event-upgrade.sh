@@ -543,12 +543,16 @@ repo_sync() {
 
 on_main() { git merge-base --is-ancestor "$1" refs/remotes/origin/main 2>/dev/null; }
 
-# The fork files of the commit (scripts, profile, bundles, skills), as install-fork-files.sh copies them, in $STAGE/tree.
+# The fork files of the commit (scripts, profile, bundles, skills, courses collector), as install-fork-files.sh copies them,
+# in $STAGE/tree; a directory the commit lacks is left out.
 export_tree() {
+  local present=() path
   rm -rf "${STAGE:?}/tree" "$STAGE/index"
   mkdir -p "$STAGE/tree"
-  GIT_INDEX_FILE="$STAGE/index" timeout "$FETCH_TIMEOUT_S" git --work-tree="$STAGE/tree" checkout -q "$SHA" -- \
-    fork/deploy fork/profiles fork/bundles fork/skills
+  for path in fork/deploy fork/profiles fork/bundles fork/skills fork/courses-collector; do
+    [ -z "$(git ls-tree "$SHA" -- "$path")" ] || present+=("$path")
+  done
+  GIT_INDEX_FILE="$STAGE/index" timeout "$FETCH_TIMEOUT_S" git --work-tree="$STAGE/tree" checkout -q "$SHA" -- "${present[@]}"
 }
 
 # --- The hot artifact ----------------------------------------------------------------------------------------------------

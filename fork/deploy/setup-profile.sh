@@ -113,6 +113,21 @@ if [ -d "$PREFIX/fork/skills" ]; then
   done
   echo "setup-profile: linked skills from $PREFIX/fork/skills into $HOME_DIR/skills"
 fi
+# The courses collector shipped with the build (fork/courses-collector): the schedules read its DAILY.md and SIX-HOURLY.md at
+# <home>/opt/courses-collector, and tool-courses runs it from there (collectorDir), so that path links to the build and every
+# deployment brings it along. It keeps its state under DSH_HOME/data/courses. A directory installed there by hand moves aside
+# once, kept for its owner.
+COLLECTOR="$(dirname "$HOME_DIR")/opt/courses-collector"
+if [ -d "$PREFIX/fork/courses-collector" ]; then
+  mkdir -p "$(dirname "$COLLECTOR")"
+  if [ -e "$COLLECTOR" ] && [ ! -L "$COLLECTOR" ]; then
+    ASIDE="$COLLECTOR.replaced-$(date +%Y%m%d%H%M%S)"
+    mv "$COLLECTOR" "$ASIDE"
+    echo "setup-profile: moved the hand-installed courses collector to $ASIDE"
+  fi
+  ln -sfn "$PREFIX/fork/courses-collector" "$COLLECTOR"
+  echo "setup-profile: linked the courses collector $COLLECTOR -> $PREFIX/fork/courses-collector"
+fi
 # GitHub identity per profile (fork/deploy/github-identity.py): `gh` on PATH and git's github.com credential helper
 # resolve who acts on each repository from the profile's github-identity.json, which ships with the build and is
 # refreshed here. The owner's gh login stays in place and serves every repository the map leaves to the owner;

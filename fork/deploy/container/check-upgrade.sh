@@ -575,6 +575,7 @@ write_request "$C1"
 serve no-build
 [ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] && [ "$(result path)" = no-build ] || fail "a docs and skill change must take the no-build path (rc $RC, $(result path))"
 [ "$(cat "$(app)/fork/skills/demo/SKILL.md")" = skill-1 ] || fail "the no-build path must put the commit's skill into the live build"
+[ -f "$(app)/fork/courses-collector/collect.py" ] || fail "the no-build path must put the commit's courses collector into the live build"
 [ "$(state revision)" = "$C1" ] && [ "$(state image)" = "$C0" ] || fail "the no-build path must record the commit, on the same image"
 ! called restart && ! called reconcile && ! called 'docker pull' || fail "the no-build path must not pull, restart or reconcile"
 ! called '^prompt ' || fail "the no-build path cuts no turn, so it must prompt no Session"
