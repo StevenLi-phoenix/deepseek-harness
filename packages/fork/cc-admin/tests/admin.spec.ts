@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { Config as BridgeConfig } from '@deepseek-ai/dsh-cc-bridge'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Run } from '@deepseek-ai/dsh-cc-bridge'
+import { processStart } from '@deepseek-ai/dsh-cc-bridge/registry'
 import ClaudeCodeAdmin from '../src/index.ts'
 import { MAX_TASK_CHARS } from '../src/limits.ts'
 
@@ -104,8 +104,9 @@ describe('view', () => {
 
   it('lists live sessions from Claude Code\'s registry and marks the ones tmux hosts', async () => {
     const { admin, home } = setup()
-    // The registry skips this process and counts a record when its pid is alive with the recorded start time, so use the parent's.
-    const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.ppid)], { env: { PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' } }).toString().trim()
+    // The registry skips this process and counts a record when its pid is alive with the recorded start time, so use the parent's,
+    // read the way Claude Code writes it on this platform (/proc on Linux, ps elsewhere).
+    const procStart = await processStart(process.ppid)
     writeFileSync(join(home, '.claude', 'sessions', `${process.ppid}.json`), JSON.stringify({
       pid: process.ppid, procStart, kind: 'interactive', name: 'review-1', cwd: '/work/cc', status: 'idle', updatedAt: 1234, messagingSocketPath: '/tmp/review-1.sock',
     }))
@@ -122,7 +123,7 @@ describe('configured sources', () => {
     contexts.push(ctx)
     const custom = join(home, 'elsewhere')
     mkdirSync(custom)
-    const procStart = execFileSync('ps', ['-o', 'lstart=', '-p', String(process.ppid)], { env: { PATH: '/bin:/usr/bin', LC_ALL: 'C', TZ: 'UTC' } }).toString().trim()
+    const procStart = await processStart(process.ppid)
     writeFileSync(join(custom, `${process.ppid}.json`), JSON.stringify({
       pid: process.ppid, procStart, kind: 'interactive', name: 'custom-1', messagingSocketPath: '/tmp/custom-1.sock',
     }))

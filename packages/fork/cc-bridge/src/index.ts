@@ -133,7 +133,7 @@ const START_DESCRIPTION = [
  * @param readiness - the failed check.
  * @returns the sentence, with the launcher's own last words in parentheses.
  */
-export function missingText(readiness: Extract<Readiness, { ok: false }>): string {
+function missingText(readiness: Extract<Readiness, { ok: false }>): string {
   const what = readiness.missing === 'claude'
     ? 'Claude Code is not installed or does not run on this host'
     : 'Claude Code on this host is not signed in, or its login no longer works'
@@ -146,7 +146,7 @@ export function missingText(readiness: Extract<Readiness, { ok: false }>): strin
  * @param readiness - the failed check.
  * @returns the text for the model.
  */
-export function unavailableText(readiness: Extract<Readiness, { ok: false }>): string {
+function unavailableText(readiness: Extract<Readiness, { ok: false }>): string {
   return `${missingText(readiness)}. Only the owner can fix this. Tell the owner once, in your answer, what is missing; do not call cc_start again for it until the owner says it is fixed.`
 }
 
