@@ -59,6 +59,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 - `job_repo` `sync` (2026-11-28): append (when `path` and `text` are given), commit, pull and push in one call.
 
 ### Changed
+- The browser recordings' size ceiling on this deployment is 20 GiB, about a week at the measured rate, instead of 2 GiB (2026-12-05): the owner keeps them as an archive, and removing old images left about 38 GB free.
 - `global-awareness` is stopped by the owner's decision (2026-12-05), on the Linux host and on the mini; the runbook and the `service-code` and `ams-repair` skills say so and tell the agent not to start, deploy or report it.
 - The container image carries no Claude Code, by the owner's decision (2026-12-05): a commit that added it was reverted before any deploy, and the runbook says so; `cc-bridge` offers no tool where `claude` or its login is missing.
 - The unattended persona says the owner's services, schedules and records are the agent's to run (2026-12-04): what follows from a thing's purpose it does and then reports with the undo, it asks only for what needs the owner in person or cannot be undone, and it checks it can carry out an action before offering it. The main agent had asked the owner for a go-ahead to change a service on a host it cannot reach.

@@ -19,7 +19,7 @@
     auditMode: audit
     autoGif: true
     recordTypedText: true
-    auditMaxMB: 2048
+    auditMaxMB: 20480
 - id: web-search-searxng
   config:
     baseURL: http://searxng:8080
