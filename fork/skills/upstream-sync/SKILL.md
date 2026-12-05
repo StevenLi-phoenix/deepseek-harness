@@ -41,7 +41,7 @@ PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `
 
 ## 阶段三：落地（你做）
 
-- **CI 绿**：PR head 上 `Fork CI` 的 `all checks passed` 成功，就合并 PR，用合并提交（`gh pr merge --merge`）。不 squash、不 rebase、不 force-push：上游的历史要留在 `main` 上，下一次合并才有正确的 base。
+- **CI 绿**：PR head 上 `Fork CI` 的 `all checks passed` 成功，就合并 PR（PR 上还会跑上游的 `Release (dsh)`、`Release (vendor)`、`CI Python`、`Build PR preview` 等，它们不决定合并），用合并提交（`gh pr merge --merge`）。不 squash、不 rebase、不 force-push：上游的历史要留在 `main` 上，下一次合并才有正确的 base。
 - **CI 红**：读失败的 job 和日志，找到原因，在分支上修好再推（工作流会重新生成，CI 再跑）。跑一半 runner 掉了这类与代码无关的失败，重跑失败的 job。
 - **PR 和 `main` 冲突**（`main` 在这期间动了）：把 `origin/main` 合进分支再推，不 rebase。
 
