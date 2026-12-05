@@ -89,6 +89,7 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`LocalBashExecutor`、`Config`、设置段接线 |
+| [`src/oom-score.ts`](src/oom-score.ts) | `oomScoreArgv`：给每条命令加上 Linux `oom_score_adj` 前缀（`oomScoreAdj`） |
 | `tests/executor.spec.ts` | 已演练的行为：预算、分类、后台句柄、归属 |
 | `tests/settings.spec.ts` | 设置段叠加在组合条目之上 |
 

@@ -49,6 +49,7 @@ Once the mounting scope resolves `ctx.ownerNotifier`, the plugin registers up to
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: the three tool definitions |
+| [`src/leash.ts`](src/leash.ts) | The job-lead leash: `JOB_REPORT_REFUSAL` and the stream cut of a report-only turn |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).
 

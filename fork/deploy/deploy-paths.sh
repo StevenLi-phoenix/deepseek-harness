@@ -2,8 +2,8 @@
 # mini, by deploy-dsh.sh, which says beforehand what will happen there, and by the Linux container host's upgrade.sh
 # (container/systemd/dsh-event-upgrade.sh, installed beside this file), which adds image_path.
 
-# Whether a changed path needs no build: docs that no process loads, skills and scripts the deploy copies as they are, and the
-# courses collector, which the agent copies into its home itself (fork/skills/service-code).
+# Whether a changed path needs no build: docs that no process loads, and skills, scripts and the courses collector, which the
+# deploy copies into the build as they are.
 no_build_path() {
   case "$1" in
     fork/bundles/* | fork/profiles/* | fork/deploy/setup-profile.sh | fork/deploy/qq-recorder/*) return 1 ;;

@@ -67,6 +67,14 @@ for skill in "$PREFIX"/fork/skills/*/; do
   name=$(basename "$skill")
   [ -L "$FRESH/skills/$name" ] && [ -f "$FRESH/skills/$name/SKILL.md" ] || fail "$name skill not linked into the home"
 done
+# The courses collector links from the build into the home, and a hand-installed copy moves aside once.
+if [ -d "$PREFIX/fork/courses-collector" ]; then
+  [ "$(readlink "$WORK/opt/courses-collector")" = "$PREFIX/fork/courses-collector" ] || fail "the courses collector is not linked into the home"
+  HAND="$WORK/hand/.dsh"; mkdir -p "$HAND" "$WORK/hand/opt/courses-collector"; echo old >"$WORK/hand/opt/courses-collector/DAILY.md"
+  "$SETUP" "$HAND" "$PREFIX" >/dev/null
+  [ -L "$WORK/hand/opt/courses-collector" ] && ls -d "$WORK"/hand/opt/courses-collector.replaced-* >/dev/null 2>&1 \
+    || fail "a hand-installed courses collector must move aside for the link"
+fi
 
 OLD="$WORK/old"; mkdir -p "$OLD/profiles/event"
 { echo '# fork event profile — composition layer (code-owned).'; echo '[]'; } > "$OLD/profiles/event/cordis.patch.yml"

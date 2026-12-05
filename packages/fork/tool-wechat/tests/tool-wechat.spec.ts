@@ -7,6 +7,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolWechat from '../src/index.ts'
+import { JOB_REPORT_REFUSAL } from '../src/leash.ts'
 
 const contexts: Context[] = []
 
@@ -167,7 +168,7 @@ describe('tell_job_lead', () => {
       signal: AbortSignal.timeout(1000),
       calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"a bypass attempt"}' }],
     })
-    expect(JSON.stringify(execution.results[0]?.result)).toContain(JSON.stringify(ToolWechat.JOB_REPORT_REFUSAL).slice(1, -1))
+    expect(JSON.stringify(execution.results[0]?.result)).toContain(JSON.stringify(JOB_REPORT_REFUSAL).slice(1, -1))
     expect(holdDelivery).not.toHaveBeenCalled()
   })
 
@@ -196,7 +197,7 @@ describe('tell_job_lead', () => {
     const only = ctx.sessions.create(SessionId('report-only'))
     only.append('turn/start', { turn: 1 })
     only.append('user/message', report, { surfaceOp: 'append' })
-    expect(JSON.stringify((await call(only)).results[0]?.result)).toContain(JSON.stringify(ToolWechat.JOB_REPORT_REFUSAL).slice(1, -1))
+    expect(JSON.stringify((await call(only)).results[0]?.result)).toContain(JSON.stringify(JOB_REPORT_REFUSAL).slice(1, -1))
     expect(holdDelivery).not.toHaveBeenCalled()
   })
 
