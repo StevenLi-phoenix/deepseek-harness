@@ -134,6 +134,14 @@ done
 case "$url" in
   '') exit 0 ;;
   */api/session/list)
+    # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running.
+    if [ -f "$FAKE/sessions" ]; then
+      python3 -c 'import json,sys
+items = [dict({"sessionId": i, "running": True, "projections": {"values": {"agentPreset": p}}}, **({} if parent == "-" else {"parentSessionId": parent}))
+         for i, parent, p in (line.split() for line in open(sys.argv[1]) if line.strip())]
+print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/sessions"
+      exit 0
+    fi
     turns=$(cat "$FAKE/turns" 2>/dev/null || echo 0)
     python3 -c 'import json,sys; print(json.dumps({"result":{"ok":True,"value":{"items":[{"running":True,"projections":{"values":{"agentPreset":"unattended","title":"t"}}}]*int(sys.argv[1])}}}))' "$turns"
     # Each read sees one turn fewer, so a wait for turns ends.
@@ -149,6 +157,18 @@ case "$url" in
       restart) echo '{"result":{"ok":true,"value":{"application":"restart-required","restartReason":"unmanaged-plugin"}}}' ;;
       failed) echo '{"result":{"ok":true,"value":{"application":"failed","failure":"Cannot find module wechat/lib/chunk.js"}}}' ;;
     esac
+    ;;
+  # A prompt is recorded as `prompt <session> <request id> <mode> <text>`; a Session listed in $FAKE/prompt-fails refuses it.
+  */api/session/prompt)
+    python3 -c 'import json,sys
+r = json.loads(sys.argv[1])["payload"]["args"]["request"]
+print("prompt", r["sessionId"], r["requestId"], r["mode"], r["content"][0]["text"].replace("\n", " "))' "$data" >>"$FAKE/calls"
+    sid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["payload"]["args"]["request"]["sessionId"])' "$data")
+    if grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
+      echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"busy"}}}'
+    else
+      echo '{"result":{"ok":true,"value":{"accepted":true}}}'
+    fi
     ;;
   */hooks/events) printf '%s\n' "$data" >>"$FAKE/events"; printf 202 ;;
   *) echo "fake curl: unexpected $url" >&2; exit 2 ;;
@@ -470,6 +490,56 @@ unchanged unwritable
 ! called restart || fail "an unexpected failure before the tag changed must not restart"
 [ "$(result outcome)" = failed ] && [ "$(events)" = 1 ] || fail "an unexpected failure must be reported"
 
+# --- Turns a restart cuts ---
+
+# cut_sessions: a root, its job worker, a subagent whose parent is not running, and a Session whose id is not plain.
+cut_sessions() { printf 'root-a - unattended\nchild-b root-a job-worker\nchild-c idle-parent subagent\nwe!rd - unattended\n' >"$FAKE/sessions"; }
+line_of() { grep -n -- "$1" "$FAKE/calls" | head -n 1 | cut -d: -f1; }
+
+# The turns still running when the wait for turns ends are prompted to continue after the healthy restart: the root and the
+# child whose parent kept running, not the child of a cut root, never a Session whose id cannot be read back.
+reset
+cut_sessions
+write_request "$NEW"
+serve resume DRAIN_S=0
+[ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] || fail "a restart that cuts turns must still deploy (rc $RC)"
+[ "$(result cut)" = 'root-a,child-b,child-c,-' ] || fail "the result must list every cut Session (got '$(result cut)')"
+[ "$(result resumed)" = 'root-a,child-c' ] && [ "$(result left-to-parent)" = child-b ] && [ "$(result not-resumed)" = '-:unreadable-id' ] \
+  || fail "the root and the orphan child must be resumed, the cut root's child left to it: $(grep -E '^(resumed|left|not)' "$VOL/.dsh/upgrade/result" | tr '\n' ' ')"
+[ "$(count '^prompt ')" = 2 ] && ! called '^prompt child-b' || fail "each resumable Session must be prompted exactly once"
+[ "$(line_of '^prompt root-a')" -gt "$(line_of 'systemctl restart')" ] || fail "the Sessions must be prompted after the restart"
+grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a resumption must be a queued prompt that turn-taint reads as untrusted, saying why"
+titles | grep -q '重启打断了 4 个回合.*已让 2 个会话' || fail "the report must say how many turns were cut and resumed: $(titles)"
+python3 -c 'import json,sys; t=[json.loads(l)["text"] for l in open(sys.argv[1]) if l.strip()][-1]; sys.exit(0 if "resumed=root-a,child-c" in t else 1)' "$FAKE/events" \
+  || fail "the event must carry which Sessions were cut and resumed"
+no_secrets resume
+
+reset
+cut_sessions
+echo root-a >"$FAKE/prompt-fails"
+write_request "$NEW"
+serve resume-refused DRAIN_S=0
+[ "$(result outcome)" = deployed ] && [ "$(result not-resumed)" = 'root-a:session/agent-busy,-:unreadable-id' ] && [ "$(result resumed)" = child-c ] \
+  || fail "a refused prompt must be reported with its reason, and the others still resumed"
+
+# After a rollback the cut Sessions continue on the old revision, once; when nothing comes back, none is prompted.
+reset
+cut_sessions
+echo "$NEW" >"$FAKE/broken"
+write_request "$NEW"
+serve resume-rollback DRAIN_S=0
+[ "$(result outcome)" = rolled-back ] && [ "$(result resumed)" = 'root-a,child-c' ] || fail "a rollback must resume the cut Sessions on the old revision"
+[ "$(count '^prompt ')" = 2 ] && [ "$(line_of '^prompt ')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
+  || fail "the Sessions must be prompted once, after the rollback's restart"
+
+reset
+cut_sessions
+printf '%s\n%s\n' "$NEW" "$OLD" >"$FAKE/broken"
+write_request "$NEW"
+serve resume-down DRAIN_S=0
+[ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' \
+  || fail "a service that does not come back must prompt nothing and say so"
+
 # --- The live build ---
 
 # A service that runs an image supporting the live build, but not from it (a fresh host, a lost live directory, the first
@@ -507,6 +577,7 @@ serve no-build
 [ "$(cat "$(app)/fork/skills/demo/SKILL.md")" = skill-1 ] || fail "the no-build path must put the commit's skill into the live build"
 [ "$(state revision)" = "$C1" ] && [ "$(state image)" = "$C0" ] || fail "the no-build path must record the commit, on the same image"
 ! called restart && ! called reconcile && ! called 'docker pull' || fail "the no-build path must not pull, restart or reconcile"
+! called '^prompt ' || fail "the no-build path cuts no turn, so it must prompt no Session"
 grep -q "docker exec --user $(id -u):$(id -g) c-dsh-event-1 /opt/dsh/live/app-$C0-100/fork/deploy/setup-profile.sh" "$FAKE/calls" \
   || fail "the no-build path must run the profile setup on the live build in the container"
 unchanged no-build
@@ -524,6 +595,7 @@ serve hot
 [ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave an unchanged plugin alone"
 [ "$(count 'reconcile applied wechat-1')" = 1 ] || fail "the hot path must reconcile once, after the files changed"
 ! called restart && ! called session/list || fail "the hot path must not restart or wait for turns"
+! called '^prompt ' || fail "the hot path cuts no turn, so it must prompt no Session"
 [ "$(state revision)" = "$C2" ] || fail "the hot path must record the commit"
 titles | grep -q '热更新到.*wechat' || fail "the hot path must name the plugin it replaced"
 unchanged hot

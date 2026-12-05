@@ -95,13 +95,105 @@ drain_turns() {
   done
 }
 
+# Append to <file> the Sessions whose turns run now, which the coming restart ends, as `<session id> <parent id or -> <preset>`
+# lines; a Session already listed stays listed once. The ids are the process's own Remote API answer; a Session whose id holds
+# other characters than letters, digits and `_.:-` is listed under the id `-` and is never prompted. usage: record_cut <file>
+record_cut() {
+  api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
+import json, re, sys
+ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+path = sys.argv[1]
+try:
+    with open(path) as handle:
+        recorded = [line.split(" ", 1)[0] for line in handle if line.strip()]
+except FileNotFoundError:
+    recorded = []
+known = set(recorded) - {"-"}
+# Unreadable ids cannot be told apart, so a later restart of the same run lists only as many more as it sees beyond them.
+unreadable = -recorded.count("-")
+with open(path, "a") as out:
+    for item in json.load(sys.stdin)["result"]["value"]["items"]:
+        if not item.get("running"):
+            continue
+        sid = str(item.get("sessionId") or "")
+        parent = str(item.get("parentSessionId") or "-")
+        parent = parent if parent == "-" or ID.fullmatch(parent) else "-"
+        preset = re.sub(r"[^A-Za-z0-9_.-]", "", str(((item.get("projections") or {}).get("values") or {}).get("agentPreset") or ""))[:32]
+        if not ID.fullmatch(sid):
+            unreadable += 1
+            if unreadable <= 0:
+                continue
+            sid = "-"
+        elif sid in known:
+            continue
+        out.write("%s %s %s\n" % (sid, parent, preset or "?"))
+        known.add(sid)' "$1" || log "could not list the running turns before the restart"
+}
+
+# What a resumed Session is told. It arrives as a prompt that turn-taint reads as `peer:dsh-upgrade`, never as the owner's
+# (the deploy cannot know whose the cut turn was), so a resumed turn has no owner-only rights the cut one may have had.
+RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的部署重启打断了，进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
+
+# Prompt each Session in <file> to continue the turn the restart ended. A child whose parent was cut too is left to the parent,
+# which sees its subagent or job fail in its own log and dispatches again, so the same work does not start twice; every other
+# Session, a child whose parent kept running included, is prompted once, in queue mode. Sets RESUME_NOTE (one sentence for the
+# report) and RESUME_DETAIL (`cut=`, `resumed=`, `left-to-parent=`, `not-resumed=<id>:<reason>` lines). Best effort: a
+# failure is reported, never retried. usage: resume_cut <file>
+# shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
+resume_cut() {
+  local sid parent preset ids=' ' presets='' resumed='' left='' failed='' response verdict cut=0 ok=0
+  RESUME_NOTE='' RESUME_DETAIL=''
+  [ -s "$1" ] || return 0
+  while read -r sid parent preset; do ids+="$sid "; done <"$1"
+  while read -r sid parent preset; do
+    cut=$((cut + 1))
+    presets+="${presets:+ }$preset"
+    if [ "$sid" = - ]; then failed+="${failed:+,}-:unreadable-id"; continue; fi
+    if [ "$parent" != - ] && [[ "$ids" == *" $parent "* ]]; then left+="${left:+,}$sid"; continue; fi
+    response=$(api session/prompt "$(/usr/bin/python3 -I -c 'import json, sys, uuid
+print(json.dumps({"request": {"requestId": "untrusted:dsh-upgrade:%s" % uuid.uuid4(), "sessionId": sys.argv[1], "mode": "queue",
+    "content": [{"type": "text", "text": sys.argv[2]}]}}))' "$sid" "$RESUME_TEXT")" 2>/dev/null </dev/null) || response=
+    verdict=$(printf '%s' "$response" | /usr/bin/python3 -I -c '
+import json, re, sys
+try:
+    result = json.load(sys.stdin)["result"]
+except (ValueError, KeyError, TypeError):
+    print("no-answer"); sys.exit()
+if result.get("ok"):
+    print("ok"); sys.exit()
+error = result.get("error")
+code = error.get("code") if isinstance(error, dict) else None
+print(re.sub(r"[^A-Za-z0-9_./-]", "", str(code or "refused"))[:60] or "refused")')
+    if [ "$verdict" = ok ]; then
+      resumed+="${resumed:+,}$sid"
+      ok=$((ok + 1))
+    else
+      failed+="${failed:+,}$sid:$verdict"
+    fi
+  done <"$1"
+  presets=$(printf '%s\n' "$presets" | tr ' ' '\n' | sort | uniq -c | awk '{printf "%s%s×%s", (NR > 1 ? "、" : ""), $2, $1}')
+  RESUME_NOTE="重启打断了 ${cut} 个回合（${presets}），已让 ${ok} 个会话从中断处接着做"
+  [ -z "$left" ] || RESUME_NOTE+="，$(printf '%s' "$left" | tr ',' '\n' | grep -c .) 个子会话交给它们的上级重新派发"
+  [ -z "$failed" ] || RESUME_NOTE+="，$(printf '%s' "$failed" | tr ',' '\n' | grep -c .) 个没续上（见 result 文件）"
+  RESUME_NOTE+="。"
+  RESUME_DETAIL="cut=$(cut -d' ' -f1 "$1" | paste -sd, -)
+resumed=$resumed
+left-to-parent=$left
+not-resumed=$failed"
+  log "resumed after the restart: $RESUME_NOTE ($resumed; left to the parent: ${left:-none}; not resumed: ${failed:-none})"
+}
+
 # Tell the main agent the outcome: the new turn this starts is how it learns it, since its own turn ended with the restart, or
-# it finished its turn after asking. usage: notify <one-line outcome, at most 290 characters are sent>
+# it finished its turn after asking. usage: notify <one-line outcome, at most 290 characters are sent> [<details, at most 1500>]
 notify() {
   local token body code
   token=$(operator_token) || token=
   [ -n "$token" ] || { log "no operator token; not notifying"; return 0; }
-  body=$(/usr/bin/python3 -I -c 'import json,sys,time; print(json.dumps({"kind":"operator.dsh-upgrade","key":"dsh-upgrade-%d" % time.time(),"subject":"DSH 部署","title":sys.argv[1][:290],"text":"用一句话在微信告诉主人这个结果。"}))' "$1")
+  body=$(/usr/bin/python3 -I -c 'import json,sys,time
+text = "用一句话在微信告诉主人这个结果。"
+if sys.argv[2]:
+    text += "\n" + sys.argv[2][:1500]
+print(json.dumps({"kind":"operator.dsh-upgrade","key":"dsh-upgrade-%d" % time.time(),"subject":"DSH 部署","title":sys.argv[1][:290],"text":text}))' "$1" "${2:-}")
   if code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
       | curl -s -m 15 -K - -o /dev/null -w '%{http_code}' -X POST "$URL/hooks/events" -H 'Content-Type: application/json' -d "$body"); then
     log "notified the main agent (HTTP $code)"

@@ -393,10 +393,29 @@ wait_healthy() {
   return 1
 }
 
+# Every restart ends the turns that run: they are listed in CUT_FILE first (record_cut), so a healthy restart can prompt their
+# Sessions to continue (resumed_after_restart).
 restart_service() {
+  record_cut "$CUT_FILE"
   log "restarting $COMPOSE_UNIT"
   systemctl restart "$COMPOSE_UNIT"
 }
+
+# After a restart that came up healthy, on whichever revision: prompt the Sessions the restarts of this run cut (resume_cut).
+resumed_after_restart() { resume_cut "$CUT_FILE"; }
+
+# After a restart that did not come up: the Sessions it cut cannot be prompted; say so.
+unresumed_after_restart() {
+  [ -s "$CUT_FILE" ] || return 0
+  RESUME_NOTE="被打断的 $(grep -c . "$CUT_FILE") 个回合没能续上：服务没恢复。"
+  RESUME_DETAIL="cut=$(cut -d' ' -f1 "$CUT_FILE" | paste -sd, -)
+resumed=
+left-to-parent=
+not-resumed=all:service-unhealthy"
+}
+
+# What the report says about cut turns: the resumption, or the drain's note when nothing was resumed.
+cut_note() { printf '%s' "${RESUME_NOTE:-${DRAINED:-}}"; }
 
 # Pull <repository>:<tag> until it exists or <seconds> pass: CI pushes the SHA tag when its build ends.
 # usage: wait_pull <repository> <tag> <seconds> <seconds between tries>
@@ -709,14 +728,24 @@ PREVIOUS_TAG=
 ROLLBACK_TAG=
 NEW_APP=
 DRAINED=
+RESUME_NOTE=
+RESUME_DETAIL=
+CUT_FILE=$STATE_DIR/cut
 
-# Tell the requester: the result file for a shell, the event for the main agent. usage: report <outcome> <message>
+# Tell the requester: the result file for a shell, the event for the main agent; both carry RESUME_DETAIL, the Sessions a
+# restart cut and what became of them. usage: report <outcome> <message>
 report() {
+  local detail=() line
   REPORTED=1
   log "$1 (${ROUTE:-no path}): $2"
-  volume write result "time=$(date -u '+%FT%TZ')" "request=${REQUEST:--}" "sha=${SHA:--}" "outcome=$1" "path=${ROUTE:--}" "message=$2" \
-    || log "could not write the result file"
-  notify "$2"
+  # Each line is bounded so the result stays within what `upgrade.sh request` reads back (4096 bytes).
+  if [ -n "$RESUME_DETAIL" ]; then
+    while IFS= read -r line; do detail+=("${line:0:700}"); done <<<"$RESUME_DETAIL"
+  fi
+  volume write result "time=$(date -u '+%FT%TZ')" "request=${REQUEST:--}" "sha=${SHA:--}" "outcome=$1" "path=${ROUTE:--}" \
+    ${detail[@]+"${detail[@]}"} "message=$2" || log "could not write the result file"
+  notify "$2" "${RESUME_DETAIL:+$(cut_note)
+$RESUME_DETAIL}"
 }
 
 short() { printf '%s' "${1:0:12}"; }
@@ -739,9 +768,11 @@ rollback() {
   fi
   if restart_service && wait_healthy "$expected"; then
     [ -z "$NEW_APP" ] || rm -rf -- "${LIVE_DIR:?}/$NEW_APP"
-    report rolled-back "DSH 部署 $(short "$SHA") 失败：$1，已自动回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}")，运行正常。日志：journalctl -u dsh-event-upgrade。"
+    resumed_after_restart
+    report rolled-back "DSH 部署 $(short "$SHA") 失败：$1，已自动回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}")，运行正常。$(cut_note)日志：journalctl -u dsh-event-upgrade。"
   else
-    report rollback-failed "DSH 部署 $(short "$SHA") 失败：$1；回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}") 后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-event-upgrade -u dsh-event）。"
+    unresumed_after_restart
+    report rollback-failed "DSH 部署 $(short "$SHA") 失败：$1；回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}") 后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-event-upgrade -u dsh-event）。$(cut_note)"
   fi
   exit 1
 }
@@ -833,7 +864,8 @@ fast_path() {
         read_running
         if [ -n "$ON_LIVE" ] && [ "$RUNNING" = "$SHA" ]; then
           FILES_CHANGED=
-          report deployed "DSH 已部署到 $(short "$SHA")：${names} 有活着的 agent 在用，没法热加载，等回合结束后在新文件上重启了容器（镜像没换），运行正常。${DRAINED}"
+          resumed_after_restart
+          report deployed "DSH 已部署到 $(short "$SHA")：${names} 有活着的 agent 在用，没法热加载，等回合结束后在新文件上重启了容器（镜像没换），运行正常。$(cut_note)"
           exit 0
         fi
       fi
@@ -859,8 +891,10 @@ hot_failed() {
   fi
   restart_service || true
   if wait_healthy "$RUNNING_IMAGE"; then
-    report rolled-back "DSH 热更新 $(short "$SHA") 失败：${why}。已恢复 $(short "$FROM") 的文件并重启容器，运行正常。${DRAINED}"
+    resumed_after_restart
+    report rolled-back "DSH 热更新 $(short "$SHA") 失败：${why}。已恢复 $(short "$FROM") 的文件并重启容器，运行正常。$(cut_note)"
   else
+    unresumed_after_restart
     report rollback-failed "DSH 热更新 $(short "$SHA") 失败：${why}；恢复 $(short "$FROM") 的文件并重启后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-event-upgrade -u dsh-event）。"
   fi
   exit 1
@@ -901,7 +935,8 @@ restart_path() {
     read_running
     [ -z "$NEW_APP" ] || [ -n "$ON_LIVE" ] || live_note="（容器没从 live 构建启动：compose.yaml 缺 ${LIVE_MOUNT} 的挂载？之后的部署都走重启）"
     prune_live "$SHA"
-    report deployed "DSH 已部署到 $(short "$SHA")，重启了容器（${PLAN_WHY:-需要新镜像}），运行正常。${live_note}${DRAINED:-}${MAIN_NOTE}"
+    resumed_after_restart
+    report deployed "DSH 已部署到 $(short "$SHA")，重启了容器（${PLAN_WHY:-需要新镜像}），运行正常。${live_note}$(cut_note)${MAIN_NOTE}"
     exit 0
   fi
   rollback "新镜像 ${HEALTH_WAIT_S} 秒内没有健康并保持 ${SETTLE_S} 秒（${WHY}）"
@@ -934,6 +969,7 @@ serve() {
     *) die "unexpected answer from the request reader" ;;
   esac
   log "request: $REQUEST"
+  : >"$CUT_FILE"
   trap on_exit EXIT
   trap 'exit 143' TERM INT
 
