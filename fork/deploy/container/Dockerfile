@@ -54,11 +54,6 @@ ARG TARGETARCH
 ARG UV_VERSION=0.13.13
 ARG UV_SHA256_AMD64=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
 ARG UV_SHA256_ARM64=0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e
-# Claude Code for cc-bridge: the version whose peer messages packages/fork/cc-bridge/src/wire.ts was checked against, and
-# the SHA-256 of each Linux build from that release's manifest (downloads.claude.ai/claude-code-releases/<version>/manifest.json).
-ARG CLAUDE_CODE_VERSION=2.1.314
-ARG CLAUDE_CODE_SHA256_AMD64=4487042b4c4f5d88d4568f68ae98aae0b1ffae58864cf57fb868641bc5f84594
-ARG CLAUDE_CODE_SHA256_ARM64=a66c0a8f5d0c87a439953d797985192bbcbaefbce2e0d7b2eaa8df30ef0f3ef2
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 # What the plugins run: git and gh (job tools, github-identity.py with python3 and openssl), tmux (cc-bridge), ffmpeg
 # (voice), zstd, ps (headless-browser finds its Chromium), ripgrep, curl (the kaorou subscription's and the skills' HTTP
@@ -88,20 +83,6 @@ RUN corepack enable \
  && echo "${uv_sha}  /tmp/uv.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${uv_arch}-unknown-linux-gnu/uv" "uv-${uv_arch}-unknown-linux-gnu/uvx" \
  && rm /tmp/uv.tar.gz
-# Claude Code: the pinned native build, checked against its SHA-256 before it is installed. It stays off PATH: cc-bridge
-# starts it through the launcher claude-dsh (copied below; the entrypoint places it at ~/bin/claude-dsh). Its state, settings
-# and login are in the service account's home on the volume (~/.claude, ~/.claude.json, ~/.config/claude-code), so they
-# outlive an image upgrade; the read-only root keeps it from updating itself.
-RUN case "${TARGETARCH:-amd64}" in \
-      amd64) cc_platform=linux-x64; cc_sha=${CLAUDE_CODE_SHA256_AMD64} ;; \
-      arm64) cc_platform=linux-arm64; cc_sha=${CLAUDE_CODE_SHA256_ARM64} ;; \
-      *) echo "Dockerfile: no Claude Code checksum for ${TARGETARCH}" >&2; exit 1 ;; \
-    esac \
- && curl -fsSLo /tmp/claude "https://downloads.claude.ai/claude-code-releases/${CLAUDE_CODE_VERSION}/${cc_platform}/claude" \
- && echo "${cc_sha}  /tmp/claude" | sha256sum -c - \
- && install -D -m 755 /tmp/claude /opt/claude-code/claude \
- && printf '%s\n' "${CLAUDE_CODE_VERSION}" > /opt/claude-code/VERSION \
- && rm /tmp/claude
 COPY --from=build /opt/dsh/app /opt/dsh/app
 # The Chromium build of the playwright-core that headless-browser pins, with its system libraries.
 RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dirname, join } = require('node:path'); \
@@ -122,7 +103,7 @@ RUN groupadd --system --gid 10001 dsh-runtime \
  && install -d -m 755 /Users/Shared/dsh /opt/dsh/live \
  && ln -s /opt/dsh/app /tmp/dsh-current \
  && ln -s /tmp/dsh-current /Users/Shared/dsh/current
-COPY fork/deploy/container/entrypoint.sh fork/deploy/container/live-prefix.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml fork/deploy/container/check-agent-tools.sh fork/deploy/claude-dsh/claude-dsh /opt/dsh/container/
+COPY fork/deploy/container/entrypoint.sh fork/deploy/container/live-prefix.sh fork/deploy/container/healthcheck.mjs fork/deploy/container/linux-overrides.mjs fork/deploy/container/linux-overrides.yml fork/deploy/container/check-agent-tools.sh /opt/dsh/container/
 # The commit this image was built from, which a live build must have been seeded from to be used (live-prefix.sh).
 RUN printf '%s\n' "${DSH_COMMIT}" > /opt/dsh/container/revision
 COPY --from=build /opt/dsh/container/linux-layer /opt/dsh/container/linux-layer
