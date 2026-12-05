@@ -832,6 +832,8 @@ For a host that runs the image path from before the live build; each step names 
 
 ### Host services
 
+`global-awareness`, the project's only service, is stopped by the owner's decision (2026-12-05): its container does not restart, `host-services-tick.timer` and `host-services-control.path` are disabled, `svc:global` is cleared, and the mini does not run it either. Start it again only when the owner asks: enable the two units, `docker compose -p host-services up -d global-awareness`, and serve `svc:global`.
+
 The owner's services that DSH operates run beside it as the docker compose project `host-services`, supervised by each container's restart policy; DSH reads, restarts and deploys them through a request file in its volume, served by a root unit on the host. The container keeps no Docker socket and no shell on the host: the unit performs one of three verbs on an allow-listed name, and every repository, image, compose service and health URL comes from the host's own files. `global-awareness` is the first (moved from the mini's AMS); the next one is a line in the allow-list and a service in the compose file.
 
 | Item | Where |

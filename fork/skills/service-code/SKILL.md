@@ -16,7 +16,7 @@ description: 修改并上线 mini 和 server 上服务和主人 App 的代码：
 | `autocut-worker` | `/Users/Shared/ams-src/autocut`（`feat/dsh-integration`，GitHub） | 在该目录跑 `deploy/ams-deploy.sh`；重启会杀在跑的流水线，先确认没有 |
 | `asr` | `/Users/Shared/ams-src/asr-service`（`main`，无 GitHub） | `cp asr_service.py phm_registry.py sdk.py /Users/Shared/ams-apps/asr-service/`，再重启 |
 | `kaorou-potoken` | `/Users/Shared/ams-src/bgutil-ytdlp-pot-provider`（第三方上游） | `rsync -rlpc --delete server/ /Users/Shared/ams-apps/bgutil-pot/server/`，再重启 |
-| `global-awareness`（在 server 上，不在 mini） | GitHub `StevenLi-phoenix/global-awareness`（私有，`main`）；你的克隆放 `~/src/global-awareness` | 推到 `main` 就是部署：server 两分钟内构建、上线、做健康检查，不健康自动回滚；见下方“server 上的服务” |
+| `global-awareness`（已按主人的决定停用，见下方“server 上的服务”） | GitHub `StevenLi-phoenix/global-awareness`（私有，`main`）；你的克隆放 `~/src/global-awareness` | 推到 `main` 就是部署：server 两分钟内构建、上线、做健康检查，不健康自动回滚；见下方“server 上的服务” |
 | `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
 | `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
@@ -66,6 +66,8 @@ mini 上的服务在这里做完 = 修复推到部署分支、`service-ops <服�
 做不到的只剩上表“只有 status、logs、restart”那几个服务的部署：修复推到默认分支后，记进调用你的技能已有的台账（从 `ams-repair` 来就是它的台账，结论 `needs-owner`），并且只告诉主人一次：服务、提交、缺的是什么（GitHub 远程或 mini 上的部署配方）。同一件事不重试、不重复报。容器到 mini 只有 service-ops 这一条通道：你不去找 ssh 密钥、改网络或给自己加权限。
 
 ### server 上的服务（host-services）
+
+**现状：`global-awareness` 已按主人的决定停用。**两台主机上都不运行，`https://global.tailc2559b.ts.net` 无人应答是预期状态；server 上 host-services 的定时和控制单元也已停用，写请求不会有人处理。不要启动、部署它，也不要把它不通当成故障上报。下面的说明只在主人重新启用之后适用。
 
 `global-awareness` 跑在 server 上 docker compose 项目 `host-services` 里，归你管：读日志、重启、部署、回滚都由你在容器里做完，不交给主人，修复的结论不写 `needs-owner`。以后从 mini 迁来的服务也进这里，`~/.dsh/host-services/` 下有哪个服务的目录，它就在 server 上。
 

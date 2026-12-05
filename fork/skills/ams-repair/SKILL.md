@@ -53,7 +53,7 @@ description: 常驻服务故障的自动修复：`repair` 订阅把 AMS 告警�
 
 ## 在 server 的容器里
 
-`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里。告警说的服务分两种：server 上的（`host.services.finding`，现在是 `global-awareness`），和 mini 上的（`host.ams.finding`、`host.dsh.finding` 里的其他服务，由 mini 的 AMS 管）。两种都由你修完。台账照旧在 `/Users/dsh-runtime/logs/`。容器里没有 mini 的 shell、`ams` 命令、`/Users/Shared/ams-src` 和 `dsh-upgrade`；mini 上服务的状态、日志、重启和部署都经 `service-ops`（命令、服务名单、部署分支和 `outcome` 的含义见 `service-code` 的“在 server 的容器里”）。
+`uname -s` 打印 `Linux` 时，你在 server 的 docker 容器里。告警说的服务分两种：server 上的（`host.services.finding`；其中 `global-awareness` 已按主人的决定停用，关于它的发现一律 `wontfix`，不启动、不部署、不上报），和 mini 上的（`host.ams.finding`、`host.dsh.finding` 里的其他服务，由 mini 的 AMS 管）。两种都由你修完。台账照旧在 `/Users/dsh-runtime/logs/`。容器里没有 mini 的 shell、`ams` 命令、`/Users/Shared/ams-src` 和 `dsh-upgrade`；mini 上服务的状态、日志、重启和部署都经 `service-ops`（命令、服务名单、部署分支和 `outcome` 的含义见 `service-code` 的“在 server 的容器里”）。
 
 mini 上的服务：
 
