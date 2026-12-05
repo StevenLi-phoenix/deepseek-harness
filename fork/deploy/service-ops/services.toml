@@ -34,6 +34,10 @@ rsync -rlpc --delete \
   --exclude '*.bak.*' --exclude .pytest_cache \
   "$SRC/" "$DEST/"
 export UV_PYTHON_INSTALL_DIR=/Users/Shared/ams-apps/python UV_PYTHON_PREFERENCE=only-managed
+if [ ! -x "$DEST/.venv/bin/python" ]; then
+  uv python install --no-bin 3.14
+  uv venv --python 3.14 "$DEST/.venv"
+fi
 uv pip install --python "$DEST/.venv/bin/python" --reinstall-package autocut --compile-bytecode "$DEST"
 chmod -R a+rX "$DEST" 2>/dev/null || true
 '''

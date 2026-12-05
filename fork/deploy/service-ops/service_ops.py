@@ -312,17 +312,25 @@ class Ops:
         if not repo.recipe:
             proc = self.run(["git", "-C", str(repo.checkout), "rev-parse", "HEAD"], timeout=30)
             return (proc.stdout.strip(), "checkout") if proc.returncode == 0 else (None, None)
-        try:
-            record = json.loads(self.state_file(repo.id).read_text())
-            return record.get("commit"), record.get("source", "deploy")
-        except (OSError, ValueError):
-            return None, None
+        record = self.read_record(repo)
+        return record.get("commit"), (record.get("source", "deploy") if record.get("commit") else None)
 
-    def record_commit(self, repo: Repo, sha: str) -> None:
+    def read_record(self, repo: Repo) -> dict:
+        try:
+            return json.loads(self.state_file(repo.id).read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def record_commit(self, repo: Repo, sha: str | None, last_good: str | None = None) -> None:
+        """Record what runs. `sha` None = unknown (a deploy and its rollback both failed); `last_good` is then the
+        commit the next failed deploy rolls back to."""
         path = self.state_file(repo.id)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"commit": sha, "source": "deploy", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}) + "\n")
+        record = {"commit": sha, "source": "deploy", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        if sha is None:
+            record["last_good"] = last_good
+        tmp.write_text(json.dumps(record) + "\n")
         tmp.replace(path)
 
     # ---- logs
@@ -566,6 +574,8 @@ class Ops:
         if not self.on_branch(repo, sha):
             raise Refused(400, "rejected", f"{sha[:12]} 不在 {repo.url} 的 {repo.branch} 分支上，也不是它的后继提交")
         previous, _ = self.running_commit(repo)
+        # After a failed rollback nothing is known to run; the last commit that did is still the way back.
+        fallback = previous if previous is not None or not repo.recipe else self.read_record(repo).get("last_good")
         result: dict = {"previous": previous, "repo": repo.url, "branch": repo.branch, "services": list(repo.services)}
 
         def done(payload: dict) -> dict:
@@ -589,21 +599,30 @@ class Ops:
             failure = "health 没有恢复"
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             failure = str(error)
-        log("warn", "deploy failed, rolling back", repo=repo.id, sha=sha, previous=previous, error=failure)
-        if previous is None:
-            return done({"ok": False, "outcome": "rollback-failed", "commit": None, "healthy": False,
+        log("warn", "deploy failed, rolling back", repo=repo.id, sha=sha, previous=fallback, error=failure)
+        if fallback is None:
+            if repo.recipe:
+                self.record_commit(repo, None, None)
+            return done({"ok": False, "outcome": "rollback-failed", "commit": None, "healthy": self.all_healthy(repo),
                          "message": f"{svc.id} 部署 {sha[:12]} 失败（{failure}），而且没有记录上一个提交，无法回滚"})
         try:
-            self.install(repo, previous, run_log)
+            self.install(repo, fallback, run_log)
             back = self.restart_all(repo)
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             back, failure = False, f"{failure}；回滚时 {error}"
         if back:
-            self.record_commit(repo, previous)
-            return done({"ok": False, "outcome": "rolled-back", "commit": previous, "healthy": True,
-                         "message": f"{svc.id} 部署 {sha[:12]} 失败（{failure}），已回滚到 {previous[:12]}，health 正常"})
-        return done({"ok": False, "outcome": "rollback-failed", "commit": None, "healthy": False,
-                     "message": f"{svc.id} 部署 {sha[:12]} 失败（{failure}），回滚到 {previous[:12]} 后也没恢复健康"})
+            self.record_commit(repo, fallback)
+            return done({"ok": False, "outcome": "rolled-back", "commit": fallback, "healthy": True,
+                         "message": f"{svc.id} 部署 {sha[:12]} 失败（{failure}），已回滚到 {fallback[:12]}，health 正常"})
+        if repo.recipe:
+            self.record_commit(repo, None, fallback)
+        healthy = self.all_healthy(repo)
+        return done({"ok": False, "outcome": "rollback-failed", "commit": None, "healthy": healthy,
+                     "message": f"{svc.id} 部署 {sha[:12]} 失败（{failure}），回滚到 {fallback[:12]} 也没完成；服务现在"
+                                f"{'仍健康（跑的还是重启前的进程）' if healthy else '不健康'}，部署目录里的代码状态不明，修好原因后重新 deploy"})
+
+    def all_healthy(self, repo: Repo) -> bool:
+        return all(self.healthy_now(self.config.services[sid], self.ams_status(sid))[0] for sid in repo.services)
 
     @staticmethod
     def tail_file(path: Path, limit: int = 40) -> list[str]:

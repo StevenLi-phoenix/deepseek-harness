@@ -112,6 +112,10 @@ class ServiceOpsCheck(unittest.TestCase):
         (work / "health.txt").write_text("bad\n")
         git(work, "commit", "-q", "-am", "breaks health")
         cls.broken = git(work, "rev-parse", "HEAD")
+        git(work, "checkout", "-q", "-b", "norecipe", cls.two)
+        git(work, "rm", "-q", "health.txt")
+        git(work, "commit", "-q", "-m", "the recipe cannot copy health.txt")
+        cls.norecipe = git(work, "rev-parse", "HEAD")
         git(work, "checkout", "-q", "--orphan", "elsewhere")
         git(work, "commit", "-q", "--allow-empty", "-m", "unrelated")
         cls.unrelated = git(work, "rev-parse", "HEAD")
@@ -256,6 +260,10 @@ restart = "echo RESTART"
         self.assertEqual(len(events), count + 1)
         self.assertEqual((events[-1][1]["kind"], events[-1][1]["subject"]), ("host.service-ops.warn", "app"))
         self.assertEqual(self.call("GET", "/v1/services/app/status")[1]["commit"], self.two)
+
+        status, got = self.call("POST", f"/v1/services/app/deploy/{self.norecipe}")
+        self.assertEqual((got["outcome"], got["commit"], got["healthy"]), ("rolled-back", self.two, True), got)
+        self.assertTrue(any("No such file" in line for line in got["recipe_output"]), got["recipe_output"])
 
     def test_gateway_target(self):
         status, got = self.call("GET", "/v1/services/gw/status")
