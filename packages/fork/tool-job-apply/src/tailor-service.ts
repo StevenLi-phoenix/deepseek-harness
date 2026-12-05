@@ -14,7 +14,7 @@ export interface ServiceHost {
 }
 
 /** The step a call gave up in, as the Host log names it. */
-export type Phase = 'input' | 'request' | 'download' | 'save' | 'unexpected'
+export type ServicePhase = 'input' | 'request' | 'download' | 'save' | 'unexpected'
 
 /** A JSON answer of the service carries an overlay, a report or one text; anything larger is not one. */
 const MAX_ANSWER_BYTES = 1024 * 1024
@@ -30,7 +30,7 @@ export class Unavailable extends Error {
    * @param status - the HTTP status, when an answer arrived.
    * @param hint - a sentence added to the worker's answer only.
    */
-  constructor(readonly phase: Phase, readonly reason: string, readonly status?: number, readonly hint = '') {
+  constructor(readonly phase: ServicePhase, readonly reason: string, readonly status?: number, readonly hint = '') {
     super(reason)
   }
 }
@@ -75,7 +75,7 @@ export async function readCapped(response: Response, limit: number): Promise<Buf
  * @returns what the step returned.
  * @throws Unavailable - when the step failed or ran out of time.
  */
-export async function within<T>(phase: Phase, deadline: AbortSignal, run: () => Promise<T>): Promise<T> {
+export async function within<T>(phase: ServicePhase, deadline: AbortSignal, run: () => Promise<T>): Promise<T> {
   try {
     return await run()
   } catch (_error) {
