@@ -7069,6 +7069,8 @@ interface Config {
   tailorFileName?: string
   /** Time budget in milliseconds for the variant request and the PDF download together. */
   tailorTimeoutMs?: number
+  /** Time budget in milliseconds for the variant request alone; the service may take about 170 s before it answers. */
+  tailorRequestTimeoutMs?: number
   /** Largest tailored PDF accepted, in bytes. */
   tailorMaxBytes?: number
 }

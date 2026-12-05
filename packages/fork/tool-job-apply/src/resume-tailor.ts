@@ -27,12 +27,21 @@ const MAX_TERMS = 25
 const MAX_TERM_CHARS = 60
 const LIMITS = { company: 120, role: 160, url: 2048, jdMin: 200, jdMax: 64_000 } as const
 
+/**
+ * The service's own fallback: when its model fails it answers 200 with no variant id and `report.mode` `default`,
+ * naming the standard résumé, which the worker already has.
+ */
+const DEFAULTED = z.union([
+  z.object({ id: z.null(), report: z.object({ fallback: z.string().optional() }).optional() }),
+  z.object({ report: z.object({ mode: z.literal('default'), fallback: z.string().optional() }) }),
+])
+const MAX_FALLBACK_CHARS = 120
 const ANSWER = z.object({
   id: z.string().regex(VARIANT_ID),
   created: z.boolean(),
   pdfUrl: z.string(),
   report: z.object({
-    mode: z.string().transform(mode => mode === 'llm' || mode === 'deterministic' ? mode : 'other'),
+    mode: z.string().transform(mode => mode === 'llm' ? mode : 'other'),
     keywords: z.object({ matched: z.array(z.unknown()), missing: z.array(z.string()) }),
   }),
 })
@@ -47,6 +56,8 @@ export interface TailorSettings {
   readonly fileName: string
   /** Budget for the request and the download together. */
   readonly timeoutMs: number
+  /** Budget for the variant request alone, answer body included. */
+  readonly requestTimeoutMs: number
   /** Largest PDF accepted. */
   readonly maxBytes: number
 }
@@ -91,7 +102,8 @@ export function checkedTailorSettings(settings: TailorSettings): TailorSettings 
   const endpoint = URL.parse(settings.endpoint)
   const site = URL.parse(settings.siteOrigin)
   if (endpoint?.protocol !== 'https:' || site?.protocol !== 'https:' || site.origin !== settings.siteOrigin
-    || !SAFE_PDF_NAME.test(settings.fileName) || !(settings.timeoutMs > 0) || !(settings.maxBytes >= MIN_PDF_BYTES)) {
+    || !SAFE_PDF_NAME.test(settings.fileName) || !(settings.timeoutMs > 0) || !(settings.requestTimeoutMs > 0)
+    || !(settings.maxBytes >= MIN_PDF_BYTES)) {
     throw new Error('tool-job-apply: the résumé-tailoring settings need an https endpoint, an https origin, a plain PDF file name and positive limits')
   }
   return settings
@@ -205,19 +217,28 @@ async function tailored(input: TailorRequest, settings: TailorSettings, host: Ta
   const body = requestBody(input)
   const deadline = AbortSignal.timeout(settings.timeoutMs)
   const signal = AbortSignal.any([host.signal, deadline])
-  const answered = await within('request', deadline, async () => await host.request(settings.endpoint, {
-    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body, redirect: 'error', signal,
+  // The service may hold the request up to about 170 s while its model writes; the request has its own, shorter budget.
+  const requestDeadline = AbortSignal.any([deadline, AbortSignal.timeout(settings.requestTimeoutMs)])
+  const answered = await within('request', requestDeadline, async () => await host.request(settings.endpoint, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body, redirect: 'error',
+    signal: AbortSignal.any([host.signal, requestDeadline]),
   }))
   if (answered.status !== 200) {
     await answered.body?.cancel()
     throw new Unavailable('request', `the service answered HTTP ${String(answered.status)}`, answered.status)
   }
-  const text = await within('request', deadline, async () => await readCapped(answered, MAX_ANSWER_BYTES))
+  const text = await within('request', requestDeadline, async () => await readCapped(answered, MAX_ANSWER_BYTES))
   let parsed: unknown
   try {
     parsed = JSON.parse(text?.toString('utf8') ?? '')
   } catch (_error) {
     parsed = undefined // reported below as an answer that is not a variant
+  }
+  const defaulted = DEFAULTED.safeParse(parsed)
+  if (defaulted.success) {
+    // The reason is the service's text: only plain characters, bounded, reach the answer and the log.
+    const reason = (defaulted.data.report?.fallback ?? '').replace(/[^A-Za-z0-9 .,:;_()/'-]+/gu, ' ').replace(/ {2,}/gu, ' ').trim().slice(0, MAX_FALLBACK_CHARS)
+    throw new Unavailable('request', `the service fell back to the standard résumé (${reason || 'no reason given'})`, 200)
   }
   const variant = ANSWER.safeParse(parsed)
   if (!variant.success) throw new Unavailable('request', 'the service answer was not a résumé variant', 200)

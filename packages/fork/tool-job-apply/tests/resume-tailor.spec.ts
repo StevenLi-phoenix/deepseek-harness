@@ -8,7 +8,7 @@ const TOKEN = 'fake-tailor-credential'
 const ID = 'AbCdEfGhIjKlMnOpQrSt_-'
 const settings: TailorSettings = {
   endpoint: 'https://api.example.test/resume-tailor/variants', siteOrigin: 'https://resume.example.test', fileName: 'Resume.pdf',
-  timeoutMs: 5_000, maxBytes: 64 * 1024,
+  timeoutMs: 5_000, requestTimeoutMs: 4_000, maxBytes: 64 * 1024,
 }
 const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(2_000, 0x20)])
 const posting: TailorRequest = {
@@ -117,8 +117,10 @@ describe('job_resume_tailor', () => {
     expect(result).toContain(`mode other; 0 job-description keywords matched; missing from the résumé, never claim these: Ter ra form; ${'x'.repeat(60)}; [redacted]; term0;`)
     expect(result).toContain('term21, and 8 more')
     expect(result).not.toContain(TOKEN)
-    const none = service(() => answer({ report: { mode: 'deterministic', keywords: { matched: [], missing: [] } } }))
-    expect(await run(none, { ...posting, url: `https://jobs.example.com/${'a'.repeat(2_100)}` })).toContain('mode deterministic; 0 job-description keywords matched; missing from the résumé, never claim these: none')
+    const none = service(() => new Response(`\n  \n${JSON.stringify({
+      id: ID, created: false, pdfUrl: `https://resume.example.test/api/resume.pdf?variant=${ID}`, report: { mode: 'llm', keywords: { matched: [], missing: [] } },
+    })}`, { status: 200 }))
+    expect(await run(none, { ...posting, url: `https://jobs.example.com/${'a'.repeat(2_100)}` })).toContain('mode llm; 0 job-description keywords matched; missing from the résumé, never claim these: none')
     expect(sentBody(none)).not.toHaveProperty('url')
     const { url: _url, ...withoutUrl } = posting
     const bare = service()
@@ -171,6 +173,14 @@ describe('job_resume_tailor', () => {
     ['answers with no body', () => new Response(null, { status: 200 }), 'the service answer was not a résumé variant', 'request, HTTP 200'],
     ['answers with an invalid id', () => answer({ id: '../../etc' }), 'the service answer was not a résumé variant', 'request, HTTP 200'],
     ['answers with more than a variant holds', () => new Response(`{"pad":"${'x'.repeat(1_100_000)}"}`, { status: 200 }), 'the service answer was not a résumé variant', 'request, HTTP 200'],
+    ['falls back to its default with a reason', () => Response.json({
+      id: null, created: false, pageUrl: 'https://resume.example.test/', pdfUrl: 'https://resume.example.test/api/resume.pdf',
+      report: { mode: 'default', fallback: 'model timeout <script>\u0007 after 170 s' },
+    }), 'the service fell back to the standard résumé (model timeout script after 170 s)', 'request, HTTP 200'],
+    ['falls back to its default with no reason', () => Response.json({ id: null, created: false, pdfUrl: 'https://resume.example.test/api/resume.pdf' }),
+      'the service fell back to the standard résumé (no reason given)', 'request, HTTP 200'],
+    ['answers mode default with an id', () => answer({ report: { mode: 'default', fallback: 'x'.repeat(300) } }),
+      `the service fell back to the standard résumé (${'x'.repeat(120)})`, 'request, HTTP 200'],
     ['links a PDF on another origin', () => answer({ pdfUrl: `https://attacker.example/api/resume.pdf?variant=${ID}` }), 'the PDF link was outside the résumé site', 'request, HTTP 200'],
     ['links a PDF over plain HTTP', () => answer({ pdfUrl: `http://resume.example.test/api/resume.pdf?variant=${ID}` }), 'the PDF link was outside the résumé site', 'request, HTTP 200'],
     ['links something that is not a URL', () => answer({ pdfUrl: 'resume.pdf' }), 'the PDF link was outside the résumé site', 'request, HTTP 200'],
@@ -211,11 +221,12 @@ describe('job_resume_tailor', () => {
       init?.signal?.addEventListener('abort', () => { reject(new Error('request aborted')) })
     }))
     expect(await run(hang, posting, { settings: { ...settings, timeoutMs: 20 } })).toContain('unavailable: the service did not answer in time.')
+    expect(await run(hang, posting, { settings: { ...settings, requestTimeoutMs: 20 } })).toContain('unavailable: the service did not answer in time.')
     const controller = new AbortController()
     const pending = run(hang, posting, { signal: controller.signal })
     controller.abort(new Error('worker cancelled'))
     await expect(pending).rejects.toThrow('worker cancelled')
-    expect(logs).toHaveLength(1)
+    expect(logs).toHaveLength(2)
   })
 
   it('falls back on an unexpected failure', async () => {
@@ -266,6 +277,7 @@ describe('job_resume_tailor settings', () => {
     ['a file name with a directory', { fileName: 'dir/Resume.pdf' }],
     ['a file name that is not a PDF', { fileName: 'Resume.docx' }],
     ['no time budget', { timeoutMs: 0 }],
+    ['no request budget', { requestTimeoutMs: 0 }],
     ['a size limit below one rendered page', { maxBytes: 100 }],
   ])('refuses %s when the tool mounts', (_name, change) => {
     expect(() => checkedTailorSettings({ ...settings, ...change })).toThrow('the résumé-tailoring settings need')

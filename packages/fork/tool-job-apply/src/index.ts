@@ -42,6 +42,8 @@ interface Config {
   tailorFileName?: string
   /** Time budget in milliseconds for the variant request and the PDF download together. */
   tailorTimeoutMs?: number
+  /** Time budget in milliseconds for the variant request alone; the service may take about 170 s before it answers. */
+  tailorRequestTimeoutMs?: number
   /** Largest tailored PDF accepted, in bytes. */
   tailorMaxBytes?: number
 }
@@ -49,7 +51,7 @@ interface Config {
 /** The résumé-tailoring defaults: the owner's service and résumé site. */
 const TAILOR_DEFAULTS = {
   endpoint: 'https://api.lishuyu.app/resume-tailor/variants', siteOrigin: 'https://readme.lishuyu.app', fileName: 'Resume.pdf',
-  timeoutMs: 150_000, maxBytes: 2 * 1024 * 1024,
+  timeoutMs: 240_000, requestTimeoutMs: 180_000, maxBytes: 2 * 1024 * 1024,
 } as const
 
 /** The `commandPath` default: system directories first, then Homebrew's on Apple silicon. */
@@ -64,6 +66,7 @@ export const Config: z<Config> = z.object({
   tailorSiteOrigin: z.string().default(TAILOR_DEFAULTS.siteOrigin),
   tailorFileName: z.string().default(TAILOR_DEFAULTS.fileName),
   tailorTimeoutMs: z.natural().default(TAILOR_DEFAULTS.timeoutMs),
+  tailorRequestTimeoutMs: z.natural().default(TAILOR_DEFAULTS.requestTimeoutMs),
   tailorMaxBytes: z.natural().default(TAILOR_DEFAULTS.maxBytes),
 })
 
@@ -77,6 +80,7 @@ function tailorSettings(config: Config): TailorSettings {
   return checkedTailorSettings({
     endpoint: config.tailorEndpoint ?? TAILOR_DEFAULTS.endpoint, siteOrigin: config.tailorSiteOrigin ?? TAILOR_DEFAULTS.siteOrigin,
     fileName: config.tailorFileName ?? TAILOR_DEFAULTS.fileName, timeoutMs: config.tailorTimeoutMs ?? TAILOR_DEFAULTS.timeoutMs,
+    requestTimeoutMs: config.tailorRequestTimeoutMs ?? TAILOR_DEFAULTS.requestTimeoutMs,
     maxBytes: config.tailorMaxBytes ?? TAILOR_DEFAULTS.maxBytes,
   })
 }
