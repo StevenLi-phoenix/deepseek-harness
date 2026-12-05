@@ -2,14 +2,23 @@
 # Claude Code for the DSH service user: HOME is dsh-runtime, the OAuth token comes from a 0600 file and
 # stays out of argv, plists, and logs. DSH starts sessions with it (cc_start); by hand:
 #   sudo -n -u dsh-runtime /Users/dsh-runtime/bin/claude-dsh -p "reply with exactly: OK" < /dev/null
+# Claude Code itself: the container image's pinned install (/opt/claude-code/claude, Dockerfile), else install.sh's copy
+# of the operator's binary on the mini (~/.local/bin/claude). Exit 127 names both paths when neither runs.
 set -euo pipefail
 export HOME=/Users/dsh-runtime
-export PATH=/opt/homebrew/bin:/usr/bin:/bin
+export PATH=/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin
+CLAUDE=/opt/claude-code/claude
+[[ -x "$CLAUDE" ]] || CLAUDE=/Users/dsh-runtime/.local/bin/claude
+if [[ ! -x "$CLAUDE" ]]; then
+  echo "claude-dsh: Claude Code is not installed: neither /opt/claude-code/claude nor /Users/dsh-runtime/.local/bin/claude is executable" >&2
+  exit 127
+fi
 # A full claude.ai login (`/login` as this user, needed for Remote Control) wins over the inference-only token.
-if [[ ! -s /Users/dsh-runtime/.claude/.credentials.json ]]; then
+if [[ ! -s /Users/dsh-runtime/.claude/.credentials.json && -s /Users/dsh-runtime/.config/claude-code/oauth_token ]]; then
   CLAUDE_CODE_OAUTH_TOKEN="$(/bin/cat /Users/dsh-runtime/.config/claude-code/oauth_token)"
   export CLAUDE_CODE_OAUTH_TOKEN
 fi
 export DISABLE_AUTOUPDATER=1
+mkdir -p /Users/dsh-runtime/work/cc
 cd /Users/dsh-runtime/work/cc
-exec /Users/dsh-runtime/.local/bin/claude "$@"
+exec "$CLAUDE" "$@"
