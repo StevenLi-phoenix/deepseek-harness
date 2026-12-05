@@ -1,7 +1,7 @@
 /**
  * The audits routes through the deployment's own Web server: the page and the
- * player for any admitted peer, the audits themselves and their deletion for
- * the owner alone.
+ * player for any admitted peer, the audits themselves, their deletion, and the
+ * automatic GIFs for the owner alone.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -39,7 +39,9 @@ function peerOf(ctx: Context, id: string, principal: PeerScope['principal']): Pe
   return { id: id as PeerScope['id'], ctx, principal, signal: abort.signal, interactions: 'none', async dispose() { abort.abort() } }
 }
 
-async function boot() {
+const GIF = { id: 'browser-abc', owner: 'browser', startedAt: 1, endedAt: 2, frames: 2, bytes: 6, end: 'turn' as const }
+
+async function boot(options: { readonly gifs?: boolean } = { gifs: true }) {
   const ctx = new Context()
   ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const owner = peerOf(ctx, 'audit-owner', { kind: 'owner' })
@@ -60,6 +62,9 @@ async function boot() {
       remove: async (id) => { removed.push(id); return id === 'a1' },
     },
     playerFile: async (name) => { reads.push(name); return `/* ${name} */` },
+    ...options.gifs === true ? {
+      gifs: { list: async () => [GIF], read: async (id: string) => id === GIF.id ? Buffer.from('GIF89a') : undefined },
+    } : {},
   })
   const port = ctx.webServer.port
   if (port === undefined) throw new Error('the test Web server did not bind a port')
@@ -98,6 +103,21 @@ describe('the audits routes', () => {
       expect(await refused.json()).toEqual({ error: 'only the owner reads browser audits' })
     }
     expect((await fetch(`${base}/list`)).status).toBe(401)
+  })
+
+  it('lists the automatic GIFs and serves each for the owner alone, and lists none when they are off', async () => {
+    const { base, as } = await boot()
+    expect(await (await fetch(`${base}/gifs`, as('owner'))).json()).toEqual([GIF])
+    const gif = await fetch(`${base}/gif?id=${GIF.id}`, as('owner'))
+    expect(gif.headers.get('content-type')).toBe('image/gif')
+    expect(gif.headers.get('content-disposition')).toBe(`inline; filename="${GIF.id}.gif"`)
+    expect(await gif.text()).toBe('GIF89a')
+    expect((await fetch(`${base}/gif?id=zz`, as('owner'))).status).toBe(404)
+    expect((await fetch(`${base}/gif`, as('owner'))).status).toBe(404)
+    for (const path of ['gifs', `gif?id=${GIF.id}`]) expect((await fetch(`${base}/${path}`, as('guest'))).status).toBe(403)
+    const off = await boot({})
+    expect(await (await fetch(`${off.base}/gifs`, off.as('owner'))).json()).toEqual([])
+    expect((await fetch(`${off.base}/gif?id=${GIF.id}`, off.as('owner'))).status).toBe(404)
   })
 
   it('deletes an audit for the owner with POST alone', async () => {

@@ -10,7 +10,10 @@ import { Config, type JobApplyConfig } from '../src/config.ts'
 import type { CredentialVault } from '../src/credentials.ts'
 import { ActionGuard, type SecurityEvent } from '../src/guard.ts'
 import { deniedJobUrl } from '../src/job-apply-network.ts'
-import { JobApplyUploads, mountJobApplyBrowser } from '../src/job-apply.ts'
+import { JobApplyUploads, mountJobApplyBrowser, type JobBridgeRecording } from '../src/job-apply.ts'
+import type { AuditLog, AuditNote } from '../src/audit.ts'
+import type { SessionGifs } from '../src/session-gifs.ts'
+import { BrowserSettings } from '../src/settings.ts'
 import { HeadlessBrowserSession, JOB_TAB_IDLE_MS } from '../src/session.ts'
 import { MAX_TABS } from '../src/tabs.ts'
 import { TakeoverState } from '../src/takeover.ts'
@@ -625,6 +628,7 @@ describe('the job-apply browser scope', () => {
     readonly attachments?: boolean
     readonly inspect?: (guard: ActionGuard) => void
     readonly readOnly?: boolean
+    readonly recording?: JobBridgeRecording
   } = {}) {
     const ctx = new Context()
     const definitions = new Map<string, ToolDefinition>()
@@ -666,6 +670,9 @@ describe('the job-apply browser scope', () => {
       jobSnapshot: (owner: string, id: string) => owner === 'worker' && id === SNAPSHOT ? PNG : undefined,
       open: async (...args: unknown[]) => { opened.push(args); return { url: 'https://jobs.example.test/1', tab: 't1', title: 'Posting' } },
       listTabs: async () => [],
+      audited: [] as string[],
+      auditTab: async (tab: string) => { browser.audited.push(tab) },
+      page: async () => ({ screenshot: async () => PNG }),
     }
     const fiber = ctx.plugin({
       inject: ['tools'],
@@ -674,6 +681,7 @@ describe('the job-apply browser scope', () => {
         mountJobApplyBrowser(scope, Config({} as Config), { coverLetterRoot: '/jobs/clone', uploadFiles: { 'Resume.pdf': 'private/resume.pdf' },
           ...options.readOnly === true ? { readOnly: true } : {} }, {
           browser: browser as never, takeover: new TakeoverState(), credentials: {} as CredentialVault,
+          ...options.recording === undefined ? {} : { recording: options.recording },
         })
       },
     })
@@ -827,6 +835,29 @@ describe('the job-apply browser scope', () => {
     expect(events.map(event => [event.kind, event.rule])).toEqual([['allow', 'sensitive-name'], ['refusal', 'sensitive']])
     expect(infos).toEqual(['headless-browser: authorized application action %s on %s click jobs.example.test'])
     expect(await call('headless_browser_tabs', {})).toEqual({ owner: 'worker', result: { tabs: [] } })
+  })
+
+  it('records a worker\'s calls in the shared audit and automatic GIF on the tab it names or opens, never the active tab', async () => {
+    const notes: AuditNote[] = []
+    const frames: [string, string][] = []
+    const settings = new BrowserSettings({ humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'audit' })
+    const recording: JobBridgeRecording = {
+      audit: { note: (note: AuditNote) => { notes.push(note) } } as Pick<AuditLog, 'note'> as AuditLog,
+      settings,
+      gifs: { capture: async (owner: string, _page: unknown, action: { label: string }) => { frames.push([owner, action.label]) } } as Pick<SessionGifs, 'capture'> as SessionGifs,
+      typed: true,
+    }
+    const { call, browser } = await mount({ recording })
+    await call('headless_browser_open', { url: 'https://jobs.example.test/apply' })
+    await call('headless_browser_tabs', {})
+    await vi.waitFor(() => { expect(frames).toHaveLength(1) })
+    expect(browser.audited).toEqual(['t1'])
+    expect(notes.map(note => [note.owner, note.tool, note.tab])).toEqual([['worker', 'headless_browser_open', 't1']])
+    expect(frames).toEqual([['worker', 'Open https://jobs.example.test/apply']])
+    const auditOnly = await mount({ recording: { audit: recording.audit, settings, typed: false } })
+    await auditOnly.call('headless_browser_open', { url: 'https://jobs.example.test/other' })
+    expect(notes).toHaveLength(2)
+    expect(frames).toHaveLength(1)
   })
 
   it('shows a Session its own retained snapshot as an attachment marked untrusted, and nothing else', async () => {

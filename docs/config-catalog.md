@@ -2962,12 +2962,36 @@ export interface Config {
   humanizeSeed?: number
   /**
    * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
-   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from. A
+   * `jobApply` mount drives the shared browser and follows that browser's setting; its own is not read.
    * @default 'off'
    */
   auditMode?: AuditMode
-  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  /**
+   * Save each DSH Session's browser actions as GIFs without a tool call: a frame of the page after every action
+   * `headless_browser_gif` frames, with that tool's marks, written to `<auditDir>/gifs` when the Session's turn ends,
+   * after five idle minutes, and every 100 frames. Frames are kept on disk until written. A `jobApply` mount follows
+   * the shared browser's setting.
+   * @default false
+   */
+  autoGif?: boolean
+  /**
+   * Record what was typed as it is: password fields' values in the audit's DOM recording, and the text
+   * `headless_browser_type` typed in the audit's action labels and on GIF frames. Off, password fields are masked and
+   * labels name only the target.
+   * @default false
+   */
+  recordTypedText?: boolean
+  /** Where audits are kept: each Session's actions and each page's DOM recording, and the automatic GIFs under `gifs/`. */
   auditDir?: string
+  /**
+   * Most megabytes the audits and automatic GIFs take together; past it the oldest are deleted, when an audit starts
+   * or a GIF is written, until the rest fit. Recordings still being made are never deleted. Unset, nothing is deleted
+   * by size.
+   */
+  auditMaxMB?: number
+  /** Days an audit or automatic GIF is kept after its last action; unset, they are kept at any age. */
+  auditMaxDays?: number
   /** Where teach recordings are kept, one bundle per recording. */
   recordingsDir?: string
   /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */

@@ -5,7 +5,12 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { AuditLog } from './audit.ts'
+import { auditedTool } from './audit-tool.ts'
 import type { CredentialVault } from './credentials.ts'
+import { autoGifTool } from './gif-tool.ts'
+import type { SessionGifs } from './session-gifs.ts'
+import type { BrowserSettings } from './settings.ts'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Config, JobApplyConfig } from './config.ts'
 import { registerElementTools } from './element-tools.ts'
@@ -160,6 +165,38 @@ export class JobApplyUploads {
 
 }
 
+/** The shared browser's audit and automatic GIFs, as a restricted mount records its calls into them. */
+export interface JobBridgeRecording {
+  readonly audit: AuditLog
+  readonly settings: BrowserSettings
+  /** The automatic GIFs, when they are on. */
+  readonly gifs?: SessionGifs
+  /** Whether labels carry the typed text. */
+  readonly typed: boolean
+}
+
+/**
+ * Wrap a restricted tool so its calls go into the shared browser's audit and automatic GIFs, as the shared tools' do.
+ * A call is noted and framed on the tab it names or opens, never on the shared browser's active tab, which may be
+ * another Session's.
+ * @param definition - the tool as the shared browser registers it.
+ * @param browser - the shared browser.
+ * @param recording - the shared recordings, or nothing when the bridge carries none.
+ * @param log - the scope's logger.
+ * @returns the tool, recording its calls.
+ */
+function recordedJobTool(definition: ToolDefinition, browser: HeadlessBrowserSession, recording: JobBridgeRecording | undefined,
+  log: Context['logger']): ToolDefinition {
+  if (recording === undefined) return definition
+  const audited = auditedTool(definition, {
+    audit: recording.audit, settings: recording.settings, log, typed: recording.typed,
+    browser: { tabsState: () => [], auditTab: async (tab, audit) => { await browser.auditTab(tab, audit) } },
+  })
+  return recording.gifs === undefined
+    ? audited
+    : autoGifTool(audited, { gifs: recording.gifs, browser, activeTab: false, typed: recording.typed, log })
+}
+
 /**
  * Register a restricted set, shadowing and masking inherited browser tools in this scope.
  * @param ctx - the scoped preset mount.
@@ -168,7 +205,12 @@ export class JobApplyUploads {
  * @param bridge - shared owner profile, without access to shared tools.
  */
 export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: JobApplyConfig,
-  bridge: { readonly browser: HeadlessBrowserSession; readonly takeover: TakeoverState; readonly credentials: CredentialVault }): void {
+  bridge: {
+    readonly browser: HeadlessBrowserSession
+    readonly takeover: TakeoverState
+    readonly credentials: CredentialVault
+    readonly recording?: JobBridgeRecording
+  }): void {
   const uploads = new JobApplyUploads(restriction, config.maxUploadMB, ctx.logger)
   const inherited = ctx.tools.registeredNames().filter(name => name.startsWith('headless_browser_'))
   // This also refuses to mount at the application root. The preset’s own global-tool allowlist must omit inherited browser tools.
@@ -197,6 +239,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
     if (definition.name === 'headless_browser_upload') scoped['files'] = {
       type: 'array', items: { type: 'string' }, description: `Only ${Object.keys(restriction.uploadFiles).join(', ')}, a cover_letters/<name>.pdf/.docx path, or a dist/resumes/<id>/<name>.pdf path from job_resume_tailor.`,
     }
+    const recorded = recordedJobTool(definition, bridge.browser, bridge.recording, ctx.logger)
     const rawRequired = definition.parameters['required']
     const required = Array.isArray(rawRequired) ? rawRequired.filter((key: unknown): key is string => typeof key === 'string') : []
     registerTool(scope, {
@@ -228,7 +271,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
             ctx.emit('headless-browser/security', event)
           },
         })
-        const answer = await bridge.browser.runJob(owner, guard, () => definition.execute(isOpen ? { ...args, newTab: true } : args, exec))
+        const answer = await bridge.browser.runJob(owner, guard, () => recorded.execute(isOpen ? { ...args, newTab: true } : args, exec))
         return withRefusalHint(answer)
       },
     })

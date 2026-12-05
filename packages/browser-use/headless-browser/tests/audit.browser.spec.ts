@@ -1,9 +1,10 @@
 /**
  * REAL browser coverage of the audit recorder: a tab recorded for the audit
  * keeps its current document and the next one it loads as two rrweb streams
- * that each open with a full snapshot, masks a typed password, and stays out of
- * the page's own reach. Skips cleanly when Playwright has no Chromium for this
- * machine.
+ * that each open with a full snapshot, masks a typed password unless told to
+ * record typed text as it is, and stays out of the page's own reach; a real
+ * page's frames become a Session's automatic GIF. Skips cleanly when Playwright
+ * has no Chromium for this machine.
  */
 
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -13,9 +14,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
 import { Context } from '@deepseek-ai/cordis'
+import sharp from 'sharp'
 import { AuditLog } from '../src/audit.ts'
 import { ActionGuard } from '../src/guard.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
+import { SessionGifs } from '../src/session-gifs.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
 
@@ -29,7 +32,7 @@ const PAGES: Record<string, string> = {
 const closers: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(closers.splice(0).map(close => close())) })
 
-async function boot() {
+async function boot(options: { readonly recordTypedText?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-audit-live-'))
   const server: Server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -56,8 +59,13 @@ async function boot() {
     credentialsPath: join(root, 'credentials.json'),
     uploadDirs: [root],
     maxUploadMB: 25,
-  }, ctx.logger, new ActionGuard({ sensitiveActions: true }))
-  const audit = new AuditLog({ dir: join(root, 'audits'), log: ctx.logger })
+  }, ctx.logger, new ActionGuard({ sensitiveActions: true }), {
+    // A macOS run keeps Chromium off the login keychain.
+    launch: async (profile, launchOptions) => await chromium.launchPersistentContext(profile, {
+      ...launchOptions, args: ['--use-mock-keychain', '--password-store=basic'],
+    }),
+  })
+  const audit = new AuditLog({ dir: join(root, 'audits'), log: ctx.logger, recordTypedText: options.recordTypedText === true })
   closers.push(async () => {
     await browser.close()
     await audit.flush()
@@ -65,7 +73,7 @@ async function boot() {
     await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
     rmSync(root, { recursive: true, force: true })
   })
-  return { base: `http://127.0.0.1:${String(port)}`, browser, audit }
+  return { base: `http://127.0.0.1:${String(port)}`, browser, audit, root, ctx }
 }
 
 describe.skipIf(!AVAILABLE)('the audit recorder in a real page', () => {
@@ -99,5 +107,29 @@ describe.skipIf(!AVAILABLE)('the audit recorder in a real page', () => {
     // rrweb keeps a password field's length and masks its characters.
     expect(recorded).toContain('"text":"**************"')
     expect(recorded).not.toContain('hunter2-secret')
+  }, 120_000)
+
+  it('records a password field as typed when told to, and frames the page for a Session\'s automatic GIF', async () => {
+    const { base, browser, audit, root, ctx } = await boot({ recordTypedText: true })
+    const opened = await browser.open(`${base}/`)
+    await browser.auditTab(opened.tab, audit)
+    audit.note({ owner: 'session-2', tool: 'headless_browser_type', label: 'Type "hunter2-secret" into #password', tab: opened.tab })
+    await browser.fill({ selector: '#password' }, 'hunter2-secret')
+    await browser.fill({ selector: '#email' }, 'person@example.com')
+    // rrweb sends a field's last value when the focus moves on.
+    await browser.fill({ selector: '#password' }, 'hunter2-secret')
+    const gifs = new SessionGifs({ dir: join(root, 'gifs'), log: ctx.logger })
+    await gifs.capture('session-2', await browser.page(opened.tab), { label: 'Type into #email' })
+    await gifs.capture('session-2', await browser.page(opened.tab), { label: 'Click #next', point: { x: 20, y: 20 } })
+    await gifs.end('session-2', 'turn')
+    const [gif] = await gifs.list()
+    expect(await sharp(await gifs.read(gif?.id ?? '')).metadata()).toMatchObject({ format: 'gif', pages: 2 })
+    await vi.waitFor(async () => {
+      const [summary] = await audit.list()
+      const payload = await audit.read(summary?.id ?? '')
+      const recorded = JSON.stringify(Object.values(payload?.streams ?? {}).map(stream => stream.events))
+      expect(recorded).toContain('hunter2-secret')
+      expect(recorded).toContain('person@example.com')
+    }, { timeout: 10_000, interval: 250 })
   }, 120_000)
 })

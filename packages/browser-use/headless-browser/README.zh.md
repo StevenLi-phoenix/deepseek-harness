@@ -47,7 +47,11 @@ kind: "package-reference"
 | `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
 | `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
 | `auditMode` | `off` | 设为 `audit` 时记录 agent 的动作和它们碰过的页面的 DOM，供审计页回放；是 `headless_browser_set_config` 的起始默认值 |
-| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制 |
+| `autoGif` | `false` | 不经工具调用，把每个 Session 的浏览器动作存成 GIF，放在 `<auditDir>/gifs` |
+| `recordTypedText` | `false` | 原样记录输入的内容：审计录制流里的密码框值，以及审计标签和 GIF 帧标签里输入的文字 |
+| `auditDir` | `$DSH_HOME/data/headless-browser/audits` | 审计的存放位置：每个 Session 的动作和每个页面的 DOM 录制，自动 GIF 放在 `gifs/` 下 |
+| `auditMaxMB` | 无 | 审计和自动 GIF 合计最多占多少 MB；超出就先删最旧的。不设则不按大小删除 |
+| `auditMaxDays` | 无 | 审计或自动 GIF 在最后一个动作之后保留几天；不设则不按时间删除 |
 | `recordingsDir` | `$DSH_HOME/data/headless-browser/recordings` | 示范录制的存放位置，每段一个录制包 |
 | `transcribeBaseUrl` | `https://api.openai.com/v1` | 转写示范旁白的 OpenAI 兼容 API |
 | `transcribeModel` | `whisper-1` | 转写模型；它必须用带分段时间戳的 `verbose_json` 回答 |
@@ -123,7 +127,13 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 #### 审计回放
 
-`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签（从不含输入的文字），记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里，rrweb 会遮蔽密码框。一段录制流到 40 MB 就不再增长。
+`audit_mode` 设置为 `audit` 时（来自 `auditMode`，或由 `headless_browser_set_config` 设置），每次浏览器工具调用都先开始录制它所在的标签页，和 Claude in Chrome 的审计模式一样：rrweb 从此记录页面的 DOM，标签页之后加载的每个文档各成一段录制流。调用记录它的工具和一个标注目标的标签，记在发起它的 DSH Session 下；一个 Session 空闲 30 分钟后，下一次动作开始新的审计。录制器跑在隔离 world 里，页面自己的脚本既看不到也改不了它；它录的是 DOM 而不是像素，所以 canvas 和视频内容不在回放里。一段录制流到 40 MB 就不再增长。`jobApply` 挂载的调用记进共享浏览器的审计，记在它指定或打开的标签页上，归在 worker 的 Session 下。
+
+审计里有什么：被录制页面显示过的一切，包括 agent 或页面填进字段的值，存在 `auditDir` 下，任何能读这个目录的东西都能读到。`recordTypedText` 关闭时，rrweb 遮蔽密码框，标签只写目标；开启时，录制流里是原样输入的密码框值（包括 credential 工具填的），标签带上 `headless_browser_type` 输入的文字。
+
+`autoGif` 开启时，`headless_browser_gif` 会加帧的每个浏览器动作（打开、点击、输入、按键、悬停、拖拽、滚动、截图、上传、脚本、调整尺寸）在调用返回时再给它的标签页截一帧，加进它所属 Session 的自动 GIF，标记和那个工具画的一样；不调用任何工具，模型也读不到它。一个 Session 的帧截下就写到磁盘上，在它的一轮结束时、空闲五分钟后、每满 100 帧时以及插件关闭时，写成 `<auditDir>/gifs/<Session id>-<时间>.gif`，旁边一个 `.json` 写明 Session、起止时间和帧数；同一时间只合成一个 GIF。服务停下时没写出的帧在下次启动时写出，所以只会丢掉那一刻正在写的那一帧。GIF 拍的是当时的屏幕，页面显示什么它就有什么，`recordTypedText` 开启时标签带着输入的文字。审计页在每段审计旁列出它的 GIF，没有对应审计的 GIF 单独列出；`GET /headless-browser/audits/gifs` 和 `/headless-browser/audits/gif?id=…` 只回答主人。`headless_browser_gif` 照旧可用，用它自己的录制。
+
+`auditMaxMB` 给审计和自动 GIF 合计设上限：每次开始一段审计、写出一个 GIF 以及插件启动时，先删最旧的，直到剩下的放得下；还在录的审计或 GIF 不删。`auditMaxDays` 在同样的时刻按时间删除。两个都不设时，主人不动手就什么都不删。关掉一种录制只要在插件配置里改一行：`auditMode: off` 或 `autoGif: false`。
 
 接管页上的「审计回放」链接打开 `GET /headless-browser/audits`：按时间倒序列出审计和每段经过的站点，选中一段后逐段回放，旁边是它的动作，点一个动作就跳到回放里对应的时刻。`GET /headless-browser/audits/list`、`/headless-browser/audits/session?id=…` 只回答主人，`POST /headless-browser/audits/delete?id=…` 也一样，它删除一段审计以及没有其他审计用到的录制流。
 
@@ -283,6 +293,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/audit-tool.ts`](src/audit-tool.ts) | 录制工具调用所在标签页、并把调用记在其 Session 下的包装 |
 | [`src/audit-routes.ts`](src/audit-routes.ts) | 审计页的路由：列表、单段审计、删除、rrweb 播放器 |
 | [`src/audit-page.ts`](src/audit-page.ts) | 审计页 |
+| [`src/session-gifs.ts`](src/session-gifs.ts) | 每个 Session 的自动 GIF：磁盘上的帧、写出、恢复，以及保留上限看到的它们 |
 | [`src/teach.ts`](src/teach.ts) | 示范录制：四条轨道、截帧、旁白分段、转写、录制包 |
 | [`src/teach-capture.ts`](src/teach-capture.ts) | 页面里捕获人的动作，并给每个元素一个持久指针 |
 | [`src/teach-routes.ts`](src/teach-routes.ts) | 接管页的示范录制路由：开始、结束、状态、音频 |
@@ -471,11 +482,11 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标，从不标注输入的文字；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。
+`headless_browser_gif`（`action`：`start_recording`、`stop_recording`、`export` 或 `clear`，沿用 Claude in Chrome 的名字；`tab`、`filename`、`x`、`y`，`clickIndicators`、`dragPaths`、`actionLabels`、`progressBar`、`watermark` 五个开关，省略时都开启，以及 `quality`，1 最精细、30 最粗，省略时为 10）把浏览器的动作录成动图 GIF，和 Claude in Chrome 的 gif_creator 一样。`start_recording` 为整个浏览器开始一段录制，先截一帧页面；之后每个成功的浏览器动作（包括批量里的步骤）都添一帧它作用的页面，标注动作和目标（`recordTypedText` 开启时也标注输入的文字）；`stop_recording` 结束录制并截最后一帧。`export` 在每个点击位置画橙色圆圈，沿每次拖拽画红色箭头，再画标签和进度条，把帧合成循环 GIF（最宽 800 像素；每帧显示到下一个动作为止，介于半秒和三秒之间，最后一帧停两秒）存进 `snapshotDir`，回答 `{ "action": "export", "recording": false, "frames": 5, "path": "…/run.gif", "bytes": 48213 }`；带 `x` 和 `y` 时还把 GIF 拖放到页面上那个点，这个点按点击来判断。一段录制最多保留 100 帧，超出的动作数记在 `dropped` 里；`clear` 丢弃录制。用户持有控制权时，回答交还控制的错误。`autoGif` 开启时，它的描述还写明自动 GIF 所在的目录，主人要时 agent 能把它发过去。
 
 #### Token 影响
 
-挂载本包的作用域里，每次请求多一个工具定义；结果是一个短对象，帧本身从不进入上下文。
+挂载本包的作用域里，每次请求多一个工具定义，`autoGif` 开启时长约 60 个 token；结果是一个短对象，帧本身从不进入上下文。自动 GIF 和审计不给任何请求增加内容。
 
 #### KV Cache 影响
 
@@ -519,7 +530,8 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **下载在完成后才检查** —— 大小上限针对完成的文件，所以很大的下载在完成或两分钟限制把它取消之前，仍占用浏览器的临时目录；保活项离屏页面的下载不保留。
 - **旁白需要安全页面和 key** —— 浏览器只给 HTTPS 或 localhost 页面麦克风权限；其他情况下录制只有动作、没有旁白。转写会把音频发到 `transcribeBaseUrl`；`transcribeKeyEnv` 里没有 key 时转写失败，设好 key 后用 `headless_browser_retranscribe_recording` 重新转写。
 - **示范捕获脚本留在页面里** —— 录制结束后，捕获脚本仍装在它到过的页面里，录制器丢弃它之后发来的内容；新页面或浏览器重启后就没有了。
-- **审计一直保留到删除** —— 审计页一次删除一段，没有自动过期，所以长期开着审计模式会让 `auditDir` 一直增长，直到主人在那里删除审计。
+- **不设上限时录制一直保留到删除** —— 没有 `auditMaxMB` 或 `auditMaxDays` 就不会过期，所以长期开着审计模式或 `autoGif` 会让 `auditDir` 一直增长，直到主人在那里删除审计；上限在开始审计或写出 GIF 时检查，还在录的内容在结束前可以超过它。
+- **自动 GIF 的帧跟在调用之后** —— 帧在调用返回时截取，调用不等它，所以紧接着开始的步骤（批量里的下一步）可能出现在帧里。
 - **取消等待时当前检查会先跑完** —— 取消页面等待后不再开始新的检查，但页面里正在运行的检查会先跑完，最多 40 秒。检查只读顶层页面，不读嵌入的 frame。
 - **支持的是无头模式** —— `headless: false` 需要已登录的桌面会话；服务账号开不了窗口。
 - **拒绝就是拒绝** —— 身份只改浏览器怎么描述自己，不改站点怎么判断：按地址、profile 或请求本身打分的站点仍然可以拒绝这个页面，本包不应答任何挑战。

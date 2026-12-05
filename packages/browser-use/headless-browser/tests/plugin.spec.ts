@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chromium } from 'playwright-core'
 import { WebSocket, type RawData } from 'ws'
@@ -24,6 +25,7 @@ import * as headlessBrowser from '../src/index.ts'
 import { KeepaliveService, type KeepaliveEvent } from '../src/keepalive.ts'
 import { AUDITS_PATH, CREDENTIALS_PATH, LIVE_PATH, PAGE_PATH, STATUS_PATH, TEACH_PATH } from '../src/paths.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
+import { SessionGifs } from '../src/session-gifs.ts'
 
 const AVAILABLE = existsSync(chromium.executablePath())
 
@@ -229,6 +231,43 @@ function originOf(app: Mounted): string {
   if (app.origin === undefined) throw new Error('this mount has no Web server')
   return app.origin
 }
+
+describe('headless-browser plugin recordings', () => {
+  it('writes out a GIF an earlier run left, lists it beside the audits, ends a Session\'s GIF with its turn, and shares the recordings with job mounts', async () => {
+    const frame = await sharp({ create: { width: 64, height: 40, channels: 3, background: '#336699' } }).jpeg().toBuffer()
+    const end = vi.spyOn(SessionGifs.prototype, 'end')
+    const app = await mount({
+      web: true,
+      config: root => ({ autoGif: true, recordTypedText: true, auditDir: join(root, 'audits'), auditMaxMB: 64 }),
+      prepare: (root) => {
+        const left = join(root, 'audits', 'gifs', 'session-old-1.frames')
+        mkdirSync(left, { recursive: true })
+        writeFileSync(join(left, 'segment.json'), JSON.stringify({ owner: 'session-old', startedAt: Date.now() }))
+        writeFileSync(join(left, '0000.jpg'), frame)
+        writeFileSync(join(left, 'actions.jsonl'), `${JSON.stringify({ index: 0, at: Date.now(), action: { label: 'Click #go' } })}\n`)
+      },
+    })
+    const origin = originOf(app)
+    await vi.waitFor(async () => {
+      expect(await (await fetch(`${origin}${AUDITS_PATH}/gifs`)).json()).toEqual([expect.objectContaining({ id: 'session-old-1', owner: 'session-old', end: 'restart' })])
+    }, { timeout: 10_000 })
+    expect((await fetch(`${origin}${AUDITS_PATH}/gif?id=session-old-1`)).headers.get('content-type')).toBe('image/gif')
+    expect(app.ctx.tools.get('headless_browser_gif')?.description).toContain(`saved as GIFs in ${join(app.root, 'audits', 'gifs')}`)
+    expect(app.ctx.headlessBrowserJobBridge.recording).toMatchObject({ typed: true, gifs: expect.any(SessionGifs) as SessionGifs })
+    app.ctx.emit('agent/status', { agent: { session: { id: 'session-new' } }, status: 'running' } as never)
+    app.ctx.emit('agent/status', { agent: { session: { id: 'session-new' } }, status: 'idle' } as never)
+    expect(end.mock.calls).toEqual([['session-new', 'turn']])
+    end.mockRestore()
+  })
+
+  it('records nothing and offers the GIF tool as before when only an age bound is set', async () => {
+    const app = await mount({ web: false, config: root => ({ auditDir: join(root, 'audits'), auditMaxDays: 30 }) })
+    expect(app.ctx.tools.get('headless_browser_gif')?.description).not.toContain('saved as GIFs')
+    expect(app.ctx.headlessBrowserJobBridge.recording).toMatchObject({ typed: false })
+    expect(app.ctx.headlessBrowserJobBridge.recording?.gifs).toBeUndefined()
+    expect(existsSync(join(app.root, 'audits'))).toBe(false)
+  })
+})
 
 describe('headless-browser plugin', () => {
   it('registers the model tools and the take-over routes, and removes both when the plugin is disposed', async () => {
