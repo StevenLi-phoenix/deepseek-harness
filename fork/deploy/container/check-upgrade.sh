@@ -134,10 +134,12 @@ done
 case "$url" in
   '') exit 0 ;;
   */api/session/list)
-    # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running.
+    # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running; a
+    # Session with a parent has origin `subagent`, as the job and subagent workers do.
     if [ -f "$FAKE/sessions" ]; then
       python3 -c 'import json,sys
-items = [dict({"sessionId": i, "running": True, "projections": {"values": {"agentPreset": p}}}, **({} if parent == "-" else {"parentSessionId": parent}))
+items = [dict({"sessionId": i, "running": True, "projections": {"values": {"agentPreset": p}}},
+              **({"origin": "schedule"} if parent == "-" else {"parentSessionId": parent, "origin": "subagent"}))
          for i, parent, p in (line.split() for line in open(sys.argv[1]) if line.strip())]
 print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/sessions"
       exit 0
@@ -158,14 +160,24 @@ print(json.dumps({"result": {"ok": True, "value": {"items": items}}}))' "$FAKE/s
       failed) echo '{"result":{"ok":true,"value":{"application":"failed","failure":"Cannot find module wechat/lib/chunk.js"}}}' ;;
     esac
     ;;
-  # A prompt is recorded as `prompt <session> <request id> <mode> <text>`; a Session listed in $FAKE/prompt-fails refuses it.
-  */api/session/prompt)
+  # A prompt is recorded as `prompt <session> <request id> <mode> <text>` (`subprompt …` through the subagent route). As in
+  # the real API, session/prompt refuses a subagent Session; a Session listed in $FAKE/prompt-fails refuses it; one listed in
+  # $FAKE/prompt-later answers gateway/internal once, as a process that is not ready yet would.
+  */api/session/prompt | */api/subagents/prompt)
+    route=prompt
+    [[ "$url" != */subagents/prompt ]] || route=subprompt
     python3 -c 'import json,sys
 r = json.loads(sys.argv[1])["payload"]["args"]["request"]
-print("prompt", r["sessionId"], r["requestId"], r["mode"], r["content"][0]["text"].replace("\n", " "))' "$data" >>"$FAKE/calls"
-    sid=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["payload"]["args"]["request"]["sessionId"])' "$data")
-    if grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
+print(sys.argv[2], r.get("sessionId") or r.get("childSessionId"), r["requestId"], r.get("mode") or r.get("delivery"), r["content"][0]["text"].replace("\n", " "))' "$data" "$route" >>"$FAKE/calls"
+    sid=$(python3 -c 'import json,sys; r = json.loads(sys.argv[1])["payload"]["args"]["request"]; print(r.get("sessionId") or r.get("childSessionId"))' "$data")
+    if [ "$route" = prompt ] && awk -v id="$sid" '$1 == id && $2 != "-" { found = 1 } END { exit !found }' "$FAKE/sessions" 2>/dev/null; then
+      echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"owned by subagent routing"}}}'
+    elif grep -qxF "$sid" "$FAKE/prompt-fails" 2>/dev/null; then
       echo '{"result":{"ok":false,"error":{"code":"session/agent-busy","message":"busy"}}}'
+    elif grep -qxF "$sid" "$FAKE/prompt-later" 2>/dev/null; then
+      grep -vxF "$sid" "$FAKE/prompt-later" >"$FAKE/prompt-later.next" || true
+      mv "$FAKE/prompt-later.next" "$FAKE/prompt-later"
+      echo '{"result":{"ok":false,"error":{"code":"gateway/internal","message":"restoring"}}}'
     else
       echo '{"result":{"ok":true,"value":{"accepted":true}}}'
     fi
@@ -496,8 +508,9 @@ unchanged unwritable
 cut_sessions() { printf 'root-a - unattended\nchild-b root-a job-worker\nchild-c idle-parent subagent\nwe!rd - unattended\n' >"$FAKE/sessions"; }
 line_of() { grep -n -- "$1" "$FAKE/calls" | head -n 1 | cut -d: -f1; }
 
-# The turns still running when the wait for turns ends are prompted to continue after the healthy restart: the root and the
-# child whose parent kept running, not the child of a cut root, never a Session whose id cannot be read back.
+# The turns still running when the wait for turns ends are prompted to continue after the healthy restart: the root through
+# session/prompt and the child whose parent was idle through subagents/prompt (session/prompt refuses subagents), not the
+# child of a cut root, never a Session whose id cannot be read back.
 reset
 cut_sessions
 write_request "$NEW"
@@ -506,7 +519,9 @@ serve resume DRAIN_S=0
 [ "$(result cut)" = 'root-a,child-b,child-c,-' ] || fail "the result must list every cut Session (got '$(result cut)')"
 [ "$(result resumed)" = 'root-a,child-c' ] && [ "$(result left-to-parent)" = child-b ] && [ "$(result not-resumed)" = '-:unreadable-id' ] \
   || fail "the root and the orphan child must be resumed, the cut root's child left to it: $(grep -E '^(resumed|left|not)' "$VOL/.dsh/upgrade/result" | tr '\n' ' ')"
-[ "$(count '^prompt ')" = 2 ] && ! called '^prompt child-b' || fail "each resumable Session must be prompted exactly once"
+[ "$(count '^prompt ')" = 1 ] && [ "$(count '^subprompt ')" = 1 ] && ! called 'prompt child-b' && ! called '^prompt child-c' \
+  || fail "each resumable Session must be prompted exactly once, a subagent through the subagent route"
+grep -q '^subprompt child-c untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a subagent's resumption must be a queued subagent delivery"
 [ "$(line_of '^prompt root-a')" -gt "$(line_of 'systemctl restart')" ] || fail "the Sessions must be prompted after the restart"
 grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*部署重启打断' "$FAKE/calls" || fail "a resumption must be a queued prompt that turn-taint reads as untrusted, saying why"
 titles | grep -q '重启打断了 4 个回合.*已让 2 个会话' || fail "the report must say how many turns were cut and resumed: $(titles)"
@@ -522,6 +537,14 @@ serve resume-refused DRAIN_S=0
 [ "$(result outcome)" = deployed ] && [ "$(result not-resumed)" = 'root-a:session/agent-busy,-:unreadable-id' ] && [ "$(result resumed)" = child-c ] \
   || fail "a refused prompt must be reported with its reason, and the others still resumed"
 
+# A process that cannot take the prompt yet is asked again, within the bound.
+reset
+cut_sessions
+echo child-c >"$FAKE/prompt-later"
+write_request "$NEW"
+serve resume-later DRAIN_S=0 RESUME_RETRY_S=0
+[ "$(result resumed)" = 'root-a,child-c' ] && [ "$(count '^subprompt child-c')" = 2 ] || fail "a prompt answered gateway/internal must be tried again"
+
 # After a rollback the cut Sessions continue on the old revision, once; when nothing comes back, none is prompted.
 reset
 cut_sessions
@@ -529,7 +552,7 @@ echo "$NEW" >"$FAKE/broken"
 write_request "$NEW"
 serve resume-rollback DRAIN_S=0
 [ "$(result outcome)" = rolled-back ] && [ "$(result resumed)" = 'root-a,child-c' ] || fail "a rollback must resume the cut Sessions on the old revision"
-[ "$(count '^prompt ')" = 2 ] && [ "$(line_of '^prompt ')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
+[ $(($(count '^prompt ') + $(count '^subprompt '))) = 2 ] && [ "$(line_of '^prompt root-a')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
   || fail "the Sessions must be prompted once, after the rollback's restart"
 
 reset
@@ -537,7 +560,7 @@ cut_sessions
 printf '%s\n%s\n' "$NEW" "$OLD" >"$FAKE/broken"
 write_request "$NEW"
 serve resume-down DRAIN_S=0
-[ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' \
+[ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' && ! called '^subprompt ' \
   || fail "a service that does not come back must prompt nothing and say so"
 
 # --- The live build ---

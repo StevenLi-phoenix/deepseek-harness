@@ -95,9 +95,10 @@ drain_turns() {
   done
 }
 
-# Append to <file> the Sessions whose turns run now, which the coming restart ends, as `<session id> <parent id or -> <preset>`
-# lines; a Session already listed stays listed once. The ids are the process's own Remote API answer; a Session whose id holds
-# other characters than letters, digits and `_.:-` is listed under the id `-` and is never prompted. usage: record_cut <file>
+# Append to <file> the Sessions whose turns run now, which the coming restart ends, as
+# `<session id> <parent id or -> <preset> <root|subagent>` lines; a Session already listed stays listed once. The ids are the
+# process's own Remote API answer; a Session whose id holds other characters than letters, digits and `_.:-` is listed under
+# the id `-` and is never prompted. usage: record_cut <file>
 record_cut() {
   api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
 import json, re, sys
@@ -119,6 +120,7 @@ with open(path, "a") as out:
         parent = str(item.get("parentSessionId") or "-")
         parent = parent if parent == "-" or ID.fullmatch(parent) else "-"
         preset = re.sub(r"[^A-Za-z0-9_.-]", "", str(((item.get("projections") or {}).get("values") or {}).get("agentPreset") or ""))[:32]
+        kind = "subagent" if item.get("origin") == "subagent" else "root"
         if not ID.fullmatch(sid):
             unreadable += 1
             if unreadable <= 0:
@@ -126,34 +128,31 @@ with open(path, "a") as out:
             sid = "-"
         elif sid in known:
             continue
-        out.write("%s %s %s\n" % (sid, parent, preset or "?"))
+        out.write("%s %s %s %s\n" % (sid, parent, preset or "?", kind))
         known.add(sid)' "$1" || log "could not list the running turns before the restart"
 }
 
-# What a resumed Session is told. It arrives as a prompt that turn-taint reads as `peer:dsh-upgrade`, never as the owner's
-# (the deploy cannot know whose the cut turn was), so a resumed turn has no owner-only rights the cut one may have had.
+# What a resumed Session is told. On a root Session it arrives as a prompt that turn-taint reads as `peer:dsh-upgrade`, never
+# as the owner's (the deploy cannot know whose the cut turn was); a subagent's turn takes its origin from its parent, never
+# from this prompt. Either way a resumed turn has no owner-only rights the cut one may have had.
 RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的部署重启打断了，进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
 
-# Prompt each Session in <file> to continue the turn the restart ended. A child whose parent was cut too is left to the parent,
-# which sees its subagent or job fail in its own log and dispatches again, so the same work does not start twice; every other
-# Session, a child whose parent kept running included, is prompted once, in queue mode. Sets RESUME_NOTE (one sentence for the
-# report) and RESUME_DETAIL (`cut=`, `resumed=`, `left-to-parent=`, `not-resumed=<id>:<reason>` lines). Best effort: a
-# failure is reported, never retried. usage: resume_cut <file>
-# shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
-resume_cut() {
-  local sid parent preset ids=' ' presets='' resumed='' left='' failed='' response verdict cut=0 ok=0
-  RESUME_NOTE='' RESUME_DETAIL=''
-  [ -s "$1" ] || return 0
-  while read -r sid parent preset; do ids+="$sid "; done <"$1"
-  while read -r sid parent preset; do
-    cut=$((cut + 1))
-    presets+="${presets:+ }$preset"
-    if [ "$sid" = - ]; then failed+="${failed:+,}-:unreadable-id"; continue; fi
-    if [ "$parent" != - ] && [[ "$ids" == *" $parent "* ]]; then left+="${left:+,}$sid"; continue; fi
-    response=$(api session/prompt "$(/usr/bin/python3 -I -c 'import json, sys, uuid
-print(json.dumps({"request": {"requestId": "untrusted:dsh-upgrade:%s" % uuid.uuid4(), "sessionId": sys.argv[1], "mode": "queue",
-    "content": [{"type": "text", "text": sys.argv[2]}]}}))' "$sid" "$RESUME_TEXT")" 2>/dev/null </dev/null) || response=
-    verdict=$(printf '%s' "$response" | /usr/bin/python3 -I -c '
+# Prompt one cut Session to continue and print `ok` or the refusal's code: a root through `session/prompt`, a subagent through
+# `subagents/prompt` (session/prompt refuses subagent Sessions; the subagent route delivers through the child's creation root).
+# An answer that means the process is not ready to take it (no answer, `gateway/internal`, `subagent/delivery-unavailable`,
+# `session/writer-held`) is tried again, RESUME_TRIES times in all, RESUME_RETRY_S apart. usage: resume_one <id> <root|subagent>
+resume_one() {
+  local sid=$1 kind=$2 try=1 method=session/prompt body verdict
+  [ "$kind" != subagent ] || method=subagents/prompt
+  while :; do
+    body=$(/usr/bin/python3 -I -c 'import json, sys, uuid
+request = {"requestId": "untrusted:dsh-upgrade:%s" % uuid.uuid4(), "content": [{"type": "text", "text": sys.argv[3]}]}
+if sys.argv[2] == "subagent":
+    request.update(childSessionId=sys.argv[1], delivery="queue")
+else:
+    request.update(sessionId=sys.argv[1], mode="queue")
+print(json.dumps({"request": request}))' "$sid" "$kind" "$RESUME_TEXT")
+    verdict=$({ api "$method" "$body" 2>/dev/null </dev/null || true; } | /usr/bin/python3 -I -c '
 import json, re, sys
 try:
     result = json.load(sys.stdin)["result"]
@@ -164,6 +163,39 @@ if result.get("ok"):
 error = result.get("error")
 code = error.get("code") if isinstance(error, dict) else None
 print(re.sub(r"[^A-Za-z0-9_./-]", "", str(code or "refused"))[:60] or "refused")')
+    case "$verdict" in
+      no-answer | gateway/internal | subagent/delivery-unavailable | session/writer-held)
+        if [ "$try" -lt "${RESUME_TRIES:-3}" ]; then
+          log "resuming $sid ($method): $verdict; trying again in ${RESUME_RETRY_S:-15}s" >&2
+          try=$((try + 1))
+          sleep "${RESUME_RETRY_S:-15}"
+          continue
+        fi
+        ;;
+    esac
+    log "resuming $sid ($method): $verdict" >&2
+    printf '%s' "$verdict"
+    return 0
+  done
+}
+
+# Prompt each Session in <file> to continue the turn the restart ended. A child whose parent was cut too is left to the parent,
+# which sees its subagent or job end in its own log and dispatches again, so the same work does not start twice; every other
+# Session, a child whose parent was idle included, is prompted (resume_one), in queue mode. Sets RESUME_NOTE (one sentence for
+# the report) and RESUME_DETAIL (`cut=`, `resumed=`, `left-to-parent=`, `not-resumed=<id>:<reason>` lines). Best effort: a
+# refusal is reported, not retried. usage: resume_cut <file>
+# shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
+resume_cut() {
+  local sid parent preset kind ids=' ' presets='' resumed='' left='' failed='' verdict cut=0 ok=0
+  RESUME_NOTE='' RESUME_DETAIL=''
+  [ -s "$1" ] || return 0
+  while read -r sid parent preset kind; do ids+="$sid "; done <"$1"
+  while read -r sid parent preset kind; do
+    cut=$((cut + 1))
+    presets+="${presets:+ }$preset"
+    if [ "$sid" = - ]; then failed+="${failed:+,}-:unreadable-id"; continue; fi
+    if [ "$parent" != - ] && [[ "$ids" == *" $parent "* ]]; then left+="${left:+,}$sid"; continue; fi
+    verdict=$(resume_one "$sid" "${kind:-root}" </dev/null)
     if [ "$verdict" = ok ]; then
       resumed+="${resumed:+,}$sid"
       ok=$((ok + 1))
