@@ -1,0 +1,136 @@
+# service-ops allow-list and deploy recipes (installed on the mini at /Users/Shared/service-ops/services.toml, owned by
+# the owner's account and read-only to the service user; RUNBOOK "Operating the mini's services from the container").
+# A service listed under [services] takes status, logs and restart; one with `repo` also takes deploy. A deploy fetches
+# the repo's `url`, accepts a commit on `branch` or a descendant of it, checks it out in `checkout` (default
+# <work_dir>/src/<repo id>), runs `recipe` there with bash `set -euo pipefail` (env SRC = the checkout, SHA = the
+# commit, HOME = the service user's home), restarts `services` in order, and waits for each one's health. An empty
+# recipe means the checkout is the code the services run. Nothing here is read from the repository being deployed.
+#
+# health: an http URL that must answer 2xx; "ams" = AMS's own health check says healthy; "running" = AMS says running.
+# Every check also needs the process up for settle_s seconds; a restart or deploy waits health_wait_s for it.
+
+[unit]
+ams = "/Users/dsh-runtime/ams/.venv/bin/ams"
+ams_state_dir = "/Users/dsh-runtime/.ams"
+ams_log = "/Users/dsh-runtime/logs/ams.err.log"
+home = "/Users/dsh-runtime"
+path = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+work_dir = "/Users/dsh-runtime/opt/service-ops"
+log_lines = 200
+
+# ---------------------------------------------------------------------------------------------------------- repos
+
+[repos.autocut]
+url = "https://github.com/StevenLi-phoenix/autocut.git"
+# The deploy copy runs this branch; GitHub's main is an ancestor of it.
+branch = "feat/dsh-integration"
+services = ["autocut-worker"]
+timeout_s = 900
+recipe = '''
+DEST=/Users/Shared/ams-apps/autocut
+rsync -rlpc --delete \
+  --exclude /.git --exclude /.venv --exclude /bin --exclude /ingest.env --exclude /worker.env --exclude '/.worker.env*' \
+  --exclude /logs --exclude /tests --exclude /evals --exclude /fixtures --exclude __pycache__ --exclude '*.pyc' \
+  --exclude '*.bak.*' --exclude .pytest_cache \
+  "$SRC/" "$DEST/"
+export UV_PYTHON_INSTALL_DIR=/Users/Shared/ams-apps/python UV_PYTHON_PREFERENCE=only-managed
+uv pip install --python "$DEST/.venv/bin/python" --reinstall-package autocut --compile-bytecode "$DEST"
+chmod -R a+rX "$DEST" 2>/dev/null || true
+'''
+
+[repos.kaorou]
+url = "https://github.com/StevenLi-phoenix/translate_upload_yt_bilibili.git"
+branch = "main"
+# kaorou-daemon drains on SIGTERM (a burn in flight finishes first), so its restart can take minutes.
+services = ["kaorou-api", "kaorou-daemon", "kaorou-cookies"]
+timeout_s = 1200
+recipe = '''
+DEST=/Users/Shared/ams-apps/kaorou
+web_dist=()
+if ! (cd "$SRC/web" && pnpm install --frozen-lockfile --ignore-scripts && pnpm build); then
+  echo "WARN: web build failed; the panel keeps serving the previous dist"
+  web_dist=(--exclude /web/dist)
+fi
+rsync -rlpc --delete ${web_dist[@]+"${web_dist[@]}"} \
+  --exclude .git --exclude .venv --exclude .env --exclude '.env.bak.*' --exclude 'cookies.json*' \
+  --exclude message_token.txt --exclude qrcode.png --exclude download.log --exclude '*.bak.*' \
+  --exclude web/node_modules --exclude tests --exclude __pycache__ --exclude '*.pyc' \
+  "$SRC/" "$DEST/"
+cd "$DEST"
+UV_PYTHON_INSTALL_DIR=/Users/Shared/ams-apps/python UV_PYTHON_PREFERENCE=only-managed \
+  uv sync --frozen --no-dev --extra face-censor --compile-bytecode --python 3.13
+'''
+
+# DSH's helpers on the mini (journal-gate) run straight from this sparse checkout of the fork (fork/deploy only).
+[repos.dsh-helpers]
+url = "https://github.com/StevenLi-phoenix/deepseek-harness.git"
+branch = "main"
+checkout = "/Users/dsh-runtime/opt/dsh-helpers"
+services = ["journal-gate"]
+timeout_s = 600
+recipe = ''
+
+# ------------------------------------------------------------------------------------------------------- services
+
+[services.autocut-worker]
+repo = "autocut"
+health = "http://127.0.0.1:8102/health"
+settle_s = 5
+health_wait_s = 120
+
+[services.kaorou-api]
+repo = "kaorou"
+health = "http://127.0.0.1:8096/healthz"
+settle_s = 5
+health_wait_s = 240
+
+[services.kaorou-daemon]
+repo = "kaorou"
+health = "running"
+settle_s = 15
+health_wait_s = 900
+
+[services.kaorou-cookies]
+repo = "kaorou"
+health = "running"
+settle_s = 10
+health_wait_s = 60
+
+[services.journal-gate]
+repo = "dsh-helpers"
+health = "running"
+settle_s = 20
+health_wait_s = 90
+
+# No GitHub remote yet, or no deploy recipe on this list yet: status, logs and restart only.
+
+[services.asr]
+health = "http://127.0.0.1:8099/health"
+health_wait_s = 300
+
+[services.bili-svc]
+health = "http://127.0.0.1:8097/healthz"
+health_wait_s = 120
+
+# /health answers 503 while memory is short by design, so a restart counts once the process is running.
+[services.digest-llm]
+health = "running"
+settle_s = 10
+health_wait_s = 60
+
+[services.kaorou-potoken]
+health = "http://127.0.0.1:4416/ping"
+health_wait_s = 60
+
+[services.orm-tile-cache]
+health = "http://127.0.0.1:8103/healthz"
+health_wait_s = 60
+
+[services.intake]
+health = "http://127.0.0.1:18090/healthz"
+health_wait_s = 60
+
+[services.ams-watch]
+health = "running"
+settle_s = 20
+health_wait_s = 90
