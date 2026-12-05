@@ -33,8 +33,11 @@
   en: e5cd2097500a9027
   zh: 3ecae388f839c944
 /deepseek-ai-dsh-goal/use-this-package/observing-a-goal:
-  en: 3074e4c76de81d22
-  zh: 10134afe344dafb3
+  en: 61f8e2a0d24cf376
+  zh: 8020ee0fccd7e4c4
+/deepseek-ai-dsh-goal/use-this-package/completion-checks:
+  en: 4e26a7d1101c615c
+  zh: 850bfab7e8a2194d
 /deepseek-ai-dsh-goal/understand-the-implementation:
   en: 592af7e68423bd1c
   zh: 9b1f08393db1b14e
@@ -66,8 +69,8 @@
   en: 5fcc49f70cf6604d
   zh: 39a3ba8fcdfba009
 /deepseek-ai-dsh-goal/known-limitations-and-deferred-work:
-  en: c116ddcdd86c93df
-  zh: aa0430d35e8604ff
+  en: 04d92ffec5666772
+  zh: 3b448c6fcfe00e02
 /deepseek-ai-dsh-goal/known-limitations-and-deferred-work/dev-note:
-  en: 0b672d0c3b09cd5d
-  zh: 8f5d79353a6e5d63
+  en: 11402e76b4463081
+  zh: bd7baed53326dbda

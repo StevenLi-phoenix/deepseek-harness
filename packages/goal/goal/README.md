@@ -82,6 +82,10 @@ view.roundsStarted, view.maxGoalRounds // continuation progress
 view.activation                        // 'armed' | 'disarmed' — not persisted
 ```
 
+### Completion checks
+
+A plugin can make its own data, not a model's or a person's word, decide when a goal it owns is done. `ctx.goals.registerCompletionCheck({ name, evaluate })` returns the disposer; call it inside `ctx.effect()`. A check registered under a name in use takes its place until it is disposed, so a reloaded plugin and its retiring copy never judge a goal twice. `evaluate(agent, goal)` runs synchronously and returns `undefined` for a goal it does not own, or a verdict: `{ outstanding: false, summary }`, or `{ outstanding: true, summary, continuation }`, where `continuation` lists the work for the model. While an owning check reports outstanding work, `complete` fails with `GOAL_COMPLETION_REFUSED` and the summary, whoever calls it (the model's `update_goal`, the Remote API, a plugin); a check that throws counts as outstanding work. `ctx.goals.evaluateCompletion(agent)` returns the combined verdict of every owning check, which `dsh-goal-round-driver` uses to complete the goal itself and to put the outstanding work into its next round.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -156,7 +160,7 @@ These limits define when the goal service is a poor fit or needs special care. T
 
 - **State, not scheduling** — this package does not decide when an armed goal continues, retry abnormal failures, or cancel an active turn; those policies belong to consumer packages such as `dsh-goal-round-driver`.
 - **Round-count budget only** — `maxGoalRounds` does not meter tokens, currency, wall time, or provider quotas.
-- **No independent evaluator** — the caller that records completion or blocking is authoritative; evaluator-backed certification is deferred to a separate policy layer.
+- **Completion is judged only where a check exists** — a goal no completion check owns completes on its caller's word, and blocking is always the caller's word.
 - **One current goal** — parallel objectives and a separate goal database are intentionally absent; history remains available in the session log after replacement or clear.
 - **Trusted in-process producers** — a plugin with direct `Session` access can append counterfeit `goal/change` data. Strict replay detects malformed or inconsistent records and leaves goal access failed at that record until the log is repaired; this is integrity detection, not plugin isolation.
 
@@ -166,6 +170,6 @@ These limits define when the goal service is a poor fit or needs special care. T
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-This Dev Note is working context for maintainers; it is explicitly non-authoritative. Open, undecided directions: an always-visible goal context plugin for deployments that want the objective in every model request, and evaluator-backed certification of completion and blocking claims.
+This Dev Note is working context for maintainers; it is explicitly non-authoritative. Open, undecided directions: an always-visible goal context plugin for deployments that want the objective in every model request, and evaluator-backed certification of blocking claims.
 
 </details>

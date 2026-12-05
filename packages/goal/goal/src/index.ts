@@ -43,6 +43,8 @@ import type {
 import type {
   GoalChangeMeta,
   GoalChanged,
+  GoalCheckVerdict,
+  GoalCompletionCheck,
   GoalClearChangeMeta,
   GoalOperation,
   GoalSnapshotChangeMeta,
@@ -243,6 +245,8 @@ export class GoalService extends TypertRemoteService {
 
   private readonly resolved: ResolvedConfig
   private readonly runtimeStates = new WeakMap<Session, GoalRuntimeState>()
+  /** Registered checks by name; a name registered again (a reloaded plugin beside its retiring copy) uses the newest. */
+  private readonly checks = new Map<string, GoalCompletionCheck[]>()
 
   private goalProjectionHandle!: ProjectionHandle<GoalProjectionState>
 
@@ -385,13 +389,55 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
-   * Mark a current non-complete goal complete and disarm it.
+   * Register a completion check for the goals it recognizes. Call it inside `ctx.effect()` so the check leaves with
+   * the plugin that registered it. A check registered under a name already in use takes its place until disposed,
+   * so a reloaded plugin and its retiring copy never judge a goal twice.
+   * @param check - the check.
+   * @returns the disposer that removes this registration.
+   */
+  registerCompletionCheck(check: GoalCompletionCheck): () => void {
+    const registered = this.checks.get(check.name) ?? []
+    registered.push(check)
+    this.checks.set(check.name, registered)
+    return () => {
+      const current = this.checks.get(check.name) ?? []
+      const rest = current.filter(entry => entry !== check)
+      if (rest.length === 0) this.checks.delete(check.name)
+      else this.checks.set(check.name, rest)
+    }
+  }
+
+  /**
+   * Judge the current goal with every registered completion check that owns it. A check that throws counts as
+   * outstanding work, so completion fails closed.
+   * @param agent - owning live agent.
+   * @returns the combined verdict, or `undefined` when no goal is current or no check owns it.
+   */
+  evaluateCompletion(agent: Agent): GoalCheckVerdict | undefined {
+    const goal = this.get(agent)
+    return goal === undefined ? undefined : this.judge(agent, goal)
+  }
+
+  /**
+   * Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while
+   * every owning check reports nothing outstanding.
    * @param agent - owning live agent.
    * @param ref - expected current revision.
    * @returns the completed view.
+   * @throws {@link GoalError} `GOAL_COMPLETION_REFUSED` while a completion check reports outstanding work.
    */
   @Remote('complete')
   complete(agent: Agent, ref: GoalRef): GoalView {
+    const goal = this.get(agent)
+    if (goal !== undefined && goal.id === ref.id && goal.revision === ref.revision) {
+      const verdict = this.judge(agent, goal)
+      if (verdict?.outstanding === true) {
+        throw new GoalError(
+          `goal "${goal.id}" cannot complete while its completion check reports outstanding work:\n${verdict.summary}`,
+          'GOAL_COMPLETION_REFUSED',
+        )
+      }
+    }
     return this.transition(
       agent,
       ref,
@@ -447,6 +493,34 @@ export class GoalService extends TypertRemoteService {
     }
     this.commit(agent, runtime, change, 'disarmed')
     return { ...tombstone }
+  }
+
+  /** Combine the verdicts of every check that owns `goal`; a throwing check reports outstanding work. */
+  private judge(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined {
+    const verdicts: GoalCheckVerdict[] = []
+    for (const check of [...this.checks.values()].flatMap(registered => registered.slice(-1))) {
+      let verdict: GoalCheckVerdict | undefined
+      try {
+        verdict = check.evaluate(agent, goal)
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        this.ctx.logger.warn(`goals: completion check "${check.name}" failed for session ${agent.session.id}: ${message}`)
+        verdict = {
+          outstanding: true,
+          summary: `completion check "${check.name}" failed: ${message}`,
+          continuation: `The completion check "${check.name}" could not judge the goal: ${message}`,
+        }
+      }
+      if (verdict !== undefined) verdicts.push(verdict)
+    }
+    if (verdicts.length === 0) return undefined
+    const open = verdicts.filter((verdict): verdict is Extract<GoalCheckVerdict, { outstanding: true }> => verdict.outstanding)
+    if (open.length === 0) return { outstanding: false, summary: verdicts.map(verdict => verdict.summary).join('\n') }
+    return {
+      outstanding: true,
+      summary: open.map(verdict => verdict.summary).join('\n'),
+      continuation: open.map(verdict => verdict.continuation).join('\n\n'),
+    }
   }
 
   /** Resolve the durable and process-local state used by a mutation. */

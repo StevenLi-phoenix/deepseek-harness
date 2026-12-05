@@ -101,6 +101,33 @@ export type GoalErrorCode =
   | 'GOAL_INVALID_EDIT'
   | 'GOAL_INVALID_TRANSITION'
   | 'GOAL_STATE_CORRUPT'
+  | 'GOAL_COMPLETION_REFUSED'
+
+/**
+ * What a completion check reports about one current goal. `summary` names the outstanding work, or why nothing is
+ * outstanding, in a few lines; `continuation` is the model-facing list of the outstanding work a continuation round
+ * carries.
+ */
+export type GoalCheckVerdict =
+  | { readonly outstanding: false; readonly summary: string }
+  | { readonly outstanding: true; readonly summary: string; readonly continuation: string }
+
+/**
+ * A plugin's code-owned completion criterion for the goals it recognizes. While a check reports outstanding work,
+ * `ctx.goals.complete()` refuses; a continuation driver completes the goal when every applicable check reports
+ * none. `evaluate` runs synchronously inside those operations and returns `undefined` for a goal it does not own.
+ */
+export interface GoalCompletionCheck {
+  /** Unique registration name, used in logs and in the verdict of a check that throws. */
+  readonly name: string
+  /**
+   * Judge the current goal from the plugin's own data.
+   * @param agent - exact live agent owning the goal.
+   * @param goal - the current goal view.
+   * @returns the verdict, or `undefined` when this check does not own the goal.
+   */
+  evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Events {

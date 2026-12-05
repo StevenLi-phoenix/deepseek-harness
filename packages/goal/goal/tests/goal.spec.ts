@@ -845,3 +845,67 @@ describe('goal replay validation', () => {
     })
   })
 })
+
+describe('GoalService completion checks', () => {
+  it('refuses completion while an owning check reports outstanding work, and completes once it reports none', async () => {
+    const { ctx, agent } = await harness()
+    let open = 2
+    const dispose = ctx.goals.registerCompletionCheck({
+      name: 'records',
+      evaluate: (_agent, goal) => {
+        if (!goal.objective.startsWith('[records]')) return undefined
+        return open > 0
+          ? { outstanding: true, summary: `${open} records unwritten`, continuation: `write ${open} records` }
+          : { outstanding: false, summary: 'every record written' }
+      },
+    })
+    const goal = ctx.goals.create(agent, { objective: '[records] write every record' })
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: true, summary: '2 records unwritten', continuation: 'write 2 records' })
+    let refused: unknown
+    try {
+      ctx.goals.complete(agent, goal)
+    } catch (error: unknown) {
+      refused = error
+    }
+    expect(refused).toBeInstanceOf(GoalError)
+    expect(refused).toMatchObject({ code: 'GOAL_COMPLETION_REFUSED', message: expect.stringContaining('2 records unwritten') as string })
+    expect(ctx.goals.get(agent)?.phase).toBe('active')
+    open = 0
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: false, summary: 'every record written' })
+    expect(ctx.goals.complete(agent, goal).phase).toBe('complete')
+    dispose()
+    dispose()
+    expect(ctx.goals.evaluateCompletion(agent)).toBeUndefined()
+  })
+
+  it('leaves goals no check owns to their caller, and has no verdict without a goal', async () => {
+    const { ctx, agent } = await harness()
+    ctx.goals.registerCompletionCheck({ name: 'other', evaluate: () => undefined })
+    expect(ctx.goals.evaluateCompletion(agent)).toBeUndefined()
+    const goal = ctx.goals.create(agent, { objective: 'free goal' })
+    expect(ctx.goals.evaluateCompletion(agent)).toBeUndefined()
+    expect(() => ctx.goals.complete(agent, { id: goal.id, revision: 9 })).toThrow('stale goal ref')
+    expect(ctx.goals.complete(agent, goal).phase).toBe('complete')
+  })
+
+  it('fails closed when a check throws, combines owning checks, and uses the newest check of a name', async () => {
+    const { ctx, agent } = await harness()
+    ctx.goals.registerCompletionCheck({ name: 'done', evaluate: () => ({ outstanding: false, summary: 'a done' }) })
+    ctx.goals.registerCompletionCheck({ name: 'also-done', evaluate: () => ({ outstanding: false, summary: 'b done' }) })
+    const goal = ctx.goals.create(agent, { objective: 'checked goal' })
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: false, summary: 'a done\nb done' })
+    const reloaded = ctx.goals.registerCompletionCheck({ name: 'done', evaluate: () => ({ outstanding: false, summary: 'a done again' }) })
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: false, summary: 'a done again\nb done' })
+    reloaded()
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({ outstanding: false, summary: 'a done\nb done' })
+    ctx.goals.registerCompletionCheck({ name: 'broken', evaluate: () => { throw new Error('report unreadable') } })
+    ctx.goals.registerCompletionCheck({ name: 'thrown-value', evaluate: () => { throw JSON.parse('"second"') } })
+    expect(ctx.goals.evaluateCompletion(agent)).toEqual({
+      outstanding: true,
+      summary: 'completion check "broken" failed: report unreadable\ncompletion check "thrown-value" failed: second',
+      continuation: 'The completion check "broken" could not judge the goal: report unreadable\n\n'
+        + 'The completion check "thrown-value" could not judge the goal: second',
+    })
+    expect(() => ctx.goals.complete(agent, goal)).toThrow(expect.objectContaining({ code: 'GOAL_COMPLETION_REFUSED' }))
+  })
+})

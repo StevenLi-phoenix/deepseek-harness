@@ -56,6 +56,8 @@ A round starts only at whole-agent idle and, when the subagent service is loaded
 
 Mounting the driver over an existing agent never arms a goal, and after session resume or fork an active goal stays disarmed until an explicit human-authorized resume — the driver never revives work on its own. Unloading the plugin cancels any in-flight round and ensures no later round starts.
 
+A goal a [completion check](../goal/README.md) owns is the exception, because the check, not a person, decides when it ends: at the first drive pass after a session-start edge (a restart, a resume, or a fork), the driver rearms such an active goal, or blocks it with `round-limit` when no rounds are left. A cancellation, an error, or a max-tokens end before that pass forfeits the rearm.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -84,6 +86,10 @@ This section explains how the driver schedules rounds without races; the observa
 
 The retained prompt is one text block: the JSON-quoted objective and `round/maxGoalRounds` on the first lines, then the working instructions.
 
+### Goals a completion check owns
+
+Before each round the driver asks `ctx.goals.evaluateCompletion(agent)`. A verdict with nothing outstanding completes the goal without another round; an outstanding one puts its `continuation` into the round prompt, which then says that the check decides completion instead of telling the model to mark the goal complete; at the round cap the `round-limit` blocker message ends with `Outstanding: ` and the check's summary.
+
 </details>
 
 -----
@@ -105,7 +111,7 @@ The driver consumes the goal state and defers policy to the goal tools; read the
 
 #### What the model sees
 
-Each admitted round is one retained user-role `<goal_round>` block naming the full objective and positive round number. Earlier human messages, goal-state snapshots, assistant output, and tool records remain in the same session history.
+Each admitted round is one retained user-role `<goal_round>` block naming the full objective and positive round number; for a goal a completion check owns it also carries the check's list of outstanding work, which the owning plugin bounds. Earlier human messages, goal-state snapshots, assistant output, and tool records remain in the same session history.
 
 #### Token effect
 
@@ -122,7 +128,7 @@ Append-only within an epoch: each admitted round extends the existing conversati
 
 These limits define when the driver is a poor fit or needs special care. They are current package constraints, not a task backlog.
 
-- **No independent evaluator** — the model-facing goal policy decides when evidence is sufficient for completion and whether a blocker is semantically unchanged; evaluator-backed certification remains deferred.
+- **Completion is certified only where a check exists** — for a goal no completion check owns, the model-facing goal policy decides when evidence is sufficient for completion; whether a blocker is semantically unchanged is always the model's judgment.
 - **Same-session execution only** — this package deliberately does not spawn a fresh agent, fork a session prefix, or implement Ralph-style independent attempts; that workflow belongs to its own plugin layer.
 - **Accepted-queue unload race** — Cordis plugin unload is asynchronous. A goal prompt already accepted by the agent inbox can begin and consume its round before unload starts; teardown then cancels the request, disarms the goal, and awaits quiescence. No later round starts.
 - **Round cap, not resource budget** — token, currency, time, and provider quota policies remain independent. Their session events are not attributed to the goal message or mapped into goal blocker codes.

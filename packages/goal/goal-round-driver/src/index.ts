@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { FiberState } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import type { GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
+import type { GoalCheckVerdict, GoalMessageSource, GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
@@ -42,6 +42,8 @@ interface DriverState {
   competingQueued: boolean
   needsCheckpoint: boolean
   requested: boolean
+  /** Set by a session-start edge: the first idle may rearm a goal a completion check owns. */
+  rearm: boolean
   run: Promise<void> | undefined
   stopping: boolean
 }
@@ -89,6 +91,7 @@ export function apply(ctx: Context): void {
       competingQueued: false,
       needsCheckpoint: false,
       requested: false,
+      rearm: false,
       run: undefined,
       stopping: false,
     }
@@ -100,11 +103,6 @@ export function apply(ctx: Context): void {
   function currentGoal(state: DriverState): GoalView | undefined {
     if (ctx.agents.get(state.agent.id) !== state.agent) return undefined
     return ctx.goals.get(state.agent)
-  }
-
-  /** Whether a goal may receive automatic rounds. */
-  function drivable(goal: GoalView | undefined): goal is GoalView {
-    return goal !== undefined && goal.phase === 'active' && goal.activation === 'armed'
   }
 
   /** Whether this exact lifecycle is quiescent with no competing prompt. */
@@ -123,6 +121,7 @@ export function apply(ctx: Context): void {
 
   /** Remove automatic authority while preserving the durable phase. */
   function disarm(state: DriverState): void {
+    state.rearm = false
     try {
       const goal = currentGoal(state)
       if (goal?.activation === 'armed') ctx.goals.disarm(state.agent)
@@ -170,7 +169,11 @@ export function apply(ctx: Context): void {
     }
 
     const goal = currentGoal(state)
-    if (!drivable(goal)) return
+    if (goal === undefined || goal.phase !== 'active') return
+    if (goal.activation === 'disarmed') {
+      rearmChecked(state, goal)
+      return
+    }
     // A round started while descendants progress would only wait for them.
     // Every goal mutation requests a checkpoint, so passing the recheck
     // proves this goal view is still current.
@@ -179,16 +182,22 @@ export function apply(ctx: Context): void {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
     }
+    const verdict = ctx.goals.evaluateCompletion(agent)
+    if (verdict?.outstanding === false) {
+      ctx.logger.info(`goal-round-driver: completion check passed for goal "${goal.id}" of agent "${agent.id}"; completing it`)
+      ctx.goals.complete(agent, goalRef(goal))
+      return
+    }
     if (goal.roundsStarted >= goal.maxGoalRounds) {
-      ctx.goals.block(agent, goalRef(goal), {
-        code: 'round-limit',
-        message: `Goal reached its configured limit of ${goal.maxGoalRounds} rounds.`,
-      })
+      blockAtLimit(agent, goal, verdict)
       return
     }
 
     const round = goal.roundsStarted + 1
-    const content = renderGoalRoundPrompt(goal, round)
+    const content = renderGoalRoundPrompt(goal, round, verdict?.continuation)
+    if (verdict !== undefined) {
+      ctx.logger.info(`goal-round-driver: queuing round ${round}/${goal.maxGoalRounds} of goal "${goal.id}" for agent "${agent.id}": ${verdict.summary.split('\n')[0]}`)
+    }
     const message = createUserMessage({
       content,
       source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round },
@@ -218,6 +227,32 @@ export function apply(ctx: Context): void {
         })
       }
     }
+  }
+
+  /** Stop a goal at its round cap; the blocker names what an owning completion check still reports. */
+  function blockAtLimit(agent: Agent, goal: GoalView, verdict: GoalCheckVerdict | undefined): void {
+    const outstanding = verdict === undefined ? '' : ` Outstanding: ${verdict.summary}`
+    ctx.goals.block(agent, goalRef(goal), {
+      code: 'round-limit',
+      message: `Goal reached its configured limit of ${goal.maxGoalRounds} rounds.${outstanding}`,
+    })
+  }
+
+  /**
+   * After a session-start edge, rearm an active goal a completion check owns: the check, not a person, decides
+   * when it ends. Goals no check owns stay disarmed until a human resumes them.
+   */
+  function rearmChecked(state: DriverState, goal: GoalView): void {
+    if (!state.rearm) return
+    state.rearm = false
+    const verdict = ctx.goals.evaluateCompletion(state.agent)
+    if (verdict === undefined) return
+    if (goal.roundsStarted >= goal.maxGoalRounds) {
+      blockAtLimit(state.agent, goal, verdict)
+      return
+    }
+    ctx.logger.info(`goal-round-driver: rearming goal "${goal.id}" of agent "${state.agent.id}", which a completion check owns, after its session started again`)
+    ctx.goals.resume(state.agent, goalRef(goal))
   }
 
   /** Coalesce triggers onto one agent-local serialized driver. */
@@ -270,6 +305,7 @@ export function apply(ctx: Context): void {
       state.attempt = undefined
       state.competingQueued = false
       state.needsCheckpoint = false
+      state.rearm = true
     })
     ctx.on('agent/status', ({ agent, status }) => {
       const state = stateFor(agent)
