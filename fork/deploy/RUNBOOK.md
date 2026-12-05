@@ -273,6 +273,8 @@ Limits of the platform: a group message reaches the bot only if it @-mentions it
 
 ## 14. Claude Code for the service user (optional)
 
+On the Linux container host Claude Code is left out by the owner's decision: the image carries no `claude`, so `cc-bridge` offers none of its tools there. Do not add it to the image.
+
 The agent can start and talk to Claude Code sessions of its own. They run as `dsh-runtime`, so the agent reaches their sockets (`/tmp/cc-socks-502`, 0600) directly; the owner's sessions under the operator account stay out of reach. The `unattended` preset already mounts the `cc-bridge` plugin; until this step is done `cc_start` reports that the session did not register.
 
 Provision (as the operator; no password prompts with the sudoers file of "Operator access"):
