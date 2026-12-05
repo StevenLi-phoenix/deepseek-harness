@@ -216,12 +216,15 @@ describe('the verdict on a held run', () => {
     const quiz = fresh.entries[1]!
     const change = fresh.entries[0]!
     const accepted = {
-      [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: 'now', refused: 'HTTP 400' },
-      [change.key]: { reason: 'old reason', fingerprint: 'stale', at: 'then', refused: 'HTTP 400' },
+      [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: '2026-12-05T11:30:00Z', refused: 'HTTP 400' },
+      [change.key]: { reason: 'old reason', fingerprint: 'stale', at: '2026-12-05T11:30:00Z', refused: 'HTTP 400' },
     }
     // An acceptance of an entry a write resolves, with no refused write behind it, does not count.
-    expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: 'now' } }, goal, 'daily', settings))
+    expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: '2026-12-05T11:30:00Z' } }, goal, 'daily', settings))
       .toMatchObject({ outstanding: true, summary: expect.stringContaining('Open: nyu-ml-assignment-1, nyu-ml-quiz-9') as string })
+    // An acceptance an earlier run recorded does not count: each run accounts for its own entries.
+    expect(judgeRun({ ...fresh, entries: [quiz] }, { [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: '2026-12-04T11:30:00Z', refused: 'HTTP 400' } }, goal, 'daily', settings))
+      .toMatchObject({ outstanding: true })
     expect(judgeRun(fresh, accepted, goal, 'daily', settings)).toEqual(expect.objectContaining({
       outstanding: true,
       summary: '1 outstanding in collector-report.json (collector run at 2026-12-05T11:13:50+00:00): changed 1; 1 accepted. Open: nyu-ml-assignment-1',
@@ -314,7 +317,7 @@ describe('recorded acceptances', () => {
   })
 })
 
-type ScriptEntry = string | ((options: GenerateOptions) => string)
+type ScriptEntry = string | ((options: GenerateOptions) => string | Promise<string>)
 
 /** Scripted model: each request answers the next text. */
 class ScriptedAdapter extends LlmAdapter {
@@ -327,7 +330,7 @@ class ScriptedAdapter extends LlmAdapter {
     this.requests.push(options)
     const entry = this.script.shift()
     if (entry === undefined) throw new Error('ScriptedAdapter: script exhausted')
-    const text = typeof entry === 'function' ? entry(options) : entry
+    const text = typeof entry === 'function' ? await entry(options) : entry
     yield { type: 'block-start', index: 0, blockType: 'text' }
     yield { type: 'block-end', index: 0, block: { type: 'text', text } }
     yield { type: 'finish', reason: { kind: 'stop' } }
@@ -436,26 +439,30 @@ describe('a held courses sync with the goal service and driver', () => {
   })
 
   it('completes in its first turn when that turn leaves nothing outstanding, and counts accepted entries as accounted for', async () => {
+    // The run's own turn reads the report, has its write of the quiz refused, and accepts the entry with that refusal.
+    const answers: unknown[] = []
     const test = await mount([
-      'Synced; one quiz list never renders.',
+      async () => {
+        const held = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'active')
+        writeReportNow(report(new Date(Math.max(Date.now(), held!.createdAt)).toISOString(), [CREATE]))
+        answers.push(await test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the quiz list never renders' }] }))
+        test.api.mockRejectedValueOnce(new Error('courses save_task_observation failed with HTTP 400'))
+        answers.push(await test.observe({ expected_version: 0, url: CREATE.url, observed: 'Quiz page', course: 'ml', title: 'Quiz', due_at: 'none' }))
+        answers.push(await test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the courses service refuses the quiz with HTTP 400' }] }))
+        return 'Synced; the courses service refuses the quiz.'
+      },
     ], 4)
     await writeReport(report('2026-12-04T11:00:00Z', [CREATE]))
-    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the quiz list never renders' }] }))
-      .resolves.toMatchObject({ value: { accepted: [], write_instead: ['nyu-ml-quiz-9'] } })
-    // The courses service refuses the agent's write of the quiz; that refusal lets the entry be accepted.
-    test.api.mockRejectedValueOnce(new Error('courses save_task_observation failed with HTTP 400'))
-    await expect(test.observe({ expected_version: 0, url: CREATE.url, observed: 'Quiz page', course: 'ml', title: 'Quiz', due_at: 'none' }))
-      .resolves.toMatchObject({ value: { error: 'courses save_task_observation failed with HTTP 400' } })
-    await expect(test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the courses service refuses the quiz with HTTP 400' }] }))
-      .resolves.toMatchObject({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } })
-    test.ctx.on('session/event', (session, event) => {
-      if (session === test.agent.session && event.type === 'turn/start') writeReportNow(report(new Date(Date.now() + 1000).toISOString(), [CREATE]))
-    })
     test.deliver(DAILY)
 
     const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'complete')
     expect(final?.roundsStarted).toBe(0)
     expect(test.adapter.requests).toHaveLength(1)
+    expect(answers).toEqual([
+      expect.objectContaining({ value: expect.objectContaining({ accepted: [], write_instead: ['nyu-ml-quiz-9'] }) as unknown }),
+      expect.objectContaining({ value: { error: 'courses save_task_observation failed with HTTP 400' } }),
+      expect.objectContaining({ value: { accepted: ['nyu-ml-quiz-9'], still_outstanding: 0 } }),
+    ])
   })
 
   it('replaces a stopped held goal at the next delivery, and leaves a goal it does not own alone', async () => {

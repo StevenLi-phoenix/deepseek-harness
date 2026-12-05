@@ -90,7 +90,7 @@ export interface OutstandingEntry {
  */
 export const UNRESOLVABLE_KINDS: ReadonlySet<string> = new Set(['not_read', 'not_compared', 'needs_ui', 'needs_action', 'failed', 'vanished'])
 
-/** A reason the agent recorded for an entry it cannot resolve; it holds while the entry's line is unchanged. */
+/** A reason the agent recorded for an entry it cannot resolve; it holds in the run that recorded it while the entry's line is unchanged. */
 export interface Acceptance {
   readonly reason: string
   readonly fingerprint: string
@@ -182,9 +182,14 @@ function itemEntry(area: string, course: string, item: Json): OutstandingEntry {
   }
 }
 
-/** Whether an acceptance covers an entry: the entry is unchanged, and the platform or a refused write keeps it open. */
-function covers(acceptance: Acceptance | undefined, entry: OutstandingEntry): acceptance is Acceptance {
-  return acceptance?.fingerprint === fingerprintOf(entry) && (UNRESOLVABLE_KINDS.has(entry.kind) || acceptance.refused !== undefined)
+/**
+ * Whether an acceptance covers an entry: it was recorded in this run (at or after `since`), the entry is unchanged, and
+ * the platform or a refused write keeps it open. Without `since` any recorded acceptance counts.
+ */
+function covers(acceptance: Acceptance | undefined, entry: OutstandingEntry, since?: number): acceptance is Acceptance {
+  if (acceptance?.fingerprint !== fingerprintOf(entry)) return false
+  if (since !== undefined && !(Date.parse(acceptance.at) >= since)) return false
+  return UNRESOLVABLE_KINDS.has(entry.kind) || acceptance.refused !== undefined
 }
 
 /**
@@ -323,7 +328,7 @@ export function judgeRun(
   const kept: string[] = []
   for (const entry of read.entries) {
     const acceptance = accepted[entry.key]
-    if (covers(acceptance, entry)) kept.push(`${entry.key} (${acceptance.reason})`)
+    if (covers(acceptance, entry, goal.createdAt)) kept.push(`${entry.key} (${acceptance.reason})`)
     else open.push(entry)
   }
   const keptLine = kept.length === 0 ? '' : `; ${kept.length} accepted with a reason: ${kept.join('; ')}`
@@ -449,7 +454,7 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
   })
   ctx.tools.register(defineTool({
     name: 'courses_accept_outstanding',
-    description: 'Record why an entry the courses check still lists cannot be resolved in this sync, so the check counts it as accounted for. Only two kinds of entry can be accepted: one the platform keeps you from resolving (not read, not compared, needs a rendered page, needs action, failed, vanished: the page never loads, only the owner can sign in, the item is unreadable to the account), and one whose courses_observe write the courses service refused (answered an error) after the report was made. An entry a write resolves (changed, backfill, link, create, ambiguous, to read) is refused here until such a refusal exists: write it instead. Use the entry keys exactly as the check lists them. A reason holds while the entry stays the same; a new difference in it needs a new reason. Every accepted entry and its reason is in the final report to the owner.',
+    description: 'Record why an entry the courses check still lists cannot be resolved in this sync, so the check counts it as accounted for. Only two kinds of entry can be accepted: one the platform keeps you from resolving (not read, not compared, needs a rendered page, needs action, failed, vanished: the page never loads, only the owner can sign in, the item is unreadable to the account), and one whose courses_observe write the courses service refused (answered an error) after the report was made. An entry a write resolves (changed, backfill, link, create, ambiguous, to read) is refused here until such a refusal exists: write it instead. Use the entry keys exactly as the check lists them. A reason holds for this sync while the entry stays the same; a new difference in it, or the next sync, needs a new reason. Every accepted entry and its reason is in the final report to the owner.',
     parameters: {
       report: { type: 'string', enum: [...HELD_REPORTS], description: 'The report the entries come from: daily (default) or assignments.' },
       items: {
