@@ -18,7 +18,10 @@ export const POLL_INTERVAL_MS = 5000
  */
 export function parseSnapshot(body: unknown): SysmonSnapshot {
   const fields = typeof body === 'object' && body !== null ? body as Partial<Record<keyof SysmonSnapshot, unknown>> : {}
-  if (typeof fields.sampledAt !== 'number' || typeof fields.cpu !== 'object' || typeof fields.memory !== 'object' || !Array.isArray(fields.disks)) {
+  const sources = typeof fields.sources === 'object' && fields.sources !== null ? fields.sources as { platform?: unknown } : {}
+  if (typeof fields.sampledAt !== 'number' || typeof fields.uptime !== 'object' || typeof fields.cpu !== 'object'
+    || typeof fields.memory !== 'object' || !Array.isArray(fields.temperature) || !Array.isArray(fields.disks)
+    || (sources.platform !== 'macos' && sources.platform !== 'linux')) {
     throw new Error('unexpected system status answer')
   }
   return body as SysmonSnapshot

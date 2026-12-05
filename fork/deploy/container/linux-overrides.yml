@@ -15,13 +15,12 @@
       baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'
     tts:
       ffmpegPath: /usr/bin/ffmpeg
-# No macmon on Linux: the power and temperature card stays empty.
+# One volume: the host disk that holds DSH's home. The container's overlay root sits on the same disk, so listing `/` too
+# would show it twice.
 - id: sysmon
   config:
-    macmonPath: null
     mounts:
-      - { mount: /, label: Root }
-      - { mount: /Users/dsh-runtime, label: Data }
+      - { mount: /Users/dsh-runtime, label: 'Server disk (DSH data)' }
 - id: qq
   disabled: true
 - id: qq-login

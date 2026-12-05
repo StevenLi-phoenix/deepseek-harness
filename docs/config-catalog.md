@@ -6361,15 +6361,21 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:23`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts:24`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
 export interface Config {
-  /** Absolute path of the macmon binary (power, temperature, memory); unset tries `<home>/bin/macmon`, then `/opt/homebrew/bin/macmon`. */
+  /**
+   * macOS only: absolute path of the macmon binary (power, temperature, memory); unset tries `<home>/bin/macmon`, then
+   * `/opt/homebrew/bin/macmon`. Ignored with a warning on Linux.
+   */
   macmonPath?: string
-  /** Volumes to show, in order; a mount that cannot be read is skipped and reported. */
-  mounts: SysmonMount[]
+  /**
+   * Volumes to show, in order; a mount that cannot be read is skipped and reported, and mounts on one filesystem are
+   * shown once. Unset: `/System/Volumes/Data` and `/Volumes/MiniSSD` on macOS, `/` on Linux.
+   */
+  mounts?: SysmonMount[] | undefined
   /** How long a snapshot is served from cache, in milliseconds. */
   cacheMs: number
 }
