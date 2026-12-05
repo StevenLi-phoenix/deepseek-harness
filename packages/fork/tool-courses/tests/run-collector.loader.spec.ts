@@ -18,6 +18,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { parse, stringify } from 'yaml'
+import * as HeadlessBrowser from '@deepseek-ai/dsh-headless-browser'
 import * as ToolCourses from '../src/index.ts'
 import { COLLECTOR_LAUNCHER } from '../src/run-collector.ts'
 import { forkPatchFiles } from '../../../../scripts/fork-bundle-layers.ts'
@@ -38,16 +39,21 @@ function rowsWithId(value: unknown, id: string): Row[] {
 }
 
 const root = join(import.meta.dirname, '../../../..')
-const rows = forkPatchFiles().flatMap(file => rowsWithId(parse(readFileSync(join(root, file), 'utf8'), { logLevel: 'error' }), 'tool-courses'))
+const patches = forkPatchFiles().map((file): unknown => {
+  const patch: unknown = parse(readFileSync(join(root, file), 'utf8'), { logLevel: 'error' })
+  return patch
+})
+const rows = patches.flatMap(patch => rowsWithId(patch, 'tool-courses'))
+const browserRows = patches.flatMap(patch => rowsWithId(patch, 'headless-browser')).filter(row => row.config?.['jobApply'] === undefined)
 const COOKIE = 'brightspace-session-cookie-value'
 
-/** Test-only host services: the prompt slot, the course records, and the shared browser with one signed-in site. */
-const host = {
+/** Test-only host services: the prompt slot, the course records, and, unless the bundle's browser mounts, a fake shared browser. */
+const host = (fakeBrowser: boolean) => ({
   name: 'test-host',
   apply(ctx: Context): void {
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
     ctx.provide('courses', { api: { call: () => Promise.resolve({}) }, timeZone: 'America/New_York' } as never)
-    ctx.provide('headlessBrowserJobBridge', {
+    if (fakeBrowser) ctx.provide('headlessBrowserJobBridge', {
       browser: {
         keepalivePage: () => Promise.reject(new Error('no page in this test')),
         cookies: (domain: string) => Promise.resolve(domain === 'brightspace.nyu.edu'
@@ -56,20 +62,28 @@ const host = {
       },
     } as never)
   },
-}
+})
 
 let dir: string | undefined
 let context: CordisContext | undefined
+const home = process.env['DSH_HOME']
 
 afterEach(async () => {
   await context?.fiber.dispose()
   context = undefined
+  if (home === undefined) delete process.env['DSH_HOME']
+  else process.env['DSH_HOME'] = home
   if (dir !== undefined) await rm(dir, { recursive: true, force: true, maxRetries: 5 })
   dir = undefined
 })
 
-async function boot(): Promise<{ ctx: CordisContext; dir: string }> {
+/**
+ * Boot the tool-courses row through the Loader.
+ * @param bundleBrowser - mount the event profile's own headless-browser row (its paths under the test directory) instead of a fake bridge.
+ */
+async function boot(bundleBrowser = false): Promise<{ ctx: CordisContext; dir: string }> {
   dir = await mkdtemp(join(tmpdir(), 'run-collector-loader-'))
+  process.env['DSH_HOME'] = join(dir, 'home')
   const collector = join(dir, 'collector')
   await mkdir(collector)
   // Records where the cookie arrived, so the test can see it reached the environment and not the arguments.
@@ -82,10 +96,21 @@ async function boot(): Promise<{ ctx: CordisContext; dir: string }> {
     '',
   ].join('\n'), { mode: 0o755 })
   const row = rows[0]!
+  const browserRow = browserRows[0]!
+  const browserDir = join(dir, 'browser')
   const entries = [
     { name: 'test-host' },
     { name: '@deepseek-ai/dsh-tools' },
     { name: '@deepseek-ai/dsh-tool-registry-native' },
+    ...bundleBrowser ? [{
+      name: browserRow.name,
+      config: {
+        ...browserRow.config,
+        profileDir: join(browserDir, 'profile'), snapshotDir: join(browserDir, 'snapshots'), keepalivePath: join(browserDir, 'keepalive.json'),
+        downloadDir: join(browserDir, 'downloads'), credentialsPath: join(browserDir, 'credentials.json'), uploadDirs: [],
+        auditDir: join(browserDir, 'audits'), recordingsDir: join(browserDir, 'recordings'),
+      },
+    }] : [],
     { name: row.name, config: { ...row.config, collectorDir: collector, reportsDir: join(dir, 'reports'), capturesDir: join(dir, 'captures') } },
   ]
   const configPath = join(dir, 'cordis.yml')
@@ -95,7 +120,8 @@ async function boot(): Promise<{ ctx: CordisContext; dir: string }> {
   await context.plugin(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
-    ['test-host', host],
+    ['test-host', host(!bundleBrowser)],
+    [browserRow.name!, HeadlessBrowser],
     ['@deepseek-ai/dsh-tools', ToolRuntime],
     ['@deepseek-ai/dsh-tool-registry-native', NativeToolRegistry],
     [row.name!, ToolCourses],
@@ -116,6 +142,17 @@ async function boot(): Promise<{ ctx: CordisContext; dir: string }> {
 }
 
 describe('courses_run_collector in the event composition', () => {
+  it('offers the course tools that read the browser\'s sessions inside the service, and no agent headless_browser_cookies', async () => {
+    expect(browserRows).toHaveLength(1)
+    expect(browserRows[0]?.config).toMatchObject({ cookies: false })
+    const { ctx } = await boot(true)
+    const names = ctx.tools.getAll().map(tool => tool.name)
+    expect(names).toContain('headless_browser_open')
+    expect(names).not.toContain('headless_browser_cookies')
+    expect(names).toEqual(expect.arrayContaining(['courses_run_collector', 'courses_capture_pages']))
+    expect(typeof ctx.headlessBrowserJobBridge.browser.cookies).toBe('function')
+  })
+
   it('ships one tool-courses row that names the deployment\'s collector directory', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ name: '@deepseek-ai/dsh-tool-courses', config: { collectorDir: '/Users/dsh-runtime/opt/courses-collector' } })

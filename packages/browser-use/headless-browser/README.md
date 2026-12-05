@@ -42,6 +42,7 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `screenReads` | `false` | Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a screenshot; a read or screenshot fails when the guard is missing or cannot screen the text |
 | `screenWrites` | `false` | Check text through `ctx.contentGuard.checkWrite` before it is typed; nothing is typed when the guard refuses it, is missing, or cannot check it |
 | `javascript` | `true` | Offer `headless_browser_javascript`; a script runs as the page and can press what the guard refuses by name or visibility, so `false` keeps every page action behind the guard |
+| `cookies` | `true` | Offer `headless_browser_cookies`; its result puts the session cookies in the model's history and the session log, so `false` keeps them from every agent while in-process callers still read them from the browser service |
 | `humanize` | `false` | Move the mouse and type as a person does, the default `headless_browser_set_config` starts from; outcomes stay the same and actions take longer |
 | `humanizeSpeed` | `fast` | How much time humanized motion may take: `fastest`, `fast`, `natural` (human cadence), or `relaxed` |
 | `humanizeSeed` | none | A 32-bit seed that pins the humanize persona so runs repeat; a fresh persona per start when omitted |
@@ -370,7 +371,7 @@ Append-only: results and refusals enter the history after the reusable prefix an
 
 #### What the model sees
 
-`headless_browser_cookies` (`domain`) answers `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`, one object per cookie with `name`, `value`, `domain`, `path`, `expires`, `httpOnly`, and `secure`. `headless_browser_keepalive` takes an `action` and answers `{ "keepalive": { … } }` for `add` and `check`, `{ "keepalives": [ … ] }` for `list`, and `{ "removed": "k1" }` for `remove`; a refused request answers `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` or `{ "error": "k1 (inbox) already visits https://example.com/inbox" }` instead of storing anything.
+`headless_browser_cookies` (`domain`), offered while the `cookies` setting is on, answers `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`, one object per cookie with `name`, `value`, `domain`, `path`, `expires`, `httpOnly`, and `secure`. `headless_browser_keepalive` takes an `action` and answers `{ "keepalive": { … } }` for `add` and `check`, `{ "keepalives": [ … ] }` for `list`, and `{ "removed": "k1" }` for `remove`; a refused request answers `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` or `{ "error": "k1 (inbox) already visits https://example.com/inbox" }` instead of storing anything.
 
 #### Token effect
 
@@ -522,7 +523,7 @@ Prefix-stable while the definitions are unchanged; results append after the reus
 - **The sign-in test is a heuristic** — it reads structure, not meaning: a same-origin page with no password field and no one-time code passes even when it is not the page the owner wanted, and a challenge that shows only a captcha looks like a page. The visit still renews whatever the site allows.
 - **A keepalive cannot sign in** — the visit renews a session the site still accepts. Once the site's own session is gone, only a person can restore it: the entry says `needs-human`, repeats at most one notice an hour through the event bus, and the package sends no message by itself.
 - **A keepalive is invisible** — its offscreen page is not in the tab strip and cannot be watched on the take-over page; the pool keeps at most two, and a site that opens a dialog leaves the check on whatever page it landed on.
-- **Cookies reach the session transcript** — a cookie call's values are in the model's history and therefore in the session log on disk, because the caller asked for them; the package itself never writes or logs a value.
+- **Cookies reach the session transcript** — a cookie call's values are in the model's history and therefore in the session log on disk, because the caller asked for them; the package itself never writes or logs a value. `cookies: false` removes the tool where no agent should see them.
 
 <a id="dev-note"></a>
 ### Dev Note

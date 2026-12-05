@@ -9,9 +9,12 @@
 - id: bash-sandbox
   config:
     oomScoreAdj: 1000
+# No agent is offered headless_browser_cookies, whose result holds the browser's session cookies: the courses sync gets
+# them through courses_run_collector inside the service. Merged here too because the owner's row replaces the bundle's.
 - id: headless-browser
   config:
     chromiumSandbox: true
+    cookies: false
 - id: web-search-searxng
   config:
     baseURL: http://searxng:8080

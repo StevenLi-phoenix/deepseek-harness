@@ -42,6 +42,7 @@ kind: "package-reference"
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
 | `screenWrites` | `false` | 输入前让文字经过 `ctx.contentGuard.checkWrite` 检查；守卫拒绝、不存在或检查不了时，一个字也不输入 |
 | `javascript` | `true` | 提供 `headless_browser_javascript`；脚本以页面身份运行，能按下守卫因名称或可见度拒绝的控件，所以设为 `false` 可让所有页面操作都经过守卫 |
+| `cookies` | `true` | 提供 `headless_browser_cookies`；它的结果会把会话 cookie 放进模型的历史和会话日志，所以设为 `false` 可让所有 agent 都拿不到它们，进程内的调用方仍从浏览器服务读取 |
 | `humanize` | `false` | 像人一样移动鼠标和打字，是 `headless_browser_set_config` 的起始默认值；结果不变，动作耗时更长 |
 | `humanizeSpeed` | `fast` | 拟人动作允许花多少时间：`fastest`、`fast`、`natural`（人的节奏）或 `relaxed` |
 | `humanizeSeed` | 无 | 固定拟人人设的 32 位种子，让多次运行可复现；省略时每次启动重新生成 |
@@ -370,7 +371,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 
 #### 模型看到什么
 
-`headless_browser_cookies`（`domain`）交回 `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`，每条 cookie 一个对象，带 `name`、`value`、`domain`、`path`、`expires`、`httpOnly` 和 `secure`。`headless_browser_keepalive` 接受一个 `action`：`add` 和 `check` 交回 `{ "keepalive": { … } }`，`list` 交回 `{ "keepalives": [ … ] }`，`remove` 交回 `{ "removed": "k1" }`；被拒绝的请求交回 `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` 或 `{ "error": "k1 (inbox) already visits https://example.com/inbox" }`，什么也不存。
+`headless_browser_cookies`（`domain`，`cookies` 设置开启时提供）交回 `{ "cookies": [ … ], "toHeader": "session=…; theme=dark" }`，每条 cookie 一个对象，带 `name`、`value`、`domain`、`path`、`expires`、`httpOnly` 和 `secure`。`headless_browser_keepalive` 接受一个 `action`：`add` 和 `check` 交回 `{ "keepalive": { … } }`，`list` 交回 `{ "keepalives": [ … ] }`，`remove` 交回 `{ "removed": "k1" }`；被拒绝的请求交回 `{ "error": "everyMinutes must be 5 through 1440: 5 minutes through 24 hours" }` 或 `{ "error": "k1 (inbox) already visits https://example.com/inbox" }`，什么也不存。
 
 #### Token 影响
 
@@ -522,7 +523,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **登录测试是启发式的** —— 它读结构不读含义：同源、没有密码框也没有一次性验证码的页面就算通过，哪怕它不是主人想要的那一页；只弹验证码的挑战看起来也像一个普通页面。这次访问仍然会续上站点允许续的部分。
 - **保活项没法替你登录** —— 访问续上的是站点还认的会话。站点自己的会话真的没了之后，只有人才能恢复：条目标成 `needs-human`，通过事件总线最多每小时重复一次通知，本包自己不发消息。
 - **保活是看不见的** —— 它的离屏页面不在标签条里，也没法在接管页上看；页面池最多两个，站点弹出对话框时检查就停在它落到的那个页面上。
-- **cookie 会进入会话记录** —— 一次 cookie 调用的值会进模型的历史，也就进了磁盘上的会话日志，因为调用方要的就是它们；本包自己不写也不记任何值。
+- **cookie 会进入会话记录** —— 一次 cookie 调用的值会进模型的历史，也就进了磁盘上的会话日志，因为调用方要的就是它们；本包自己不写也不记任何值。在不该让任何 agent 看到它们的地方，`cookies: false` 去掉这个工具。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -2942,6 +2942,13 @@ export interface Config {
    */
   javascript?: boolean
   /**
+   * Offer `headless_browser_cookies`, whose result holds the context's cookie values, so they reach the model and the
+   * Session log. Turn it off when the agent should never see a session credential; in-process consumers read cookies
+   * from the browser service either way.
+   * @default true
+   */
+  cookies?: boolean
+  /**
    * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
    * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
    * same; actions take longer. This is the default `headless_browser_set_config` starts from and may change while the

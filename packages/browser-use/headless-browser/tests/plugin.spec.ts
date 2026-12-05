@@ -265,6 +265,13 @@ describe('headless-browser plugin', () => {
     expect(app.warnings).toEqual([])
   })
 
+  it('leaves out headless_browser_cookies with cookies off, while the browser service still gives in-process callers the cookies', async () => {
+    const app = await mount({ web: false, resolved: true, config: () => ({ uploadDirs: [], cookies: false }) })
+    expect(app.toolNames()).toEqual(TOOL_NAMES.filter(name => name !== 'headless_browser_cookies'))
+    expect(typeof app.ctx.headlessBrowserJobBridge.browser.cookies).toBe('function')
+    await app.fiber.dispose()
+  })
+
   it('gives a composition without a Web server the browser tools and the bare page path to hand over to', async () => {
     const app = await mount({ web: false, resolved: true, config: () => ({ uploadDirs: [] }) })
     expect(app.toolNames()).toEqual(TOOL_NAMES)

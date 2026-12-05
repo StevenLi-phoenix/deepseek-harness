@@ -214,6 +214,7 @@ export function apply(ctx: Context, config: Config): void {
       const server = ctx.get('webServer')
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`
     },
+    cookies: config.cookies !== false,
   }, offer)
 
   registerElementTools(ctx, { browser, takeover }, offer)
