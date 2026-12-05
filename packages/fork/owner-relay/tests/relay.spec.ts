@@ -27,6 +27,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   await Promise.all(cleanups.splice(0).map(cleanup => cleanup()))
   vi.unstubAllEnvs()
@@ -44,6 +45,7 @@ async function mount(options: {
   jobLeadSessionId?: string
   tellMainAgent?: (message: MainAgentMessage) => Promise<string>
   jobLeadMaxForwardBytes?: number
+  timing?: { jobLeadOwnerCoalesceMs?: number; jobLeadQuietMs?: number; jobLeadDigestMaxMs?: number }
   host?: (ctx: Context) => void
 } = {}) {
   const ctx = new Context()
@@ -62,6 +64,7 @@ async function mount(options: {
   await ctx.plugin(OwnerRelay, {
     ...(options.jobLeadSessionId === undefined ? {} : { jobLeadSessionId: options.jobLeadSessionId }),
     ...(options.jobLeadMaxForwardBytes === undefined ? {} : { jobLeadMaxForwardBytes: options.jobLeadMaxForwardBytes }),
+    ...options.timing,
   })
   const relay = ctx.ownerRelay
   const emit = (sessionId: string, event: unknown, preset = 'job-lead'): void => {
@@ -177,8 +180,12 @@ describe('OwnerRelay rules', () => {
   })
 })
 
+/** The default quiet wait of the job-lead digest. */
+const QUIET = 15 * 60_000
+
 describe('configured job-lead route', () => {
   it('claims only the configured Session and reports only the final answer to the main agent', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const told: MainAgentMessage[] = []
     const h = await mount({ jobLeadSessionId: 'lead-1', tellMainAgent: async (message) => { told.push(message); return 'main' } })
     const direct = recorder('wechat')
@@ -195,6 +202,8 @@ describe('configured job-lead route', () => {
     h.emit('lead-1', assistant('NO_REPLY'))
     h.emit('lead-1', turnEnd())
     await turn(h.emit, 'lead-1', 'submitted 2')
+    expect(told).toEqual([])
+    await vi.advanceTimersByTimeAsync(QUIET)
     expect(told).toEqual([{ text: 'submitted 2', from: 'job-lead', origin: 'job' }])
     expect(direct.answers).toEqual([])
     expect(h.notes).toEqual([])
@@ -205,13 +214,107 @@ describe('configured job-lead route', () => {
     const refused = await mount({ jobLeadSessionId: 'lead', tellMainAgent: async () => { throw new Error('queue closed') } })
     const unconfigured = await mount({ tellMainAgent: async () => { throw new Error('must not try') } })
     for (const h of [unavailable, refused, unconfigured]) {
-      await turn(h.emit, 'lead', 'a report')
+      await turn(h.emit, 'lead', 'OWNER: a report')
       expect(h.notes).toEqual([])
     }
     expect(unconfigured.relay.ownerOf('lead')).toBeUndefined()
     expect(unavailable.logs.some(line => line.text.includes('no main-agent notifier'))).toBe(true)
     expect(refused.logs.some(line => line.text.includes('queue closed'))).toBe(true)
     expect(unconfigured.logs.some(line => line.text.includes('could not deliver'))).toBe(false)
+  })
+})
+
+describe('job-lead reports to the main agent', () => {
+  const COALESCE = 5 * 60_000
+  async function lead(tellMainAgent: (message: MainAgentMessage) => Promise<string>, timing: Record<string, number> = {}) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    return mount({ jobLeadSessionId: 'lead-1', tellMainAgent, timing })
+  }
+  const recorded = () => {
+    const told: string[] = []
+    return { told, tell: async (message: MainAgentMessage) => { told.push(message.text); return 'main' } }
+  }
+
+  it('turns a run of many answers into one digest once the lead goes quiet, whatever the number of answers', async () => {
+    const r = recorded()
+    const h = await lead(r.tell)
+    for (let n = 1; n <= 40; n += 1) await turn(h.emit, 'lead-1', `applied ${n}; total ${n}`)
+    await vi.advanceTimersByTimeAsync(QUIET - 1)
+    expect(r.told).toEqual([])
+    // A new turn before the quiet wait ends restarts it.
+    h.emit('lead-1', turnStart)
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told).toEqual([])
+    h.emit('lead-1', turnEnd())
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told).toEqual([
+      "applied 40; total 40\n\n(The newest of 40 job-lead reports since the last digest; the earlier ones stay in the job lead's Session lead-1.)",
+    ])
+    expect(h.logs.some(line => line.text === 'owner-relay: forwarded the digest of 40 answer(s) (the lead was quiet for 900000 ms) of the job lead to the main agent')).toBe(true)
+    // Bodies stay out of the logs.
+    expect(h.logs.some(line => line.text.includes('applied 40'))).toBe(false)
+    await vi.advanceTimersByTimeAsync(10 * QUIET)
+    expect(r.told).toHaveLength(1)
+  })
+
+  it('forwards OWNER lines at once and gathers the ones that follow within the window into one message', async () => {
+    const r = recorded()
+    const h = await lead(r.tell)
+    await turn(h.emit, 'lead-1', 'progress 1\nOWNER: Example Co assessment due 2026-12-06 (issue #12)')
+    expect(r.told).toEqual(['OWNER: Example Co assessment due 2026-12-06 (issue #12)'])
+    await turn(h.emit, 'lead-1', '  OWNER: verification code needed for Other Co\nprogress 2')
+    await turn(h.emit, 'lead-1', 'OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question')
+    expect(r.told).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(COALESCE)
+    expect(r.told[1]).toBe('OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question')
+    // A window that closes with nothing new forwards nothing; the held progress goes as the digest without the OWNER lines.
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told).toEqual([
+      'OWNER: Example Co assessment due 2026-12-06 (issue #12)',
+      'OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question',
+      "progress 2\n\n(The newest of 2 job-lead reports since the last digest; the earlier ones stay in the job lead's Session lead-1.)",
+    ])
+  })
+
+  it('sends the digest after digestMaxMs while the lead keeps running, and holds nothing for an answer that is only OWNER lines', async () => {
+    const r = recorded()
+    const h = await lead(r.tell, { jobLeadDigestMaxMs: 60_000, jobLeadQuietMs: 30_000 })
+    await turn(h.emit, 'lead-1', 'OWNER: only this')
+    h.emit('lead-1', turnStart)
+    h.emit('lead-1', assistant('first'))
+    h.emit('lead-1', turnEnd())
+    h.emit('lead-1', turnStart)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.told).toEqual(['OWNER: only this', 'first'])
+    expect(h.logs.some(line => line.text.includes('(no quiet in 60000 ms)'))).toBe(true)
+  })
+
+  it('keeps owner items and held answers the main agent could not take, and tries again', async () => {
+    const r = recorded()
+    let refuse = true
+    const h = await lead(async (message) => {
+      if (refuse) throw new Error('no chat is bound')
+      return r.tell(message)
+    })
+    await turn(h.emit, 'lead-1', 'OWNER: answer the recruiter\nheld report')
+    expect(h.logs.some(line => line.text.includes('could not forward 1 owner item(s) of the job lead to the main agent; kept for the next try: no chat is bound'))).toBe(true)
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(h.logs.some(line => line.text.includes('could not forward the digest of 1 answer(s)'))).toBe(true)
+    refuse = false
+    await vi.advanceTimersByTimeAsync(240 * 60_000)
+    expect(r.told).toEqual(['OWNER: answer the recruiter', 'held report'])
+    expect(h.notes).toEqual([])
+  })
+
+  it('says what was not forwarded when it stops', async () => {
+    const r = recorded()
+    const h = await lead(r.tell)
+    await turn(h.emit, 'lead-1', 'held at shutdown')
+    const warn = vi.spyOn(h.ctx.logger, 'warn')
+    await h.ctx.fiber.dispose()
+    expect(warn).toHaveBeenCalledWith("owner-relay: stopping with 0 owner item(s) and 1 held job-lead answer(s) not forwarded; they stay in the job lead's Session")
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told).toEqual([])
   })
 })
 
@@ -270,10 +373,13 @@ describe('job-lead overflow recovery', () => {
   })
 
   it('does not reset on an error message that merely mentions context overflow', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const f = await fixture()
     f.fail('seed', { kind: 'error', error: { code: 'AUTH', message: 'context overflow' } })
     await drain()
     expect(f.create).not.toHaveBeenCalled()
+    expect(f.told).toEqual([])
+    await vi.advanceTimersByTimeAsync(QUIET)
     expect(f.told).toEqual(['⚠️ 本轮未完成（error）\n原因：AUTH: context overflow'])
   })
 
@@ -378,14 +484,15 @@ describe('job-lead overflow recovery', () => {
   })
 
   it('caps forwarded UTF-8 text and errors including exact omitted bytes; it does not forward raw tool events', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const f = await fixture({ jobLeadMaxForwardBytes: 48 })
     const large = '🐈'.repeat(100)
     f.h.emit('seed', turnStart)
     f.h.emit('seed', { type: 'tool/result', seq: 3, data: { content: 'do not forward'.repeat(1_000) } })
-    await turn(f.h.emit, 'seed', large)
+    await turn(f.h.emit, 'seed', `OWNER: ${large}`)
     f.fail('seed', { kind: 'error', error: { code: 'AUTH', message: large } })
-    await drain()
-    expect(f.told[0]).toBe(`${'🐈'.repeat(6)}…[truncated 376 bytes]`)
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(f.told[0]).toBe(`OWNER: ${'🐈'.repeat(4)}…[truncated 384 bytes]`)
     const unbounded = `⚠️ 本轮未完成（error）\n原因：AUTH: ${large}`
     const match = f.told[1]?.match(/^(.*)…\[truncated (\d+) bytes\]$/s)
     expect(match).not.toBeNull()
