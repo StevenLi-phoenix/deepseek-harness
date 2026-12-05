@@ -208,10 +208,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (config.deferOnly !== true && channel.isJobLeadReport !== undefined) {
       const isReport = channel.isJobLeadReport.bind(channel)
       scoped.tools.guard(({ agent }) => {
-        // A Session-shaped stub (tests, partial callers) has no header to read a turn's origin from.
-        const session = agent?.session as Session | undefined
+        const session = agent?.session
         if (session === undefined || !isReport(session)) return undefined
-        const origin = session.header === undefined ? undefined : turnOrigin(session)
+        // A Session-shaped stub (tests, partial callers) has no header to read a turn's origin from.
+        const origin = (session.header as Session['header'] | undefined) === undefined ? undefined : turnOrigin(session)
         if (origin === undefined || origin.triggers.every(label => label === 'peer:job')) return JOB_REPORT_REFUSAL
         if (origin.owner) return undefined
         // The report joined a turn the owner's own message had begun, which nothing of ours can tell apart; every call is
