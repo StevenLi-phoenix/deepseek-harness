@@ -134,6 +134,8 @@ done
 case "$url" in
   '') exit 0 ;;
   */api/session/list)
+    # A process that cannot answer ($FAKE/list-fails) fails the request.
+    [ ! -e "$FAKE/list-fails" ] || exit 7
     # $FAKE/sessions, when present, lists the running Sessions as `<id> <parent or -> <preset>` lines, and they keep running; a
     # Session with a parent has origin `subagent`, as the job and subagent workers do.
     if [ -f "$FAKE/sessions" ]; then
@@ -198,6 +200,8 @@ else:
 esac
 FAKECURL
 
+# The kernel log is $FAKE/kernel.
+printf '#!/bin/sh\ncat "$FAKE/kernel" 2>/dev/null || true\n' >"$WORK/bin/journalctl"
 command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/flock"
 chmod +x "$WORK"/bin/*
 
@@ -575,6 +579,85 @@ write_request "$NEW"
 serve resume-down DRAIN_S=0
 [ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' && ! called '^subprompt ' \
   || fail "a service that does not come back must prompt nothing and say so"
+
+# --- Restarts outside a deployment (upgrade.sh watch) ---
+
+# watch_run <case> [VAR=value ...]: runs `upgrade.sh watch`; leaves the exit code in RC and its output in OUT.
+watch_run() {
+  OUT=$WORK/$1.out
+  RC=0
+  upgrade "${@:2}" watch >"$OUT" 2>&1 || RC=$?
+}
+watch_reset() { reset; rm -f "$WORK/state/turns" "$WORK/state/turns.container" "$WORK/state/planned" "$VOL/.dsh/upgrade/restart-result"; }
+restart_result() { sed -n "s/^$1=//p" "$VOL/.dsh/upgrade/restart-result"; }
+
+# While the service runs, each watch lists its running turns and prompts nothing.
+watch_reset
+cut_sessions
+watch_run watch-list
+[ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$WORK/state/turns" | paste -sd, -)" = 'root-a,child-b,child-c,-' ] \
+  && [ "$(cut -d' ' -f1-2 "$WORK/state/turns.container")" = "c-dsh-event-1 $(cat "$FAKE/started")" ] \
+  || fail "a watch must list the running turns and the container they run in (rc $RC): $(cat "$WORK/state/turns" 2>/dev/null)"
+! called 'prompt ' && [ "$(events)" = 0 ] || fail "a watch of a running service must prompt and report nothing"
+
+# A list the process cannot give keeps the last one.
+touch "$FAKE/list-fails"
+printf 'root-a - unattended\n' >"$FAKE/sessions"
+watch_run watch-list-fails
+[ "$RC" = 0 ] && [ "$(grep -c . "$WORK/state/turns")" = 4 ] || fail "a watch that cannot list the turns must keep the last list"
+rm "$FAKE/list-fails"
+cut_sessions
+
+# The same container started again without an upgrade (the kernel killed its main process): the listed turns are resumed by
+# the upgrade's rules, the outcome is recorded and reported with the cause, and the next watch lists the new process.
+echo '2026-12-04T09:00:00.000000000Z' >"$FAKE/started"
+printf 'oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/system.slice/docker-c-dsh-event-1.scope,task_memcg=/system.slice/docker-c-dsh-event-1.scope,task=MainThread,pid=7,uid=10001\n' >"$FAKE/kernel"
+watch_run watch-crash
+[ "$RC" = 0 ] || fail "a watch after a crash must succeed (rc $RC)"
+[ "$(restart_result resumed)" = 'root-a,child-c' ] && [ "$(restart_result left-to-parent)" = child-b ] \
+  && [ "$(restart_result not-resumed)" = '-:unreadable-id' ] && restart_result cause | grep -q '内存不足' \
+  || fail "a crash must resume the root and the orphan child, leave the cut root's child to it, and name the cause: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null)"
+[ "$(count '^prompt ')" = 1 ] && [ "$(count '^subprompt ')" = 1 ] && grep -q '^prompt root-a untrusted:dsh-upgrade:[0-9a-f-]* queue .*意外重启' "$FAKE/calls" \
+  && grep -q '^subprompt child-c untrusted:dsh-upgrade:[0-9a-f-]* queue .*意外重启' "$FAKE/calls" \
+  || fail "a crash's resumption must prompt each Session once, untrusted, in queue mode, naming an unplanned restart"
+titles | grep -q 'DSH 意外重启（内核因内存不足杀掉了 DSH 主进程）.*已让 2 个会话' || fail "the main agent must hear the crash and its resumption: $(titles)"
+[ ! -e "$WORK/state/turns" ] || fail "the stopped container's list must be dropped once handled"
+: >"$FAKE/calls"
+watch_run watch-after-crash
+[ "$(cut -d' ' -f2 "$WORK/state/turns.container")" = '2026-12-04T09:00:00.000000000Z' ] && ! called 'prompt ' \
+  || fail "the next watch must list the new process's turns and prompt nothing"
+rm -f "$FAKE/kernel"
+
+# A restart of another kind (a new container, a docker or host restart) resumes the same way and says it was no deployment.
+echo 2 >"$FAKE/gen"
+: >"$FAKE/calls"
+: >"$FAKE/events"
+watch_run watch-recreated
+[ "$(restart_result resumed)" = 'root-a,child-c' ] && restart_result cause | grep -q '不是部署' \
+  || fail "a recreated container must resume the listed turns too: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null)"
+
+# An upgrade's restart is the upgrade's to resume: the watch prompts nothing for it.
+watch_reset
+cut_sessions
+watch_run watch-before-upgrade
+write_request "$NEW"
+serve watch-upgrade DRAIN_S=0
+[ "$(result outcome)" = deployed ] && [ "$(count '^prompt ')" = 1 ] || fail "the upgrade must resume what it cut"
+: >"$FAKE/calls"
+: >"$FAKE/events"
+watch_run watch-after-upgrade
+[ "$RC" = 0 ] && ! called 'prompt ' && [ "$(events)" = 0 ] && grep -q 'restarted by an upgrade' "$OUT" \
+  || fail "a watch after an upgrade's restart must leave the resumption to the upgrade"
+no_secrets watch
+
+# A service that does not come back after a crash prompts nothing and says so.
+watch_reset
+cut_sessions
+watch_run watch-before-down
+echo "$OLD" >"$FAKE/broken"
+echo '2026-12-04T10:00:00.000000000Z' >"$FAKE/started"
+watch_run watch-down
+[ "$(restart_result not-resumed)" = all:service-unhealthy ] && ! called 'prompt ' || fail "a crash the service does not recover from must prompt nothing and say so"
 
 # --- The live build ---
 

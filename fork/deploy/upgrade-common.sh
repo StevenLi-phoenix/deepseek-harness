@@ -99,7 +99,7 @@ drain_turns() {
 # `<session id> <parent id or -> <preset> <root|subagent> <tree root id or ->` lines (the tree root is the subagent's top
 # ancestor, found through the listed parents); a Session already listed stays listed once. The ids are the process's own
 # Remote API answer; a Session whose id holds other characters than letters, digits and `_.:-` is listed under the id `-` and
-# is never prompted. usage: record_cut <file>
+# is never prompted. Fails, after a log line, when the process cannot say. usage: record_cut <file>
 record_cut() {
   api session/list '{"_request":{}}' 2>/dev/null | /usr/bin/python3 -I -c '
 import json, re, sys
@@ -141,12 +141,13 @@ with open(path, "a") as out:
         elif sid in known:
             continue
         out.write("%s %s %s %s %s\n" % (sid, parent, preset or "?", kind, root))
-        known.add(sid)' "$1" || log "could not list the running turns before the restart"
+        known.add(sid)' "$1" || { log "could not list the running turns"; return 1; }
 }
 
 # What a resumed Session is told. On a root Session it arrives as a prompt that turn-taint reads as `peer:dsh-upgrade`, never
 # as the owner's (the deploy cannot know whose the cut turn was); a subagent's turn takes its origin from its parent, never
-# from this prompt. Either way a resumed turn has no owner-only rights the cut one may have had.
+# from this prompt. Either way a resumed turn has no owner-only rights the cut one may have had. A caller resuming after another
+# kind of restart sets RESUME_TEXT to the same words naming that restart.
 RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的部署重启打断了，进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
 
 # Load a root Session's Agent into the process without starting a turn: session/prompt resumes the Agent first and then refuses
@@ -243,7 +244,8 @@ not-resumed=$failed"
 }
 
 # Tell the main agent the outcome: the new turn this starts is how it learns it, since its own turn ended with the restart, or
-# it finished its turn after asking. usage: notify <one-line outcome, at most 290 characters are sent> [<details, at most 1500>]
+# it finished its turn after asking. The subject is NOTIFY_SUBJECT (`DSH 部署` unless the caller sets it).
+# usage: notify <one-line outcome, at most 290 characters are sent> [<details, at most 1500>]
 notify() {
   local token body code
   token=$(operator_token) || token=
@@ -252,7 +254,7 @@ notify() {
 text = "用一句话在微信告诉主人这个结果。"
 if sys.argv[2]:
     text += "\n" + sys.argv[2][:1500]
-print(json.dumps({"kind":"operator.dsh-upgrade","key":"dsh-upgrade-%d" % time.time(),"subject":"DSH 部署","title":sys.argv[1][:290],"text":text}))' "$1" "${2:-}")
+print(json.dumps({"kind":"operator.dsh-upgrade","key":"dsh-upgrade-%d" % time.time(),"subject":sys.argv[3],"title":sys.argv[1][:290],"text":text}))' "$1" "${2:-}" "${NOTIFY_SUBJECT:-DSH 部署}")
   if code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" \
       | curl -s -m 15 -K - -o /dev/null -w '%{http_code}' -X POST "$URL/hooks/events" -H 'Content-Type: application/json' -d "$body"); then
     log "notified the main agent (HTTP $code)"

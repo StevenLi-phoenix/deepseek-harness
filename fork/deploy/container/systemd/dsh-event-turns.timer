@@ -1,0 +1,14 @@
+# Runs upgrade.sh watch every 15 seconds while dsh-event.service runs: enabling this timer starts it with the service, and
+# stopping the service stops it. A turn that starts and is cut within one interval is not resumed.
+[Unit]
+Description=Periodic list of the running turns of the dsh-event service
+PartOf=dsh-event.service
+After=dsh-event.service
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=dsh-event.service

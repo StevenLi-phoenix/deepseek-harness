@@ -248,7 +248,7 @@ try:
             print(take())
         except Refused as refused:
             print("%s %s" % ("stuck" if isinstance(refused, Stuck) else "rejected", refused))
-    elif command == "write" and args and args[0] in ("result", "request"):
+    elif command == "write" and args and args[0] in ("result", "request", "restart-result"):
         write(args[0], args[1:])
     elif command == "read" and len(args) == 1 and args[0] == "result":
         directory = open_dir((".dsh", "upgrade"))
@@ -264,7 +264,7 @@ try:
         else:
             sys.exit(1)
     else:
-        sys.exit("usage: take | write result|request <line>... | read result | token")
+        sys.exit("usage: take | write result|request|restart-result <line>... | read result | token")
 except Refused as refused:
     sys.exit("dsh-upgrade: %s" % refused)
 '
@@ -398,7 +398,14 @@ wait_healthy() {
 # Every restart ends the turns that run: they are listed in CUT_FILE first (record_cut), so a healthy restart can prompt their
 # Sessions to continue (resumed_after_restart).
 restart_service() {
-  record_cut "$CUT_FILE"
+  local id
+  record_cut "$CUT_FILE" || true
+  # The watch (upgrade.sh watch) leaves the turns this restart cuts to this run: it knows the restart by this line.
+  id=$(container_of "$DSH_SERVICE") || id=
+  if [ -n "$id" ]; then
+    { tail -n 20 "$PLANNED_FILE" 2>/dev/null || true; printf '%s %s\n' "$id" "$(container_state "$id" | cut -d' ' -f3)"; } >"$PLANNED_FILE.new"
+    mv -f "$PLANNED_FILE.new" "$PLANNED_FILE"
+  fi
   log "restarting $COMPOSE_UNIT"
   systemctl restart "$COMPOSE_UNIT"
 }
@@ -737,6 +744,11 @@ DRAINED=
 RESUME_NOTE=
 RESUME_DETAIL=
 CUT_FILE=$STATE_DIR/cut
+# The watch's files: the turns running now (record_cut lines), the container they run in (`<id> <started at> <epoch>`), and
+# the containers this unit restarted (`<id> <started at>` lines).
+TURNS_FILE=$STATE_DIR/turns
+TURNS_OF=$STATE_DIR/turns.container
+PLANNED_FILE=$STATE_DIR/planned
 
 # Tell the requester: the result file for a shell, the event for the main agent; both carry RESUME_DETAIL, the Sessions a
 # restart cut and what became of them. usage: report <outcome> <message>
@@ -1038,6 +1050,83 @@ serve() {
   restart_path
 }
 
+# --- Restarts this unit did not make ---------------------------------------------------------------------------------------
+
+# What a Session whose turn a restart this unit did not make cut is told; the rest as RESUME_TEXT.
+CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
+CRASH_CUT_FILE=$STATE_DIR/crash-cut
+
+# Why the container <id> stopped, in the report's words: an out-of-memory kill of its main process the kernel logged since
+# <epoch> (less a minute), or a restart of another kind. usage: restart_cause <container id> <epoch>
+restart_cause() {
+  if journalctl -k --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
+      | grep -F "oom-kill:" | grep -F "docker-$1" | grep -qF "task=MainThread,"; then
+    printf '内核因内存不足杀掉了 DSH 主进程'
+  else
+    printf '不是部署：进程退出，或 docker、主机重启'
+  fi
+}
+
+# The container that ran the listed turns stopped and this unit did not restart it: once the service is healthy, prompt the
+# Sessions whose turns ran (resume_cut, with the same rules as after an upgrade), record the outcome in
+# .dsh/upgrade/restart-result and tell the main agent. usage: resume_unplanned <stopped container id> <epoch of the list>
+resume_unplanned() {
+  local cause count detail=() line
+  cause=$(restart_cause "$1" "$2")
+  count=$(grep -c . "$TURNS_FILE" 2>/dev/null || true)
+  log "watch: $DSH_SERVICE restarted without an upgrade ($cause); ${count:-0} turn(s) were running"
+  [ "${count:-0}" -gt 0 ] || return 0
+  cp "$TURNS_FILE" "$CRASH_CUT_FILE"
+  RESUME_NOTE='' RESUME_DETAIL=''
+  if wait_healthy ""; then
+    RESUME_TEXT=$CRASH_RESUME_TEXT
+    resume_cut "$CRASH_CUT_FILE"
+  else
+    RESUME_NOTE="被打断的 ${count} 个回合没能续上：服务没恢复健康。"
+    RESUME_DETAIL="cut=$(cut -d' ' -f1 "$CRASH_CUT_FILE" | paste -sd, -)
+resumed=
+left-to-parent=
+not-resumed=all:service-unhealthy"
+  fi
+  while IFS= read -r line; do detail+=("${line:0:700}"); done <<<"$RESUME_DETAIL"
+  volume write restart-result "time=$(date -u '+%FT%TZ')" "cause=$cause" "${detail[@]}" "message=$RESUME_NOTE" \
+    || log "could not write the restart result"
+  NOTIFY_SUBJECT='DSH 意外重启' notify "DSH 意外重启（${cause}）。${RESUME_NOTE}" "$RESUME_DETAIL"
+}
+
+# Keep the list of running turns current while the service runs, and notice a restart this unit did not make (started every
+# 15 seconds by dsh-event-turns.timer). After a crash nobody can ask the dead process, so the list is taken while it lives:
+# each run lists the running turns into TURNS_FILE, for the container named in TURNS_OF. When the container found is another
+# one, or the same one started again, the list belongs to the one that stopped: an upgrade's restart (PLANNED_FILE) resumes
+# its own; any other restart resumes the listed turns (resume_unplanned). A turn that started after the last list is not
+# known, and one that ended after it is prompted once more and finds its work done.
+watch() {
+  local id status health started revision prev_id='' prev_started='' prev_epoch=''
+  [ -d "$STATE_DIR" ] || die "state directory $STATE_DIR does not exist"
+  exec 8>"$STATE_DIR/watch.lock"
+  flock -n 8 || { log "watch: another watch runs"; return 0; }
+  id=$(container_of "$DSH_SERVICE") || id=
+  # Down: the list stays for the container that comes back.
+  [ -n "$id" ] || return 0
+  read -r status health started revision <<<"$(container_state "$id")"
+  [ ! -s "$TURNS_OF" ] || read -r prev_id prev_started prev_epoch <"$TURNS_OF"
+  if [ -n "$prev_id" ] && [ "$prev_id $prev_started" != "$id $started" ]; then
+    if grep -qxF "$prev_id $prev_started" "$PLANNED_FILE" 2>/dev/null; then
+      log "watch: $DSH_SERVICE was restarted by an upgrade, which resumes the turns it cut"
+    else
+      resume_unplanned "$prev_id" "${prev_epoch:-0}"
+    fi
+    rm -f "$TURNS_FILE" "$TURNS_OF"
+    return 0
+  fi
+  [ "$status $health" = "running healthy" ] || return 0
+  : >"$TURNS_FILE.new"
+  record_cut "$TURNS_FILE.new" || { rm -f "$TURNS_FILE.new"; return 0; }
+  mv -f "$TURNS_FILE.new" "$TURNS_FILE"
+  printf '%s %s %s\n' "$id" "$started" "$(date +%s)" >"$TURNS_OF.new"
+  mv -f "$TURNS_OF.new" "$TURNS_OF"
+}
+
 # The operator's way in: the same request the agent writes, then its result.
 request() {
   local target=${1:-} before result deadline
@@ -1061,5 +1150,6 @@ request() {
 case "${1:-}" in
   serve) serve ;;
   request) request "${2:-}" ;;
-  *) die "usage: $0 serve | request main|<full 40-hex commit SHA>" ;;
+  watch) watch ;;
+  *) die "usage: $0 serve | watch | request main|<full 40-hex commit SHA>" ;;
 esac
