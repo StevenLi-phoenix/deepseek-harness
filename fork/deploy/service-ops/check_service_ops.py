@@ -48,6 +48,23 @@ else:
 '''
 
 
+# The gateway host: answers the probe with one ESTABLISHED IPv4 connection to 10.0.0.7:443 (resolved) and one through a
+# mapped IPv6 address to 10.0.0.8:443 (a peer the watcher already saw), and records the restart it is asked to run.
+FAKE_SSH = r'''#!/bin/sh
+script=$(cat)
+dir=$(dirname "$0")
+case "$script" in
+  *PROBE*) printf '%s\n' "== STATE" "status=running running=true" "== GW" "dsh-gw Up 2 hours" "== IPS" "10.0.0.7 STREAM ilink" \
+    "== TCP" "  sl  local_address rem_address   st" "   0: 0100000A:D431 0700000A:01BB 01 0" \
+    "== TCP6" "  sl  local_address rem_address   st" "   0: 0000000000000000FFFF00000100000A:D432 0000000000000000FFFF00000800000A:01BB 01 0" "== END" ;;
+  *BUSY-CHECK*) cat "$dir/busy" ;;
+  *LOGS*) echo "2026-12-04T23:00:00Z ready"; echo "2026-12-04T23:00:01Z sending with api_key=sk-abcdefghijklmnopqrstu" ;;
+  *RESTART*) echo restarted >> "$dir/restarts" ;;
+  *) exit 9 ;;
+esac
+'''
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True,
                           env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
@@ -109,6 +126,16 @@ class ServiceOpsCheck(unittest.TestCase):
         threading.Thread(target=cls.recorder.serve_forever, daemon=True).start()
         port = cls.recorder.server_address[1]
 
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "ssh").write_text(FAKE_SSH)
+        (bin_dir / "ssh").chmod(0o755)
+        (bin_dir / "busy").write_text("IDLE\n")
+        cls.bin_dir = bin_dir
+        (tmp / "snapshots").mkdir()
+        (tmp / "snapshots" / "20261204T000000Z-aaaa.txt").write_text("old\n")
+        (tmp / "snapshots" / "20261205T000000Z-bbbb.txt").write_text("# snapshot\nGW_TOKEN=hunter2hunter2\n")
+        (tmp / "peers").write_text("10.0.0.8\n")
         ams = tmp / "ams"
         ams.write_text(FAKE_AMS)
         ams.chmod(0o755)
@@ -124,7 +151,7 @@ class ServiceOpsCheck(unittest.TestCase):
 ams = "{ams}"
 ams_log = "{ams}.log"
 home = "{tmp}"
-path = "{os.environ["PATH"]}"
+path = "{bin_dir}:{os.environ["PATH"]}"
 work_dir = "{tmp / "ops"}"
 
 [repos.app]
@@ -142,6 +169,20 @@ health_wait_s = 3
 [services.other]
 health = "running"
 settle_s = 0
+
+[services.gw]
+kind = "docker-ssh"
+health_wait_s = 15
+[services.gw.remote]
+host = "root@router"
+ssh_key = "/nonexistent/key"
+known_hosts = "/nonexistent/known_hosts"
+snapshot_dir = "{tmp / "snapshots"}"
+peers_file = "{tmp / "peers"}"
+probe = "echo PROBE"
+logs = "echo LOGS"
+busy = "echo BUSY-CHECK"
+restart = "echo RESTART"
 ''')
         cls.ops = service_ops.Ops(service_ops.load_config(str(config)), f"http://127.0.0.1:{port}/hooks/events", "ingest-token")
         cls.server = service_ops.serve(cls.ops, TOKEN, "127.0.0.1", 0)
@@ -215,6 +256,32 @@ settle_s = 0
         self.assertEqual(len(events), count + 1)
         self.assertEqual((events[-1][1]["kind"], events[-1][1]["subject"]), ("host.service-ops.warn", "app"))
         self.assertEqual(self.call("GET", "/v1/services/app/status")[1]["commit"], self.two)
+
+    def test_gateway_target(self):
+        status, got = self.call("GET", "/v1/services/gw/status")
+        self.assertEqual((status, got["healthy"], got["live"]["channel"]["established"]), (200, True, 2), got)
+        self.assertEqual(got["snapshot"]["file"].rsplit("/", 1)[1], "20261205T000000Z-bbbb.txt")
+        self.assertNotIn("hunter2", got["snapshot"]["text"])
+        status, got = self.call("GET", "/v1/services/gw/logs")
+        self.assertEqual(len(got["lines"]), 2)
+        self.assertNotIn("sk-abc", "\n".join(got["lines"]))
+        events = self.recorder.events  # type: ignore[attr-defined]
+        count = len(events)
+        status, got = self.call("POST", "/v1/services/gw/restart/dry-run")
+        self.assertEqual((got["outcome"], got["would_run"]), ("dry-run", ["ssh root@router: echo RESTART"]), got)
+        self.assertFalse((self.bin_dir / "restarts").exists())
+        self.assertEqual(len(events), count)
+        (self.bin_dir / "busy").write_text("BUSY\n")
+        status, got = self.call("POST", "/v1/services/gw/restart")
+        self.assertEqual((status, got["outcome"]), (409, "busy"))
+        self.assertFalse((self.bin_dir / "restarts").exists())
+        (self.bin_dir / "busy").write_text("IDLE\n")
+        status, got = self.call("POST", "/v1/services/gw/restart")
+        self.assertEqual((got["outcome"], got["healthy"]), ("restarted", True), got)
+        self.assertEqual((self.bin_dir / "restarts").read_text(), "restarted\n")
+        self.assertEqual(events[-1][1]["subject"], "gw")
+        status, got = self.call("POST", "/v1/services/gw/deploy/" + "a" * 40)
+        self.assertEqual((status, got["outcome"]), (400, "rejected"))
 
     def test_one_request_at_a_time(self):
         held = self.ops.acquire(["app"])

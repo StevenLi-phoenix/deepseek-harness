@@ -128,6 +128,11 @@ if [ -d "$PREFIX/fork/courses-collector" ]; then
   ln -sfn "$PREFIX/fork/courses-collector" "$COLLECTOR"
   echo "setup-profile: linked the courses collector $COLLECTOR -> $PREFIX/fork/courses-collector"
 fi
+# `service-ops` on the agent's PATH ($HOME_DIR/bin): the service-code skill's client for the mini's service-ops unit.
+if [ -f "$PREFIX/fork/skills/service-code/service-ops" ]; then
+  mkdir -p "$HOME_DIR/bin"
+  ln -sfn "$PREFIX/fork/skills/service-code/service-ops" "$HOME_DIR/bin/service-ops"
+fi
 # GitHub identity per profile (fork/deploy/github-identity.py): `gh` on PATH and git's github.com credential helper
 # resolve who acts on each repository from the profile's github-identity.json, which ships with the build and is
 # refreshed here. The owner's gh login stays in place and serves every repository the map leaves to the owner;

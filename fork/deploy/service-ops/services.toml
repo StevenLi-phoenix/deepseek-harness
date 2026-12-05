@@ -71,6 +71,16 @@ services = ["journal-gate"]
 timeout_s = 600
 recipe = ''
 
+# The watcher of the WeChat gateway on openwrt-1 runs straight from its own checkout; untracked files there (state,
+# snapshots, backups) stay.
+[repos.openwrt-dsh-watch]
+url = "https://github.com/StevenLi-phoenix/openwrt-dsh-watch.git"
+branch = "main"
+checkout = "/Users/dsh-runtime/openwrt-dsh-watch"
+services = ["openwrt-dsh-watch"]
+clean = false
+recipe = ''
+
 # ------------------------------------------------------------------------------------------------------- services
 
 [services.autocut-worker]
@@ -102,6 +112,59 @@ repo = "dsh-helpers"
 health = "running"
 settle_s = 20
 health_wait_s = 90
+
+[services.openwrt-dsh-watch]
+repo = "openwrt-dsh-watch"
+health = "running"
+settle_s = 20
+health_wait_s = 90
+
+# The WeChat gateway: container dsh-gw on openwrt-1, reached over the service user's SSH key. Not an AMS service and
+# no deploy (its image and configuration are the owner's; gw.sh reconfigure and rollback stay with the owner).
+# Healthy = the container runs and holds an ESTABLISHED connection to the WeChat iLink host. The restart is the one
+# openwrt-dsh-watch's runbook allows (docker restart), refused while a turn of the owner is running (gw.sh's check).
+[services.dsh-gw]
+kind = "docker-ssh"
+health_wait_s = 180
+
+[services.dsh-gw.remote]
+host = "root@openwrt-1"
+ssh_key = "/Users/dsh-runtime/.ssh/id_ed25519"
+known_hosts = "/Users/dsh-runtime/.ssh/known_hosts"
+snapshot_dir = "/Users/dsh-runtime/openwrt-dsh-watch/snapshots"
+peers_file = "/Users/dsh-runtime/openwrt-dsh-watch/state/ilink_peers"
+probe = '''
+C=dsh-gw
+echo "== STATE"
+docker inspect "$C" --format "status={{.State.Status}} running={{.State.Running}} restarting={{.State.Restarting}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}} restartcount={{.RestartCount}}" 2>&1
+echo "== GW"
+/mnt/data/dsh-gw-ctl/gw.sh status 2>&1
+echo "== IPS"
+docker exec "$C" getent ahosts ilinkai.weixin.qq.com 2>/dev/null
+echo "== TCP"
+docker exec "$C" cat /proc/net/tcp 2>/dev/null
+echo "== TCP6"
+docker exec "$C" cat /proc/net/tcp6 2>/dev/null
+echo "== END"
+'''
+logs = "docker logs --tail 200 -t dsh-gw 2>&1"
+# gw.sh's turn_running: an owner message newer than the last turn end, in a session written in the last 20 minutes.
+busy = '''
+docker exec dsh-gw node -e '
+const fs = require("fs"), path = require("path"), zlib = require("zlib");
+const root = "/data/dsh/sessions/--work--";
+let busy = false;
+for (const name of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+  const file = path.join(root, name, "session.v4.jsonl.zstd");
+  if (!fs.existsSync(file) || Date.now() - fs.statSync(file).mtimeMs > 20 * 60 * 1000) continue;
+  const rows = zlib.zstdDecompressSync(fs.readFileSync(file)).toString().trim().split("\n").map(l => { try { return JSON.parse(l) } catch { return {} } });
+  const lastUser = rows.findLast(r => r.type === "user/message" && r.data?.source?.kind === "user")?.seq ?? -1;
+  const lastEnd = rows.findLast(r => r.type === "turn/end")?.seq ?? -1;
+  if (lastUser > lastEnd) busy = true;
+}
+console.log(busy ? "BUSY" : "IDLE");'
+'''
+restart = "docker restart -t 30 dsh-gw"
 
 # No GitHub remote yet, or no deploy recipe on this list yet: status, logs and restart only.
 

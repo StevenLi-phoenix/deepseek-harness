@@ -26,9 +26,12 @@ Each request is logged as one JSON line with its verdict; each restart and deplo
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import os
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -73,6 +76,41 @@ def mask(text: str) -> str:
     return text
 
 
+def channel_connections(ip_lines: list[str], table_lines: list[str], known: set[str]) -> tuple[int, set[str]]:
+    """ESTABLISHED connections to port 443 of an address the host name resolved to (or one already seen serving it), in
+    /proc/net/tcp and /proc/net/tcp6 lines; IPv4-mapped IPv6 addresses count as IPv4. Returns (count, peers)."""
+    ips = set()
+    for line in ip_lines:
+        parts = line.split()
+        if parts:
+            try:
+                ips.add(str(ipaddress.ip_address(parts[0])))
+            except ValueError:
+                pass
+    count, peers = 0, set()
+    for line in table_lines:
+        parts = line.split()
+        if len(parts) < 4 or parts[0] == "sl" or parts[3] != "01" or ":" not in parts[2]:
+            continue
+        host, port = parts[2].rsplit(":", 1)
+        try:
+            if int(port, 16) != 443:
+                continue
+            if len(host) == 8:
+                addr = socket.inet_ntoa(struct.pack("<I", int(host, 16)))
+            elif len(host) == 32:
+                a = ipaddress.IPv6Address(b"".join(struct.pack("<I", int(host[i:i + 8], 16)) for i in range(0, 32, 8)))
+                addr = str(a.ipv4_mapped) if a.ipv4_mapped else str(a)
+            else:
+                continue
+        except ValueError:
+            continue
+        if addr in ips or addr in known:
+            count += 1
+            peers.add(addr)
+    return count, peers
+
+
 def log(level: str, msg: str, **fields) -> None:
     line = json.dumps({"level": level, "msg": msg, "service": "service-ops", **fields, "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
                       ensure_ascii=False)
@@ -92,6 +130,21 @@ class Repo:
     services: tuple[str, ...]      # restarted after the recipe, in this order
     recipe: str                    # bash, run in the checkout at the requested commit; empty = the checkout is the code
     timeout_s: int
+    clean: bool                    # remove untracked files (never ignored ones) after the checkout
+
+
+@dataclass(frozen=True)
+class Remote:
+    """A container on another host that the mini reaches over SSH (kind "docker-ssh"). Every command is fixed here."""
+    host: str
+    ssh_key: str
+    known_hosts: str
+    probe: str                     # sh on the host: prints == STATE / == GW / == IPS / == TCP / == TCP6 sections
+    logs: str                      # sh on the host: the container's recent log lines
+    busy: str                      # sh on the host: prints BUSY while a turn of the owner is running
+    restart: str                   # sh on the host: the restart itself
+    snapshot_dir: Path | None      # the watcher's snapshots, newest returned by status
+    peers_file: Path | None        # addresses the watcher already saw serving the channel
 
 
 @dataclass(frozen=True)
@@ -101,6 +154,7 @@ class Service:
     settle_s: int                  # how long a fresh process must stay up before it counts as healthy
     health_wait_s: int             # how long a restart or deploy waits for health
     repo: str | None               # None = status, logs and restart only
+    remote: Remote | None = None   # set for kind "docker-ssh": not an AMS service of the mini
 
 
 @dataclass(frozen=True)
@@ -129,15 +183,26 @@ def load_config(path: str) -> Config:
         if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", branch) or ".." in branch:
             raise ValueError(f"repo {rid}: branch {branch!r} is not a plain branch name")
         repos[rid] = Repo(rid, r["url"], branch, Path(r.get("checkout", work_dir / "src" / rid)), tuple(r["services"]),
-                          r.get("recipe", "").strip(), int(r.get("timeout_s", 900)))
+                          r.get("recipe", "").strip(), int(r.get("timeout_s", 900)), bool(r.get("clean", True)))
     services: dict[str, Service] = {}
     for sid, s in raw.get("services", {}).items():
         if not NAME_RE.fullmatch(sid):
             raise ValueError(f"service id {sid!r} is not a plain name")
-        health = s.get("health", "ams")
-        if health not in ("ams", "running") and not re.fullmatch(r"https?://\S+", health):
+        kind = s.get("kind", "ams")
+        health = s.get("health", "ams" if kind == "ams" else "channel")
+        remote = None
+        if kind == "docker-ssh":
+            r = s["remote"]
+            if s.get("repo") is not None:
+                raise ValueError(f"service {sid}: a docker-ssh target has no deploy")
+            remote = Remote(r["host"], r["ssh_key"], r["known_hosts"], r["probe"], r["logs"], r["busy"], r["restart"],
+                            Path(r["snapshot_dir"]) if r.get("snapshot_dir") else None,
+                            Path(r["peers_file"]) if r.get("peers_file") else None)
+        elif kind != "ams":
+            raise ValueError(f"service {sid}: kind {kind!r} is not 'ams' or 'docker-ssh'")
+        elif health not in ("ams", "running") and not re.fullmatch(r"https?://\S+", health):
             raise ValueError(f"service {sid}: health {health!r} is not 'ams', 'running' or an http URL")
-        services[sid] = Service(sid, health, int(s.get("settle_s", 10)), int(s.get("health_wait_s", 120)), s.get("repo"))
+        services[sid] = Service(sid, health, int(s.get("settle_s", 10)), int(s.get("health_wait_s", 120)), s.get("repo"), remote)
     for sid, s in services.items():
         if s.repo is not None and (s.repo not in repos or sid not in repos[s.repo].services):
             raise ValueError(f"service {sid}: repo {s.repo!r} is not configured or does not list it")
@@ -304,6 +369,8 @@ class Ops:
     # ---- verbs
 
     def status(self, svc: Service) -> dict:
+        if svc.remote:
+            return self.remote_status(svc)
         st = self.ams_status(svc.id)
         ok, code = self.healthy_now(svc, st)
         commit = source = None
@@ -320,10 +387,24 @@ class Ops:
                 "deployable": svc.repo is not None}
 
     def logs(self, svc: Service) -> dict:
+        if svc.remote:
+            proc = self.ssh(svc.remote, svc.remote.logs, timeout=60)
+            lines = [mask(line)[:2000] for line in proc.stdout.splitlines()[-self.config.log_lines:]]
+            if proc.returncode != 0:
+                return {"ok": False, "outcome": "error", "lines": lines,
+                        "message": f"{svc.id} 的日志取不到（ssh 退出 {proc.returncode}：{mask(proc.stderr.strip()[-200:])}）"}
+            return {"ok": True, "outcome": "ok", "message": f"{svc.id} 容器最近 {len(lines)} 行日志", "lines": lines}
         lines = self.tail_ams_log(svc.id, self.config.log_lines)
         return {"ok": True, "outcome": "ok", "message": f"{svc.id} 最近 {len(lines)} 行日志", "lines": lines}
 
-    def restart(self, svc: Service) -> dict:
+    def restart(self, svc: Service, dry_run: bool = False) -> dict:
+        if svc.remote:
+            return self.remote_restart(svc, dry_run)
+        if dry_run:
+            st = self.ams_status(svc.id)
+            ok, _ = self.healthy_now(svc, st)
+            return {"ok": True, "outcome": "dry-run", "healthy": ok, "would_run": [f"ams ctl restart {svc.id}"],
+                    "message": f"{svc.id} 没有重启（dry-run）；真重启会运行 ams ctl restart {svc.id}，再等最多 {svc.health_wait_s} 秒恢复健康"}
         before = self.ams_status(svc.id) or {}
         self.ams_restart(svc.id)
         ok = self.wait_healthy(svc, before.get("pid"))
@@ -332,6 +413,101 @@ class Ops:
             return {"ok": True, "outcome": "restarted", "healthy": True, "commit": commit, "message": f"{svc.id} 已重启，health 正常"}
         return {"ok": False, "outcome": "restart-failed", "healthy": False, "commit": commit,
                 "message": f"{svc.id} 重启后 {svc.health_wait_s} 秒内没有恢复健康，看 logs 找原因"}
+
+    # ---- a container on another host (kind "docker-ssh")
+
+    def ssh(self, remote: Remote, script: str, timeout: int) -> subprocess.CompletedProcess:
+        argv = ["ssh", "-i", remote.ssh_key, "-o", "IdentitiesOnly=yes", "-o", f"UserKnownHostsFile={remote.known_hosts}",
+                "-o", "StrictHostKeyChecking=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5",
+                remote.host, "sh -s"]
+        try:
+            return subprocess.run(argv, input=script, env=self.env(), capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 124, "", f"ssh timed out after {timeout}s")
+
+    def probe_remote(self, svc: Service) -> dict:
+        """Run the target's probe: container state, its control script's status, and the WeChat channel's connections."""
+        remote = svc.remote
+        assert remote is not None
+        proc = self.ssh(remote, remote.probe, timeout=60)
+        sections: dict[str, list[str]] = {}
+        mode = None
+        for raw in proc.stdout.splitlines():
+            line = raw.strip()
+            if line.startswith("== ") and line[3:] in ("STATE", "GW", "IPS", "TCP", "TCP6", "END"):
+                mode = line[3:]
+                sections.setdefault(mode, [])
+                continue
+            if mode:
+                sections[mode].append(raw)
+        state = " ".join(sections.get("STATE", [])).strip()
+        known: set[str] = set()
+        if remote.peers_file:
+            try:
+                known = {a for a in remote.peers_file.read_text().strip().split(",") if a}
+            except OSError:
+                pass
+        established, peers = channel_connections(sections.get("IPS", []), sections.get("TCP", []) + sections.get("TCP6", []), known)
+        running = "status=running" in state
+        return {"reachable": proc.returncode == 0 and "END" in sections, "running": running, "state": mask(state)[:500],
+                "control_status": [mask(x)[:300] for x in sections.get("GW", [])[:10]],
+                "channel": {"established": established, "peers": sorted(peers)},
+                "healthy": running and established > 0,
+                "ssh_error": mask(proc.stderr.strip()[-300:]) if proc.returncode != 0 else None}
+
+    def latest_snapshot(self, remote: Remote) -> dict | None:
+        if not remote.snapshot_dir:
+            return None
+        try:
+            files = sorted(remote.snapshot_dir.glob("*.txt"), key=lambda f: f.name)
+        except OSError:
+            return None
+        if not files:
+            return None
+        newest = files[-1]
+        text = newest.read_text(errors="replace")
+        return {"file": str(newest), "mtime": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(newest.stat().st_mtime)),
+                "text": "\n".join(mask(line) for line in text.splitlines())[-60000:],
+                "recent": [f.name for f in files[-5:]]}
+
+    def remote_status(self, svc: Service) -> dict:
+        live = self.probe_remote(svc)
+        snapshot = self.latest_snapshot(svc.remote)  # type: ignore[arg-type]
+        if not live["reachable"]:
+            msg = f"{svc.id}：从 mini 连不上（{live['ssh_error'] or '探测没有完整输出'}）"
+        else:
+            msg = (f"{svc.id}：{'正常' if live['healthy'] else '不健康'}（容器{'在运行' if live['running'] else '没在运行'}，"
+                   f"微信通道 {live['channel']['established']} 条连接）")
+        return {"ok": True, "outcome": "ok", "message": msg, "healthy": live["healthy"], "live": live, "snapshot": snapshot,
+                "deployable": False}
+
+    def remote_restart(self, svc: Service, dry_run: bool) -> dict:
+        remote = svc.remote
+        assert remote is not None
+        busy = self.ssh(remote, remote.busy, timeout=60)
+        turn_running = "BUSY" in busy.stdout.split()
+        would_run = [f"ssh {remote.host}: {remote.restart.strip()}"]
+        if dry_run:
+            live = self.probe_remote(svc)
+            return {"ok": True, "outcome": "dry-run", "healthy": live["healthy"], "turn_running": turn_running, "would_run": would_run,
+                    "message": f"{svc.id} 没有重启（dry-run）；" + ("主人的回合正在进行，真重启会被拒绝" if turn_running
+                                                                  else f"真重启会在 {remote.host} 上运行：{remote.restart.strip()}")}
+        if turn_running:
+            raise Refused(409, "busy", f"{svc.id} 里主人的回合正在进行，现在重启会打断它；过几分钟再试")
+        proc = self.ssh(remote, remote.restart, timeout=120)
+        if proc.returncode != 0:
+            return {"ok": False, "outcome": "restart-failed", "healthy": False,
+                    "message": f"{svc.id} 重启命令失败（退出 {proc.returncode}）：{mask(proc.stderr.strip()[-200:])}"}
+        deadline = time.monotonic() + svc.health_wait_s
+        live: dict = {}
+        while time.monotonic() < deadline:
+            time.sleep(10)
+            live = self.probe_remote(svc)
+            if live["healthy"]:
+                return {"ok": True, "outcome": "restarted", "healthy": True, "live": live,
+                        "message": f"{svc.id} 已重启，容器在运行，微信通道 {live['channel']['established']} 条连接"}
+        return {"ok": False, "outcome": "restart-failed", "healthy": False, "live": live,
+                "message": f"{svc.id} 重启后 {svc.health_wait_s} 秒内微信通道没有恢复，看 status 和 logs"}
 
     def git(self, repo: Repo, *args: str, timeout: int = 300) -> str:
         proc = self.run(["git", "-C", str(repo.checkout), *args], timeout=timeout)
@@ -360,7 +536,8 @@ class Ops:
     def install(self, repo: Repo, sha: str, run_log: Path) -> None:
         """Check out `sha` and run the configured recipe; raises with the recipe's last lines on failure."""
         self.git(repo, "checkout", "--quiet", "--force", "--detach", sha)
-        self.git(repo, "clean", "-ffdq")
+        if repo.clean:
+            self.git(repo, "clean", "-ffdq")
         if not repo.recipe:
             return
         script = "set -euo pipefail\n" + repo.recipe + "\n"
@@ -475,7 +652,7 @@ class Ops:
                 elif verb == "logs":
                     payload = self.logs(svc)
                 elif verb == "restart":
-                    payload = self.restart(svc)
+                    payload = self.restart(svc, dry_run=sha == "dry-run")
                 else:
                     payload = self.deploy(svc, sha, request_id)  # type: ignore[arg-type]
             finally:
@@ -488,7 +665,7 @@ class Ops:
             status, payload = 500, {"ok": False, "outcome": "error", "message": f"service-ops 内部错误：{mask(str(error))[:300]}"}
             log("error", "operation failed", id=request_id, error=mask(repr(error))[:500])
         result = {**base, **payload}
-        if base["verb"] in VERBS_POST and status != 401 and result.get("outcome") not in ("busy", "rejected"):
+        if base["verb"] in VERBS_POST and status != 401 and result.get("outcome") not in ("busy", "rejected", "dry-run"):
             result["event"] = self.post_event(result)
         log("info", "request", id=request_id, method=method, path=safe_path, target=base["service"], verb=base["verb"],
             verdict="accepted" if status < 400 or status == 500 else "refused", status=status, outcome=result.get("outcome"),
@@ -521,14 +698,18 @@ class Ops:
         if method != "POST":
             raise Refused(405, "rejected", f"{verb} 用 POST")
         if verb == "restart":
+            if extra == ["dry-run"]:
+                return svc, verb, "dry-run"
             if extra:
-                raise Refused(400, "rejected", "restart 不带参数")
+                raise Refused(400, "rejected", "restart 只接受可选的 dry-run")
             return svc, verb, None
         if len(extra) != 1:
             raise Refused(400, "rejected", "deploy 只带一个参数：完整的 40 位提交 SHA")
         sha = extra[0]
         if not SHA_RE.fullmatch(sha):
             raise Refused(400, "rejected", "提交必须是 40 位小写十六进制 SHA")
+        if svc.remote is not None:
+            raise Refused(400, "rejected", f"{svc.id} 没有部署流程（镜像和配置由主人维护），只能 status、logs、restart")
         if svc.repo is None:
             raise Refused(400, "rejected", f"{svc.id} 没有配置部署方式（还没有 GitHub 远程或部署配方），只能 status、logs、restart")
         return svc, verb, sha
