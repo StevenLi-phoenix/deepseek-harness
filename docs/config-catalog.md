@@ -7039,7 +7039,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:19`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:20`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7072,6 +7072,10 @@ interface Config {
   tailorRequestTimeoutMs?: number
   /** Largest tailored PDF accepted, in bytes. */
   tailorMaxBytes?: number
+  /** HTTPS endpoint `job_write` posts a cover-letter or form-answer request to (`apply` only), with the same credential. */
+  writeEndpoint?: string
+  /** Time budget in milliseconds for one `job_write` request. */
+  writeTimeoutMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

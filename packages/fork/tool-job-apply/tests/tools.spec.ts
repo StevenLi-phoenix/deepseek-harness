@@ -121,7 +121,7 @@ describe('job tool roster', () => {
   it('mounts the apply roster when the mode is omitted', async () => {
     const { ctx, agent } = await mount((scope) => { JobTools.apply(scope, { root }) })
     const schemas = ctx.tools.getAll(agent)
-    expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'job_resume_tailor', 'jobtracker', 'skill'])
+    expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'job_resume_tailor', 'job_write', 'jobtracker', 'skill'])
     expect(schemas.find(schema => schema.name === 'job_repo')?.parameters?.['properties']).toMatchObject({
       operation: { enum: ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] },
     })
@@ -220,15 +220,38 @@ describe('job_resume_tailor tool', () => {
     expect(JSON.stringify(result) + logs.join('\n')).not.toContain('fake-tailor-credential')
   })
 
+  it('writes a text through job_write with the same credential, logging success and fallback without it', async () => {
+    vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ text: 'I build services.', report: { mode: 'llm' } }))
+      .mockResolvedValueOnce(Response.json({ text: null, report: { mode: 'default', fallback: 'needs a fact' } }))
+    const { ctx, call } = await mount('apply')
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+    expect(await call('job_write', { kind: 'cover_letter', application: id })).toMatchObject({
+      isError: false, value: expect.stringMatching(/\nI build services\.$/u) as string,
+    })
+    expect(request.mock.calls[0]![0]).toBe('https://api.lishuyu.app/resume-tailor/texts')
+    expect(await call('job_write', { kind: 'answer', application: id, question: 'Why us?' })).toMatchObject({
+      isError: false, value: 'Writing is unavailable: the service wrote nothing (needs a fact). Write it yourself under the skill\'s rules; a fact the sources lack follows the missing-fact rules.',
+    })
+    expect(logs).toEqual([
+      expect.stringMatching(/^info: tool-job-apply: text written \(cover_letter, 3 words/u),
+      expect.stringMatching(/^warn: tool-job-apply: text writing unavailable/u),
+    ])
+    expect(logs.join('\n')).not.toContain('fake-tailor-credential')
+  })
+
   it('is mounted only for apply workers, and refuses unsafe settings when it mounts', async () => {
     for (const mode of ['inbox', 'lead'] as const) {
       const { ctx, agent } = await mount(mode, mode === 'lead' ? join(fixture, 'runbook.md') : undefined)
       expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('job_resume_tailor')
+      expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('job_write')
     }
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     expect(() => { JobTools.apply(ctx, { root, tailorSiteOrigin: 'http://readme.lishuyu.app' }) }).toThrow('the résumé-tailoring settings need')
+    expect(() => { JobTools.apply(ctx, { root, writeEndpoint: 'http://api.lishuyu.app/resume-tailor/texts' }) }).toThrow('the text-writing settings need')
     const inbox = await mount((scope) => { JobTools.apply(scope, { root, mode: 'inbox', tailorSiteOrigin: 'http://readme.lishuyu.app' }) })
     expect(inbox.ctx.tools.getAll(inbox.agent).map(tool => tool.name)).toContain('jobtracker')
   })

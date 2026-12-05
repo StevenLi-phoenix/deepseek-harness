@@ -99,6 +99,12 @@ describe('job_resume_tailor', () => {
     expect(logs).toEqual([{ line: expect.stringMatching(new RegExp(`^tool-job-apply: resume tailored ${ID} \\(llm, new variant, 2009 bytes, \\d+ ms\\)$`, 'u')) as string, failed: false }])
   })
 
+  it('names the application id for job_write when the service gives one', async () => {
+    const application = 'ApPlIcAtIoN0123456789_'
+    expect(await run(service(() => answer({ applicationId: application })))).toContain(`\nApplication id for job_write: ${application}\n`)
+    expect(await run(service(() => answer({ applicationId: 'not an id' })))).toContain('not a résumé variant')
+  })
+
   it('replaces the saved copy when the same job description returns the existing variant', async () => {
     await run(service())
     const again = Buffer.concat([PDF, Buffer.from('again')])

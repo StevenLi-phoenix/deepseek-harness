@@ -11,6 +11,7 @@ import { registerJobSkill } from './job-skill.ts'
 import { attemptsIn, IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
 import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
 import { checkedTailorSettings, tailorResume, type TailorSettings } from './resume-tailor.ts'
+import { checkedWriteSettings, writeText, type WriteSettings } from './write-text.ts'
 
 /** Narrow job application workflow tools; no caller-controlled executable, cwd, or environment. */
 export const name = 'tool-job-apply'
@@ -46,12 +47,17 @@ interface Config {
   tailorRequestTimeoutMs?: number
   /** Largest tailored PDF accepted, in bytes. */
   tailorMaxBytes?: number
+  /** HTTPS endpoint `job_write` posts a cover-letter or form-answer request to (`apply` only), with the same credential. */
+  writeEndpoint?: string
+  /** Time budget in milliseconds for one `job_write` request. */
+  writeTimeoutMs?: number
 }
 
 /** The résumé-tailoring defaults: the owner's service and résumé site. */
 const TAILOR_DEFAULTS = {
   endpoint: 'https://api.lishuyu.app/resume-tailor/variants', siteOrigin: 'https://readme.lishuyu.app', fileName: 'Resume.pdf',
   timeoutMs: 240_000, requestTimeoutMs: 180_000, maxBytes: 2 * 1024 * 1024,
+  writeEndpoint: 'https://api.lishuyu.app/resume-tailor/texts', writeTimeoutMs: 120_000,
 } as const
 
 /** The `commandPath` default: system directories first, then Homebrew's on Apple silicon. */
@@ -68,6 +74,8 @@ export const Config: z<Config> = z.object({
   tailorTimeoutMs: z.natural().default(TAILOR_DEFAULTS.timeoutMs),
   tailorRequestTimeoutMs: z.natural().default(TAILOR_DEFAULTS.requestTimeoutMs),
   tailorMaxBytes: z.natural().default(TAILOR_DEFAULTS.maxBytes),
+  writeEndpoint: z.string().default(TAILOR_DEFAULTS.writeEndpoint),
+  writeTimeoutMs: z.natural().default(TAILOR_DEFAULTS.writeTimeoutMs),
 })
 
 /**
@@ -82,6 +90,18 @@ function tailorSettings(config: Config): TailorSettings {
     fileName: config.tailorFileName ?? TAILOR_DEFAULTS.fileName, timeoutMs: config.tailorTimeoutMs ?? TAILOR_DEFAULTS.timeoutMs,
     requestTimeoutMs: config.tailorRequestTimeoutMs ?? TAILOR_DEFAULTS.requestTimeoutMs,
     maxBytes: config.tailorMaxBytes ?? TAILOR_DEFAULTS.maxBytes,
+  })
+}
+
+/**
+ * Resolve and check the text-writing settings when the tool mounts.
+ * @param config - the mount config.
+ * @returns settings with every default applied.
+ * @throws Error - when a configured value is unsafe (see checkedWriteSettings).
+ */
+function writeSettings(config: Config): WriteSettings {
+  return checkedWriteSettings({
+    endpoint: config.writeEndpoint ?? TAILOR_DEFAULTS.writeEndpoint, timeoutMs: config.writeTimeoutMs ?? TAILOR_DEFAULTS.writeTimeoutMs,
   })
 }
 
@@ -128,10 +148,10 @@ const exec = promisify(execFile)
 const COMMON = ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill', 'todo_write']
 const DELEGATION = ['list_agents', 'send_message', 'subagent']
 const APPLY = new Set([
-  ...COMMON, ...DELEGATION, 'defer_deliver', 'gmail_accounts', 'gmail_verification_code', 'job_cover_convert', 'job_resume_tailor',
+  ...COMMON, ...DELEGATION, 'defer_deliver', 'gmail_accounts', 'gmail_verification_code', 'job_cover_convert', 'job_resume_tailor', 'job_write',
   'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
   'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
-  'headless_browser_type', 'headless_browser_upload', 'read_image',
+  'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
   'web_search', 'web_fetch',
 ])
 // The inbox reads Handshake through a read-only browser (no type, upload or credential), saves Gmail reply drafts it cannot send,
@@ -139,7 +159,8 @@ const APPLY = new Set([
 const INBOX = new Set([
   ...COMMON, 'defer_deliver', 'gmail_search', 'gmail_read', 'gmail_draft', 'gmail_modify', 'read_image',
   'headless_browser_open', 'headless_browser_tabs', 'headless_browser_resume', 'headless_browser_snapshot', 'headless_browser_read',
-  'headless_browser_read_page', 'headless_browser_find', 'headless_browser_click', 'headless_browser_scroll', 'headless_browser_close',
+  'headless_browser_read_page', 'headless_browser_find', 'headless_browser_click', 'headless_browser_scroll', 'headless_browser_wait',
+  'headless_browser_close',
 ])
 const LEAD = new Set([...COMMON, ...DELEGATION])
 
@@ -190,6 +211,7 @@ export function apply(ctx: Context, config: Config): void {
   const mode = config.mode ?? 'apply'
   const check = config.screenWrites === true ? coverLetterCheck(ctx) : undefined
   const tailoring = mode === 'apply' ? tailorSettings(config) : undefined
+  const writing = mode === 'apply' ? writeSettings(config) : undefined
   const allowed = mode === 'lead' ? LEAD : mode === 'inbox' ? INBOX : APPLY
   const repoOps = ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] as const
   const leadRepoOps = [...repoOps, 'read_runbook', 'write_runbook'] as const
@@ -234,7 +256,8 @@ export function apply(ctx: Context, config: Config): void {
   if (tailoring !== undefined) ctx.tools.register(defineTool({
     name: 'job_resume_tailor',
     description: 'Get a one-page résumé PDF tailored to this posting before uploading a résumé file. Pass the full job-description text from the posting page. '
-      + 'Returns the path to upload instead of the standard résumé, its size, the job-description terms the résumé does not support, and the tracker note line. '
+      + 'Returns the path to upload instead of the standard résumé, its size, the job-description terms the résumé does not support, the tracker note line '
+      + 'and the application id for job_write. Call it before job_write even when the form takes no résumé file. '
       + 'When tailoring is unavailable it says so: then upload the standard résumé. Never a reason to stop.',
     parameters: {
       company: { type: 'string', required: true }, role: { type: 'string', required: true },
@@ -246,6 +269,28 @@ export function apply(ctx: Context, config: Config): void {
       // The job description is the employer's text; it goes only to the configured endpoint, and the answer comes back as data.
       return await tailorResume(args, tailoring, {
         root: config.root, token: process.env['RESUME_TAILOR_PAT'], signal, request: fetch,
+        log: (line, failed) => { if (failed) ctx.logger.warn(line); else ctx.logger.info(line) },
+      })
+    },
+  }))
+
+  if (writing !== undefined) ctx.tools.register(defineTool({
+    name: 'job_write',
+    description: 'Get a cover letter or a narrative form answer (why this role, a project, relevant experience, additional information) written from the '
+      + 'tailored résumé\u2019s material; use the returned text verbatim. Never for factual, eligibility, choice, EEO or legal questions. '
+      + 'When writing is unavailable it says so: then write it yourself.',
+    parameters: {
+      kind: { type: 'string', enum: ['cover_letter', 'answer'], required: true },
+      application: { type: 'string', description: 'Application id from job_resume_tailor; otherwise pass company, role and jd.' },
+      company: { type: 'string' }, role: { type: 'string' }, url: { type: 'string' }, jd: { type: 'string' },
+      question: { type: 'string', description: 'For answer: the form\u2019s exact question.' },
+      max_words: { type: 'number' }, max_chars: { type: 'number' },
+      facts: { type: 'string', description: 'Confirmed lines from answers.md that bear on the question.' },
+    },
+    output: TEXT_OUTPUT,
+    async execute(args, { signal }) {
+      return await writeText(args, writing, {
+        token: process.env['RESUME_TAILOR_PAT'], signal, request: fetch,
         log: (line, failed) => { if (failed) ctx.logger.warn(line); else ctx.logger.info(line) },
       })
     },

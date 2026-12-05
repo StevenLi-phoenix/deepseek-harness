@@ -15,8 +15,8 @@
   en: d4e9596852e22009
   zh: f591b7f6f019cb27
 /deepseek-ai-dsh-tool-job-apply/use-this-package:
-  en: 701dd0fb8677e4e9
-  zh: e08b7c327d0e888f
+  en: 708124bf5e34e43a
+  zh: b14b8b9cd98b85cb
 /deepseek-ai-dsh-tool-job-apply/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -24,11 +24,11 @@
   en: eb1da784ed164d6f
   zh: a6cdd8577b10b936
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tools/what-the-model-sees:
-  en: 0b4c874fd821a4a5
-  zh: 3b3a1f2b2aef66c0
+  en: 8b0e5e31be1779c3
+  zh: 8016712daa5154a4
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tools/token-effect:
-  en: 7e528196af1736cb
-  zh: 50f8182429e7ce04
+  en: 158124f3732bfc36
+  zh: 4a8633a40f0ba657
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tools/kv-cache-effect:
   en: 5b38c23791d4786e
   zh: 9f7edb91bdc225ee
@@ -36,17 +36,17 @@
   en: 330156b0319c3c4e
   zh: 90fd62ea6204836f
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tool-results/what-the-model-sees:
-  en: 548a4e683b0007f4
-  zh: 22958b587b27fc99
+  en: df2950a63499dc30
+  zh: ff58b0f7abc069d9
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tool-results/token-effect:
-  en: 1c62ac46d18ee4c3
-  zh: 87b20b674676175d
+  en: ba38927714572634
+  zh: 450a1f963ab16457
 /deepseek-ai-dsh-tool-job-apply/model-experience/job-tool-results/kv-cache-effect:
   en: d2ad175f6469c773
   zh: df396e9d77cc6750
 /deepseek-ai-dsh-tool-job-apply/known-limitations-and-deferred-work:
-  en: c5750f03df935876
-  zh: 72d410a6d7de133c
+  en: 82b1742cbd536072
+  zh: bbc74821eff071d7
 /deepseek-ai-dsh-tool-job-apply/known-limitations-and-deferred-work/dev-note:
   en: bc71202bced42671
   zh: 6df779bd1b807dfa
