@@ -7614,7 +7614,7 @@ export interface FetchDigestConfig {
 ## `@deepseek-ai/dsh-tool-wechat`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/tool-wechat/src/index.ts:27`](../packages/fork/tool-wechat/src/index.ts)
+- `source`: [`packages/fork/tool-wechat/src/index.ts:32`](../packages/fork/tool-wechat/src/index.ts)
 
 ```ts config-catalog
 /** Which WeChat tools a preset row exposes. */
