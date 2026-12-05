@@ -70,6 +70,8 @@ server 上的服务（`host.services.finding`，标题以 `[服务不健康]`、
 - 复查照第 3 节量产出，`global-awareness` 的产出是 `/layers` 里各图层的 `updatedAt` 和 `count` 按周期前进。
 - `[已恢复]` 只说明问题没再出现：台账里对应的那行若是 `fixed-unverified`，按产出复查后改成 `fixed`；没有对应的行就记一行 `wontfix`（自愈）。
 
+`host.memory.finding`（标题以 `[内存不足]` 开头）说内核因内存不足杀掉了 `dsh-event` 容器里的进程：正文是被杀的进程、容器内存和 swap 对上限，以及内核当时按进程名合计的内存表（`MainThread` 是 DSH 主进程，`chrome` 是共享浏览器）。被杀的若是主进程，被打断的回合已由主机自动续上（`~/.dsh/upgrade/restart-result`）。你要找出是什么把内存推上去的：哪个会话在那一刻开了多少浏览器标签、跑了什么大命令，DSH 自身的问题按“部署 DSH 自己”修掉上线。不在容器里调低标签上限、并发数或对话历史来凑内存；上限和 swap 是主机的 `compose.yaml`，要改就写 `needs-owner` 并给出测得的数字（RUNBOOK“Memory”一节）。
+
 ## 5. 汇报
 
 你的回答交给通知台，再由主智能体决定告诉主人什么；不直接给主人发消息（不用 `wechat_send`、`wechat_send_file`），开工、进度、收尾都不发。默认回 `NO_REPLY`。只有两种情况写一两句话：有 `needs-owner`（写清哪个服务、卡在哪、主人要做的那一步；台账里七天内已经报过同一件事就不再报），或者上线后回滚了。
