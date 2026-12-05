@@ -161,6 +161,10 @@ describe('processStart', () => {
     expect(await processStart(process.pid)).toMatch(process.platform === 'linux' ? /^\d+$/u : /\d{4}$/u)
   })
 
+  it('reads the macOS form from ps on any host, so each platform covers both readers', async () => {
+    expect(await psProcessStart(process.pid)).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/u)
+  })
+
   it('resolves undefined for a pid that does not exist', async () => {
     expect(await processStart(2 ** 31 - 2)).toBeUndefined()
     expect(await psProcessStart(2 ** 31 - 2)).toBeUndefined()
