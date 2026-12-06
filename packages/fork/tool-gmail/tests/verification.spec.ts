@@ -395,6 +395,24 @@ describe('verification-only mode', () => {
     expect(other.gmail.verificationCode).not.toHaveBeenCalled()
   })
 
+  it('accepts First Solar\'s pinned no-reply@firstsolar.com on its Oracle site, which links nowhere to firstsolar.com', async () => {
+    // 2026-12-06: fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com mailed "Confirm your identity" from no-reply@firstsolar.com, and the
+    // workers' firstsolar.com lookups were refused because no open page there links that domain.
+    const h = await mount('fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'firstsolar.com', address: 'no-reply@firstsolar.com' })
+      expect(lookup).not.toHaveProperty('localPrefix')
+      expect(lookup.allowsLinkHost('fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('www.firstsolar.com')).toBe(false)
+      return { ...RESULT, domain: 'firstsolar.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'firstsolar.com' })).value).toMatchObject({ found: true, from_domain: 'firstsolar.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s pinned to the %s tenant')
+    h.gmail.verificationCode.mockResolvedValue(null)
+    expect((await h.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value)
+      .toEqual({ ...NO_CODE, hint: 'This site mails its codes from no-reply@firstsolar.com: call again with sender_domain firstsolar.com.' })
+  })
+
   it('reads an Oracle Cloud HCM tenant\'s own sender prefix on oracle.com, as NOV and Legrand mail from <tenant>.fa.sender@', async () => {
     // 2026-12-05: egay.fa.us6.oraclecloud.com (NOV) mailed from egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com and
     // Legrand's etgw tenant from etgw.fa.sender.cnstag.1818504615@workflow.mail.us2.cloud.oracle.com; oracle.com was refused.
@@ -409,11 +427,11 @@ describe('verification-only mode', () => {
     })
     expect((await h.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toMatchObject({ found: true, from_domain: 'oracle.com' })
     expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s@ on %s for the %s tenant')
-    const pod = await mount('fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com')
+    const pod = await mount('fa-abcd-saasfaprod1.fa.ocs.oraclecloud.com')
     pod.gmail.verificationCode.mockResolvedValue(null)
     const reply = (await pod.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value as { hint?: string }
-    expect(pod.gmail.verificationCode.mock.calls[0]?.[1]).toMatchObject({ localPrefix: 'esbv.fa.sender' })
-    expect(reply.hint).toContain('esbv.fa.sender@ on oracle.com or oraclecloud.com')
+    expect(pod.gmail.verificationCode.mock.calls[0]?.[1]).toMatchObject({ localPrefix: 'abcd.fa.sender' })
+    expect(reply.hint).toContain('abcd.fa.sender@ on oracle.com or oraclecloud.com')
     // The tenant's own oraclecloud.com reads only its prefix: Pella's lookup there took another tenant's code (2026-12-06).
     const own = await mount('egay.fa.us6.oraclecloud.com')
     own.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
