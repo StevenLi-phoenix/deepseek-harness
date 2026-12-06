@@ -26951,6 +26951,7 @@ importers:
         version: 3.5.42(typescript@6.0.3)
 
 packages:
+
   '@agentclientprotocol/sdk@1.4.0':
     resolution: {integrity: sha512-/eufudw+aFY1LKLolT6yFE6UMmYRl7fMJ/DEONSIyR6wI3slHWITBsANRGqXEY8FRzqUxwh7QEaGiZHcJPVThg==}
     peerDependencies:
@@ -29801,45 +29802,53 @@ packages:
 
   '@tsconfig/svelte@1.0.13':
     resolution: {integrity: sha512-5lYJP45Xllo4yE/RUBccBT32eBlRDbqN8r1/MIvQbKxW3aFqaYPCNgm8D5V20X4ShHcwvYWNlKg3liDh1MlBoA==}
+
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-wRLJq3IDZjdLrh+lsipipCfYPpFjNW/0zjeM9azNLjA33OWjOIxT2THiKExf7bjkbr6SGCrrjDR+ZZyXYz4Rjg==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [darwin]
+
   '@tsrs/darwin-x64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-jTZgFXcnDbkDZwq121fhcZv8YaoJCzSWshJJYRnfc2QqagI31Fn9Vjbiz/GgfoAvw32vK8OZrNCDzN2Cu9UkDQ==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [darwin]
+
   '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-o0ofV8Yw5IbaXR7wjIHaqBv9YddJ6Weot+IpYWfUNqG3YpAe4N5G0dU9vsCLX7eNNYx1mMyIZK0eyMV1r6qg2g==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
+
   '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-Nki4kxNnp8qO+/8MtZeO0cAt8ifGHPbC9R0BepVlLuDdvR2cqfzym+l75zXtvnwW1nekmKwbNpHqsuHXoITYGQ==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
+
   '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-hyg70btCCaMT3RvFYU0KEibFyQjFUUfrqk4zTl7rf/7G3HPO3X6sEs8J/AHYUvJB0cA+dXgU/adkiZf1XJI/XA==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
+
   '@tsrs/linux-x64-musl@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-5RI2Ziy8eSkvUi/oeQbrCSzJC/AP7DCtn9IEOWS74BhuQK7WUr1op5ozQMsn4kA6DfuCAuYSQZygTk2Zv3Ib+g==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
     libc: [musl]
+
   '@tsrs/win32-arm64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-RqvW3yaksYl8h8m+aHGfWT9He6AwgvhJ38+8rcuE+Mz12DxVLeRVvWco5k1DZ3nMT056Erohyuwuv4F3A5Tnww==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [win32]
+
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
     resolution: {integrity: sha512-ZTEC3ITNsWH54a/0CtlRhNNfstVFHeg40sUjuQMYIlLiLxRFOXOPjFL/eyjZAS/1fNM+DGtz+6RY6AAMdqyoXw==}
     engines: {node: '>=16.20.0'}
@@ -35037,6 +35046,7 @@ packages:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
   '@agentclientprotocol/sdk@1.4.0(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
@@ -37574,20 +37584,28 @@ snapshots:
       '@trycua/cua-driver-win32-x64-msvc': 0.28.0
 
   '@tsconfig/svelte@1.0.13': {}
+
   '@tsrs/darwin-arm64@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/darwin-x64@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/linux-arm64-gnu@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/linux-arm64-musl@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/linux-x64-gnu@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/linux-x64-musl@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/win32-arm64@7.1.0-beta.tsrs5':
     optional: true
+
   '@tsrs/win32-x64@7.1.0-beta.tsrs5':
     optional: true
 
@@ -42924,7 +42942,6 @@ snapshots:
       fs-extra: 11.3.1
       graceful-fs: 4.2.11
       node-int64: 0.4.0
-
 
   uqr@0.1.3: {}
 
