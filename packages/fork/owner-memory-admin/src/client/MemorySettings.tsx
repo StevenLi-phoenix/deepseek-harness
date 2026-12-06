@@ -7,7 +7,7 @@
  */
 
 import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
-import { useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
@@ -63,6 +63,7 @@ export function MemorySection({ useMemory, actions, renderFactorySlot, t }: Memo
   const status = statusLine(state, translate)
   const { view } = state
   const waiting = (view?.pending ?? []).filter(item => !state.hiding.includes(item.id)).length
+  const dismissError = useCallback(() => { actions.dismissError() }, [actions])
   const onKeyDown = (event: { key: string }): void => {
     if (event.key !== 'Escape') return
     if (state.merge !== null) actions.mergeCancel()
@@ -82,7 +83,7 @@ export function MemorySection({ useMemory, actions, renderFactorySlot, t }: Memo
         : (
           <div className={css.error} role="alert">
             <span>{state.error.code === 'stale_preview' ? translate('error.stale_preview') : translate('error.failed', { message: state.error.message })}</span>
-            <Button onClick={() => { actions.dismissError() }}>{translate('error.dismiss')}</Button>
+            <Button onClick={dismissError}>{translate('error.dismiss')}</Button>
           </div>
         )}
       {view === null

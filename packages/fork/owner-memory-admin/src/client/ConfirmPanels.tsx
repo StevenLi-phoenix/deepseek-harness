@@ -4,7 +4,7 @@
  * Escape closes either, and nothing is written until the confirm button is pressed.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { CATEGORIES, type Category } from '../view.ts'
 import type { MemoryActions, MemoryState } from './memory.ts'
 import { Button, type Translate } from './parts.tsx'
@@ -34,6 +34,8 @@ export function MergePanel({ state, actions, t }: { state: MemoryState; actions:
     setShown(token)
     area.current?.focus()
   }, [flow, token, shown])
+  const close = useCallback(() => { actions.mergeCancel() }, [actions])
+  const apply = useCallback(() => { void actions.mergeApply({ text: text.trim(), category }) }, [actions, text, category])
   if (flow === null) return null
   const title = t('merge.title', { count: flow.preview?.ids.length ?? flow.ids.length })
   if (flow.stage === 'previewing') {
@@ -48,7 +50,7 @@ export function MergePanel({ state, actions, t }: { state: MemoryState; actions:
       <div className={css.confirm} role="status" aria-label={title}>
         <p className={css.confirmTitle}>{t('merge.done', { id: flow.preview?.keep ?? '' })}</p>
         <div className={css.actions}>
-          <Button onClick={() => { actions.mergeCancel() }}>{t('merge.close')}</Button>
+          <Button onClick={close}>{t('merge.close')}</Button>
         </div>
       </div>
     )
@@ -92,11 +94,11 @@ export function MergePanel({ state, actions, t }: { state: MemoryState; actions:
           kind="primary"
           busy={busy}
           disabled={text.trim() === ''}
-          onClick={() => { void actions.mergeApply({ text: text.trim(), category }) }}
+          onClick={apply}
         >
           {t('merge.confirm')}
         </Button>
-        <Button kind="quiet" disabled={busy} onClick={() => { actions.mergeCancel() }}>{t('merge.cancel')}</Button>
+        <Button kind="quiet" disabled={busy} onClick={close}>{t('merge.cancel')}</Button>
       </div>
     </div>
   )
@@ -108,6 +110,8 @@ export function MergePanel({ state, actions, t }: { state: MemoryState; actions:
  */
 export function ForgetConfirm({ state, actions, t }: { state: MemoryState; actions: MemoryActions; t: Translate }): ReactNode {
   const flow = state.purge
+  const apply = useCallback(() => { void actions.purgeApply() }, [actions])
+  const cancel = useCallback(() => { actions.purgeCancel() }, [actions])
   if (flow === null) return null
   const single = flow.ids.length === 1
   const title = single ? t('forget.title', { id: flow.ids.join('') }) : t('forget.bulkTitle', { count: flow.ids.length })
@@ -138,8 +142,8 @@ export function ForgetConfirm({ state, actions, t }: { state: MemoryState; actio
             ? <p className={css.sub}>{t('forget.counts', { history: items[0].history, snapshots: items[0].snapshots, pending: items[0].pending })}</p>
             : null}
           <div className={css.actions}>
-            <Button autoFocus kind="danger" busy={flow.stage === 'applying'} onClick={() => { void actions.purgeApply() }}>{t('forget.confirm')}</Button>
-            <Button disabled={flow.stage === 'applying'} onClick={() => { actions.purgeCancel() }}>{t('forget.cancel')}</Button>
+            <Button autoFocus kind="danger" busy={flow.stage === 'applying'} onClick={apply}>{t('forget.confirm')}</Button>
+            <Button disabled={flow.stage === 'applying'} onClick={cancel}>{t('forget.cancel')}</Button>
           </div>
         </>
       )}

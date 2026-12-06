@@ -5,7 +5,7 @@
  * latest resolved messages follow, collapsed.
  */
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { PendingRow } from '../view.ts'
 import { expiresAt, expiresSoon, relative, type Translate } from './gmail.ts'
 import type { GmailKey } from './locales.ts'
@@ -70,6 +70,7 @@ function ConfirmSend({ row, parts, onCancel }: { row: PendingRow; parts: PartPro
 function HeldCard({ row, parts }: { row: PendingRow; parts: PartProps }): ReactNode {
   const { view, at, busy, failure, t, act, clock } = parts
   const [confirming, setConfirming] = useState(false)
+  const cancelConfirm = useCallback(() => { setConfirming(false) }, [])
   const titleId = useId()
   const discard = `discard:${row.code}`
   const expires = expiresAt(row, view.confirmTtlHours)
@@ -108,7 +109,7 @@ function HeldCard({ row, parts }: { row: PendingRow; parts: PartProps }): ReactN
       </span>
       {row.noticeSent ? <span className={css.meta}>{t('held.noticeSent')}</span> : <span className={css.warnText}>{t('held.noticeMissing')}</span>}
       {confirming
-        ? <ConfirmSend row={row} parts={parts} onCancel={() => { setConfirming(false) }} />
+        ? <ConfirmSend row={row} parts={parts} onCancel={cancelConfirm} />
         : (
           <div className={css.actions}>
             <button type="button" className={css.primary} disabled={busy !== null} onClick={() => { setConfirming(true) }}>{t('held.send')}</button>

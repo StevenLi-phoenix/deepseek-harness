@@ -44,6 +44,8 @@ interface DriverState {
   requested: boolean
   /** Set by a session-start edge: the first idle may rearm a goal a completion check owns. */
   rearm: boolean
+  /** `<goal id>:<round>` of the last round the driver did not count toward the cap, so it raises the cap once. */
+  uncounted: string | undefined
   run: Promise<void> | undefined
   stopping: boolean
 }
@@ -92,6 +94,7 @@ export function apply(ctx: Context): void {
       needsCheckpoint: false,
       requested: false,
       rearm: false,
+      uncounted: undefined,
       run: undefined,
       stopping: false,
     }
@@ -182,10 +185,21 @@ export function apply(ctx: Context): void {
       await Promise.race([subagents.waitForTreeWork(agent), unloading.promise])
       if (!readyAfterCheckpoint(state)) return
     }
+    // A check whose data lags the round's work (writes after its last measurement) measures it again first.
+    await Promise.race([ctx.goals.refreshCompletion(agent), unloading.promise])
+    if (!readyAfterCheckpoint(state)) return
     const verdict = ctx.goals.evaluateCompletion(agent)
     if (verdict?.outstanding === false) {
       ctx.logger.info(`goal-round-driver: completion check passed for goal "${goal.id}" of agent "${agent.id}"; completing it`)
       ctx.goals.complete(agent, goalRef(goal))
+      return
+    }
+    // A round the check measured as progress does not count toward the cap: the cap stops a run that does not
+    // converge. The raise is a durable edit, so it survives a restart; it is made once per round.
+    if (verdict?.countsTowardLimit === false && goal.roundsStarted > 0 && state.uncounted !== `${goal.id}:${goal.roundsStarted}`) {
+      state.uncounted = `${goal.id}:${goal.roundsStarted}`
+      ctx.logger.info(`goal-round-driver: round ${goal.roundsStarted} of goal "${goal.id}" made progress; it does not count toward the limit (now ${goal.maxGoalRounds + 1})`)
+      ctx.goals.edit(agent, goalRef(goal), { maxGoalRounds: goal.maxGoalRounds + 1 })
       return
     }
     if (goal.roundsStarted >= goal.maxGoalRounds) {

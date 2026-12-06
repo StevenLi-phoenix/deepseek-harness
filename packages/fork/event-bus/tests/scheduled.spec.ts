@@ -221,7 +221,7 @@ describe('EventBus silent Session results', () => {
 })
 
 interface FakeGoal {
-  view: { objective: string; phase: 'active' | 'paused' | 'blocked' | 'complete'; activation: 'armed' | 'disarmed'; blockedReason?: { code: string; message: string } }
+  view: { createdAt?: number; objective: string; phase: 'active' | 'paused' | 'blocked' | 'complete'; activation: 'armed' | 'disarmed'; blockedReason?: { code: string; message: string } }
   owned: boolean
 }
 
@@ -242,8 +242,8 @@ describe('EventBus reports of reminder turns their goal holds open', () => {
     const goalRound = (id: string): void => {
       test.emit(id, { type: 'user/message', seq: 5, data: { role: 'user', content: [{ type: 'text', text: '<goal_round>' }], source: { kind: 'goal', goalId: 'g', revision: 1, round: 1 } } })
     }
-    const goalChange = (id: string): void => {
-      test.emit(id, { type: 'goal/change', seq: 6, data: { kind: 'goal/change', version: 1, operation: 'complete' } })
+    const goalChange = (id: string, operation = 'complete'): void => {
+      test.emit(id, { type: 'goal/change', seq: 6, data: { kind: 'goal/change', version: 1, operation } })
     }
     return { ...test, goalRound, goalChange }
   }
@@ -341,6 +341,56 @@ describe('EventBus reports of reminder turns their goal holds open', () => {
     test.goalChange('s1')
     await vi.advanceTimersByTimeAsync(0)
     expect(test.notes).toEqual([expect.objectContaining({ title: '⏰ Courses sync [courses-sync', body: 'Finished after the restart.' })])
-    expect(logs).toContain('warn: event-bus: could not read the goal of Session broken: unreadable; its goal round is not followed')
+    expect(logs).toContain('warn: event-bus: could not read the goal of Session broken: unreadable')
+  })
+
+  it('holds a reminder turn a shutdown cut while its checked goal goes on, and reports once a goal that stops after a restart', async () => {
+    const goals = new Map<string, FakeGoal | Error>([['s1', armed()], ['web', { view: { objective: 'Ship it', phase: 'active', activation: 'armed' }, owned: false }]])
+    const logs: string[] = []
+    const test = await withGoals(goals, logs)
+    const cut = { type: 'turn/end', seq: 9, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'disposed' } } } }
+    test.emit('s1', sessionEvents.schedule(ONE_SHOT))
+    test.emit('s1', cut)
+    test.emit('web', sessionEvents.schedule(ONE_SHOT))
+    test.emit('web', cut)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes.map(note => note.title)).toEqual(['⚠️ ⏰ Nightly build (aborted)'])
+    expect(logs).toContain('info: event-bus: reminder turn of Session s1 was cut by shutdown while its goal goes on; the report waits for the goal to stop')
+
+    // The restarted Host resumes the run; at the round limit the goal blocks before another round starts.
+    const blocked: FakeGoal = { view: { createdAt: 1, objective: 'Courses sync [courses-sync:daily]: x', phase: 'blocked', activation: 'disarmed', blockedReason: { code: 'round-limit', message: 'Outstanding: 52 outstanding' } }, owned: true }
+    goals.set('s1', blocked)
+    test.goalChange('s1', 'edit')
+    test.goalChange('s1', 'block')
+    test.goalChange('s1', 'block')
+    goals.set('web', { view: { objective: 'Ship it', phase: 'complete', activation: 'disarmed' }, owned: false })
+    test.goalChange('web')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes.slice(1)).toEqual([expect.objectContaining({
+      title: '⚠️ ⏰ Courses sync [courses-sync (goal-blocked)',
+      body: '(no assistant text)\n\nReason: round-limit: Outstanding: 52 outstanding',
+    })])
+
+    // A goal that completes while its round is still running is reported at the round's end instead.
+    goals.set('s2', armed())
+    test.goalRound('s2')
+    goals.set('s2', { view: { createdAt: 2, objective: 'x', phase: 'complete', activation: 'disarmed' }, owned: true })
+    test.goalChange('s2')
+    test.emit('s2', sessionEvents.assistant('Clean rerun.'))
+    test.emit('s2', sessionEvents.turnEnd())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes.slice(2)).toEqual([expect.objectContaining({ body: 'Clean rerun.' })])
+  })
+
+  it('reports nothing for a stopped goal after a restart when reminder reports are off', async () => {
+    const test = await harness({ config: withConfig(sessionConfig, { reportScheduledTurns: false }) })
+    test.ctx.provide('agents' as never, { get: (id: string) => ({ id }) } as never)
+    test.ctx.provide('goals' as never, {
+      get: () => ({ createdAt: 3, objective: 'x', phase: 'complete', activation: 'disarmed' }),
+      evaluateCompletion: () => ({ outstanding: false, summary: 'clean' }),
+    } as never)
+    test.emit('s1', { type: 'goal/change', seq: 6, data: { kind: 'goal/change', version: 1, operation: 'complete' } })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(test.notes).toHaveLength(0)
   })
 })

@@ -1,13 +1,15 @@
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { createUserMessage, LlmAdapter, markAgentLoopRequest, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as ToolWechat from '../src/index.ts'
 import { JOB_REPORT_REFUSAL } from '../src/leash.ts'
+import { memorySession } from './memory-session.ts'
 
 const contexts: Context[] = []
 
@@ -184,7 +186,7 @@ describe('tell_job_lead', () => {
       signal: AbortSignal.timeout(1000),
       calls: [{ type: 'tool-call', id: ToolCallId('hold-call'), name: 'defer_deliver', arguments: '{"text":"a bypass attempt"}' }],
     })
-    const s = ctx.sessions.create(SessionId('leash'))
+    const s = memorySession(SessionId('leash'))
     s.append('turn/start', { turn: 1 })
     s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hold this' }], source: { kind: 'user', rpcId: '5b3c0b3e-0000-4000-8000-000000000002' } as never }), { surfaceOp: 'append' })
     s.append('user/message', report, { surfaceOp: 'append' })
@@ -194,7 +196,7 @@ describe('tell_job_lead', () => {
     expect(JSON.stringify(once.results[0]?.result)).toContain('the owner had already started (owner+peer:job)')
     expect(JSON.stringify(once.results[0]?.result)).toContain('answer now')
     // A turn only the report started gets the report-only refusal: the text is the whole answer.
-    const only = ctx.sessions.create(SessionId('report-only'))
+    const only = memorySession(SessionId('report-only'))
     only.append('turn/start', { turn: 1 })
     only.append('user/message', report, { surfaceOp: 'append' })
     expect(JSON.stringify((await call(only)).results[0]?.result)).toContain(JSON.stringify(JOB_REPORT_REFUSAL).slice(1, -1))
@@ -205,7 +207,7 @@ describe('tell_job_lead', () => {
     const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
     const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
     await ctx.plugin(SessionStore)
-    const s = ctx.sessions.create(SessionId('owner-turn'))
+    const s = memorySession(SessionId('owner-turn'))
     s.append('turn/start', { turn: 1 })
     // The owner's message: a user prompt with an ordinary request id, as the channel submits it.
     s.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hold this' }], source: { kind: 'user', rpcId: '5b3c0b3e-0000-4000-8000-000000000001' } as never }), { surfaceOp: 'append' })

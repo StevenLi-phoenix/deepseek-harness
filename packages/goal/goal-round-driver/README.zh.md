@@ -88,7 +88,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 ### 完成检查拥有的 goal
 
-每个 Round 之前，驱动器调用 `ctx.goals.evaluateCompletion(agent)`。没有未完成工作的判定会直接完成 goal，不再启动 Round；有未完成工作的判定会把其 `continuation` 放进 Round 提示词，提示词随之说明由检查决定是否完成，而不是让模型把 goal 标记为完成；到达 Round 上限时，`round-limit` blocker 的消息以 `Outstanding: ` 加检查的摘要结尾。
+每个 Round 之前，驱动器先等待 `ctx.goals.refreshCompletion(agent)`，再调用 `ctx.goals.evaluateCompletion(agent)`；刷新期间到达的 goal 变更会让它在下一轮处理时重新判定。某个 Round 之后的判定带 `countsTowardLimit: false` 时，驱动器通过 `ctx.goals.edit` 把 `maxGoalRounds` 加一（每个 Round 只加一次，并记日志），因此检查度量到有进展的 Round 不计入上限；上限只用来停住不收敛的运行。没有未完成工作的判定会直接完成 goal，不再启动 Round；有未完成工作的判定会把其 `continuation` 放进 Round 提示词，提示词随之说明由检查决定是否完成，而不是让模型把 goal 标记为完成；到达 Round 上限时，`round-limit` blocker 的消息以 `Outstanding: ` 加检查的摘要结尾。
 
 </details>
 

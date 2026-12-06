@@ -395,8 +395,11 @@ function callTitle(args: Record<string, unknown>): string {
  * @param scoped - the preset scope's context with the shared headless browser.
  * @param cookies - reads the shared browser's cookies for one domain.
  * @param settings - the run's directories and bounds.
+ * @returns a run of the collector outside a tool call, with the same arguments, bounds and cleanup.
  */
-export function registerCollector(scoped: Context, cookies: CookieSource, settings: CollectorSettings): void {
+export function registerCollector(
+  scoped: Context, cookies: CookieSource, settings: CollectorSettings,
+): (args: Record<string, unknown>, signal: AbortSignal) => Promise<CollectorAnswer> {
   const running = new Set<ChildProcess>()
   scoped.effect(() => () => {
     for (const child of running) stopGroup(child, settings.graceMs)
@@ -418,4 +421,5 @@ export function registerCollector(scoped: Context, cookies: CookieSource, settin
     },
     presentCall: args => ({ card: 'generic', title: callTitle(args as Record<string, unknown>), kind: 'execute' }),
   }))
+  return async (args, signal) => await runCollector(args, cookies, settings, signal, running, scoped.logger)
 }

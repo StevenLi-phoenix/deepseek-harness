@@ -419,6 +419,25 @@ export class GoalService extends TypertRemoteService {
   }
 
   /**
+   * Let every registered completion check with a `refresh` bring its data up to date for the current goal. A
+   * rejection is logged and does not stop the others.
+   * @param agent - owning live agent.
+   * @returns resolves when every refresh settled; at once when no goal is current.
+   */
+  async refreshCompletion(agent: Agent): Promise<void> {
+    const goal = this.get(agent)
+    if (goal === undefined) return
+    await Promise.all([...this.checks.values()].flatMap(registered => registered.slice(-1)).map(async (check) => {
+      try {
+        await check.refresh?.(agent, goal)
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error)
+        this.ctx.logger.warn(`goals: completion check "${check.name}" could not refresh for session ${agent.session.id}: ${message}`)
+      }
+    }))
+  }
+
+  /**
    * Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while
    * every owning check reports nothing outstanding.
    * @param agent - owning live agent.
@@ -520,6 +539,8 @@ export class GoalService extends TypertRemoteService {
       outstanding: true,
       summary: open.map(verdict => verdict.summary).join('\n'),
       continuation: open.map(verdict => verdict.continuation).join('\n\n'),
+      // A round is free only when every check that still reports work measured progress in it.
+      ...open.every(verdict => verdict.countsTowardLimit === false) ? { countsTowardLimit: false } : {},
     }
   }
 

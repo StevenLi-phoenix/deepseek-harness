@@ -2729,6 +2729,8 @@ export class HeadlessBrowserSession {
       await element.evaluate(codeSlots, index)
       await this.#guardJobFocus(page)
       await page.keyboard.type(character)
+      // Oracle's boxes move focus on from their input handler; the next box is focused only after it has run.
+      await page.waitForTimeout(FIELD_KEY_SETTLE_MS)
     }
     const typed = (await element.evaluate(codeSlots, -1)).value.slice(0, characters.length)
     const matches = typed === text
@@ -4140,15 +4142,22 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
  * The row of one-character boxes a field starts, as a security-code form draws
  * one: the inputs that hold one character each under the nearest ancestor (four
  * levels at most) holding more than one input, when every input there is such a
- * box. Optionally focuses one box and selects its contents, so the keystroke
- * sent next replaces it. Playwright serialises this function.
+ * box. A box either holds one character (maxlength 1) or names itself a digit of
+ * a code: Oracle Recruiting's verification code sets no maxlength, labels each
+ * box "Enter verification code digit 2 of six." and gives it the id pin-code-2,
+ * and Workday labels its boxes "Please enter OTP character 2"; clearing such a
+ * box with Backspace moves its focus back a box, and the whole code written into
+ * the first keeps only its first character, so it has to be typed as a code. Optionally focuses one box and selects its contents, so the
+ * keystroke sent next replaces it. Playwright serialises this function.
  * @param element - the field about to be typed into.
  * @param focus - the box to focus, counted from this one; -1 focuses none.
  * @returns how many boxes there are from this one on (0 when it starts no row) and their values joined.
  */
 function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
-  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.maxLength === 1
+  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement
     && !node.readOnly && !node.disabled && /^(?:text|tel|number|password|search)$/u.test(node.type)
+    && (node.maxLength === 1 || /\bdigit\b|\bcharacter \d/iu.test(node.getAttribute('aria-label') ?? '')
+      || /(?:pin|otp|code)[-_]?(?:code[-_]?)?\d$/iu.test(node.id))
   if (!box(element)) return { count: 0, value: '' }
   let row: HTMLInputElement[] = [element]
   let node = element.parentElement

@@ -17,6 +17,10 @@ permissions:
   contents: read
   packages: write
 
+env:
+  # The experimental TypeScript compiler switch every workflow file carries (scripts/typescript-compiler.ts).
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+
 jobs:
   image:
     name: build and push

@@ -219,7 +219,11 @@ def _record_diff(row: dict[str, Any], item: TaskEvidence, unread: dict[str, str]
 def _mark_backfills(fields: dict[str, Any], prior: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
     """Mark a difference the platform did not make as a backfill: a field the record never held, or a title or
     instructions the record words differently, while the platform shows what it showed on the previous run (or this
-    is the item's first sight). A date or submission status that differs from the record is never a backfill."""
+    is the item's first sight). A date or submission status that differs from the record is never a backfill.
+
+    Instructions the platform shows none of, and did not remove, are no difference: the record's text came from
+    elsewhere (a content page, an announcement), and clearing it would lose it. Only a platform that showed
+    instructions on the previous run and shows none now reports them removed."""
     for name, change in fields.items():
         if name == 'attachments':
             before = {entry['name'] for entry in (prior or {}).get('attachments') or ()}
@@ -232,7 +236,8 @@ def _mark_backfills(fields: dict[str, Any], prior: dict[str, Any] | None, curren
             continue
         if same:
             change['backfill'] = True
-    return fields
+    return {name: change for name, change in fields.items()
+            if not (name == 'requirements' and change.get('kind') == 'removed' and change.get('backfill'))}
 
 
 def _platform_diff(previous: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:

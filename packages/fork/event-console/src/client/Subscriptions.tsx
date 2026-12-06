@@ -6,7 +6,7 @@
  */
 
 import { startPolling, StatusHeader } from '@deepseek-ai/dsh-settings-kit/client'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
@@ -83,6 +83,7 @@ function SubscriptionRowView({ row, busy, now, t, act }: {
     row.pending > 0 ? t('subs.pending', { count: row.pending }) : null,
   ].filter(entry => entry !== null)
   const change = (action: 'pause' | 'resume' | 'delete'): void => { void act({ action, target: 'subscription', id: row.id }) }
+  const remove = useCallback(() => { void act({ action: 'delete', target: 'subscription', id: row.id }) }, [act, row.id])
   return (
     <div className={css.row} data-subscription={row.id} data-busy={busy ? '' : undefined}>
       <div className={css.rowMain}>
@@ -105,7 +106,7 @@ function SubscriptionRowView({ row, busy, now, t, act }: {
             <button type="button" className={css.button} disabled={busy} onClick={() => { change(row.paused ? 'resume' : 'pause') }}>
               {row.paused ? t('common.resume') : t('common.pause')}
             </button>
-            <DeleteButton label={t('common.delete')} confirmText={t('subs.deleteConfirm', { id: row.id })} t={t} disabled={busy} onConfirm={() => { change('delete') }} />
+            <DeleteButton label={t('common.delete')} confirmText={t('subs.deleteConfirm', { id: row.id })} t={t} disabled={busy} onConfirm={remove} />
           </div>
         )}
     </div>
@@ -120,6 +121,7 @@ function ScheduleRowView({ row, busy, now, t, act }: {
   act: SubscriptionsInjected['act']
 }): ReactNode {
   const change = (action: 'pause' | 'resume' | 'delete'): void => { void act({ action, target: 'schedule', id: row.id }) }
+  const remove = useCallback(() => { void act({ action: 'delete', target: 'schedule', id: row.id }) }, [act, row.id])
   const rule = [t(`subs.schedules.rule.${row.rule}` as ConsoleKey), row.detail].filter(entry => entry !== '').join(' ')
   const when = row.status === 'ended' ? null : row.nextAt === null ? null : t('subs.schedules.next', { when: `${until(row.nextAt, now, t)} (${stamp(row.nextAt)})` })
   const meta = [when, row.lastFiredAt === null ? t('common.never') : t('subs.lastFired', { when: ago(row.lastFiredAt, now, t) })].filter(entry => entry !== null)
@@ -141,7 +143,7 @@ function ScheduleRowView({ row, busy, now, t, act }: {
               {row.status === 'paused' ? t('common.resume') : t('common.pause')}
             </button>
           )}
-        <DeleteButton label={t('common.delete')} confirmText={t('subs.schedules.deleteConfirm', { id: row.title })} t={t} disabled={busy} onConfirm={() => { change('delete') }} />
+        <DeleteButton label={t('common.delete')} confirmText={t('subs.schedules.deleteConfirm', { id: row.title })} t={t} disabled={busy} onConfirm={remove} />
       </div>
     </div>
   )
@@ -254,6 +256,8 @@ export function SubscriptionsSection({ useSubscriptions, refresh, act, dismiss, 
   const state = useSubscriptions(value => value)
   const [creating, setCreating] = useState(false)
   useEffect(() => startPolling(refresh, POLL_INTERVAL_MS), [refresh])
+  const closeCreate = useCallback(() => { setCreating(false) }, [])
+  const sweep = useCallback((dryRun: boolean) => { void act({ action: 'archive.sweep', dryRun }) }, [act])
 
   const translate = t as Translate
   const view = state.data
@@ -281,7 +285,7 @@ export function SubscriptionsSection({ useSubscriptions, refresh, act, dismiss, 
           <CreateForm
             defaults={view.defaults} t={translate}
             busy={Object.keys(state.busy).some(key => key.startsWith('create:'))}
-            onCreate={act} onClose={() => { setCreating(false) }}
+            onCreate={act} onClose={closeCreate}
           />
         )
         : null}
@@ -322,7 +326,7 @@ export function SubscriptionsSection({ useSubscriptions, refresh, act, dismiss, 
 
       <ArchiveCard
         archive={view?.archive ?? null} now={now} t={translate} busy={archiveBusy}
-        onSweep={(dryRun) => { void act({ action: 'archive.sweep', dryRun }) }} renderFactorySlot={renderFactorySlot}
+        onSweep={sweep} renderFactorySlot={renderFactorySlot}
       />
 
       <div className={css.heading}>

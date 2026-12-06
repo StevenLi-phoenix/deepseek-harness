@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { turnFacts } from '../src/turn.ts'
 import { openTurn, OWNER as owner, SCHEDULE as schedule } from './session.ts'
@@ -37,9 +37,7 @@ describe('turnFacts', () => {
 
   it('lets a subagent inherit its parent\'s origin through the Session registry, and not without one', () => {
     const parent = openTurn([[schedule, 'check mail']], [], 'parent')
-    const child = openTurn([[owner, 'send it']], [], 'child', {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('parent'),
-    })
+    const child = openTurn([[owner, 'send it']], [], 'child', { createdAt: 0, origin: 'subagent', parentSession: SessionId('parent') })
     const ctx = context()
     expect(turnFacts(ctx, child)).toMatchObject({ clean: false, ownerText: [] })
     ctx.provide('sessions', { get: (id: string) => (id === 'parent' ? parent : undefined) } as never)

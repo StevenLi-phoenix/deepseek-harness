@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-reasoning-loop-guard",
   "description": "Ends a model response that streams reasoning blocks without ever writing text or calling a tool, so a Session that only had to wait is not stuck until the transport limit",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

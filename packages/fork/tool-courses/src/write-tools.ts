@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { dateArgument } from './dates.ts'
 import { text, ToolProblem } from './tool-args.ts'
 
 const PROGRESS = ['not_started', 'in_progress', 'partial', 'completed', 'reopened'] as const
@@ -18,7 +19,8 @@ export interface WriteSpec {
   description: string
   parameters: ParameterSchemaSpec
   title: (args: Record<string, unknown>) => string
-  build: (args: Record<string, unknown>) => Record<string, unknown>
+  /** Makes the request body; `timeZone` is the zone a date without an offset is read in. */
+  build: (args: Record<string, unknown>, timeZone: string) => Record<string, unknown>
 }
 
 /**
@@ -75,13 +77,13 @@ export function memoTool(): WriteSpec {
       category: { type: 'string', enum: [...MEMO_CATEGORIES], description: 'idea, plan, question, decision, or note (default note).' },
       course: { type: 'string', description: 'Course id or short name.' },
       task_id: { type: 'string', description: 'Task id.' },
-      planned_at: { type: 'string', description: 'When the owner plans to do it, ISO 8601 with offset.' },
+      planned_at: { type: 'string', description: 'When the owner plans to do it, ISO 8601 with offset (a time without one is read in the courses time zone).' },
       id: { type: 'string', description: 'An existing memo to edit.' },
       expected_version: { type: 'integer', description: '0 for a new memo (default); the current version to edit one.' },
       request_id: { type: 'string', description: 'Leave it out: the tool derives one, the same for an identical retry.' },
     },
     title: args => `Save course memo "${text(args['title'])}"`,
-    build: (args) => {
+    build: (args, timeZone) => {
       const title = text(args['title'])
       if (title === '') throw new ToolProblem('give the memo a title')
       const fields = {
@@ -90,7 +92,7 @@ export function memoTool(): WriteSpec {
         ...text(args['body']) === '' ? {} : { body: text(args['body']) },
         ...text(args['course']) === '' ? {} : { course_id: text(args['course']) },
         ...text(args['task_id']) === '' ? {} : { task_id: text(args['task_id']) },
-        ...text(args['planned_at']) === '' ? {} : { planned_at: text(args['planned_at']) },
+        ...dateArgument(args['planned_at'], 'planned_at', timeZone, false),
       }
       const id = text(args['id']) === '' ? `memo-dsh-${createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 12)}` : text(args['id'])
       return { id, expected_version: typeof args['expected_version'] === 'number' ? args['expected_version'] : 0, evidence: { kind: 'user', detail: 'The owner asked DSH to keep this note.' }, ...fields }
@@ -143,18 +145,6 @@ function materials(value: unknown): Record<string, string>[] {
     if (title === '' || (url === '' && content === '')) throw new ToolProblem('each material needs a title and a url or content')
     return { title, ...url === '' ? {} : { url }, ...content === '' ? {} : { content } }
   })
-}
-
-/**
- * A date argument that may be "none".
- * @param value - the model's argument.
- * @param key - the request field.
- * @returns `{ [key]: null }` for "none", `{ [key]: value }` for a date, else nothing.
- */
-function dateOrNone(value: unknown, key: string): Record<string, string | null> {
-  const given = text(value)
-  if (given === '') return {}
-  return { [key]: given.toLowerCase() === 'none' ? null : given }
 }
 
 /**
@@ -211,8 +201,8 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       course: { type: 'string', description: 'Course id or short name; required for a new task.' },
       title: { type: 'string', description: 'The platform title; required for a new task.' },
       category: { type: 'string', enum: [...CATEGORIES], description: 'For a new task: assignment (default), quiz, discussion, reading, project, or other.' },
-      due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00); "none" when the page shows no date.' },
-      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset.' },
+      due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00; a time without an offset is read as New York time, a date without a time is refused); "none" when the page shows no date.' },
+      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset; "none" when the platform shows no late window.' },
       opens_at: { type: 'string', description: 'When the platform starts accepting work or opens the item (availability start), ISO 8601 with offset; "none" when it no longer shows one.' },
       closes_at: { type: 'string', description: 'When the platform stops accepting work (availability end), ISO 8601 with offset; "none" when it no longer shows one.' },
       source_url: { type: 'string', description: 'The item\'s own page (the assignment folder, quiz, or Gradescope assignment), not a list page; replaces the saved requirements link.' },
@@ -246,7 +236,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       date_warning: { type: 'string', description: 'What is still uncertain or conflicting about the dates; replaces the saved warning. "none" removes a warning the page no longer supports.' },
     },
     title: args => `Save what the platform showed for ${text(args['id']) === '' ? `"${text(args['title'])}"` : text(args['id'])}`,
-    build: (args) => {
+    build: (args, timeZone) => {
       const url = text(args['url'])
       const observed = text(args['observed'])
       if (url === '' || observed === '') throw new ToolProblem('give the page url and what it showed')
@@ -256,11 +246,17 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       const course = text(args['course'])
       const title = text(args['title'])
       const handed = materials(args['materials'])
+      for (const field of ['requirements', 'date_warning']) {
+        // An empty text is not a value the tool can save: the model means either "the platform shows none" or "unchanged".
+        if (typeof args[field] === 'string' && args[field].trim() === '') {
+          throw new ToolProblem(`${field} "" saves nothing: send "none" to clear the saved text when the platform shows none, or leave ${field} out to keep it`)
+        }
+      }
       const facts: Record<string, unknown> = {
-        ...text(args['due_at']).toLowerCase() === 'none' ? { due_at: null } : text(args['due_at']) === '' ? {} : { due_at: text(args['due_at']) },
-        ...text(args['late_at']) === '' ? {} : { late_at: text(args['late_at']) },
-        ...dateOrNone(args['opens_at'], 'opens_at'),
-        ...dateOrNone(args['closes_at'], 'closes_at'),
+        ...dateArgument(args['due_at'], 'due_at', timeZone, true),
+        ...dateArgument(args['late_at'], 'late_at', timeZone, true),
+        ...dateArgument(args['opens_at'], 'opens_at', timeZone, true),
+        ...dateArgument(args['closes_at'], 'closes_at', timeZone, true),
         ...text(args['source_url']) === '' ? {} : { source_url: text(args['source_url']) },
         ...identity(args['platform_identity']),
         ...text(args['deadline_certainty']) === '' ? {} : { deadline_certainty: text(args['deadline_certainty']) },

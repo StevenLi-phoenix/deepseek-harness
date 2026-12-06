@@ -6,6 +6,8 @@ import { requestId, writeOutcome } from '../src/write-outcome.ts'
 import { clamp, errorText, text, ToolProblem } from '../src/tool-args.ts'
 import { memoTool, observeTool, progressTool, syncRunTool } from '../src/write-tools.ts'
 
+const NY = 'America/New_York'
+
 describe('tool arguments', () => {
   it('reads a string argument trimmed and anything else as empty', () => {
     expect(text('  lab 2 ')).toBe('lab 2')
@@ -34,7 +36,7 @@ describe('tool arguments', () => {
 })
 
 describe('set_progress request', () => {
-  const build = progressTool().build
+  const build = (args: Record<string, unknown>) => progressTool().build(args, NY)
 
   it('wraps what the owner said as user evidence and sends only the fields that were given', () => {
     expect(build({ id: ' t1 ', expected_version: 4, status: 'in_progress', evidence: ' started the lab ' })).toEqual({
@@ -60,7 +62,7 @@ describe('set_progress request', () => {
 })
 
 describe('save_memo request', () => {
-  const build = memoTool().build
+  const build = (args: Record<string, unknown>) => memoTool().build(args, NY)
 
   it('files a new memo as a note at version 0, under an id derived from its content', () => {
     const first = build({ title: 'Plan the essay', body: 'outline first' })
@@ -304,14 +306,15 @@ describe('observe and sync run requests', () => {
   })
 
   it('refuses an observation whose expected_version is missing or negative', () => {
-    const { build } = observeTool()
+    const build = (args: Record<string, unknown>) => observeTool().build(args, NY)
     const page = { id: 'hw5', url: 'https://brightspace.nyu.edu/d2l/home', observed: 'x', due_at: 'none' }
     expect(() => build(page)).toThrow('give expected_version')
     expect(() => build({ ...page, expected_version: -2 })).toThrow('give expected_version')
   })
 
   it('saves the collector\'s link fields, availability dates, and cleared instructions', () => {
-    const { build } = observeTool(() => new Date('2026-12-04T12:00:30Z'))
+    const observe = observeTool(() => new Date('2026-12-04T12:00:30Z'))
+    const build = (args: Record<string, unknown>) => observe.build(args, NY)
     const url = 'https://brightspace.nyu.edu/d2l/lms/dropbox/user/folder_submit_files.d2l?db=55&ou=900001'
     const identity = { platform: 'brightspace', course_id: '900001', task_id: '55' }
     expect(build({ id: 't1', expected_version: 3, url, observed: 'Due on Dec 8', due_at: '2026-12-08T23:59:00-05:00', opens_at: '2026-11-01T00:00:00-04:00', closes_at: 'none', requirements: 'none', source_url: url, platform_identity: identity }))

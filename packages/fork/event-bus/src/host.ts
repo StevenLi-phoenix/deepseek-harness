@@ -24,7 +24,7 @@ interface OwnerRelayView {
 
 /** What the bus reads of a Session's current goal (`ctx.goals`). */
 export interface SessionGoal {
-  readonly view: Pick<GoalView, 'objective' | 'phase' | 'activation' | 'blockedReason'>
+  readonly view: Pick<GoalView, 'objective' | 'phase' | 'activation' | 'blockedReason' | 'createdAt'>
   /** Whether a completion check owns the goal; it reads the check's data, so it is asked only when needed. */
   owned(): boolean
 }

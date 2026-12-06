@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { holdEnabled } from '../src/config.ts'
 import { ADMIN_COMMANDS } from '../src/admin-commands.ts'
@@ -89,7 +90,7 @@ describe('notice queue', () => {
 
   it('merges one turn\'s changes into a single notice sent when the turn ends', async () => {
     const { enqueue, sent, endTurn } = mount()
-    const session = Session.create(SessionId('chat'))
+    const session = memorySession(SessionId('chat'))
     enqueue('chat', item('likes tea'))
     enqueue('chat', item('likes coffee', 'replaced'))
     expect(sent).toEqual([])

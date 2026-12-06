@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import * as Integrity from '../src/index.ts'
@@ -338,7 +339,7 @@ const assistantMessage = (text: string) => createAssistantMessage({ content: [{ 
 
 describe('system prompt hashes and stock lines', () => {
   function chatSession(preset: string): Session {
-    return Session.create(SessionId(`s-${preset}`), undefined, { version: SESSION_FORMAT_VERSION, id: SessionId(`s-${preset}`), createdAt: 0, isSeeded: false, agentPreset: preset })
+    return memorySession(SessionId(`s-${preset}`), { createdAt: 0, agentPreset: preset })
   }
 
   const emit = (ctx: Context, session: Session, event: Partial<SessionEvent> & { type: string }): void => {
@@ -457,9 +458,7 @@ describe('defaults and failures of the watch', () => {
     await vi.advanceTimersByTimeAsync(1000)
     await until(() => notices.length === 1)
     expect(notices[0]).toMatchObject({ title: 'DSH_HOME/AGENTS.md 新出现了（不显示内容）', safety: true })
-    const chat = Session.create(SessionId('s-default'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('s-default'), createdAt: 0, isSeeded: false, agentPreset: 'bili',
-    })
+    const chat = memorySession(SessionId('s-default'), { createdAt: 0, agentPreset: 'bili' })
     chat.append('turn/start', { turn: 1 })
     chat.append('assistant/message', { turn: 1, step: 1, message: assistantMessage('这话我记下了') } as never, { surfaceOp: 'append' })
     ctx.emit('session/event', chat, { seq: chat.seq, time: 0, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } as never)

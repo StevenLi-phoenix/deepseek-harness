@@ -774,7 +774,7 @@
                   - id: schedule-5585e43a-fc01-4bec-9f2c-619dfc4f97c4
                     report: assignments
                 maxRounds: 8
-                listChars: 8000
+                listChars: 24000
           # The owner's Gmail accounts: search, read (as untrusted data), attachments, drafts, sends behind the
           # send gate of gmail, and label changes. Reading mail counts as strangers' words (turn-taint), so a send
           # after it waits for the owner.
