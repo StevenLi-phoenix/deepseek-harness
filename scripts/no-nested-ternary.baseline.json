@@ -2755,7 +2755,7 @@
     "612978ac93dc4c79cde3450d4f67749fcd6d13124fdc0a0d8d35c22182b81898": 1,
     "660aa3911fdd2725d3f297431b2e30db109a058b2c2c6f61b66f582ca74294a1": 1,
     "79acb52be01d57db97284b4cac1b3cbb10aba635c52e9057c871ad3ccaf7bc70": 1,
-    "e60b4d7097b7136db1598b6071a42ac606290e135acd7c9ce4e84688fb09095f": 1
+    "d8acab39fe7be32cbf195729850729f4efe884cc411bf264fddca8c4bcd8e07b": 1
   },
   "packages/fork/event-console/src/client/Archive.tsx": {
     "84e790db6718e8748b625cd8a6ef049c64c9e49017ba0420f1372dbed3ee66a1": 1,
@@ -2787,7 +2787,7 @@
   },
   "packages/fork/event-console/src/client/Subscriptions.tsx": {
     "0ff6eb046440e4aeb0eec4a76224b3415144d6cbeb0d31a37b64470bbe50f9c2": 1,
-    "59df31bacc050fcb2e106bae1052527682d3492b639c7d466075d43dedd4fec4": 1,
+    "2e21300e16469093cde18af153fc267afcd65c225331ea6da9ed320ab47daf98": 1,
     "dcc2d97d5fcb6fd86bcf487bec0e20f010f651395904c13c7e728393e11acce3": 2,
     "ebd90315de437175e9e0efef63685aec375dbc5a8e13a0384edc4dae2b7cb3b2": 2,
     "f3c2b162436d195499d69e34bf288c5dc3fabc193df9b9a1784eb349b9a19c67": 1,
@@ -2813,7 +2813,7 @@
     "8319638434e7b27a826ca25bb80a0aa86feba20bec87385c4c5d31d5fc7ebd0c": 1
   },
   "packages/fork/gmail-settings/src/client/Held.tsx": {
-    "5cea458787704d055b85d0b453f7bfef010df4320f8d0daf8aa41bf964e963da": 1
+    "deb5285905fb1c6f7c5a3ff770648a1be239fad35c9a586419d9b42e77ece831": 1
   },
   "packages/fork/gmail-settings/src/index.ts": {
     "aa273a628adedb12093acdb4125bdb50617aee894b41c21c17c92f502680dcae": 1,
@@ -2854,24 +2854,24 @@
   },
   "packages/fork/owner-memory-admin/src/client/ConfirmPanels.tsx": {
     "187bfad1e60e261855604ead4a925267c7b3a0de3a22624ebf153fa5ed1814ab": 1,
-    "d9ca0248c363e07b9f0ca1cf3b31b266b365c670889e274063a2c2df4941faaf": 1
+    "b8eaac9d8f9e75406bd4fa82db7d9c96220d61131958978ead5762d4ac0d7b06": 1
   },
   "packages/fork/owner-memory-admin/src/client/EntriesCard.tsx": {
-    "0e3fb0bb573b773f23e5c99a5061d2f48e63f7a0daf632aa08b835306093f6b1": 1,
-    "347a5e9dc3e8233e17fea64d1f68a70e4d78290d2c1425b02cd8fae08b79cc48": 1,
+    "3eea9560519da87751050cfddfccdf6edca2a341f6607ea7b9c80c13401cd2ea": 1,
+    "5bb280930bb02e93003132ac04acd10ba7794b9017e778a8effead0143372919": 1,
     "bef96adf07d0338080d719911e66ee044e44727272470bf0820f5cdeb39b91e5": 1
   },
   "packages/fork/owner-memory-admin/src/client/MemorySettings.tsx": {
-    "e6f220dbeb148fa5e82f62279a6085f982c73576cf84624f6fd95cb0ce145e9c": 1
+    "efccdd15269f6c38dc925f4d71527a816561db28bb0f02fb60df9a91a6c73370": 1
   },
   "packages/fork/owner-memory-admin/src/client/PendingCard.tsx": {
-    "0ae1f31e34eb1150cad6bb6c3ed8953a4b9bea88f76c3cfa19c5800a4b09ce39": 1,
-    "0de97d40d427b08ca1f288d599642b107c8465af82eb0153cef3daae99278e6d": 1
+    "91e3465c84d1695ae133920a31f49a59f9b8b48c06a05903dcc23577ced58a07": 1,
+    "951aaf101069c1f96ee65c938fec920521ba34ee9b4ade7c4e15eded81aa3f60": 1
   },
   "packages/fork/owner-memory-admin/src/client/RollbackCard.tsx": {
     "26eed82b188a29cf95e34e9bde14e6265265d1b7e74eaf845bbfef03cb4939c9": 1,
-    "2dd375b3109718526b716d4dd6f10257fbb3e51c43dce86f30db7376cee029d4": 1,
     "33a4cd297017389cef43ec5d91b4887bb2046ba55f92fbb62d869b16408811d8": 1,
+    "6d76db4de3f0fca969c16bd0269fcbe9c541cc573089a111df7e7b2d022df90c": 1,
     "9224e8a92da9f5993ed34af5e5f41213bb1f941b03010d0a4e3d0c97c1554257": 1
   },
   "packages/fork/owner-memory/src/admin.ts": {
