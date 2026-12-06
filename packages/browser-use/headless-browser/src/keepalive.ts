@@ -562,6 +562,7 @@ export class KeepaliveService implements KeepaliveTools {
     if (this.#disposed) return
     const launchedBefore = this.#launched
     await this.#slot()
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose can run while the slot is awaited
     if (this.#disposed) {
       this.#release()
       return

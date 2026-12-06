@@ -609,7 +609,8 @@ describe('the retry state machine', () => {
     const waited = (status: KeepaliveStatus): number =>
       Date.parse(status.nextAttemptAt as string) - Date.parse(status.lastAttemptAt as string)
     const launch = await bench.service.check(added.id)
-    expect(launch).toMatchObject({ state: 'error', consecutiveFailures: 1, reason: 'network', lastError: expect.stringContaining('ProcessSingleton'), retryAfterMs: LAUNCH_RETRY_MS })
+    expect(launch).toMatchObject({ state: 'error', consecutiveFailures: 1, reason: 'network', retryAfterMs: LAUNCH_RETRY_MS })
+    expect(launch.lastError).toContain('ProcessSingleton')
     expect(waited(launch)).toBe(LAUNCH_RETRY_MS)
 
     // The same failure again: the delay does not grow, because the browser never got as far as the page.
@@ -641,6 +642,24 @@ describe('the retry state machine', () => {
     expect(status.state).toBe('needs-human')
     expect(status.reason).toBe('timeout')
     expect(status.blockedStep).toBeUndefined()
+    expect(kinds(bench)).toEqual(['needs-human'])
+  })
+
+  it('keeps needs-human when the browser then stops starting, and retries that in a minute', async () => {
+    const bench = boot({ escalateAfter: 1 })
+    const added = await bench.service.add({ url: 'https://example.com/a' })
+    bench.site.landing = { facts: { oneTimeCode: true } }
+    await bench.service.check(added.id)
+    expect(bench.events.at(-1)).toMatchObject({ kind: 'needs-human', blockedStep: 'mfa' })
+    // The browser died with the pooled page; the first launch failure after a page came back waits the page backoff,
+    // and the one after it is a launcher that is down.
+    for (const page of bench.site.pages) page.closed = true
+    bench.site.createError = 'browserType.launchPersistentContext: Failed to create a ProcessSingleton for your profile directory.'
+    bench.timer.advance(60 * 60_000)
+    await bench.service.check(added.id)
+    bench.timer.advance(60 * 60_000)
+    const status = await bench.service.check(added.id)
+    expect(status).toMatchObject({ state: 'needs-human', retryAfterMs: LAUNCH_RETRY_MS })
     expect(kinds(bench)).toEqual(['needs-human'])
   })
 
