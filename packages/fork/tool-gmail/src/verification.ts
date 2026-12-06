@@ -74,7 +74,8 @@ const TENANT_SENDER_HOSTS: ReadonlyMap<string, readonly string[]> = new Map([
  * egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com, Legrand's etgw tenant from
  * etgw.fa.sender.cnstag.1818504615@workflow.mail.us2.cloud.oracle.com (2026-12-05). The workers asked for nov.com (nothing)
  * and oracle.com (refused), and First Solar's fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com stayed blocked the same way
- * (2026-12-06). Mail on these two domains counts for the live tenant only when its local part starts with that prefix.
+ * (2026-12-06). Mail on these two domains counts for the live tenant only when its local part starts with that prefix: an
+ * oraclecloud.com lookup without it read every tenant's mail, and Pella's took another tenant's code (2026-12-06).
  */
 const ORACLE_TENANT_MAIL = new Set(['oracle.com', 'oraclecloud.com'])
 
@@ -420,7 +421,8 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail): void {
       const pinned = ownSite || frame !== null ? undefined : pinnedSender(browser, before, sender)
       const pinnedMail = ownSite || frame !== null || pinned !== undefined ? undefined : pinnedHost(browser, before, sender)
       const tenant = oracleTenant(before)
-      const localPrefix = !ownSite && frame === null && pinned === undefined && pinnedMail === undefined && tenant !== undefined
+      // On the tenant's own oraclecloud.com too: Pella's lookup there returned another tenant's code, which Pella refused (2026-12-06).
+      const localPrefix = frame === null && pinned === undefined && pinnedMail === undefined && tenant !== undefined
         && ORACLE_TENANT_MAIL.has(sender) ? `${tenant}.fa.sender` : undefined
       const unpinned = !ownSite && frame === null && pinned === undefined && pinnedMail === undefined && localPrefix === undefined
       const tenantMail = unpinned && tenantDomain(browser, before, sender)

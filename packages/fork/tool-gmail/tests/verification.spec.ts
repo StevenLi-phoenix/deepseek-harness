@@ -414,6 +414,15 @@ describe('verification-only mode', () => {
     const reply = (await pod.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value as { hint?: string }
     expect(pod.gmail.verificationCode.mock.calls[0]?.[1]).toMatchObject({ localPrefix: 'esbv.fa.sender' })
     expect(reply.hint).toContain('esbv.fa.sender@ on oracle.com or oraclecloud.com')
+    // The tenant's own oraclecloud.com reads only its prefix: Pella's lookup there took another tenant's code (2026-12-06).
+    const own = await mount('egay.fa.us6.oraclecloud.com')
+    own.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'oraclecloud.com', localPrefix: 'egay.fa.sender' })
+      expect(lookup.allowsLinkHost('egay.fa.us6.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('hctz.fa.us2.oraclecloud.com')).toBe(false)
+      return { ...RESULT, domain: 'oraclecloud.com' }
+    })
+    expect((await own.invoke({ ...ARGS, sender_domain: 'oraclecloud.com' })).value).toMatchObject({ found: true })
   })
 
   it('accepts the mail host pinned to Waymo\'s careers site, and names it when a lookup asks for another domain', async () => {
