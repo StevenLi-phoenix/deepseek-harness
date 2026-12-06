@@ -21,9 +21,10 @@ const inserted = forkPatchFiles().flatMap(read).flatMap(row => row.insert ?? [])
 /** Plugin names of a preset row, with groups flattened. */
 function pluginNames(preset: Row): string[] {
   const config = Array.isArray(preset.config) ? undefined : preset.config
-  return (config?.plugins ?? []).flatMap(plugin => plugin.name === 'cordis:group'
-    ? (Array.isArray(plugin.config) ? plugin.config : []).map(child => child.name)
-    : [plugin.name]).filter(name => name !== undefined)
+  return (config?.plugins ?? []).flatMap((plugin) => {
+    if (plugin.name !== 'cordis:group') return [plugin.name]
+    return (Array.isArray(plugin.config) ? plugin.config : []).map(child => child.name)
+  }).filter(name => name !== undefined)
 }
 
 describe('voice-call bundle', () => {

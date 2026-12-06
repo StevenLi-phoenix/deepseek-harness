@@ -39,7 +39,9 @@ async function serve(api: CallApi, maxBodyBytes = 1024) {
   type Options = { body?: unknown; token?: string | null; contentType?: string; chunked?: boolean }
   type Answer = { status: number; body: unknown; headers: Record<string, unknown> }
   return (method: string, path: string, options: Options = {}) => new Promise<Answer>((resolve, reject) => {
-    const raw = options.body === undefined ? undefined : typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
+    let raw: string | undefined
+    if (typeof options.body === 'string') raw = options.body
+    else if (options.body !== undefined) raw = JSON.stringify(options.body)
     const headers: Record<string, string> = {}
     if (options.token !== null) headers['authorization'] = `Bearer ${options.token ?? TOKEN}`
     if (raw !== undefined) headers['content-type'] = options.contentType ?? 'application/json'

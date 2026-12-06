@@ -487,7 +487,9 @@ export class VoiceCall extends Service {
         const live = await this.liveFor(callId, deviceId)
         if (live === undefined) return
         const state = live.record.state
-        const outcome: CallOutcome = state === 'active' ? 'completed' : state === 'ringing' && live.record.initiator === 'agent' ? 'declined' : 'cancelled'
+        let outcome: CallOutcome = 'cancelled'
+        if (state === 'active') outcome = 'completed'
+        else if (state === 'ringing' && live.record.initiator === 'agent') outcome = 'declined'
         this.end(live, outcome, 'the owner hung up')
       },
     }
@@ -730,7 +732,12 @@ export class VoiceCall extends Service {
 
   private onMediaClosed(live: LiveCall, why: MediaClosed): void {
     if (this.live !== live) return
-    if (live.record.state === 'active') this.end(live, 'completed', why === 'closed' ? 'the call ended' : `the call audio ${why === 'timeout' ? 'timed out' : why}`)
+    if (live.record.state === 'active') {
+      let detail = `the call audio ${why}`
+      if (why === 'closed') detail = 'the call ended'
+      else if (why === 'timeout') detail = 'the call audio timed out'
+      this.end(live, 'completed', detail)
+    }
     else this.end(live, 'failed', why === 'timeout' ? 'the call audio did not connect in time' : `the call audio ${why} before it connected`)
   }
 
