@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { integrityNotice, scan, type Baseline, type TrustedSchedule } from '../src/compare.ts'
 import { ABSENT, digestOf, scheduleState, type Target } from '../src/scan.ts'
@@ -374,9 +375,8 @@ describe('mountSessionWatch', () => {
     return { ctx, logs }
   }
 
-  const session = (id: string, preset?: string): Session => Session.create(SessionId(id), undefined, {
-    version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 0, isSeeded: false,
-    ...preset === undefined ? {} : { agentPreset: preset },
+  const session = (id: string, preset?: string): Session => memorySession(SessionId(id), {
+    createdAt: 0, ...preset === undefined ? {} : { agentPreset: preset },
   })
   const answer = (text: string) => createAssistantMessage({ content: [{ type: 'text', text }], source: { kind: 'model', provider: 't', model: 't' } as never })
   const turnEnd = (ctx: Context, chat: Session): void => {

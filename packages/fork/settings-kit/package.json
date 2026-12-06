@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-settings-kit",
   "description": "Browser helpers the fork's Settings sections share: polling while the page is visible, a read shared while in flight, one polled Host resource with its actions, time and duration text, the status line, and the card, header, and pending markup",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

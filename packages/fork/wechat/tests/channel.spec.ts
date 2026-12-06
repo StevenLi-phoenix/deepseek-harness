@@ -7,7 +7,8 @@ import Timer from '@deepseek-ai/cordis-plugin-timer'
 import type { SessionCreateRequest, SessionPromptRequest } from '@deepseek-ai/dsh-api-session-controller'
 import OwnerRelay from '@deepseek-ai/dsh-owner-relay'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -790,7 +791,7 @@ describe('WechatChannel notes in the chat Session', () => {
 
 describe('job-lead conversation routing', () => {
   function caller(id: string, rpcId?: string): Session {
-    const session = Session.create(SessionId(id))
+    const session = memorySession(SessionId(id))
     session.append('turn/start', { turn: 1 })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'job instructions' }],

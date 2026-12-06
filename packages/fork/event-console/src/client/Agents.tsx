@@ -6,7 +6,7 @@
  */
 
 import { startPolling, StatusHeader } from '@deepseek-ai/dsh-settings-kit/client'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
@@ -57,7 +57,7 @@ function SessionRow({ session, now, t, busy, onStop }: {
   now: number
   t: Translate
   busy: boolean
-  onStop: () => void
+  onStop: (name: string) => void
 }): ReactNode {
   const [asking, setAsking] = useState(false)
   const meta = [
@@ -80,7 +80,7 @@ function SessionRow({ session, now, t, busy, onStop }: {
               ? (
                 <span className={css.confirm} role="alertdialog" aria-label={t('agents.cc.stopConfirm', { name: session.name })}>
                   <span>{t('agents.cc.stopConfirm', { name: session.name })}</span>
-                  <button type="button" className={css.button} data-kind="danger" onClick={() => { setAsking(false); onStop() }}>{t('agents.cc.stop')}</button>
+                  <button type="button" className={css.button} data-kind="danger" onClick={() => { setAsking(false); onStop(session.name) }}>{t('agents.cc.stop')}</button>
                   <button type="button" className={css.button} onClick={() => { setAsking(false) }}>{t('common.cancel')}</button>
                 </span>
               )
@@ -134,6 +134,8 @@ function StartForm({ cc, busy, t, onStart }: {
 
 function ClaudeCodeCard({ cc, now, t, state, act }: { cc: CcView; now: number; t: Translate; state: ResourceState<AgentsView>; act: AgentsInjected['act'] }): ReactNode {
   const loginTone = cc.login === 'full' ? 'ok' : cc.login === 'token' ? 'warn' : 'down'
+  const stop = useCallback((name: string) => { void act({ action: 'cc.stop', name }) }, [act])
+  const start = useCallback((name: string, task: string) => act({ action: 'cc.start', name, ...task === '' ? {} : { task } }), [act])
   return (
     <>
       <div className={css.heading}>
@@ -147,13 +149,13 @@ function ClaudeCodeCard({ cc, now, t, state, act }: { cc: CcView; now: number; t
         {cc.sessions.map(session => (
           <SessionRow
             key={`${session.name}-${session.pid}`} session={session} now={now} t={t} busy={state.busy[`cc.stop:${session.name}`] === true}
-            onStop={() => { void act({ action: 'cc.stop', name: session.name }) }}
+            onStop={stop}
           />
         ))}
       </div>
       <StartForm
         cc={cc} t={t} busy={Object.keys(state.busy).some(key => key.startsWith('cc.start:'))}
-        onStart={(name, task) => act({ action: 'cc.start', name, ...task === '' ? {} : { task } })}
+        onStart={start}
       />
     </>
   )

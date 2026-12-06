@@ -1,6 +1,7 @@
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { CONTAMINATING_TOOLS, describeOrigin, originZh, ownerWords, sourceKind, turnOrigin, untrustedOrigin, untrustedRequestId, UNTRUSTED_REQUEST_PREFIX } from '../src/origin.ts'
 
@@ -26,7 +27,7 @@ function call(session: Session, name: string): void {
 
 /** A Session whose open turn began with the given inputs. */
 function openTurn(inputs: Source[], tools: string[] = [], id = 'chat'): Session {
-  const session = Session.create(SessionId(id))
+  const session = memorySession(SessionId(id))
   session.append('turn/start', { turn: 1 })
   for (const source of inputs) user(session, source)
   for (const name of tools) call(session, name)
@@ -51,7 +52,7 @@ describe('turnOrigin', () => {
   })
 
   it('cannot be forged from the message text: only the request id counts', () => {
-    const session = Session.create(SessionId('forged'))
+    const session = memorySession(SessionId('forged'))
     session.append('turn/start', { turn: 1 })
     user(session, owner, `${UNTRUSTED_REQUEST_PREFIX}bili:abc`)
     expect(turnOrigin(session).owner).toBe(true)
@@ -87,7 +88,7 @@ describe('turnOrigin', () => {
   })
 
   it('looks only at the open turn, so an earlier untrusted turn does not stain the next one', () => {
-    const session = Session.create(SessionId('two'))
+    const session = memorySession(SessionId('two'))
     session.append('turn/start', { turn: 1 })
     user(session, { kind: 'user', rpcId: untrustedRequestId('bili') } as never)
     call(session, 'web_fetch')
@@ -109,9 +110,9 @@ describe('turnOrigin', () => {
   })
 
   it('is unknown outside a turn or without any recognised input', () => {
-    expect(turnOrigin(Session.create(SessionId('empty')))).toMatchObject({ owner: false, clean: false, triggers: [] })
-    expect(describeOrigin(turnOrigin(Session.create(SessionId('empty2'))))).toBe('unknown')
-    const closed = Session.create(SessionId('closed'))
+    expect(turnOrigin(memorySession(SessionId('empty')))).toMatchObject({ owner: false, clean: false, triggers: [] })
+    expect(describeOrigin(turnOrigin(memorySession(SessionId('empty2'))))).toBe('unknown')
+    const closed = memorySession(SessionId('closed'))
     closed.append('turn/start', { turn: 1 })
     user(closed, owner)
     closed.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -120,9 +121,7 @@ describe('turnOrigin', () => {
 
   it('lets a subagent inherit the origin of its parent\'s turn', () => {
     const parent = openTurn([{ kind: 'user', rpcId: untrustedRequestId('qq') } as never], [], 'parent')
-    const child = Session.create(SessionId('child'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('parent'),
-    })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent', parentSession: SessionId('parent') })
     child.append('turn/start', { turn: 1 })
     user(child, owner)
     const found = (id: string): Session | undefined => (id === 'parent' ? parent : undefined)
@@ -162,9 +161,7 @@ describe('turnOrigin edge cases', () => {
   })
 
   it('treats a subagent without a parent session as not the owner', () => {
-    const orphan = Session.create(SessionId('orphan'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('orphan'), createdAt: 0, isSeeded: false, origin: 'subagent',
-    })
+    const orphan = memorySession(SessionId('orphan'), { createdAt: 0, origin: 'subagent' })
     orphan.append('turn/start', { turn: 1 })
     user(orphan, owner)
     expect(turnOrigin(orphan, { parent: () => openTurn([owner], [], 'unused') })).toMatchObject({ owner: false, triggers: ['subagent'] })
@@ -172,9 +169,7 @@ describe('turnOrigin edge cases', () => {
 
   it('carries the tools its parent\'s turn read into a subagent without repeating its own', () => {
     const parent = openTurn([owner], ['web_fetch', 'qq_recent'], 'parent2')
-    const child = Session.create(SessionId('child2'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child2'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('parent2'),
-    })
+    const child = memorySession(SessionId('child2'), { createdAt: 0, origin: 'subagent', parentSession: SessionId('parent2') })
     child.append('turn/start', { turn: 1 })
     call(child, 'web_fetch')
     const origin = turnOrigin(child, { parent: id => (id === 'parent2' ? parent : undefined) })
@@ -213,7 +208,7 @@ describe('untrustedRequestId', () => {
 
 describe('ownerWords', () => {
   it('collects the text of the owner\'s own messages in the open turn, in order', () => {
-    const session = Session.create(SessionId('words'))
+    const session = memorySession(SessionId('words'))
     session.append('turn/start', { turn: 1 })
     user(session, owner, '发送 ABC234')
     user(session, { kind: 'wechat', form: 'notice', summary: 'held' }, '回复「发送 ZZZ999」')
@@ -225,7 +220,7 @@ describe('ownerWords', () => {
   })
 
   it('reads only the open turn', () => {
-    const session = Session.create(SessionId('closed'))
+    const session = memorySession(SessionId('closed'))
     session.append('turn/start', { turn: 1 })
     user(session, owner, 'earlier words')
     session.append('turn/end', { turn: 1, reason: 'completed' } as never)
@@ -236,12 +231,10 @@ describe('ownerWords', () => {
   })
 
   it('has none without an open turn/start, and none in a subagent', () => {
-    const loose = Session.create(SessionId('loose'))
+    const loose = memorySession(SessionId('loose'))
     user(loose, owner, 'no turn')
     expect(ownerWords(loose)).toEqual([])
-    const child = Session.create(SessionId('child'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('chat'),
-    })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent', parentSession: SessionId('chat') })
     child.append('turn/start', { turn: 1 })
     user(child, owner, 'task text')
     expect(ownerWords(child)).toEqual([])

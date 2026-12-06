@@ -5,7 +5,7 @@
  * erase, or a category change, and a merge always shows its text before it applies.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { CATEGORIES, type Category, type DuplicateGroupView, type EntryView } from '../view.ts'
 import { dismissKey, groupMatches, keepShown, selectAll, toggleSelection, type ListFilter, type ListMode } from './filter.ts'
 import type { MemoryActions, MemoryState } from './memory.ts'
@@ -18,6 +18,8 @@ const SEARCH_DEBOUNCE_MS = 250
 function Detail({ entry, state, actions, t }: { entry: EntryView; state: MemoryState; actions: MemoryActions; t: Translate }): ReactNode {
   const detail = state.details[entry.id]
   const busy = state.busy.includes(entry.id)
+  const revert = useCallback(() => { void actions.review('revert', [entry.id]) }, [actions, entry.id])
+  const forget = useCallback(() => { void actions.purgePreview([entry.id]) }, [actions, entry.id])
   if (detail === undefined || detail.status === 'loading') return <p className={css.sub}>{t('entries.loading')}</p>
   if (detail.status === 'error') return <p className={css.sub}>{t('entries.loadFailed')}</p>
   const { history } = detail.detail
@@ -43,9 +45,9 @@ function Detail({ entry, state, actions, t }: { entry: EntryView; state: MemoryS
       </div>
       <div className={css.actions}>
         {entry.revertible
-          ? <Button busy={busy} onClick={() => { void actions.review('revert', [entry.id]) }}>{t('entries.revert')}</Button>
+          ? <Button busy={busy} onClick={revert}>{t('entries.revert')}</Button>
           : null}
-        <Button kind="danger" busy={busy} onClick={() => { void actions.purgePreview([entry.id]) }}>{t('entries.forget')}</Button>
+        <Button kind="danger" busy={busy} onClick={forget}>{t('entries.forget')}</Button>
       </div>
     </>
   )
@@ -55,8 +57,8 @@ function Row({ entry, open, selected, onToggle, onSelect, state, actions, t }: {
   entry: EntryView
   open: boolean
   selected: boolean
-  onToggle: () => void
-  onSelect: () => void
+  onToggle: (id: string) => void
+  onSelect: (id: string) => void
   state: MemoryState
   actions: MemoryActions
   t: Translate
@@ -68,9 +70,9 @@ function Row({ entry, open, selected, onToggle, onSelect, state, actions, t }: {
         className={css.check}
         aria-label={t('entry.select', { id: entry.id })}
         checked={selected}
-        onChange={onSelect}
+        onChange={() => { onSelect(entry.id) }}
       />
-      <button type="button" className={css.rowButton} aria-expanded={open} onClick={onToggle}>
+      <button type="button" className={css.rowButton} aria-expanded={open} onClick={() => { onToggle(entry.id) }}>
         <Tag>{t(`category.${entry.category}`)}</Tag>
         <span className={css.entryText}>{entry.text}</span>
         <span className={css.when}>{entry.date}</span>
@@ -96,6 +98,8 @@ function Row({ entry, open, selected, onToggle, onSelect, state, actions, t }: {
 
 function Group({ group, actions, t }: { group: DuplicateGroupView; actions: MemoryActions; t: Translate }): ReactNode {
   const conflict = group.kind === 'conflict'
+  const merge = useCallback(() => { void actions.mergePreview(group.ids) }, [actions, group.ids])
+  const keepBoth = useCallback(() => { actions.dismiss(dismissKey('merge', group.ids)) }, [actions, group.ids])
   return (
     <li className={css.group} data-group={group.key} data-kind={group.kind}>
       <div className={css.groupHead}>
@@ -103,8 +107,8 @@ function Group({ group, actions, t }: { group: DuplicateGroupView; actions: Memo
         <span className={css.meta}>{t('dupes.similarity', { percent: Math.round(group.score * 100) })}</span>
         <span className={css.meta}>{t('dupes.members', { count: group.ids.length })}</span>
         <div className={css.actions}>
-          <Button kind="primary" onClick={() => { void actions.mergePreview(group.ids) }}>{t('dupes.merge')}</Button>
-          <Button onClick={() => { actions.dismiss(dismissKey('merge', group.ids)) }}>{t('dupes.keepBoth')}</Button>
+          <Button kind="primary" onClick={merge}>{t('dupes.merge')}</Button>
+          <Button onClick={keepBoth}>{t('dupes.keepBoth')}</Button>
         </div>
       </div>
       <ul className={css.groupMembers}>
@@ -128,6 +132,17 @@ function Group({ group, actions, t }: { group: DuplicateGroupView; actions: Memo
       </ul>
     </li>
   )
+}
+
+/** A category filter chip that asks for its own category. */
+function CategoryChip({ category, pressed, actions, children }: {
+  category: Category
+  pressed: boolean
+  actions: MemoryActions
+  children: ReactNode
+}): ReactNode {
+  const choose = useCallback(() => { void actions.setQuery({ category }) }, [actions, category])
+  return <Button pressed={pressed} onClick={choose}>{children}</Button>
 }
 
 /**
@@ -162,12 +177,13 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
   const filter: ListFilter = { q: query.q, category: query.category, mode }
   const groups = (view?.curation?.groups ?? [])
     .filter(group => !state.dismissed.includes(dismissKey('merge', group.ids)) && groupMatches(group, filter))
-  const toggle = (id: string): void => {
+  const toggle = useCallback((id: string): void => {
     const next = open === id ? null : id
     setOpen(next)
     if (next !== null) void actions.loadDetail(next)
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
+  }, [open, actions])
+  const select = useCallback((id: string): void => { setSelected(current => toggleSelection(current, id)) }, [])
+  const onKeyDown = useCallback((event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'Escape') return
     if (open !== null) {
       setOpen(null)
@@ -178,7 +194,16 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
       setSelected([])
       event.stopPropagation()
     }
-  }
+  }, [open, selected.length])
+  const showAll = useCallback(() => { setMode('all') }, [])
+  const showDuplicates = useCallback(() => { setMode('duplicates') }, [])
+  const allCategories = useCallback(() => { void actions.setQuery({ category: 'all' }) }, [actions])
+  const mergeSelected = useCallback(() => { void actions.mergePreview(selected) }, [actions, selected])
+  const forgetSelected = useCallback(() => { void actions.purgePreview(selected) }, [actions, selected])
+  const clearSelection = useCallback(() => { setSelected([]) }, [])
+  const { offset, limit } = query
+  const previousPage = useCallback(() => { void actions.setQuery({ offset: Math.max(0, offset - limit) }) }, [actions, offset, limit])
+  const nextPage = useCallback(() => { void actions.setQuery({ offset: offset + limit }) }, [actions, offset, limit])
   const allSelected = items.length > 0 && items.every(entry => selected.includes(entry.id))
   const from = matched === 0 ? 0 : query.offset + 1
   const to = Math.min(matched, query.offset + query.limit)
@@ -197,18 +222,18 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
           onChange={(event) => { setDraft(event.target.value) }}
         />
         <div className={css.modes} role="group" aria-label={t('entries.title')}>
-          <Button pressed={mode === 'all'} onClick={() => { setMode('all') }}>{t('entries.mode.all')}</Button>
-          <Button pressed={mode === 'duplicates'} onClick={() => { setMode('duplicates') }}>
+          <Button pressed={mode === 'all'} onClick={showAll}>{t('entries.mode.all')}</Button>
+          <Button pressed={mode === 'duplicates'} onClick={showDuplicates}>
             {`${t('entries.mode.duplicates')} ${String(groups.length)}`}
           </Button>
         </div>
       </div>
       <div className={css.chips} role="group" aria-label={t('entries.title')}>
-        <Button pressed={query.category === 'all'} onClick={() => { void actions.setQuery({ category: 'all' }) }}>{t('entries.all')}</Button>
+        <Button pressed={query.category === 'all'} onClick={allCategories}>{t('entries.all')}</Button>
         {CATEGORIES.map((category: Category) => (
-          <Button key={category} pressed={query.category === category} onClick={() => { void actions.setQuery({ category }) }}>
+          <CategoryChip key={category} category={category} pressed={query.category === category} actions={actions}>
             {`${t(`category.${category}`)} ${String(view?.counts[category] ?? 0)}`}
-          </Button>
+          </CategoryChip>
         ))}
       </div>
       {mode === 'duplicates'
@@ -239,8 +264,8 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
                     ? null
                     : (
                       <div className={css.bulk} role="toolbar" aria-label={t('entries.selected', { count: selected.length })}>
-                        <Button disabled={selected.length < 2} onClick={() => { void actions.mergePreview(selected) }}>{t('entries.mergeSelected')}</Button>
-                        <Button kind="danger" onClick={() => { void actions.purgePreview(selected) }}>{t('entries.forgetSelected')}</Button>
+                        <Button disabled={selected.length < 2} onClick={mergeSelected}>{t('entries.mergeSelected')}</Button>
+                        <Button kind="danger" onClick={forgetSelected}>{t('entries.forgetSelected')}</Button>
                         <label className={css.moveTo}>
                           <span className={css.fieldLabel}>{t('entries.categoryTo')}</span>
                           <select
@@ -257,7 +282,7 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
                             {CATEGORIES.map(category => <option key={category} value={category}>{t(`category.${category}`)}</option>)}
                           </select>
                         </label>
-                        <Button onClick={() => { setSelected([]) }}>{t('entries.clearSelection')}</Button>
+                        <Button onClick={clearSelection}>{t('entries.clearSelection')}</Button>
                       </div>
                     )}
                   <ul className={css.list}>
@@ -267,8 +292,8 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
                         entry={entry}
                         open={open === entry.id}
                         selected={selected.includes(entry.id)}
-                        onToggle={() => { toggle(entry.id) }}
-                        onSelect={() => { setSelected(toggleSelection(selected, entry.id)) }}
+                        onToggle={toggle}
+                        onSelect={select}
                         state={state}
                         actions={actions}
                         t={t}
@@ -280,9 +305,9 @@ export function EntriesCard({ state, actions, t }: { state: MemoryState; actions
             {matched > query.limit
               ? (
                 <div className={css.pager}>
-                  <Button disabled={query.offset === 0} onClick={() => { void actions.setQuery({ offset: Math.max(0, query.offset - query.limit) }) }}>{t('entries.prev')}</Button>
+                  <Button disabled={query.offset === 0} onClick={previousPage}>{t('entries.prev')}</Button>
                   <span className={css.meta}>{t('entries.range', { from, to, matched })}</span>
-                  <Button disabled={to >= matched} onClick={() => { void actions.setQuery({ offset: query.offset + query.limit }) }}>{t('entries.next')}</Button>
+                  <Button disabled={to >= matched} onClick={nextPage}>{t('entries.next')}</Button>
                 </div>
               )
               : null}

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import GoalService from '@deepseek-ai/dsh-goal'
 import type { GoalView } from '@deepseek-ai/dsh-goal'
@@ -14,7 +14,8 @@ import { createUserMessage, LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 // Type-only: the `schedule` message source.
 import type {} from '@deepseek-ai/dsh-schedule'
-import { Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acceptOutstanding,
@@ -109,7 +110,7 @@ describe('the held run objective and the schedule delivery', () => {
   })
 
   it('reads the schedule id of a schedule delivery and of nothing else', () => {
-    const session = Session.create(brandString<SessionId>(`delivery-${n}`))
+    const session = memorySession(brandString<SessionId>(`delivery-${n}`))
     const last = (): SessionEvent => session.snapshotEvents().at(-1)!
     const message = (kind: 'schedule' | 'user', text: string): SessionEvent => {
       session.append('user/message', createUserMessage({ content: [{ type: 'text', text }], source: kind === 'schedule' ? { kind: 'schedule' } : { kind: 'user' } }), { surfaceOp: 'append' })
@@ -559,7 +560,7 @@ describe('a held courses sync with the goal service and driver', () => {
     openHeldRun(test.ctx, test.agent, { id: DAILY, report: 'daily' }, { maxRounds: 1 })
     expect(info).toHaveBeenCalledWith(expect.stringContaining('joins the held run'))
 
-    const orphan = test.ctx.sessions.create(brandString<SessionId>(`courses-orphan-${n}`))
+    const orphan = await createLiveSession(test.ctx, { id: brandString<SessionId>(`courses-orphan-${n}`) })
     orphan.append('user/message', createUserMessage({ content: [{ type: 'text', text: `schedule_id_json: ${JSON.stringify(DAILY)}` }], source: { kind: 'schedule' } }), { surfaceOp: 'append' })
     await vi.waitFor(() => {
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not hold schedule'))

@@ -596,6 +596,7 @@ export function applyWebFetchTool(
 ): AgentToolRegistry {
   const tools = addWhenRouteReady(ctx, defineTool({
     name: 'web_fetch',
+    environment: 'independent',
     description: (publicOnly
       ? 'Fetch the content of a public HTTP(S) URL and return it decoded to text. Non-public destinations are refused.'
       : 'Fetch the content of a specific HTTP(S) URL and return it decoded to text.')

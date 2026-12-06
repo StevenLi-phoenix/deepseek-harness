@@ -42,6 +42,8 @@ env:
   PRIMARY_NODE_VERSION: '^24.22.3'
   DSH_TELEMETRY_DISABLED: '1'
   UPSTREAM_URL: https://github.com/deepseek-ai/deepseek-harness
+  # The experimental TypeScript compiler switch every workflow file carries (scripts/typescript-compiler.ts).
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
 
 jobs:
   preflight:

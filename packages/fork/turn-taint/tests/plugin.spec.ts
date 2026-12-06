@@ -3,7 +3,8 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -46,7 +47,7 @@ function agentOn(session: Session): Agent {
 }
 
 function turn(inputs: Source[], tools: string[] = [], id = 'chat'): Agent {
-  const session = Session.create(SessionId(id))
+  const session = memorySession(SessionId(id))
   session.append('turn/start', { turn: 1 })
   for (const source of inputs) session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source }), { surfaceOp: 'append' })
   for (const name of tools) session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(`${name}-0`), name, arguments: '{}' })
@@ -338,9 +339,7 @@ describe('audit notice delivery', () => {
 describe('subagent turns', () => {
   it('looks up the parent Session through the sessions service and refuses when the parent turn was a peer\'s', async () => {
     const parent = turn([PEER], [], 'parent').session
-    const child = Session.create(SessionId('child'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('parent'),
-    })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent', parentSession: SessionId('parent') })
     child.append('turn/start', { turn: 1 })
     child.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: OWNER }), { surfaceOp: 'append' })
     const looked: string[] = []
