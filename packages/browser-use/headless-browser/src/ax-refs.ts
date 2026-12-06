@@ -13,6 +13,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ElementHandle, Frame, JSHandle, Page } from 'playwright-core'
 import { createAxState, lookupRef, walkElements, type AxFilter, type AxNode, type AxPageState, type AxWalkOutput } from './ax-tree.ts'
+import type { CaptchaView } from './captcha.ts'
 import { firstLine } from './error.ts'
 import { rankElements, type FindAnswer } from './find.ts'
 import { formFrames } from './frames.ts'
@@ -121,6 +122,8 @@ export interface ElementTree {
   readonly notes: readonly string[]
   /** The embedded pages the tree reached into. */
   readonly frames?: readonly FrameRef[]
+  /** The CAPTCHAs on the page that show, passed, or closed with no pass; a closed shadow root keeps Turnstile out of the tree. */
+  readonly captcha?: readonly CaptchaView[]
 }
 
 /** A find's answer and the page it searched. */
