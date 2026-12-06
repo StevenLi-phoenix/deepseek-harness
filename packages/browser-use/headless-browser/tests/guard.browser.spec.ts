@@ -435,7 +435,8 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
       ...Array.from({ length: 6 }, (_, index) => `<div class="seg"><input id="pin-code-${String(index + 1)}" type="text" inputmode="numeric" aria-label="Enter verification code digit ${String(index + 1)} of six." style="width:24px;margin:2px"></div>`),
       '</div></fieldset><script>',
       'const boxes = Array.from(document.querySelectorAll(".pin-code-input input"));',
-      // As Oracle's pin-form-element: a box keeps the first digit typed and focuses the next; Backspace in an empty box focuses the one before.
+      // As Oracle's pin-form-element: a box keeps the first digit typed and focuses the next;
+      // Backspace in an empty box focuses the one before.
       'boxes.forEach((b, i) => {',
       '  b.addEventListener("focus", () => b.select());',
       '  b.addEventListener("input", () => { const c = b.value.charAt(0); b.value = /[0-9]/.test(c) ? c : ""; if (b.value && boxes[i + 1]) setTimeout(() => boxes[i + 1].focus(), 0) });',
