@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { GmailError, type AccountView, type MessageView, type PendingRecord, type TurnFacts } from '@deepseek-ai/dsh-gmail'
-import { SessionId, SESSION_FORMAT_VERSION, type Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import ToolRuntime, { type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -83,9 +83,7 @@ function gmailNames(ctx: Context): string[] {
   return ctx.tools.getAll().map(schema => schema.name).filter(name => name.startsWith('gmail_')).sort()
 }
 
-const session = (messages: Parameters<typeof openTurn>[0], tools: readonly string[] = []): Session => openTurn(messages, tools, 'chat', {
-  version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 0, isSeeded: false, cwd: CWD,
-})
+const session = (messages: Parameters<typeof openTurn>[0], tools: readonly string[] = []): Session => openTurn(messages, tools, 'chat', { createdAt: 0, cwd: CWD })
 
 describe('tool-gmail plugin', () => {
   it('registers the seven tools once gmail is mounted, and removes them when the plugin is disposed', async () => {

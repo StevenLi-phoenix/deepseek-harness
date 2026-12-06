@@ -379,7 +379,8 @@ export function ScheduledSessionRow({ group, expanded, containsCurrent, onToggle
   group: ScheduledSessionGroup
   expanded: boolean
   containsCurrent: boolean
-  onToggle: (expanded: boolean) => void
+  /** @param key - the batch's key. @param expanded - its new expansion. */
+  onToggle: (key: string, expanded: boolean) => void
   now: number
   t: RowTranslate
 }) {
@@ -395,13 +396,13 @@ export function ScheduledSessionRow({ group, expanded, containsCurrent, onToggle
       aria-expanded={expanded}
       aria-selected={!expanded && containsCurrent}
       tabIndex={0}
-      onClick={() => { onToggle(!expanded) }}
+      onClick={() => { onToggle(group.key, !expanded) }}
       onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
         const { key } = event
         if (key !== 'Enter' && key !== ' ' && key !== 'ArrowLeft' && key !== 'ArrowRight') return
         event.preventDefault()
-        onToggle(key === 'ArrowRight' || (key !== 'ArrowLeft' && !expanded))
+        onToggle(group.key, key === 'ArrowRight' || (key !== 'ArrowLeft' && !expanded))
       }}
       onPointerEnter={marquee.onPointerEnter}
       onPointerLeave={marquee.onPointerLeave}

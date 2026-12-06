@@ -2,6 +2,7 @@
 /** Pasting the callback address the browser stopped on, for sign-in from a page the callback cannot reach. */
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { CallbackPaste } from '../src/client/CallbackPaste.tsx'
 import { en, zh } from '../src/client/locales.ts'
 
@@ -9,7 +10,7 @@ afterEach(cleanup)
 const prefix = 'http://127.0.0.1:3081/oauth/callback'
 
 function mount(submit: (url: string) => Promise<void>, copy: typeof en | typeof zh = en) {
-  render(<CallbackPaste prefix={prefix} submit={submit} t={key => copy[key]} />)
+  render(<CallbackPaste prefix={prefix} attempt={'attempt-1' as SignInAttemptId} complete={(_id, url) => submit(url)} t={key => copy[key]} />)
   return { input: screen.getByRole('textbox', { name: copy.pasteLabel }), button: screen.getByRole('button', { name: copy.pasteSubmit }) }
 }
 

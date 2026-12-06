@@ -82,7 +82,7 @@ export function SignInDialog({ account, colorScheme, start, cancel, completeSign
       </p>}
       {waiting && phase === 'waiting-browser' && attempt?.pasteCallbackPrefix !== undefined
         && <CallbackPaste key={attempt.id} prefix={attempt.pasteCallbackPrefix} t={t}
-          submit={url => completeSignIn(attempt.id, url)} />}
+          attempt={attempt.id} complete={completeSignIn} />}
     </div>
     <div className={css.actions}>
       <Button variant="outline" className={css.secondaryButton} disabled={committing || busy}

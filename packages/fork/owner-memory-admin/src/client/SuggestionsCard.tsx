@@ -4,7 +4,7 @@
  * preview; rejecting only sets the item aside for this visit. Nothing is written until the owner confirms.
  */
 
-import type { ReactNode } from 'react'
+import { useCallback, type ReactNode } from 'react'
 import type { CurationView, SuggestionView } from '../view.ts'
 import { suggestionKey } from './filter.ts'
 import type { MemoryActions, MemoryState } from './memory.ts'
@@ -20,6 +20,11 @@ const REASON: Record<SuggestionView['reason'], MemoryKey> = {
 }
 
 function SuggestionRow({ item, actions, t }: { item: SuggestionView; actions: MemoryActions; t: Translate }): ReactNode {
+  const accept = useCallback(() => {
+    if (item.kind === 'merge') void actions.mergePreview(item.ids)
+    else void actions.purgePreview(item.ids)
+  }, [actions, item])
+  const reject = useCallback(() => { actions.dismiss(suggestionKey(item)) }, [actions, item])
   return (
     <li className={css.item} data-suggestion={item.key}>
       <div className={css.itemHead}>
@@ -32,14 +37,11 @@ function SuggestionRow({ item, actions, t }: { item: SuggestionView; actions: Me
       <div className={css.actions}>
         <Button
           kind="primary"
-          onClick={() => {
-            if (item.kind === 'merge') void actions.mergePreview(item.ids)
-            else void actions.purgePreview(item.ids)
-          }}
+          onClick={accept}
         >
           {t('suggest.accept')}
         </Button>
-        <Button onClick={() => { actions.dismiss(suggestionKey(item)) }}>{t('suggest.reject')}</Button>
+        <Button onClick={reject}>{t('suggest.reject')}</Button>
       </div>
     </li>
   )

@@ -330,6 +330,11 @@ function scheduleExpanded(row: ScheduledSessionGroup, expansion: ReadonlySet<str
   return expansion.has(row.key) || containsSession(row, reveal)
 }
 
+/** The batch among these rows whose runs include the Session, if any. */
+function scheduleOf(rows: readonly SidebarSessionRow[], id: SessionId): ScheduledSessionGroup | undefined {
+  return rows.find((row): row is ScheduledSessionGroup => 'runs' in row && containsSession(row, id))
+}
+
 function sessionAnimationKeys(rows: readonly SidebarSessionRow[], expansion: ReadonlySet<string>, reveal: SessionId | undefined): string[] {
   return rows.flatMap((row) => {
     if (!('runs' in row)) return [`session:${row.id}`]
@@ -355,7 +360,7 @@ function renderSessionRows(
       <Fragment key={row.key}>
         <ScheduledSessionRow
           group={row} expanded={expanded} containsCurrent={containsSession(row, current)} now={now} t={t}
-          onToggle={(next) => { setScheduleExpanded(row.key, next) }}
+          onToggle={setScheduleExpanded}
         />
         {expanded && (
           <div role="group" className={css.scheduledRuns}>
@@ -453,7 +458,6 @@ function SessionTree({
   const revealGroup = revealSessionId === undefined || !workspaceReady
     ? undefined
     : owningGroupKey(workspaces, revealSessionId)
-  const revealSession = useCallback((node: SessionNode): void => { onSessionRevealed(node.id) }, [onSessionRevealed])
   // Per-group raised watermarks; an absent key means the base watermark.
   const [storedWatermarks, setStoredWatermarks] = useState<Readonly<Record<string, number>>>({})
   // Advances on user-driven watermark changes so AnimatedRows settles them; automatic raises animate.
@@ -502,6 +506,11 @@ function SessionTree({
     })),
     [list, workspaces, rowState, statuses, expandedGroups, ungroupedSessionIds],
   )
+  const revealSession = useCallback((node: SessionNode): void => {
+    const schedule = scheduleOf(groups.flatMap(group => group.sidebarRows), node.id)
+    if (schedule !== undefined) setScheduleExpanded(schedule.key, true)
+    onSessionRevealed(node.id)
+  }, [groups, setScheduleExpanded, onSessionRevealed])
   useEffect(() => {
     for (let key = revealGroup; key !== undefined; key = parents.get(key)) {
       if (groupExpansion[key] === false || (key === revealGroup && groupExpansion[key] !== true)) {
@@ -737,13 +746,7 @@ function SessionTree({
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
-              onReveal={node.id === revealSessionId && group.key === revealGroup
-                ? (node: SessionNode) => {
-                  revealSession(node)
-                  if (scheduleKey !== undefined) setScheduleExpanded(scheduleKey, true)
-                  onSessionRevealed(node.id)
-                }
-                : undefined}
+              onReveal={node.id === revealSessionId && group.key === revealGroup ? revealSession : undefined}
               drag={scheduleKey === undefined ? dragProps : undefined}
               home={home}
               useSessionAccess={useSessionAccess}
@@ -841,6 +844,11 @@ function FlatList({
     const accounts = new Map(workspaces.flatMap(workspace => workspace.sessionIds.map(id => [id, workspace.workspaceId] as const)))
     return groupScheduledSessions(rows, list.byId, row => accounts.get(row.id))
   }, [rows, list.byId, workspaces])
+  const revealSession = useCallback((node: SessionNode): void => {
+    const schedule = scheduleOf(groupedRows, node.id)
+    if (schedule !== undefined) setScheduleExpanded(schedule.key, true)
+    onSessionRevealed(node.id)
+  }, [groupedRows, setScheduleExpanded, onSessionRevealed])
   const [drag, setDrag] = useState<DragState | null>(null)
   const dropCommitted = useRef(false)
   useNativeDragAcceptance(drag !== null)
@@ -884,12 +892,7 @@ function FlatList({
               renderSlot={renderSlot}
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
-              onReveal={node.id === revealSessionId
-                ? () => {
-                  if (scheduleKey !== undefined) setScheduleExpanded(scheduleKey, true)
-                  onSessionRevealed(node.id)
-                }
-                : undefined}
+              onReveal={node.id === revealSessionId ? revealSession : undefined}
               useSessionAccess={useSessionAccess}
               drag={scheduleKey !== undefined ? undefined : {
                 start: () => {
@@ -1125,7 +1128,7 @@ export function WorkspaceBrowser({
     open(sessionId)
   }, [archivedSessionIds, notifyArchivedNotOpenable, open])
   const leaveArchivedOnly = useCallback((): void => { actions.setArchivedFilter('default') }, [actions])
-  const showAllKinds = (): void => { actions.setSessionKindFilter('all') }
+  const showAllKinds = useCallback((): void => { actions.setSessionKindFilter('all') }, [actions])
   const workspaceReady = workspacePhase === 'ready' && workspaceStreamState !== 'loading'
   const currentRowId = currentRowSessionId(list)
   const currentBlank = currentRowId !== undefined && list.byId[currentRowId]?.blank === true ? currentRowId : undefined

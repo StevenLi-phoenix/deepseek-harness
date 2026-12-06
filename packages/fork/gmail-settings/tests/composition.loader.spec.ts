@@ -17,7 +17,7 @@ import LocalCredentialProvider from '@deepseek-ai/dsh-credentials-local'
 import type { WebResourceRoute } from '@deepseek-ai/dsh-host-webserver'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { OwnerNote } from '@deepseek-ai/dsh-event-bus'
-import { SESSION_FORMAT_VERSION, SessionId, type Session } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -163,7 +163,7 @@ async function bootApp(root: string, pool: MemoryMediaPool, google: FakeGoogle):
 
 /** The owner's chat Session with an open turn. */
 function chat(messages: Parameters<typeof openTurn>[0], tools: readonly string[] = []): Session {
-  return openTurn(messages, tools, 'chat', { version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 0, isSeeded: false, cwd: tmpdir() })
+  return openTurn(messages, tools, 'chat', { createdAt: 0, cwd: tmpdir() })
 }
 
 /** Paste the client and sign `personal` in through the page Google returns to. */

@@ -906,7 +906,7 @@ describe('pressure measurement and retention', () => {
     // rather than summarize that checkpoint again.
     const ctx = createContext()
     const compact = service({ auto: false, thresholdRatio: 0.5, retainTokens: 450 }, ctx)
-    const session = conversation(8)
+    const session = await conversation(fixtureCtx, 8)
     const info = vi.spyOn(ctx.logger, 'info')
 
     const result = await compactIfNeeded(compact, session)
@@ -1667,7 +1667,7 @@ describe('default one-shot summarizer', () => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
     const efforts = [{ id: brandString<ReasoningEffortId>('high'), name: 'High' }]
     vi.spyOn(adapter, 'resolveModel').mockImplementation(async (provider, model) => ({ provider, id: model, name: model, reasoning: { efforts } }))
-    const session = Session.create(brandString<SessionId>('routed-effort'))
+    const session = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('routed-effort') })
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed', reasoningEffort: brandString<ReasoningEffortId>('high') } },
       reason: 'initial',
@@ -2839,7 +2839,15 @@ describe('route-priced image pressure', () => {
 })
 
 describe('a summary request that fails', () => {
-  beforeEach(() => { waits.mockClear() })
+  let fixtureCtx!: Context
+  beforeEach(async () => {
+    waits.mockClear()
+    fixtureCtx = new Context()
+    await fixtureCtx.plugin(MemorySessionDataService)
+  })
+  afterEach(async () => {
+    await fixtureCtx.fiber.dispose()
+  })
 
   /** The harness's adapter, failing its first calls with this code. */
   const failingOnce = (adapter: ScriptedAdapter, code: string, times = 1) => {
@@ -2859,7 +2867,7 @@ describe('a summary request that fails', () => {
   it('is tried again when the provider failed it', async () => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER')
-    expect((await compact.runSummarize({ messages: [] }, agent(conversation(1)))).summary).toHaveLength(1)
+    expect((await compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).summary).toHaveLength(1)
     expect(calls()).toBe(2)
     expect(waits).toHaveBeenCalledTimes(1)
     expect(waits.mock.calls[0]?.[0]).toBe(10_000)
@@ -2868,7 +2876,7 @@ describe('a summary request that fails', () => {
   it('gives up after three more tries and throws what the last one answered', async () => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER', 99)
-    await expect(compact.runSummarize({ messages: [] }, agent(conversation(1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(4)
     expect(waits.mock.calls.map(call => call[0])).toEqual([10_000, 30_000, 60_000])
   })
@@ -2883,14 +2891,14 @@ describe('a summary request that fails', () => {
       cancel.abort()
       await waiting
     })
-    await expect(compact.runSummarize({ messages: [] }, agent(conversation(1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(calls()).toBe(1)
   })
 
   it('is not tried again when the request itself is wrong', async () => {
     const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'INVALID_REQUEST')
-    await expect(compact.runSummarize({ messages: [] }, agent(conversation(1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(1)
   })
 })

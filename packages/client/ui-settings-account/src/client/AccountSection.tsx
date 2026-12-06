@@ -207,7 +207,7 @@ export function AccountSection({
       {active && <AttemptActions attempt={attempt} busy={busy} colorScheme={colorScheme} t={t} run={run} cancel={cancel} />}
       {active && attempt.phase === 'waiting-browser' && attempt.pasteCallbackPrefix !== undefined
         && <CallbackPaste key={attempt.id} prefix={attempt.pasteCallbackPrefix} t={t}
-          submit={url => completeSignIn(attempt.id, url)} />}
+          attempt={attempt.id} complete={completeSignIn} />}
       <div className={css.balanceCard}>
         <div className={css.row}>
           <span>{t('balance')}</span>

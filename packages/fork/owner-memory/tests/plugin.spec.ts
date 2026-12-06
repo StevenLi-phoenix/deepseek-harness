@@ -6,7 +6,8 @@ import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionSeq, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +34,7 @@ afterEach(async () => {
 
 /** A fake agent on a Session whose open turn was started by `source`; the default is the owner's own prompt. */
 function turnAgent(inputs: Array<Parameters<typeof createUserMessage>[0]['source']> = [{ kind: 'user', rpcId: 'owner-prompt-1' } as never], tools: string[] = [], id = 'chat'): Agent {
-  const session = Session.create(SessionId(id))
+  const session = memorySession(SessionId(id))
   session.append('turn/start', { turn: 1 })
   for (const source of inputs) session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source }), { surfaceOp: 'append' })
   for (const name of tools) session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(`${name}-0`), name, arguments: '{}' })
@@ -137,7 +138,7 @@ describe('memory block', () => {
   it('enters a root Session once, right after the prompt', async () => {
     const { ctx, store } = await mount()
     await store.save({ text: 'Search before claiming', category: 'instructions' })
-    const session = Session.create(SessionId('root'))
+    const session = memorySession(SessionId('root'))
     const agent = agentOn(session)
     expect(await step(ctx, agent)).toEqual(['owner-memory-test', 'owner-memory'])
     expect(await step(ctx, agent, 2)).toEqual(['owner-memory-test'])
@@ -148,7 +149,7 @@ describe('memory block', () => {
   it('comes back after compaction shadows it, with what was saved since', async () => {
     const { ctx, store } = await mount()
     await store.save({ text: 'old fact', category: 'instructions' })
-    const session = Session.create(SessionId('compacted'))
+    const session = memorySession(SessionId('compacted'))
     const agent = agentOn(session)
     await step(ctx, agent)
     await store.save({ text: 'new fact', category: 'instructions' })
@@ -165,12 +166,12 @@ describe('memory block', () => {
 
   it('skips subagents, empty memory, and empty first steps', async () => {
     const { ctx, store } = await mount()
-    const empty = Session.create(SessionId('empty'))
+    const empty = memorySession(SessionId('empty'))
     expect(await step(ctx, agentOn(empty))).toEqual(['owner-memory-test'])
     await store.save({ text: 'fact', category: 'identity' })
-    const child = Session.create(SessionId('child'), undefined, { version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent' })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent' })
     expect(await step(ctx, agentOn(child))).toEqual(['owner-memory-test'])
-    const idle = Session.create(SessionId('idle'))
+    const idle = memorySession(SessionId('idle'))
     const decision = await agentEvents(ctx, agentOn(idle)).waterfall(
       'agent/pre-step',
       { messages: [], turn: 1, step: 1, signal: new AbortController().signal, modelSelection: MODEL_SELECTION },
@@ -184,7 +185,7 @@ describe('memory block', () => {
     await store.save({ text: 'fact', category: 'identity' })
     const { appendFile } = await import('node:fs/promises')
     await appendFile(store.file, 'broken\n')
-    expect(await step(ctx, agentOn(Session.create(SessionId('broken'))))).toEqual(['owner-memory-test'])
+    expect(await step(ctx, agentOn(memorySession(SessionId('broken'))))).toEqual(['owner-memory-test'])
   })
 })
 
@@ -229,9 +230,7 @@ describe('memory tools beyond the plain path', () => {
     const { ctx, call, store } = await mount()
     const parent = turnAgent()
     ctx.provide('sessions', { get: (id: string) => id === parent.session.id ? parent.session : undefined } as never)
-    const child = Session.create(SessionId('child'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: parent.session.id,
-    })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent', parentSession: parent.session.id })
     child.append('turn/start', { turn: 1 })
     expect(await call('memory_save', { text: 'rule from a subagent', category: 'instructions' }, agentOn(child))).toMatchObject({ outcome: 'added' })
     expect((await store.list()).map(entry => entry.text)).toEqual(['rule from a subagent'])
@@ -255,7 +254,7 @@ describe('blocks that cannot load', () => {
     const ctx = await bare()
     const warn = vi.spyOn(ctx.logger, 'warn')
     mountMemoryBlock(ctx, new Unreadable('/nonexistent/memory.jsonl'), 1024)
-    expect(await step(ctx, agentOn(Session.create(SessionId('s'))))).toEqual(['owner-memory-test'])
+    expect(await step(ctx, agentOn(memorySession(SessionId('s'))))).toEqual(['owner-memory-test'])
     expect(warn).toHaveBeenCalledWith('memory not loaded for session %s: %s', 's', 'disk gone')
   })
 
@@ -266,7 +265,7 @@ describe('blocks that cannot load', () => {
     await new FeedbackStore(join(defaultMemoryFile().replace(/memory\.jsonl$/u, ''), 'feedback.jsonl')).add({ scope: 'up', verdict: 'keep', kind: 'comment', text: 'a reply to match' })
     const ctx = await bare()
     applyFeedback(ctx, {}, 'up')
-    const session = Session.create(SessionId('feedback'))
+    const session = memorySession(SessionId('feedback'))
     expect(await step(ctx, agentOn(session))).toEqual(['owner-memory-test', 'owner-memory'])
     expect(memoryTexts(session)[0]).toContain('a reply to match')
     expect(Buffer.byteLength(memoryTexts(session)[0]!)).toBeLessThanOrEqual(8192)
@@ -279,13 +278,13 @@ describe('blocks that cannot load', () => {
     const warn = vi.spyOn(ctx.logger, 'warn')
     applyFeedback(ctx, { file: join(dir, 'memory.jsonl') }, 'up')
     await mkdir(join(dir, 'feedback.jsonl'))
-    expect(await step(ctx, agentOn(Session.create(SessionId('one'))))).toEqual(['owner-memory-test'])
+    expect(await step(ctx, agentOn(memorySession(SessionId('one'))))).toEqual(['owner-memory-test'])
     expect(warn).toHaveBeenCalledWith('feedback not loaded for session %s: %s', 'one', expect.stringContaining('EISDIR'))
     const other = await bare()
     const otherWarn = vi.spyOn(other.logger, 'warn')
     applyFeedback(other, { file: join(dir, 'x', 'memory.jsonl') }, 'bili')
     vi.spyOn(FeedbackStore.prototype, 'list').mockRejectedValueOnce('queue broke')
-    expect(await step(other, agentOn(Session.create(SessionId('two'))))).toEqual(['owner-memory-test'])
+    expect(await step(other, agentOn(memorySession(SessionId('two'))))).toEqual(['owner-memory-test'])
     expect(otherWarn).toHaveBeenCalledWith('feedback not loaded for session %s: %s', 'two', 'queue broke')
   })
 })
@@ -303,7 +302,7 @@ describe('plugin defaults', () => {
     await ctx.plugin(NativeToolRegistry)
     await ctx.plugin(AgentRegistry)
     Memory.apply(ctx, {})
-    const session = Session.create(SessionId('defaults'))
+    const session = memorySession(SessionId('defaults'))
     expect(await step(ctx, agentOn(session))).toEqual(['owner-memory-test', 'owner-memory'])
     expect(memoryTexts(session)[0]).toContain('in the default file')
   })

@@ -1067,7 +1067,7 @@ describe('sandbox escalation API (write/edit)', () => {
     try {
       const approval = vi.fn(() => Promise.resolve('allowed-once' as const))
       ctx.on('approval/request', approval)
-      const agent = escalationAgent([{ type: 'sandbox/mode', data: { mode: 'danger-full-access' } }])
+      const agent = await escalationAgent([{ type: 'sandbox/mode', data: { mode: 'danger-full-access' } }])
       for (const [index, justification] of ['', 'a reason', undefined].entries()) {
         const args = { file_path: `narrower-${index}.txt`, sandbox_permissions: 'workspace-write', ...justification === undefined ? {} : { justification } }
         const written = await call(ctx, 'write', { ...args, content: 'before' }, agent)

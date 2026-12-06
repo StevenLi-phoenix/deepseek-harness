@@ -3,7 +3,7 @@
  * preview first; confirming applies exactly that preview, and the Host refuses if memory changed in between.
  */
 
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import type { MemoryActions, MemoryState, RollbackTarget } from './memory.ts'
 import { Button, Card, shortSession, Tag, when, type Translate } from './parts.tsx'
 import css from './Memory.module.css'
@@ -38,12 +38,20 @@ export function RollbackCard({ state, actions, t }: { state: MemoryState; action
     : (sinceIso === undefined ? undefined : { since: sinceIso })
   const working = flow?.stage === 'previewing' || flow?.stage === 'applying'
   const preview = flow?.preview
+  const bySession = useCallback(() => { setMode('session'); actions.rollbackCancel() }, [actions])
+  const byTime = useCallback(() => { setMode('time'); actions.rollbackCancel() }, [actions])
+  const askPreview = useCallback(() => {
+    /* v8 ignore else -- the button is disabled while target is undefined, so a click always has one (type narrowing) */
+    if (target !== undefined) void actions.rollbackPreview(target)
+  }, [actions, target])
+  const apply = useCallback(() => { void actions.rollbackApply() }, [actions])
+  const cancel = useCallback(() => { actions.rollbackCancel() }, [actions])
   return (
     <Card title={t('rollback.title')} id="rollback">
       <p className={css.sub}>{t('rollback.hint')}</p>
       <div className={css.chips} role="group" aria-label={t('rollback.title')}>
-        <Button pressed={mode === 'session'} onClick={() => { setMode('session'); actions.rollbackCancel() }}>{t('rollback.bySession')}</Button>
-        <Button pressed={mode === 'time'} onClick={() => { setMode('time'); actions.rollbackCancel() }}>{t('rollback.byTime')}</Button>
+        <Button pressed={mode === 'session'} onClick={bySession}>{t('rollback.bySession')}</Button>
+        <Button pressed={mode === 'time'} onClick={byTime}>{t('rollback.byTime')}</Button>
       </div>
       {mode === 'session'
         ? (sessions.length === 0
@@ -76,10 +84,7 @@ export function RollbackCard({ state, actions, t }: { state: MemoryState; action
           kind="primary"
           disabled={target === undefined || working}
           busy={flow?.stage === 'previewing'}
-          onClick={() => {
-            /* v8 ignore else -- the button is disabled while target is undefined, so a click always has one (type narrowing) */
-            if (target !== undefined) void actions.rollbackPreview(target)
-          }}
+          onClick={askPreview}
         >
           {flow?.stage === 'previewing' ? t('rollback.working') : t('rollback.preview')}
         </Button>
@@ -105,8 +110,8 @@ export function RollbackCard({ state, actions, t }: { state: MemoryState; action
           <div className={css.actions}>
             {preview.matched === 0
               ? null
-              : <Button kind="danger" busy={flow?.stage === 'applying'} onClick={() => { void actions.rollbackApply() }}>{t('rollback.confirm')}</Button>}
-            <Button disabled={flow?.stage === 'applying'} onClick={() => { actions.rollbackCancel() }}>{t('rollback.cancel')}</Button>
+              : <Button kind="danger" busy={flow?.stage === 'applying'} onClick={apply}>{t('rollback.confirm')}</Button>}
+            <Button disabled={flow?.stage === 'applying'} onClick={cancel}>{t('rollback.cancel')}</Button>
           </div>
         </div>
       )}
@@ -114,7 +119,7 @@ export function RollbackCard({ state, actions, t }: { state: MemoryState; action
         ? (
           <div className={css.confirm} data-stage="done" role="status">
             <p>{t('rollback.done', { restored: flow.restored ?? 0, removed: flow.removed ?? 0 })}</p>
-            <div className={css.actions}><Button onClick={() => { actions.rollbackCancel() }}>{t('rollback.close')}</Button></div>
+            <div className={css.actions}><Button onClick={cancel}>{t('rollback.close')}</Button></div>
           </div>
         )
         : null}
