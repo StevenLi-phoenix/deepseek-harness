@@ -149,8 +149,8 @@ const COMMON = ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill', 'todo
 const DELEGATION = ['list_agents', 'send_message', 'subagent']
 const APPLY = new Set([
   ...COMMON, ...DELEGATION, 'defer_deliver', 'gmail_accounts', 'gmail_verification_code', 'job_cover_convert', 'job_resume_tailor', 'job_write',
-  'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
-  'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
+  'headless_browser_batch', 'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_drag',
+  'headless_browser_find', 'headless_browser_open', 'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
   'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
   'web_search', 'web_fetch',
 ])

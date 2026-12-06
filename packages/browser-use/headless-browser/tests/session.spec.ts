@@ -484,7 +484,7 @@ class FakePage {
       locator: (selector: string): Locator => this.locator(() => queryAll(document, selector)),
       mainFrame: (): Frame => this.#main,
       frames: (): Frame[] => (this.detachedFrame
-        ? [this.#main, { evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
+        ? [this.#main, { url: () => 'about:blank', evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
         : [this.#main]),
       routeWebSocket: async (): Promise<void> => {},
       screenshot: async (): Promise<Buffer> => {

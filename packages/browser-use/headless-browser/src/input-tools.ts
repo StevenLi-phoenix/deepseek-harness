@@ -22,6 +22,8 @@ import {
   acting,
   AX_ID_ROUTE,
   BLOCKED_SCHEMA,
+  CAPTCHA_SCHEMA,
+  captchaFields,
   describeTarget,
   DOWNLOADS_SCHEMA,
   ERROR_SCHEMA,
@@ -178,9 +180,9 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
 
   register(ctx, defineTool({
     name: 'headless_browser_drag',
-    description: 'Drag with the left button from one viewport point to another, as a person drags a slider, a map, a card between columns, or a file onto a drop zone; the pointer travels in steps, so the page sees the drag. Both points are judged like a click at a point, so a drag that starts on or drops onto a control the guard refuses comes back blocked. Take a snapshot first to read the points off it.',
+    description: 'Drag with the left button from one viewport point to another, as a person drags a slider, a map, a card between columns, a CAPTCHA tile, or a file onto a drop zone; the pointer travels in steps, so the page sees the drag, inside an embedded frame too. Both points are judged like a click at a point, so a drag that starts on or drops onto a control the guard refuses comes back blocked. Take a snapshot first to read the points off it.',
     parameters: {
-      x: { type: 'number', required: true, description: 'Viewport x in CSS pixels where the button goes down.' },
+      x: { type: 'number', required: true, description: 'Viewport x in CSS pixels where the button goes down, counted rightward from the left edge; y counts down from the top.' },
       y: { type: 'number', required: true, description: 'Viewport y in CSS pixels where the button goes down.' },
       toX: { type: 'number', required: true, description: 'Viewport x in CSS pixels where the button comes up.' },
       toY: { type: 'number', required: true, description: 'Viewport y in CSS pixels where the button comes up.' },
@@ -197,6 +199,7 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
               dragged: { type: 'string', required: true },
               url: { type: 'string', required: true },
               note: { type: 'string' },
+              captcha: CAPTCHA_SCHEMA,
             },
           },
           BLOCKED_SCHEMA,
@@ -210,7 +213,7 @@ export function registerInputTools(ctx: Context, deps: InputToolDeps, register =
       const dragged = `(${String(args.x)}, ${String(args.y)}) to (${String(args.toX)}, ${String(args.toY)})`
       return await guarded(deps, `dragging ${dragged}`, async () => {
         const outcome = await deps.browser.drag({ x: args.x, y: args.y }, { x: args.toX, y: args.toY }, args.tab, args.allowOrigin === true)
-        return { dragged, url: outcome.url, ...outcomeFields(outcome.url, outcome) }
+        return { dragged, url: outcome.url, ...outcomeFields(outcome.url, outcome), ...captchaFields(outcome) }
       })
     },
     presentCall: args => ({ card: 'generic', title: `Drag (${String(args.x)}, ${String(args.y)}) to (${String(args.toX)}, ${String(args.toY)})`, kind: 'execute' }),

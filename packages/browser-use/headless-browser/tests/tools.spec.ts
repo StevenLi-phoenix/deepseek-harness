@@ -342,6 +342,16 @@ describe('screenshots through the tool', () => {
     expect(definition.presentCall?.({ region: [0, 0, 10, 10] })).toMatchObject({ title: 'Zoom into part of the browser' })
   })
 
+  it('reports the CAPTCHAs a screenshot found on the page', async () => {
+    const snapshot = vi.fn(async () => ({ path: '/tmp/page.png', url: 'https://example.com/', captcha: [{ provider: 'turnstile', state: 'closed' }] as const }))
+    const tools = bench(fakeBrowser({ snapshot }))
+    expect(await tools.call('headless_browser_snapshot', {})).toEqual({
+      path: '/tmp/page.png',
+      page: { untrusted: 'https://example.com', content: 'https://example.com/' },
+      captcha: [{ provider: 'turnstile', state: 'closed' }],
+    })
+  })
+
   it('returns the screenshot as an image the model sees, after its path and page, when an image store is given', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'dsh-hb-shot-'))
     try {
