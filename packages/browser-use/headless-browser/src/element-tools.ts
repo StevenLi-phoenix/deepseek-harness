@@ -17,7 +17,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { DEFAULT_TREE_CHARS, DEFAULT_TREE_DEPTH, MAX_TREE_CHARS, MAX_TREE_DEPTH, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
 import { MAX_FIND_RESULTS } from './find.ts'
 import type { TakeoverState } from './takeover.ts'
-import { acting, ERROR_SCHEMA, FRAMES_SCHEMA, pageText, registerTool, renderJson, UNTRUSTED_SCHEMA } from './tools.ts'
+import { acting, CAPTCHA_SCHEMA, captchaFields, ERROR_SCHEMA, FRAMES_SCHEMA, pageText, registerTool, renderJson, UNTRUSTED_SCHEMA } from './tools.ts'
 
 /** The browser operations the element tools call; the session class satisfies them. */
 export interface ElementToolBrowser {
@@ -75,6 +75,7 @@ export function registerElementTools(ctx: Context, deps: ElementToolDeps, regist
               elements: { type: 'integer', required: true },
               frames: FRAMES_SCHEMA,
               notes: { type: 'array', items: { type: 'string' } },
+              captcha: CAPTCHA_SCHEMA,
             },
           },
           ERROR_SCHEMA,
@@ -96,6 +97,7 @@ export function registerElementTools(ctx: Context, deps: ElementToolDeps, regist
         elements: tree.elements,
         ...tree.frames === undefined ? {} : { frames: tree.frames.map(frame => ({ ...frame })) },
         ...tree.notes.length === 0 ? {} : { notes: [...tree.notes] },
+        ...captchaFields(tree),
       }
     }),
     presentCall: args => ({
