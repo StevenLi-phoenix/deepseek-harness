@@ -690,6 +690,9 @@ flowchart TD
   pkg_environment_ssh --> pkg_llm
   pkg_environment_ssh --> pkg_subprocess
   pkg_skill_badge --> pkg_skill
+  pkg_voice --> pkg_credentials
+  pkg_voice --> pkg_home_paths
+  pkg_voice --> pkg_service_kit
   pkg_sandbox --> pkg_error
   pkg_sandbox --> pkg_llm
   pkg_sandbox --> pkg_session
@@ -721,9 +724,6 @@ flowchart TD
   pkg_environment_ssh_config --> pkg_environment_ssh
   pkg_experimental_speech_to_text --> pkg_settings
   pkg_text_to_speech --> pkg_settings
-  pkg_voice --> pkg_credentials
-  pkg_voice --> pkg_home_paths
-  pkg_voice --> pkg_service_kit
   pkg_host_product_telemetry_otel --> pkg_otel
   pkg_ptc_runtime --> pkg_attachment
   pkg_ptc_runtime --> pkg_error
@@ -2293,6 +2293,7 @@ flowchart TD
 | [`environment-local`](../packages/experimental/environment-local) | `experimental` | [`environment`](../packages/experimental/environment), [`subprocess`](../packages/subprocess/subprocess) |
 | [`environment-ssh`](../packages/experimental/environment-ssh) | `experimental` | [`environment`](../packages/experimental/environment), [`llm`](../packages/llm/llm), [`subprocess`](../packages/subprocess/subprocess) |
 | [`skill-badge`](../packages/experimental/skill-badge) | `experimental` | [`skill`](../packages/skill/skill) |
+| [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit) |
 | [`sandbox`](../packages/sandbox/sandbox) | `sandbox` | [`error`](../packages/util/error), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
 | [`sandbox-windows-acl`](../packages/sandbox/sandbox-windows-acl) | `sandbox` | [`skill`](../packages/skill/skill), [`subprocess`](../packages/subprocess/subprocess) |
 | [`session-log-deepseek`](../packages/session/session-log-deepseek) | `session` | [`deepseek-llm-api-extensions`](../packages/llm/deepseek-llm-api-extensions), [`session`](../packages/core/session) |
@@ -2309,7 +2310,6 @@ flowchart TD
 | [`environment-ssh-config`](../packages/experimental/environment-ssh-config) | `experimental` | [`environment`](../packages/experimental/environment), [`environment-ssh`](../packages/experimental/environment-ssh) |
 | [`experimental-speech-to-text`](../packages/experimental/speech-to-text) | `experimental` | [`settings`](../packages/settings/settings) |
 | [`text-to-speech`](../packages/experimental/text-to-speech) | `experimental` | [`settings`](../packages/settings/settings) |
-| [`voice`](../packages/fork/voice) | `fork` | [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`service-kit`](../packages/fork/service-kit) |
 | [`host-product-telemetry-otel`](../packages/host/product-telemetry-otel) | `host` | [`otel`](../packages/telemetry/otel) |
 | [`ptc-runtime`](../packages/ptc-runtime/ptc-runtime) | `ptc-runtime` | [`attachment`](../packages/attachment/attachment), [`error`](../packages/util/error), [`sandbox`](../packages/sandbox/sandbox) |
 | [`sandbox-local`](../packages/sandbox/sandbox-local) | `sandbox` | [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session) |
@@ -2421,11 +2421,10 @@ flowchart TD
 | [`tool-environment`](../packages/experimental/tool-environment) | `experimental` | [`agent`](../packages/core/agent), [`environment`](../packages/experimental/environment), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`tool-terminal`](../packages/experimental/tool-terminal) | `experimental` | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`llm`](../packages/llm/llm), [`output-retention`](../packages/util/output-retention), [`system-prompt`](../packages/core/system-prompt), [`terminal`](../packages/terminal/terminal), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | `extensions` | [`agent`](../packages/core/agent), [`app-boot`](../packages/boot/app-boot), [`error`](../packages/util/error), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol) |
-| [`message-feedback`](../packages/feedback/message-feedback) | `feedback` | [`command-feedback`](../packages/feedback/command-feedback), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`typert-protocol`](../packages/typert/protocol) |
+| [`message-feedback`](../packages/feedback/message-feedback) | `feedback` | [`command-feedback`](../packages/feedback/command-feedback), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`typert-protocol`](../packages/typert/protocol) |
 | [`tool-bili`](../packages/fork/tool-bili) | `fork` | [`bili`](../packages/fork/bili), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
 | [`tool-job-apply`](../packages/fork/tool-job-apply) | `fork` | [`tools`](../packages/core/tools) |
 | [`tool-push`](../packages/fork/tool-push) | `fork` | [`credentials`](../packages/credentials/credentials), [`tools`](../packages/core/tools) |
-| [`message-feedback`](../packages/feedback/message-feedback) | `feedback` | [`command-feedback`](../packages/feedback/command-feedback), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`typert-protocol`](../packages/typert/protocol) |
 | [`repeat-tool-reminder`](../packages/guard/repeat-tool-reminder) | `guard` | [`agent`](../packages/core/agent), [`tools`](../packages/core/tools) |
 | [`tool-call-timeout-policy`](../packages/guard/timeout-policy) | `guard` | [`llm`](../packages/llm/llm), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools) |
 | [`tool-ask-user`](../packages/interaction/tool-ask-user) | `interaction` | [`agent`](../packages/core/agent), [`tools`](../packages/core/tools), [`user-questions`](../packages/interaction/user-questions) |

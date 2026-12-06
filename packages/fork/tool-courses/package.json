@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-courses",
   "description": "Course tools of the owner's main agent: courses_deadlines, courses_find, courses_get, the writes courses_set_progress and courses_save_memo over the owner's course records, courses_capture_pages, which reads Brightspace list pages in the shared headless browser for the courses collector, and courses_run_collector, which runs the collector with the browser's sessions without showing them to the model; it also holds the configured course sync schedules open until the collector's rerun shows nothing left to do (courses_accept_outstanding records why an entry cannot be resolved)",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

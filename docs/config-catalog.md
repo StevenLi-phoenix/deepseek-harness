@@ -5171,6 +5171,25 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-read-aloud -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
+<a id="deepseek-aidsh-reasoning-loop-guard"></a>
+
+## `@deepseek-ai/dsh-reasoning-loop-guard`
+
+- `inject`: `llm`
+- `source`: [`packages/fork/reasoning-loop-guard/src/index.ts:26`](../packages/fork/reasoning-loop-guard/src/index.ts)
+
+```ts config-catalog
+/** Thresholds, counted per response. */
+export interface Config {
+  /** Finished reasoning blocks with no visible text that end a response still showing only reasoning. */
+  maxEmptyReasoningBlocks: number
+  /** Finished reasoning blocks, empty or not, that end a response still showing only reasoning. */
+  maxReasoningBlocks: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-reasoning-loop-guard -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-remote-config -->
 <a id="deepseek-aidsh-remote-config"></a>
 
@@ -8656,6 +8675,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
+| `@deepseek-ai/dsh-wechat-settings` | — | [`packages/fork/wechat-settings/src/index.ts`](../packages/fork/wechat-settings/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
 ## Seam packages (not directly loadable)
@@ -8743,6 +8763,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-sdk-client` | — | [`packages/sdk/client/src/index.ts`](../packages/sdk/client/src/index.ts) |
 | `@deepseek-ai/dsh-sdk-minimal` | — | [`packages/bundle/sdk-minimal/src/index.ts`](../packages/bundle/sdk-minimal/src/index.ts) |
 | `@deepseek-ai/dsh-sdk-protocol` | — | [`packages/sdk/protocol/src/index.ts`](../packages/sdk/protocol/src/index.ts) |
+| `@deepseek-ai/dsh-service-kit` | — | [`packages/fork/service-kit/src/index.ts`](../packages/fork/service-kit/src/index.ts) |
 | `@deepseek-ai/dsh-session` | — | [`packages/core/session/src/index.ts`](../packages/core/session/src/index.ts) |
 | `@deepseek-ai/dsh-session-data` | — | [`packages/core/session-data/src/index.ts`](../packages/core/session-data/src/index.ts) |
 | `@deepseek-ai/dsh-session-format` | — | [`packages/session/session-format/src/index.ts`](../packages/session/session-format/src/index.ts) |

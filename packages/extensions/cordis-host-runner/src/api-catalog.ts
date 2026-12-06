@@ -3883,6 +3883,57 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'notifyLearning',
+    summary: 'The learner of notification rules.',
+    description: 'The learner of notification rules.',
+    methods: [
+      {
+        signature: 'observe(session: Session, event: SessionEvent): void',
+        description: 'Take one committed Session event; nothing while learning is off.',
+        parameters: [{ name: 'session', description: 'the Session.' }, { name: 'event', description: 'the event.' }],
+      },
+      {
+        signature: 'async rules(): Promise<{ revision: number; rules: readonly Rule[] }>',
+        description: 'The rules, newest first, and their revision.',
+        parameters: [],
+        returns: 'them.',
+        throws: ['when `rules.json` is damaged.'],
+      },
+      {
+        signature: 'async block(tools: boolean): Promise<RulesBlock | undefined>',
+        description: 'The rules block for a proactive turn.',
+        parameters: [{ name: 'tools', description: 'whether the Session has the rule tools.' }],
+        returns: 'the block; undefined while learning is off or no rule exists.',
+        throws: ['when `rules.json` is damaged.'],
+      },
+      {
+        signature: 'async forget(id: string): Promise<Rule | undefined>',
+        description: 'Delete one rule; the owner asked for it.',
+        parameters: [{ name: 'id', description: 'the rule\'s id.' }],
+        returns: 'the deleted rule, or undefined when no rule has the id.',
+      },
+      {
+        signature: 'async runIfDue(now: Date = new Date()): Promise<PassReport | undefined>',
+        description: 'Run the day\'s pass when it is due: learning is on, the local hour has come, no pass finished today, and fewer than three passes failed today, the last one more than an hour ago.',
+        parameters: [{ name: 'now', description: 'the time.' }],
+        returns: 'the report, or undefined when nothing was due.',
+      },
+      {
+        signature: 'run(now: Date = new Date()): Promise<PassReport>',
+        description: 'Run one pass now, whatever the hour.',
+        parameters: [{ name: 'now', description: 'the time.' }],
+        returns: 'what it did.',
+        throws: ['when the model call fails or its answer is not the JSON asked for; the exchanges stay for the next try.'],
+      },
+      {
+        signature: 'async dispose(): Promise<void>',
+        description: 'Stop a running pass\'s model call and wait for it and for every queued write.',
+        parameters: [],
+        returns: 'resolves once all of it settled.',
+      },
+    ],
+  },
+  {
     key: 'officeKit',
     summary: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
     description: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
@@ -8345,6 +8396,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
   },
   {
+    name: 'ActionResult',
+    declaration: 'export interface ActionResult {\n    readonly action: BiliAction[\'action\'];\n    readonly account: string | null;\n    readonly outcome: string;\n    readonly days: number | null;\n}',
+  },
+  {
+    name: 'ActivityRecord',
+    declaration: 'export type ActivityRecord = z.infer<typeof activitySchema>;',
+  },
+  {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
@@ -8685,6 +8744,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BatchSummary {\n    id: string;\n    createdAt: number;\n    eventCount: number;\n    status: \'dispatched\' | \'delivered\' | \'completed\' | \'failed\';\n    error?: string;\n    sessionId?: string;\n    outcome?: string;\n    silent?: boolean;\n    delivery?: SessionDelivery;\n}',
   },
   {
+    name: 'BiliAction',
+    declaration: 'export type BiliAction = {\n    readonly action: \'owner\';\n    readonly mid: number;\n} | {\n    readonly action: \'gate.mode\';\n    readonly mode: GateMode;\n} | {\n    readonly action: \'brake.release\';\n} | {\n    readonly action: \'login.start\';\n    readonly account: string;\n} | {\n    readonly action: \'login.poll\';\n    readonly account: string;\n} | {\n    readonly action: \'login.cancel\';\n    readonly account: string;\n} | {\n    readonly action: \'session.refresh\';\n    readonly account: string;\n} | {\n    readonly action: \'session.check\';\n    readonly account: string;\n} | {\n    readonly action: \'logout\';\n    readonly account: string;\n    readonly confirm: string;\n} | {\n    readonly action: \'ledger\';\n    readonly limit: number;\n} | {\n    readonly action: \'share.enabled\';\n    readonly enabled: boolean;\n} | {\n    readonly action: \'share.now\';\n};',
+  },
+  {
     name: 'BiliEvidenceCaller',
     declaration: 'export interface BiliEvidenceCaller {\n    readonly sessionId: string;\n}',
   },
@@ -8771,6 +8834,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CcLogin',
     declaration: 'export type CcLogin = \'full\' | \'token\' | \'none\';',
+  },
+  {
+    name: 'CcOutcome',
+    declaration: 'export type CcOutcome = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly error: \'invalid_request\' | \'limit_reached\' | \'not_found\' | \'start_failed\' | \'stop_failed\';\n    readonly detail?: string;\n};',
   },
   {
     name: 'CcSession',
@@ -9267,6 +9334,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CotTranslationSnapshot',
     declaration: 'export interface CotTranslationSnapshot {\n    maxTextChars: number;\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
+  },
+  {
+    name: 'CoursesApi',
+    declaration: 'export class CoursesApi {\n    constructor(private readonly options: CoursesApiOptions);\n    async call(operation: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;\n}',
+  },
+  {
+    name: 'CoursesApiOptions',
+    declaration: 'export interface CoursesApiOptions {\n    readonly baseUrl: string;\n    readonly agent: string;\n    readonly timeoutMs: number;\n    readonly token: () => Promise<string | undefined>;\n    readonly fetch?: typeof fetch;\n}',
+  },
+  {
+    name: 'CoursesStatus',
+    declaration: 'export interface CoursesStatus {\n    readonly enabled: boolean;\n    readonly timeZone: string;\n    readonly rules: ReminderRules & {\n        readonly urgentWithinHours: number;\n    };\n    readonly quietHours: Config[\'quietHours\'];\n    readonly quietNow: boolean;\n    readonly lastPoll: PollRecord | null;\n    readonly nextPollAt: number | null;\n    readonly polling: boolean;\n    readonly sync: (SyncHealth & {\n        readonly reason: string | null;\n        readonly alerting: boolean;\n    }) | null;\n    readonly outage: OutageRecord;\n    readonly upcoming: readonly UpcomingReminder[];\n    readonly notes: readonly NoteRecord[];\n}',
   },
   {
     name: 'CreateAgentFromDataOptions',
@@ -10285,6 +10364,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FsWriteOutcome {\n    operation: \'create\' | \'update\';\n    version: FsVersion;\n    before: string | null;\n    after: string;\n}',
   },
   {
+    name: 'GateMode',
+    declaration: 'export type GateMode = typeof GATE_MODES[number];',
+  },
+  {
     name: 'GateView',
     declaration: 'export interface GateView {\n    readonly mode: string;\n    readonly readonly: boolean;\n    readonly brake: BrakeView | null;\n    readonly used: UsageCounts | null;\n    readonly caps: UsageCounts | null;\n}',
   },
@@ -10365,12 +10448,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type GuardAction = \'open\' | \'click\' | \'type\' | \'hover\' | \'scroll\' | \'eval\' | \'navigate\';',
   },
   {
+    name: 'GuardAudience',
+    declaration: 'export type GuardAudience = \'public\' | \'channel\';',
+  },
+  {
+    name: 'GuardCheckOptions',
+    declaration: 'export interface GuardCheckOptions {\n    readonly purpose: string;\n    readonly audience: GuardAudience;\n    readonly sessionId?: string | undefined;\n}',
+  },
+  {
     name: 'GuardHealth',
     declaration: 'export interface GuardHealth {\n    readonly checked: number;\n    readonly rejected: number;\n    readonly byRule: Readonly<Record<string, number>>;\n    readonly lastError: {\n        readonly at: number;\n        readonly rule: string;\n        readonly message: string;\n    } | null;\n    readonly lastCheckAt: number | null;\n}',
   },
   {
     name: 'GuardRule',
     declaration: 'export type GuardRule = \'visibility\' | \'sensitive\' | \'origin\' | \'ax-id\';',
+  },
+  {
+    name: 'GuardVerdict',
+    declaration: 'export type GuardVerdict = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
   },
   {
     name: 'HarnessError',
@@ -10447,6 +10542,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ImageBlock',
     declaration: 'export interface ImageBlock {\n    type: \'image\';\n    attachment: ImageAttachmentRef;\n    offloaded?: true;\n}',
+  },
+  {
+    name: 'ImageMediaType',
+    declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
   },
   {
     name: 'ImAgentHost',
@@ -11141,6 +11240,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type LogExporterOptions = Omit<OTLPExporterNodeConfigBase, \'selfObsMeterProvider\'> & {\n    url: string;\n};',
   },
   {
+    name: 'LoginState',
+    declaration: 'export type LoginState = typeof LOGIN_STATES[number];',
+  },
+  {
+    name: 'LoginView',
+    declaration: 'export interface LoginView {\n    readonly account: string;\n    readonly state: LoginState;\n    readonly qr: readonly string[] | null;\n    readonly expiresAt: number;\n    readonly message: string | null;\n}',
+  },
+  {
     name: 'LookupAnswer',
     declaration: 'export type LookupAnswer = {\n    readonly found: true;\n    readonly from: \'groups\' | \'hotwatch\';\n    readonly term: string;\n    readonly meaning: string;\n    readonly example?: string;\n    readonly related?: string[];\n    readonly source?: string;\n    readonly meaningSource?: string;\n} | {\n    readonly found: false;\n};',
   },
@@ -11377,6 +11484,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MergeMethod = \'merge\' | \'squash\' | \'rebase\';',
   },
   {
+    name: 'MergeRequest',
+    declaration: 'export interface MergeRequest {\n    readonly method: MergeMethod;\n    readonly headSha: string;\n}',
+  },
+  {
     name: 'MessageFeedbackDeleteRequest',
     declaration: 'export interface MessageFeedbackDeleteRequest {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly ifVersion: MessageFeedbackVersion;\n}',
   },
@@ -11451,6 +11562,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MessageId',
     declaration: 'export type MessageId = Branded<\'MessageId\'>;',
+  },
+  {
+    name: 'MessageRow',
+    declaration: 'export type MessageRow = Message;',
   },
   {
     name: 'MessageSourceMap',
@@ -11551,6 +11666,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NormalRetryPolicyConfig',
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
+  },
+  {
+    name: 'NoteRecord',
+    declaration: 'export type NoteRecord = z.infer<typeof noteSchema>;',
+  },
+  {
+    name: 'NoteSource',
+    declaration: 'export type NoteSource = typeof NOTE_SOURCES[number];',
+  },
+  {
+    name: 'NoteView',
+    declaration: 'export interface NoteView {\n    readonly id: string;\n    readonly kind: \'meme\' | \'trait\';\n    readonly term: string;\n    readonly meaning?: string;\n    readonly example: string;\n    readonly source: NoteSource;\n    readonly related?: readonly string[];\n    readonly meaningSource?: \'agent\' | \'hotwatch\' | \'web\' | \'search\' | \'llm\';\n    readonly firstSeen: number;\n    readonly lastSeen: number;\n}',
   },
   {
     name: 'NpmFileSource',
@@ -11777,6 +11904,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PendingPairingRequest {\n    readonly id: PairingRequestId;\n    readonly code: string;\n    readonly authority: string;\n    readonly sourceIp: string | null;\n    readonly expiresInMs: number;\n}',
   },
   {
+    name: 'PendingRecord',
+    declaration: 'export type PendingRecord = z.infer<typeof pendingSchema>;',
+  },
+  {
     name: 'PendingRemoteEventInfo',
     declaration: 'export interface PendingRemoteEventInfo {\n    readonly event: string;\n    readonly agentId: RemoteEventAgentId;\n}',
   },
@@ -11791,6 +11922,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PermissionSelection',
     declaration: 'export interface PermissionSelection {\n    currentValue: string;\n}',
+  },
+  {
+    name: 'PersistentSessionAction',
+    declaration: 'export interface PersistentSessionAction {\n    enabled: boolean;\n    key: \'subscription\' | \'subject\';\n    rolloverDays: number;\n    maxSeedChars: number;\n}',
+  },
+  {
+    name: 'PersistentSessionView',
+    declaration: 'export interface PersistentSessionView {\n    subscription: string;\n    subject?: string;\n    sessionId: string;\n    createdAt: number;\n    batches: number;\n    compactions: number;\n    previous?: string;\n}',
   },
   {
     name: 'PiAiChatTemplateKwarg',
@@ -11989,6 +12128,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PreparedReferencedMessage {\n    content: ContentBlock[];\n    additionalContext?: UserMessage;\n}',
   },
   {
+    name: 'PresenceListener',
+    declaration: 'export type PresenceListener = (state: PresenceState) => void;',
+  },
+  {
+    name: 'PresenceSource',
+    declaration: 'export type PresenceSource = \'focus\' | \'window\' | \'manual\';',
+  },
+  {
+    name: 'PresenceState',
+    declaration: 'export interface PresenceState {\n    asleep: boolean;\n    source: PresenceSource;\n    since: number | null;\n    until: number | null;\n}',
+  },
+  {
+    name: 'PresenceView',
+    declaration: 'export interface PresenceView {\n    readonly asleep: boolean;\n    readonly source: PresenceSource;\n    readonly since: number | null;\n    readonly until: number | null;\n    readonly manual: ManualView | null;\n    readonly lastFocus: FocusView | null;\n    readonly window: QuietWindow;\n    readonly deferred: number;\n    readonly urgentKinds: readonly string[];\n    readonly signalSilent: boolean;\n    readonly focusFreshHours: number;\n    readonly timeZone: string;\n}',
+  },
+  {
     name: 'PresetDefinition',
     declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
   },
@@ -12185,6 +12340,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export abstract class PtcRuntime extends Service {\n    abstract readonly language: string;\n    abstract readonly isolation: string;\n    get programFormat(): PtcProgramFormat;\n    get retainsState(): boolean;\n    release(owner: object): Promise<void>;\n    registerEnvironmentInitializer(program: string): () => Promise<void>;\n    get executionInstructions(): string;\n    get sandboxMode(): SandboxMode | undefined;\n    get timeout(): {\n        defaultMs: number;\n        maxMs: number;\n    } | undefined;\n    constructor(ctx: Context);\n    abstract resolve(request: PtcRunRequest): PtcRunSpec;\n    abstract run(spec: PtcRunSpec): Promise<PtcRunResult>;\n}',
   },
   {
+    name: 'PublishOutcome',
+    declaration: 'export type PublishOutcome = \'accepted\' | \'duplicate\' | \'suppressed\' | \'unmatched\';',
+  },
+  {
+    name: 'QqConnection',
+    declaration: 'export interface QqConnection {\n    readonly state: \'connected\' | \'reconnecting\' | \'waiting-token\' | \'starting\' | \'recorder-down\' | \'protocol-mismatch\' | \'unknown\';\n    readonly since: number | null;\n    readonly attempt: number;\n    readonly lastError: string | null;\n    readonly selfId: string | null;\n}',
+  },
+  {
+    name: 'QqLoginReading',
+    declaration: 'export interface QqLoginReading {\n    readonly door: \'ok\' | \'napcat-down\' | \'unreachable\' | \'unauthorized\' | \'invalid\' | \'disabled\' | \'recorder-down\';\n    readonly state: QqLoginState | null;\n    readonly uin: string | null;\n    readonly nickname: string | null;\n    readonly error: string | null;\n    readonly qrUrl: string | null;\n}',
+  },
+  {
+    name: 'QqLoginState',
+    declaration: 'export type QqLoginState = \'online\' | \'offline\' | \'qr\' | \'scanned\' | \'logging-in\' | \'preparing\' | \'restarting\' | \'unknown\';',
+  },
+  {
     name: 'QueueAction',
     declaration: 'export type QueueAction = {\n    readonly kind: \'edit\';\n    readonly content: readonly TextBlock[];\n} | {\n    readonly kind: \'remove\';\n} | {\n    readonly kind: \'steer\';\n};',
   },
@@ -12259,6 +12430,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'RefreshRefusal',
     declaration: 'export type RefreshRefusal = \'logged-in\' | \'recently-logged-in\' | \'too-soon\' | \'napcat-refused\' | \'unreachable\';',
+  },
+  {
+    name: 'Registry',
+    declaration: 'export type Registry = string | null;',
   },
   {
     name: 'RegistryAttempt',
@@ -12753,6 +12928,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SearchPathsResultView {\n    card: \'search\';\n    shape: \'paths\';\n    title?: string;\n    paths: string[];\n    truncated: boolean;\n    total: number;\n}',
   },
   {
+    name: 'SearchResult',
+    declaration: 'export interface SearchResult {\n    readonly threads: readonly ThreadSummary[];\n    readonly nextPageToken: string | null;\n    readonly estimate: number;\n}',
+  },
+  {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
@@ -12947,6 +13126,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionDataWriteOptions',
     declaration: 'export interface SessionDataWriteOptions {\n    readonly mode: \'write\';\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'SessionDelivery',
+    declaration: 'export type SessionDelivery = \'fresh\' | \'persistent-new\' | \'persistent\' | \'rollover\' | \'detached\';',
   },
   {
     name: 'SessionEndInput',
@@ -13341,6 +13524,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionReadState {\n    readonly sessionId: SessionId;\n    readonly completedTurn: number;\n    readonly failed: boolean;\n    readonly readTurn: number;\n    readonly manualUnread: boolean;\n}',
   },
   {
+    name: 'SessionRecord',
+    declaration: 'export interface SessionRecord {\n    header: SessionHeader;\n    live: boolean;\n    persisted: boolean;\n    formatStatus?: \'current\' | \'migration-required\';\n}',
+  },
+  {
     name: 'SessionReferenceCandidate',
     declaration: 'export interface SessionReferenceCandidate {\n    sessionId: SessionId;\n    label: string;\n    displayTitle?: string;\n    cwd?: string;\n    sameWorkspace: boolean;\n    createdAt: number;\n}',
   },
@@ -13431,10 +13618,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionStartSource',
     declaration: 'export type SessionStartSource = \'startup\' | \'resume\' | \'clear\' | \'compact\';',
-  },
-  {
-    name: 'SessionState',
-    declaration: 'export interface SessionState {\n    readonly cursor: number;\n    readonly active: boolean;\n    readonly running: boolean;\n    readonly queue: readonly SessionQueuedItem[] | null;\n    readonly pendingInput: readonly SessionPendingInput[];\n}',
   },
   {
     name: 'SessionStateDefinition',
@@ -13633,8 +13816,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SharedTextureService {\n    capabilities(timeoutMs: number): Promise<SharedTextureCapabilities>;\n    nativeSink(timeoutMs: number): Promise<SharedTextureNativeSink>;\n    adapterLuid(timeoutMs: number): Promise<string | null>;\n}',
   },
   {
+    name: 'ShareOutcome',
+    declaration: 'export type ShareOutcome = typeof SHARE_OUTCOMES[number];',
+  },
+  {
     name: 'SharePermissions',
     declaration: 'export interface SharePermissions {\n    readonly shareId: string;\n    readonly sessionMode: \'view\' | \'write\';\n    readonly allowsFork: boolean;\n    readonly expiresAt?: string;\n}',
+  },
+  {
+    name: 'ShareRow',
+    declaration: 'export interface ShareRow {\n    readonly day: string;\n    readonly reason: \'plan\' | \'manual\';\n    readonly planAt: number;\n    readonly firedAt: number | null;\n    readonly outcome: ShareOutcome | null;\n    readonly detail: string | null;\n    readonly text: string | null;\n}',
   },
   {
     name: 'ShareSessions',
@@ -13691,6 +13882,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SidechatForkValue',
     declaration: 'export interface SidechatForkValue {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SignInAnswer',
+    declaration: 'export interface SignInAnswer {\n    readonly state: string;\n    readonly code?: string | undefined;\n    readonly error?: string | undefined;\n    readonly callback?: {\n        readonly path: string;\n        readonly authority: string;\n    } | undefined;\n}',
   },
   {
     name: 'SignInAttemptId',
@@ -13871,6 +14066,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StagedAttachment',
     declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
+  },
+  {
+    name: 'Status',
+    declaration: 'export type Status = z.infer<typeof StatusDto>;',
   },
   {
     name: 'StopShareRequest',
@@ -14111,6 +14310,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubscriptionMeta',
     declaration: 'export interface SubscriptionMeta {\n    createdBy?: string;\n}',
+  },
+  {
+    name: 'SubscriptionOrigin',
+    declaration: 'export type SubscriptionOrigin = \'config\' | \'agent\';',
   },
   {
     name: 'SubscriptionStatus',
@@ -14413,6 +14616,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
   },
   {
+    name: 'ThreadSummary',
+    declaration: 'export interface ThreadSummary {\n    readonly id: string;\n    readonly subject: string;\n    readonly from: string;\n    readonly date: number | null;\n    readonly snippet: string;\n    readonly messages: number;\n    readonly unread: boolean;\n    readonly labels: readonly string[];\n}',
+  },
+  {
     name: 'ThreadView',
     declaration: 'export interface ThreadView {\n    readonly id: string;\n    readonly messages: readonly MessageView[];\n    readonly omitted: number;\n}',
   },
@@ -14618,7 +14825,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    setEnvironments(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    registeredNames(): readonly string[];\n    setRoot(registry: ToolRegistry): () => void;\n    setEnvironments(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
@@ -14635,6 +14842,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TranscribeResult',
     declaration: 'export interface TranscribeResult {\n    text: string;\n    engine: string;\n    durationS?: number;\n    rawPath: string;\n    elapsedMs: number;\n}',
+  },
+  {
+    name: 'Transcript',
+    declaration: 'export interface Transcript {\n    readonly text: string;\n    readonly audioSeconds: number;\n    readonly inferenceSeconds: number;\n}',
   },
   {
     name: 'TranscriptionRequest',
