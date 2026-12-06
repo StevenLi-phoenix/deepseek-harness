@@ -15117,7 +15117,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VerificationLookup',
-    declaration: 'export interface VerificationLookup {\n    readonly domain: string;\n    readonly address?: string;\n    readonly senderHost?: string;\n    readonly domainOf: (host: string) => string | null;\n    readonly allowsLinkHost: (host: string) => boolean;\n    readonly liveHost?: string;\n    readonly onSpam?: (authenticated: boolean, verdict: string) => void;\n    readonly forwarders?: ReadonlyMap<string, string>;\n    readonly onNarrow?: (minutes: number) => void;\n    readonly employer?: string;\n    readonly onEmployer?: (named: number, candidates: number) => void;\n    readonly onNoCode?: (shape: string) => void;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface VerificationLookup {\n    readonly domain: string;\n    readonly address?: string;\n    readonly senderHost?: string;\n    readonly localPrefix?: string;\n    readonly domainOf: (host: string) => string | null;\n    readonly allowsLinkHost: (host: string) => boolean;\n    readonly liveHost?: string;\n    readonly onSpam?: (authenticated: boolean, verdict: string) => void;\n    readonly forwarders?: ReadonlyMap<string, string>;\n    readonly onNarrow?: (minutes: number) => void;\n    readonly employer?: string;\n    readonly onEmployer?: (named: number, candidates: number) => void;\n    readonly onNoCode?: (shape: string) => void;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'VerificationProof',
