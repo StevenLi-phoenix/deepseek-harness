@@ -277,6 +277,17 @@ describe('Gmail verification proofs', () => {
     await expect(h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk', address: 'a@mail.example.co.uk' })).rejects.toThrow('invalid verification sender host')
   })
 
+  it('reads only senders whose local part starts with the tenant prefix, as Oracle Cloud HCM mails from egay.fa.sender@', async () => {
+    const h = fixture([
+      message('other', 'Your one-time pass code : 111111', { sender: 'Careers <hdpc.fa.sender@workflow.mail.example.co.uk>' }),
+      message('near', 'Your one-time pass code : 333333', { beforeMs: 1000, sender: 'Careers <egay.fa.senderx@workflow.mail.example.co.uk>' }),
+      message('tenant', 'Your one-time pass code : 222222', { beforeMs: 2000, sender: 'NOV <egay.fa.sender.cnstag.1@Workflow.Mail.Example.co.uk>' }),
+    ])
+    expect(await h.run({ ...LOOKUP, localPrefix: 'egay.fa.sender' })).toEqual(result('222222', NOW - 2000))
+    expect(h.calls[0]?.searchParams.get('q')).toBe('from:example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
+    await expect(h.run({ ...LOOKUP, localPrefix: 'egay OR from:x.com' })).rejects.toThrow('invalid verification sender prefix')
+  })
+
   // Draper's Workday account email (2026-11-28 08:43) went to spam and the reader, which skipped spam, answered found=false.
   const GMAIL_PASS = [
     'mx.google.com;\r\n       dkim=pass header.i=@Mail.Example.co.uk header.s=s1 header.b=AbC1;',

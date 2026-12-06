@@ -390,9 +390,30 @@ describe('verification-only mode', () => {
     expect((await h.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toMatchObject({ found: true, code: RESULT.code, from_domain: 'oracle.com' })
     expect(h.gmail.verificationCode).toHaveBeenCalledTimes(1)
     expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s pinned to the %s tenant')
-    const other = await mount('eodr.fa.us2.oraclecloud.com', true, 'verification-only', ['www.oracle.com'])
+    const other = await mount('careers.other.com', true, 'verification-only', ['www.oracle.com'])
     expect((await other.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toEqual(MISMATCH)
     expect(other.gmail.verificationCode).not.toHaveBeenCalled()
+  })
+
+  it('reads an Oracle Cloud HCM tenant\'s own sender prefix on oracle.com, as NOV and Legrand mail from <tenant>.fa.sender@', async () => {
+    // 2026-12-05: egay.fa.us6.oraclecloud.com (NOV) mailed from egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com and
+    // Legrand's etgw tenant from etgw.fa.sender.cnstag.1818504615@workflow.mail.us2.cloud.oracle.com; oracle.com was refused.
+    const h = await mount('etgw.fa.us2.oraclecloud.com')
+    h.gmail.verificationCode.mockImplementationOnce(async (_account, lookup) => {
+      expect(lookup).toMatchObject({ domain: 'oracle.com', localPrefix: 'etgw.fa.sender', liveHost: 'etgw.fa.us2.oraclecloud.com' })
+      expect(lookup).not.toHaveProperty('address')
+      expect(lookup.allowsLinkHost('etgw.fa.us2.oraclecloud.com')).toBe(true)
+      expect(lookup.allowsLinkHost('egay.fa.us6.oraclecloud.com')).toBe(false)
+      expect(lookup.allowsLinkHost('www.oracle.com')).toBe(false)
+      return { ...RESULT, domain: 'oracle.com' }
+    })
+    expect((await h.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value).toMatchObject({ found: true, from_domain: 'oracle.com' })
+    expect(h.logs).toContain('tool-gmail: gmail_verification_code sender %s@ on %s for the %s tenant')
+    const pod = await mount('fa-esbv-saasfaprod1.fa.ocs.oraclecloud.com')
+    pod.gmail.verificationCode.mockResolvedValue(null)
+    const reply = (await pod.invoke({ ...ARGS, sender_domain: 'oracle.com' })).value as { hint?: string }
+    expect(pod.gmail.verificationCode.mock.calls[0]?.[1]).toMatchObject({ localPrefix: 'esbv.fa.sender' })
+    expect(reply.hint).toContain('esbv.fa.sender@ on oracle.com or oraclecloud.com')
   })
 
   it('accepts the mail host pinned to Waymo\'s careers site, and names it when a lookup asks for another domain', async () => {
@@ -444,7 +465,9 @@ describe('verification-only mode', () => {
     ['careers.qualcomm.com', 'onetrust.com', ['www.onetrust.com']],
   ])('refuses on %s the sender %s that the page does not vouch for', async (host, sender_domain, links) => {
     const h = await mount(host, true, 'verification-only', links)
-    expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual(MISMATCH)
+    // An Oracle Cloud HCM tenant's refusal names the tenant's own oracle.com sender prefix.
+    const hint = host.endsWith('.oraclecloud.com') ? { hint: expect.stringContaining(`${host.split('.')[0]}.fa.sender@`) as string } : {}
+    expect((await h.invoke({ ...ARGS, sender_domain })).value).toEqual({ ...MISMATCH, ...hint })
     expect(h.gmail.verificationCode).not.toHaveBeenCalled()
   })
 

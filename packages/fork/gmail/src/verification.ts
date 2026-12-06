@@ -13,6 +13,13 @@ export interface VerificationLookup {
    * the tenant's mail host: Waymo's Clinch Talent site mails from user-<id>@waymo.mail.clinchtalent.com.
    */
   readonly senderHost?: string
+  /**
+   * The local part every sender address within `domain` starts with, whole or followed by a dot, for a tenant that mails from
+   * addresses of its own on a shared mail domain: NOV's Oracle Cloud HCM tenant egay mails its identity code from
+   * egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com, and Legrand's tenant etgw from
+   * etgw.fa.sender.cnstag.1818504615@workflow.mail.us2.cloud.oracle.com.
+   */
+  readonly localPrefix?: string
   readonly domainOf: (host: string) => string | null
   readonly allowsLinkHost: (host: string) => boolean
   /** Host of the caller's live page: a link on it outranks links on other hosts, since Workday mails every tenant from myworkday.com. */
@@ -178,6 +185,10 @@ function receivedAt(message: GmailMessage, lookup: VerificationLookup, report = 
   const sender = senderAddress(headers)
   if (sender === null || (lookup.address !== undefined && sender !== lookup.address)) return null
   if (lookup.senderHost !== undefined && sender.slice(sender.lastIndexOf('@') + 1) !== lookup.senderHost) return null
+  if (lookup.localPrefix !== undefined) {
+    const local = sender.slice(0, sender.lastIndexOf('@'))
+    if (local !== lookup.localPrefix && !local.startsWith(`${lookup.localPrefix}.`)) return null
+  }
   if (lookup.domainOf(sender.slice(sender.lastIndexOf('@') + 1)) !== lookup.domain) return null
   // Gmail files some ATS mail as spam (Draper's Workday account email, 2026-11-28), and a forged From lands there too.
   return message.labelIds?.includes('SPAM') !== true || authenticated(headers, sender, lookup, report) ? time : null
@@ -352,6 +363,9 @@ export async function readVerificationCode(
   const { senderHost } = lookup
   if (senderHost !== undefined && (address !== undefined || !HOST.test(senderHost) || lookup.domainOf(senderHost) !== lookup.domain)) {
     throw new GmailError('invalid', 'invalid verification sender host')
+  }
+  if (lookup.localPrefix !== undefined && !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u.test(lookup.localPrefix)) {
+    throw new GmailError('invalid', 'invalid verification sender prefix')
   }
   // Gmail documents epoch seconds; querying from one second earlier preserves the inclusive local boundary.
   // Gmail's search leaves spam out unless asked; receivedAt then admits only spam that Gmail authenticated.
