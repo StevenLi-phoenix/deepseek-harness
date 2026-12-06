@@ -38,6 +38,15 @@ export function mapUsage(usage: PiUsage): TokenUsage {
 // only that status; other wordings scan the whole message.
 const LEADING_HTTP_STATUS = /^[45]\d\d\b/
 
+/**
+ * Read a failure that never produced an HTTP status from its wording.
+ * pi-ai flattens the caught error to text (`withCauseDetail(error)` appends the
+ * `cause` message and code), so a dropped connection or an expired deadline
+ * reaches this module only as words.
+ * @param message - pi-ai's rendered error text.
+ * @returns the transport-level code the wording names, when it names one.
+ */
+function transportCode(message: string): Extract<BuiltinLlmFailureCode, 'TIMEOUT' | 'TRANSPORT'> | undefined {
   if (/\btime(?:d)?\s*out\b|timeout/i.test(message)) return 'TIMEOUT'
   // A stream truncated before the provider's terminal event: each pi-ai provider
   // throws its own wording when the wire closes mid-response without a terminal
