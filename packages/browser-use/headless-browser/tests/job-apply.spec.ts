@@ -699,7 +699,8 @@ describe('the job-apply browser scope', () => {
     const { definitions, restrict, tool } = await mount()
     expect(restrict).toHaveBeenCalledWith({ deny: ['headless_browser_cookies', 'headless_browser_open'], preserveLocal: true })
     expect([...definitions.keys()].sort()).toEqual([
-      'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_find', 'headless_browser_open',
+      'headless_browser_batch', 'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_drag',
+      'headless_browser_find', 'headless_browser_open',
       'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
       'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
     ])
@@ -722,6 +723,41 @@ describe('the job-apply browser scope', () => {
       'headless_browser_wait', 'read_image',
     ])
     expect(infos).toContain('headless-browser: job browser mounted read-only (%d tools) 11')
+  })
+
+  it('lets an apply worker drag in an owned tab, such as a CAPTCHA tile, never to another site', async () => {
+    const { tool, call, browser } = await mount()
+    const drags: unknown[][] = []
+    Object.assign(browser, { drag: async (...args: unknown[]) => { drags.push(args); return { url: 'https://careers.example/login' } } })
+    expect(Object.keys(tool('headless_browser_drag').parameters['properties'] as object).sort()).toEqual(['tab', 'toX', 'toY', 'x', 'y'])
+    expect(tool('headless_browser_drag').parameters['required']).toEqual(['x', 'y', 'toX', 'toY', 'tab'])
+    expect(await call('headless_browser_drag', { tab: 't1', x: 700, y: 300, toX: 520, toY: 410 })).toEqual({
+      owner: 'worker', result: { dragged: '(700, 300) to (520, 410)', url: 'https://careers.example/login' },
+    })
+    expect(drags).toEqual([[{ x: 700, y: 300 }, { x: 520, y: 410 }, 't1', false]])
+    expect(await call('headless_browser_drag', { tab: 't1', x: 1, y: 1, toX: 2, toY: 2, allowOrigin: true })).toEqual({ error: 'unsupported job-apply browser arguments' })
+    expect(drags).toHaveLength(1)
+  })
+
+  it('batches the worker\'s own browser tools, each step keeping its owner and argument checks', async () => {
+    const { tool, call, browser, definitions } = await mount()
+    const clicks: unknown[] = []
+    Object.assign(browser, { click: async (request: unknown) => { clicks.push(request); return { url: 'https://careers.example/login' } } })
+    expect(tool('headless_browser_batch').description).toContain('tile clicks and Verify of one CAPTCHA round')
+    const tile = (x: number, y: number) => ({ name: 'headless_browser_click', input: { tab: 't1', x, y } })
+    expect(await call('headless_browser_batch', { actions: [tile(510, 330), tile(770, 460)] })).toEqual({
+      results: [
+        { name: 'headless_browser_click', result: { owner: 'worker', result: { clicked: 'point (510, 330)', url: 'https://careers.example/login' } } },
+        { name: 'headless_browser_click', result: { owner: 'worker', result: { clicked: 'point (770, 460)', url: 'https://careers.example/login' } } },
+      ],
+    })
+    expect(await call('headless_browser_batch', { actions: [tile(1, 1), { name: 'headless_browser_click', input: { tab: 't1', x: 2, y: 2, allowOrigin: true } }, tile(3, 3)] }))
+      .toMatchObject({ stoppedAt: 1, skipped: 1, results: [{}, { result: { error: 'unsupported job-apply browser arguments' } }] })
+    expect(await call('headless_browser_batch', { actions: [{ name: 'headless_browser_javascript', input: { code: '1' } }] }))
+      .toEqual({ error: 'actions[0]: unknown tool "headless_browser_javascript", so none of the actions ran; a batch runs the headless_browser_* tools' })
+    expect(clicks).toHaveLength(3)
+    expect(await call('headless_browser_batch', { actions: [tile(4, 4)] }, null)).toMatchObject({ results: [{ result: { error: 'job-apply browser requires an active Session' } }] })
+    expect(definitions.has('headless_browser_javascript')).toBe(false)
   })
 
   it('lets a read-only worker wait on an owned tab by selector only, never by page script', async () => {

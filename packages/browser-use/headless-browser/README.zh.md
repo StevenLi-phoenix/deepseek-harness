@@ -111,6 +111,10 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留浏览器本来的表面。
 
+### 验证码
+
+点击、拖拽和截图会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。
+
 ### 接管页
 
 `headless_browser_hand_over` 返回部署自己服务器上 `/headless-browser` 的地址。页面上是共享页面的实时画面、当前持有者，以及用户的控制按钮。

@@ -188,6 +188,14 @@ describe('headless_browser_drag', () => {
     })
   })
 
+  it('reports the CAPTCHA the drag left showing, with its box and the seconds it has shown', async () => {
+    const captcha = [{ provider: 'hcaptcha', state: 'showing', box: [440, 38, 840, 638], seconds: 31 }] as const
+    const bench = setup({ drag: async () => ({ url: URL, point: { x: 500, y: 300, name: 'Tile', score: 1 }, captcha }) })
+    expect(await bench.call('headless_browser_drag', { x: 500, y: 300, toX: 600, toY: 300 })).toEqual({
+      dragged: '(500, 300) to (600, 300)', url: URL, captcha: [{ provider: 'hcaptcha', state: 'showing', box: [440, 38, 840, 638], seconds: 31 }],
+    })
+  })
+
   it('refuses a negative coordinate before the mouse moves, and reports a refused point as blocked', async () => {
     const bench = setup()
     expect(await bench.call('headless_browser_drag', { x: 10, y: 20, toX: -1, toY: 20 })).toEqual({ error: 'x, y, toX, and toY must not be negative' })

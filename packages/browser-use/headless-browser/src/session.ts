@@ -18,6 +18,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
+import { CaptchaWatch, type CaptchaView } from './captcha.ts'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
@@ -262,6 +263,8 @@ export interface SnapshotResult {
   readonly url: string
   /** Image pixels per CSS pixel, for a region; a point in the image is region corner plus image point divided by it. */
   readonly scale?: number
+  /** The CAPTCHAs on the page that show, passed, or closed with no pass. */
+  readonly captcha?: readonly CaptchaView[]
 }
 
 /** Largest scale a snapshot draws a region at. */
@@ -354,6 +357,8 @@ export interface ActionOutcome {
   readonly checked?: boolean
   /** The state that checkbox or radio showed before: checked, unchecked, mixed, selected, or not selected. */
   readonly previous?: string
+  /** The CAPTCHAs on the page after a click or a drag that show, passed, or closed with no pass. */
+  readonly captcha?: readonly CaptchaView[]
 }
 
 /** What a key press reports: the page it left, and the files and windows it opened. */
@@ -900,6 +905,8 @@ export class HeadlessBrowserSession {
   readonly #taught = new WeakSet<Page>()
   /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
   readonly #cursor = new WeakMap<Page, ViewportPoint>()
+  /** When each page's CAPTCHAs were first seen showing. */
+  readonly #captchas = new CaptchaWatch()
   readonly #relaunchListeners = new Set<() => void>()
   /** Keeps what the pages download; see `downloads.ts`. */
   readonly #downloads: DownloadStore
@@ -1780,12 +1787,12 @@ export class HeadlessBrowserSession {
         if (scoped !== undefined) {
           this.#assertJobUrl(page.url())
           if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale }
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale, ...await this.#captchaOf(page) }
         }
         await mkdir(this.#config.snapshotDir, { recursive: true })
         const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
         await writeFile(path, data)
-        return { path, url, ...scale }
+        return { path, url, ...scale, ...await this.#captchaOf(page) }
       } finally {
         if (covered) await uncoverFrames(page)
       }
@@ -1869,6 +1876,21 @@ export class HeadlessBrowserSession {
     }
     this.#log.info('headless-browser: covered %d screened sentences on %s for a screenshot', removed.length, pageOrigin(page.url()))
     return true
+  }
+
+  /**
+   * Read what the CAPTCHAs on a page are doing, for a result to carry, and log each one.
+   * @param page - the tab's page.
+   * @returns the views under `captcha`, or nothing when no CAPTCHA shows, passed, or closed on the page.
+   */
+  async #captchaOf(page: Page): Promise<{ readonly captcha?: readonly CaptchaView[] }> {
+    const views = await this.#captchas.look(page)
+    if (views.length === 0) return {}
+    for (const view of views) {
+      this.#log.info('headless-browser: %s CAPTCHA %s on %s%s', view.provider, view.state, pageOrigin(page.url()),
+        view.seconds === undefined ? '' : ` for ${String(view.seconds)} s`)
+    }
+    return { captcha: views }
   }
 
   /**
@@ -1969,7 +1991,7 @@ export class HeadlessBrowserSession {
         this.#cursor.set(page, at)
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
-        return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
+        return { url: page.url(), point, ...await this.#openedSince(mark, popupMark), ...await this.#captchaOf(page) }
       }
       const resolution = await this.#resolveSettled(page, request)
       const target = await this.#decideVisible('click', resolution, request.allowOrigin === true)
@@ -1996,7 +2018,7 @@ export class HeadlessBrowserSession {
       })
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
-      return { url: page.url(), target, ...await this.#openedSince(mark, popupMark) }
+      return { url: page.url(), target, ...await this.#openedSince(mark, popupMark), ...await this.#captchaOf(page) }
     })
   }
 
@@ -2103,7 +2125,7 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: dragged from (%d, %d) to (%d, %d)', from.x, from.y, to.x, to.y)
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
-      return { url: page.url(), point }
+      return { url: page.url(), point, ...await this.#captchaOf(page) }
     })
   }
 

@@ -111,6 +111,10 @@ It changes three things together. The launch uses the full Chromium build rather
 
 It invents no font list, spoofs no certificate, and answers no challenge, and it leaves the page's content alone. A site that still refuses the page is the owner's to take over: the take-over page keeps working, and the challenge itself is where the owner takes it. Use this for reading pages the owner has a right to read. Set `stealth: false` to keep the browser's own surface.
 
+### CAPTCHAs
+
+A click, a drag, and a snapshot report the hCaptcha, reCAPTCHA, or Cloudflare Turnstile on the page under `captcha`, read from the frames each service draws in: `showing` with the viewport box of the part to answer (`[x0, y0, x1, y1]`, the corners a snapshot region takes) and the seconds since a call first saw it, `passed` once the page holds the service's token, and `closed` when one seen showing went away with no token. An invisible widget that never showed is left out, as iCIMS keeps one on every sign-in page. `closed` is the case a page cannot recover from: hCaptcha closes a challenge left unanswered for about 120 seconds, and iCIMS then keeps Next disabled with its spinner, so the page has to be opened again. `headless_browser_drag` reaches into the challenge frame for a tile to drag. A `jobApply` mount also offers `headless_browser_drag` and `headless_browser_batch` over its own scoped tools, so one call clicks a round's tiles and Verify; each step keeps its owner, tab, and argument checks.
+
 ### The take-over page
 
 `headless_browser_hand_over` retakes the URL of `/headless-browser` on the deployment's own server. The page shows the shared page's live frame, the current holder, and the user's controls.
