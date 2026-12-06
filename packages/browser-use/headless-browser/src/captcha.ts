@@ -99,16 +99,13 @@ export function frameFacts(element: Element, args: { readonly provider: string; 
   const onPage = view === null || (rect.right > 0 && rect.bottom > 0 && rect.left < view.innerWidth && rect.top < view.innerHeight)
   const shown = rect.width >= args.minSide && rect.height >= args.minSide && onPage
     && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-  const filled = (selector: string): boolean => [...element.ownerDocument.querySelectorAll(selector)]
-    .some(field => (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) && field.value.trim() !== '')
-  let token = false
-  if (args.provider === 'hcaptcha') {
-    token = (element.getAttribute('data-hcaptcha-response') ?? '') !== '' || filled('[name="h-captcha-response"]')
-  } else if (args.provider === 'recaptcha') {
-    token = filled('[name="g-recaptcha-response"]')
-  } else {
-    token = filled('[name="cf-turnstile-response"]')
-  }
+  // The field each provider fills with its token; hCaptcha also writes it on its checkbox frame. Inline callbacks only:
+  // a named inner function would carry a bundler's name helper the page does not have.
+  const fields: Readonly<Record<string, string>> = { hcaptcha: 'h-captcha-response', recaptcha: 'g-recaptcha-response' }
+  const field = fields[args.provider] ?? 'cf-turnstile-response'
+  const token = (args.provider === 'hcaptcha' && (element.getAttribute('data-hcaptcha-response') ?? '') !== '')
+    || [...element.ownerDocument.querySelectorAll(`[name="${field}"]`)]
+      .some(found => (found instanceof HTMLTextAreaElement || found instanceof HTMLInputElement) && found.value.trim() !== '')
   return { shown, token }
 }
 

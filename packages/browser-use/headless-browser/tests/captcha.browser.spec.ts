@@ -96,6 +96,8 @@ describe.skipIf(!AVAILABLE)('a CAPTCHA in a real page', () => {
     const shot = await app.browser.snapshot()
     expect(shot.captcha).toEqual([{ provider: 'hcaptcha', state: 'showing', box: [440, 38, 840, 638], seconds: 0 }])
 
+    expect((await app.browser.elementTree({ filter: 'interactive' })).captcha).toMatchObject([{ provider: 'hcaptcha', state: 'showing' }])
+
     const dragged = await app.browser.drag({ x: 700, y: 300 }, { x: 520, y: 410 })
     expect(dragged.captcha).toMatchObject([{ provider: 'hcaptcha', state: 'showing', box: [440, 38, 840, 638] }])
     const moves = await challenge.evaluate(() => Reflect.get(window, 'moves') as Array<[string, number, number, number]>)

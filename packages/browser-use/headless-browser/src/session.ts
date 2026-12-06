@@ -1932,14 +1932,14 @@ export class HeadlessBrowserSession {
    * and upload resolve. With `screenReads` the tree text is screened like a read.
    * @param request - filter, depth, focus ref, and character budget.
    * @param tabId - tab id, or nothing for the active tab.
-   * @returns the tree text, the viewport, and what the tree left out.
+   * @returns the tree text, the viewport, what the tree left out, and the page's CAPTCHAs.
    * @throws StaleRefError - when the request's ref names no element on the page now.
    */
   async elementTree(request: ElementTreeRequest, tabId?: string): Promise<ElementTree> {
     return await this.#guarded('reading the elements', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const tree = await this.#refs.tree(page, request)
+      const tree = { ...await this.#refs.tree(page, request), ...await this.#captchaOf(page) }
       const screen = this.#deps.screen
       return screen === undefined || tree.text === '' ? tree : { ...tree, text: (await screen(tree.text, tree.url)).text }
     })
