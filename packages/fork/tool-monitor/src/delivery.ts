@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-persistence'
-import { errorText } from './error-text.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { noticeText, type MonitorNotice, type MonitorView } from './monitor.ts'
 
 /** The part of an agent that delivery drives. */

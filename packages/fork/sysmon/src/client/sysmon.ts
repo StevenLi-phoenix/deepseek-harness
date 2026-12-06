@@ -1,36 +1,14 @@
 /**
- * The system status store and its loader: one request at a time, shared by
- * every caller, keeping the last snapshot through failures; and the poller
- * that refreshes while the section is mounted and the page is visible.
+ * The system status section's reading: the poll period and the check of the route's answer. The store, the loader
+ * (one request at a time, the last snapshot kept through failures), and the poller are `@deepseek-ai/dsh-settings-kit`'s.
  */
 
-import { shareInFlight } from '@deepseek-ai/dsh-settings-kit/client'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { SysmonSnapshot } from '../snapshot.ts'
 
 export type { SysmonSnapshot } from '../snapshot.ts'
 
 /** How often the open section refreshes. */
 export const POLL_INTERVAL_MS = 5000
-
-/** What the section renders. */
-export interface SysmonState {
-  /** The last snapshot the Host answered; a failed refresh keeps it. */
-  snapshot: SysmonSnapshot | null
-  /** Time of the last settled request, answered or not. */
-  checkedAt: number | null
-  /** The last request failed, so `snapshot` (if any) is older than `checkedAt`. */
-  stale: boolean
-  refreshing: boolean
-}
-
-/**
- * Create the sysmon store in its not-yet-loaded state (no snapshot, no timestamp, not stale, not refreshing).
- * @returns a fresh store; each call returns an independent one.
- */
-export function createSysmonStore(): SnapshotStore<SysmonState> {
-  return createSnapshotStore<SysmonState>({ snapshot: null, checkedAt: null, stale: false, refreshing: false })
-}
 
 /**
  * Check a route answer's outer shape. The Host half of this package wrote the
@@ -40,46 +18,11 @@ export function createSysmonStore(): SnapshotStore<SysmonState> {
  */
 export function parseSnapshot(body: unknown): SysmonSnapshot {
   const fields = typeof body === 'object' && body !== null ? body as Partial<Record<keyof SysmonSnapshot, unknown>> : {}
-  if (typeof fields.sampledAt !== 'number' || typeof fields.cpu !== 'object' || typeof fields.memory !== 'object' || !Array.isArray(fields.disks)) {
+  const sources = typeof fields.sources === 'object' && fields.sources !== null ? fields.sources as { platform?: unknown } : {}
+  if (typeof fields.sampledAt !== 'number' || typeof fields.uptime !== 'object' || typeof fields.cpu !== 'object'
+    || typeof fields.memory !== 'object' || !Array.isArray(fields.temperature) || !Array.isArray(fields.disks)
+    || (sources.platform !== 'macos' && sources.platform !== 'linux')) {
     throw new Error('unexpected system status answer')
   }
   return body as SysmonSnapshot
-}
-
-/** Reads the system status into a store, one request at a time. */
-export class SysmonLoader {
-  /**
-   * @param store - the store the section renders.
-   * @param read - one Host route query; rejects on transport failure.
-   * @param now - clock, replaceable in tests.
-   */
-  constructor(
-    private readonly store: SnapshotStore<SysmonState>,
-    private readonly read: () => Promise<SysmonSnapshot>,
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  /**
-   * Read a snapshot and publish it to the store.
-   * @returns settlement after the answer is published; concurrent callers share the request in flight.
-   */
-  readonly refresh: () => Promise<void> = shareInFlight(() => this.query())
-
-  private async query(): Promise<void> {
-    this.store.update((draft) => { draft.refreshing = true })
-    let snapshot: SysmonSnapshot | undefined
-    try {
-      snapshot = await this.read()
-    } catch {
-      // Warn when the reading goes stale, not on every poll after that.
-      if (!this.store.getSnapshot().stale) console.warn('[sysmon] system status read failed')
-    }
-    const at = this.now()
-    this.store.update((draft) => {
-      draft.refreshing = false
-      draft.checkedAt = at
-      draft.stale = snapshot === undefined
-      if (snapshot !== undefined) draft.snapshot = snapshot
-    })
-  }
 }

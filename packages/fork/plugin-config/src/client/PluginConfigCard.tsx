@@ -5,7 +5,7 @@
  * While the plugin reloads the form says so and keeps what was shown.
  */
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { SettingsForm, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { FactoryComponentPropsOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: registers the plugin-config locale namespace this component's `t` reads.
@@ -53,6 +53,8 @@ function Row({ leaf, form }: { leaf: LeafField; form: FormContext }): ReactNode 
   const off = disabled || readOnly
   const invalid = form.invalid.has(key)
   const layerLabel = t(`layer.${leaf.layer}`)
+  const formEdit = form.edit
+  const toggle = useCallback((next: boolean) => { formEdit(leaf, { kind: 'bool', value: next }) }, [formEdit, leaf])
   const textOf = (): string => {
     if (draft?.kind === 'text') return draft.text
     if (resetStaged) return valueText(leaf.kind, leaf.base ?? leaf.default)
@@ -67,7 +69,7 @@ function Row({ leaf, form }: { leaf: LeafField; form: FormContext }): ReactNode 
     control = <Tag tone={leaf.set === true ? 'neutral' : 'quiet'}>{t(leaf.set === true ? 'secret.set' : 'secret.unset')}</Tag>
   } else if (leaf.kind === 'boolean') {
     const checked = draft?.kind === 'bool' ? draft.value : resetStaged ? (leaf.base ?? leaf.default) === true : shownValue(leaf) === true
-    control = <Switch checked={checked} label={leaf.key} disabled={off} onChange={(next) => { form.edit(leaf, { kind: 'bool', value: next }) }} />
+    control = <Switch checked={checked} label={leaf.key} disabled={off} onChange={toggle} />
   } else if (leaf.kind === 'select') {
     control = (
       <select id={id} className={css.select} value={textOf()} disabled={off} onChange={(event) => { edit(event.target.value) }}>
@@ -229,14 +231,20 @@ function EntryForm({ id, exclude, reloadWarning, state, locale, t, load, save }:
     })
   }
   const form: FormContext = { t, locale, drafts, disabled: busy || view.locked || reviewing, invalid, edit }
-  const confirm = (): void => {
+  const revision = view.revision
+  const ops = plan.ops
+  const confirm = useCallback((): void => {
     setReviewing(false)
-    void save(id, exclude, view.revision, plan.ops).then((landed) => {
+    void save(id, exclude, revision, ops).then((landed) => {
       if (!landed) return
       setDrafts(new Map())
       setSaved(true)
     })
-  }
+  }, [save, id, exclude, revision, ops])
+  const review = useCallback(() => { setReviewing(true) }, [])
+  const discard = useCallback(() => { setDrafts(new Map()) }, [])
+  const back = useCallback(() => { setReviewing(false) }, [])
+  const retry = useCallback(() => { load([id], exclude) }, [load, id, exclude])
 
   return (
     <details className={css.entry} data-entry={id}>
@@ -258,19 +266,19 @@ function EntryForm({ id, exclude, reloadWarning, state, locale, t, load, save }:
           saving: busy,
           failed: false,
         }}
-        onSave={() => { setReviewing(true) }}
-        onDiscard={() => { setDrafts(new Map()) }}
+        onSave={review}
+        onDiscard={discard}
       >
         <Nodes nodes={view.fields} form={form} />
         {reviewing
           ? (
             <Review
               plan={plan} entry={id} busy={busy} warning={reloadWarning} t={t}
-              onConfirm={confirm} onBack={() => { setReviewing(false) }}
+              onConfirm={confirm} onBack={back}
             />
           )
           : null}
-        <Status state={state} saved={saved} retry={() => { load([id], exclude) }} t={t} />
+        <Status state={state} saved={saved} retry={retry} t={t} />
       </SettingsForm>
     </details>
   )

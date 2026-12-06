@@ -13,7 +13,8 @@ import { assertSupportedJsonSchema, defineTool, validateJsonSchemaValue, type To
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ActionRefusedError } from '../src/guard.ts'
 import { GifRecorder } from '../src/gif.ts'
-import { recordedTool, registerGifTool, type GifBrowser } from '../src/gif-tool.ts'
+import { actionLabel, autoGifTool, recordedTool, registerGifTool, type GifBrowser } from '../src/gif-tool.ts'
+import type { SessionGifs } from '../src/session-gifs.ts'
 import { TakeoverState } from '../src/takeover.ts'
 
 /**
@@ -36,7 +37,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 
 const FRAME = await sharp({ create: { width: 320, height: 200, channels: 3, background: '#ffffff' } }).jpeg().toBuffer()
 
-function setup(overrides: Partial<GifBrowser> = {}) {
+function setup(overrides: Partial<GifBrowser> = {}, extra: { readonly typed?: boolean; readonly autoDir?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dsh-gif-tool-'))
   roots.push(dir)
   const pages: (string | undefined)[] = []
@@ -56,7 +57,7 @@ function setup(overrides: Partial<GifBrowser> = {}) {
     },
   })
   const takeover = new TakeoverState()
-  registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: join(dir, 'snapshots'), log })
+  registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: join(dir, 'snapshots'), log, ...extra })
   const gif = definitions.get('headless_browser_gif')
   if (gif === undefined) throw new Error('no gif tool')
   return {
@@ -203,5 +204,71 @@ describe('headless_browser_gif', () => {
     expect(await refused.call({ action: 'export', x: 1, y: 1 })).toMatchObject({ blocked: { rule: 'sensitive' } })
     refused.takeover.take('reviewing')
     expect(await refused.call({ action: 'stop_recording' })).toMatchObject({ error: expect.stringContaining('reviewing') as string })
+  })
+})
+
+describe('typed text in labels', () => {
+  it('names the typed text only when asked, and the tool short name for a call it never frames', async () => {
+    expect(actionLabel('headless_browser_type', { selector: '#name', text: 'Ada' })).toBe('Type into #name')
+    expect(actionLabel('headless_browser_type', { selector: '#name', text: 'Ada' }, true)).toBe('Type "Ada" into #name')
+    expect(actionLabel('headless_browser_type', { selector: '#name' }, true)).toBe('Type into #name')
+    expect(actionLabel('headless_browser_tabs', {}, true)).toBe('tabs')
+    expect(actionLabel('headless_browser_click', null)).toBe('click')
+    const bench = setup({}, { typed: true })
+    bench.recorder.start()
+    await recordedTool(tool('headless_browser_type'), { ...bench, typed: true }).execute({ axId: 'ref_1', text: 'pw-123' }, EXEC)
+    expect(bench.recorder.frames.map(frame => frame.action?.label)).toEqual(['Type "pw-123" into ref_1'])
+    expect(bench.gif.description).toContain('and the text it typed')
+    expect(setup().gif.description).toContain('never typed text')
+  })
+
+  it('tells the agent where the automatic GIFs are only when they are on', () => {
+    expect(setup({}, { autoDir: '/data/audits/gifs' }).gif.description).toContain('saved as GIFs in /data/audits/gifs')
+    expect(setup().gif.description).not.toContain('saved as GIFs')
+  })
+})
+
+describe('automatic GIF frames', () => {
+  function auto(activeTab: boolean, page: GifBrowser['page'] = async () => ({ screenshot: async () => FRAME })) {
+    const captured: [string, string][] = []
+    const opened: (string | undefined)[] = []
+    const capture = vi.fn(async (owner: string, _page: unknown, action: { label: string }) => { captured.push([owner, action.label]) })
+    const log = { warn: vi.fn() }
+    const wrap = (definition: ToolDefinition): ToolDefinition => autoGifTool(definition, {
+      gifs: { capture } as Pick<SessionGifs, 'capture'> as SessionGifs,
+      browser: { page: async (tab) => { opened.push(tab); return await page(tab) } },
+      activeTab, typed: true, log,
+    })
+    return { captured, opened, capture, log, wrap }
+  }
+  const agentExec = Object.assign({}, EXEC, { agent: { session: { id: 'session-1' } } })
+
+  it('frames each successful call on the tab it names or opens, under its Session, without waiting for the frame', async () => {
+    const bench = auto(true)
+    await bench.wrap(tool('headless_browser_open', { tab: 't9' })).execute({ url: 'https://a.example/' }, agentExec)
+    await bench.wrap(tool('headless_browser_type')).execute({ selector: '#q', text: 'hello', tab: 't2' }, EXEC)
+    await bench.wrap(tool('headless_browser_click')).execute({ selector: '#go' }, EXEC)
+    await vi.waitFor(() => { expect(bench.captured).toHaveLength(3) })
+    expect(bench.opened).toEqual(['t9', 't2', undefined])
+    expect(bench.captured).toEqual([
+      ['session-1', 'Open https://a.example/'],
+      ['browser', 'Type "hello" into #q'],
+      ['browser', 'Click #go'],
+    ])
+  })
+
+  it('frames nothing for a failed call, a call it does not frame, or a job call that names no tab, and logs a page it cannot reach', async () => {
+    const bench = auto(false, async () => { throw new Error('the tab closed') })
+    const unframed = tool('headless_browser_tabs')
+    expect(bench.wrap(unframed)).toBe(unframed)
+    await bench.wrap(tool('headless_browser_click', { error: 'no element' })).execute({ tab: 't1' }, EXEC)
+    await bench.wrap(tool('headless_browser_click')).execute({ selector: '#go' }, EXEC)
+    await bench.wrap({ ...tool('headless_browser_click'), execute: async () => ({ ok: true }) }).execute(null, EXEC)
+    expect(bench.opened).toEqual([])
+    await bench.wrap(tool('headless_browser_click')).execute({ tab: 't1' }, EXEC)
+    await vi.waitFor(() => {
+      expect(bench.log.warn).toHaveBeenCalledWith('headless-browser: framing %s for the automatic GIF failed: %s', 'headless_browser_click', 'the tab closed')
+    })
+    expect(bench.capture).not.toHaveBeenCalled()
   })
 })

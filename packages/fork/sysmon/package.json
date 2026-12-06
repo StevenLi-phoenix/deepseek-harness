@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-sysmon",
   "description": "System status settings section: the Host machine's CPU, memory, power, temperature, and disk usage per volume",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-client-locale": "workspace:*",
     "@deepseek-ai/dsh-client-store": "workspace:*",
     "@deepseek-ai/dsh-client-test-runtime": "workspace:*",
@@ -55,6 +56,7 @@
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "yaml": "^2.9.0",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-settings-kit": "workspace:*"
   },
@@ -68,6 +70,7 @@
     "src"
   ],
   "dependencies": {
+    "@deepseek-ai/dsh-service-kit": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   }
 }

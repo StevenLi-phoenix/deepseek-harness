@@ -19,10 +19,9 @@ import { turnOrigin, untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/orig
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
-import { BackgroundWork, joinRelay } from '@deepseek-ai/dsh-service-kit'
-import type { ChannelStatus } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
+import type { ChannelStatus } from './view.ts'
 import { ChatSessions } from './chat.ts'
-import { errorText } from './errors.ts'
 import { InboundMessages } from './inbound.ts'
 import { AccountLink } from './link.ts'
 import { accountFilePath } from './login.ts'
@@ -33,7 +32,8 @@ import { LongPoll } from './poll.ts'
 import { ChatReplies, type SendTextResult } from './replies.ts'
 import { WechatSettings } from './settings.ts'
 import { wechatDomain, type OutboxRecord } from './storage.ts'
-import { WECHAT_MAX_TEXT_BYTES, WECHAT_RELAY_CHANNEL } from './text.ts'
+import { WECHAT_RELAY_CHANNEL } from './owner-replies.ts'
+import { WECHAT_MAX_TEXT_BYTES } from './split.ts'
 import { ChatTurns } from './turns.ts'
 import { TypingIndicator } from './typing.ts'
 import { ReplyWindow } from './window.ts'
@@ -53,8 +53,9 @@ export { IlinkApiError, IlinkError } from './api.ts'
 export type * from './login.ts'
 export { LoginError } from './login.ts'
 export type * from './login-session.ts'
-export type * from '@deepseek-ai/dsh-wechat-settings/wechat-view'
-export type * from './text.ts'
+export type * from './digest.ts'
+export type * from './owner-replies.ts'
+export type * from './split.ts'
 export type * from './storage.ts'
 // The results of the public methods, declared beside the code that produces them.
 export type { DeliverReport, HoldResult } from './outbox.ts'
@@ -157,11 +158,7 @@ function assertConfig(config: Config): void {
   if (cdn === null || !(cdn.protocol === 'https:' || (cdn.protocol === 'http:' && loopback))) {
     throw new Error('wechat: cdnBaseUrl must be an HTTPS URL (HTTP only on loopback)')
   }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.chat.timeZone })
-  } catch {
-    throw new Error(`wechat: chat.timeZone "${config.chat.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('wechat: chat.timeZone', config.chat.timeZone)
 }
 
 /**

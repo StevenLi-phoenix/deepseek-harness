@@ -105,6 +105,8 @@ export interface ToolDeps {
    * screenshot answers its path alone.
    */
   readonly images?: ImageStore
+  /** Whether `headless_browser_cookies` is offered; it is unless this is `false`. */
+  readonly cookies?: boolean
 }
 
 /** Stores a PNG as an image attachment, or answers nothing when no attachment service is mounted. */
@@ -1356,7 +1358,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
     presentCall: () => ({ card: 'generic', title: 'Take control back', kind: 'other' }),
   }))
 
-  register(ctx, defineTool({
+  if (deps.cookies !== false) register(ctx, defineTool({
     name: 'headless_browser_cookies',
     description: 'Read the browser context\'s cookies, filtered by a domain suffix, and return them with the Cookie header a plain HTTP fetch sends; the values are session credentials, so a caller uses them and never displays them.',
     parameters: {

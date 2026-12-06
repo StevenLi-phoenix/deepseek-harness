@@ -102,10 +102,10 @@ export async function configFixture(options: FixtureOptions = {}) {
     return await response.json() as ConfigDescribe
   }
   const post = async (body: unknown): Promise<{ status: number; body: ConfigSaveResult }> => {
-    const response = await route().fetch(new Request('http://127.0.0.1/api/plugin-config', { method: 'POST', body: JSON.stringify(body) }))
+    const response = await route().fetch(new Request('http://127.0.0.1/api/plugin-config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
     return { status: response.status, body: await response.json() as ConfigSaveResult }
   }
-  return { ctx, profile, home, routes, logs, applied, appliedQq, get, post }
+  return { ctx, profile, home, routes, logs, applied, appliedQq, get, post, route }
 }
 
 function expect200(response: Response): void {

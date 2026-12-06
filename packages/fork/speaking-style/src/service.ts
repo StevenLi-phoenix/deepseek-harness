@@ -18,21 +18,20 @@ import type {} from '@deepseek-ai/dsh-qq'
 import type {} from '@deepseek-ai/dsh-session'
 // Type-only: the compaction events' SessionEventMap merge.
 import type {} from '@deepseek-ai/dsh-compaction'
+import { AgentWrites, normalizeCard } from './agent-writes.ts'
 import { createBiliReader } from './bili.ts'
 import { optionalService, StyleGate } from './guard.ts'
 import { gatherInputs, WebInbox, type HotSource } from './inputs.ts'
 import { MemeMiner, type SearchCall } from './miner.ts'
 import { createModelCall } from './model.ts'
-import { recentPublicText, WEB_TOOLS } from './session-text.ts'
 import { StyleCollector, type BiliReader, type CollectSettings, type QqSource } from './collect.ts'
-import { normalizeLine, screenNote } from './filter.ts'
 import { HotWatch, type HotMeme } from './hotwatch.ts'
-import { MAX_RELATED, NotesStore, termKey } from './notes.ts'
+import { NotesStore, termKey } from './notes.ts'
 import { renderStyleBlock } from './render.ts'
 import { StyleError, StyleStore } from './store.ts'
 import type { LookupAnswer, StyleNoteInput, WriteAnswer } from './tools.ts'
 import { readTrend, ticTrend } from './trend.ts'
-import type { MineReport, NoteSource, RunReport, StyleEditAnswer, StylePanel } from './view.ts'
+import type { MineReport, RunReport, StyleEditAnswer, StylePanel } from './view.ts'
 import type { Config } from './index.ts'
 
 /** Default bili-svc address; `BILI_SVC_URL` in the service environment overrides it. */
@@ -74,6 +73,7 @@ export class StyleService {
   private readonly gate: StyleGate
   private readonly inbox: WebInbox
   private readonly miner: MemeMiner
+  private readonly writes: AgentWrites
   private readonly abort = new AbortController()
   private latest: StyleHealth = { kept: 0, pending: 0, review: 'optional', lastRefreshAt: null, ticTrend: null }
 
@@ -147,6 +147,9 @@ export class StyleService {
       },
       rawDir: join(paths.dir, 'raw'),
       logger: { info: (message) => { ctx.logger.info('%s', message) }, warn: (message) => { ctx.logger.warn('%s', message) } },
+    })
+    this.writes = new AgentWrites({
+      ctx, config, notes: this.notes, gate: this.gate, hotwatch: this.hotwatch, refresh: async () => await this.panel(),
     })
   }
 
@@ -406,53 +409,7 @@ export class StyleService {
    * @returns `recorded`, `refreshed`, or `rejected` with a reason code.
    */
   async note(input: StyleNoteInput): Promise<WriteAnswer> {
-    const answer = await this.admitNote(input)
-    this.ctx.logger.info('speaking-style: style_note %s from session %s (%s): %s', input.kind, input.sessionId, input.preset, answer.status === 'rejected' ? `rejected (${answer.reason})` : answer.status)
-    this.ctx.logger.debug('speaking-style: style_note %s', JSON.stringify({ term: input.term, meaning: input.meaning, example: input.example }))
-    return answer
-  }
-
-  /** What a Session just read on `source`, for the verbatim check; undefined when the platform cannot be read. */
-  private readOf(source: NoteSource, input: StyleNoteInput): string[] | undefined {
-    const session = input.session === undefined ? [] : recentPublicText(input.session, source === 'web' ? { tools: WEB_TOOLS } : {})
-    if (source !== 'qq') return input.session === undefined ? undefined : session
-    const shown = this.ctx.get('qq')?.recentTextOf(input.sessionId)
-    return shown === undefined && input.session === undefined ? undefined : [...shown ?? [], ...session]
-  }
-
-  private async admitNote(input: StyleNoteInput): Promise<WriteAnswer> {
-    const reject = (reason: string): WriteAnswer => ({ status: 'rejected', reason })
-    const on = input.kind === 'meme' ? this.config.memes.enabled : this.config.traits.enabled
-    if (!this.config.enabled || !on) return reject('off')
-    const source = this.config.notes.sources[input.preset]
-    if (source === undefined) return reject('not_a_reader')
-    // A trait describes a group's talk; a web page has no group.
-    if (source === 'web' && input.kind === 'trait') return reject('not_a_reader')
-    const texts = this.readOf(source, input)
-    if (texts === undefined) return reject('unavailable')
-    const term = normalizeLine(input.term)
-    const meaning = input.kind === 'meme' && input.meaning !== undefined ? normalizeLine(input.meaning) : undefined
-    const example = normalizeLine(input.example)
-    if (input.kind === 'meme' && (meaning === undefined || meaning === '')) return reject('meaning_missing')
-    const { termChars, textChars } = this.config.notes
-    const related = input.kind === 'meme'
-      ? (input.related ?? []).map(normalizeLine).filter((other, index, all) => termKey(other) !== '' && termKey(other) !== termKey(term)
-        && all.findIndex(candidate => termKey(candidate) === termKey(other)) === index
-        && screenNote(other, termChars, this.config.blocklist) === undefined).slice(0, MAX_RELATED)
-      : []
-    const refused = screenNote(term, termChars, this.config.blocklist) ?? screenNote(example, textChars, this.config.blocklist)
-      ?? (meaning === undefined ? undefined : screenNote(meaning, textChars, this.config.blocklist))
-    if (refused !== undefined) return reject(refused)
-    if (!texts.some(text => normalizeLine(text).includes(example))) return reject('not_verbatim')
-    const refusal = await this.gate.check([term, meaning ?? '', example, ...related].join('\n'), 'style_note', input.sessionId)
-    if (refusal !== undefined) return reject(refusal)
-    const outcome = await this.notes.note({
-      kind: input.kind, term, ...meaning === undefined ? {} : { meaning }, example, source,
-      ...related.length === 0 ? {} : { related }, ...input.kind === 'meme' ? { meaningSource: 'agent' as const } : {},
-    })
-    if (outcome === 'blocked') return reject('removed')
-    await this.panel()
-    return { status: outcome === 'added' ? 'recorded' : 'refreshed' }
+    return await this.writes.note(input)
   }
 
   /**
@@ -461,21 +418,7 @@ export class StyleService {
    * @returns the meaning and where it came from, or `found: false`.
    */
   async lookup(term: string): Promise<LookupAnswer> {
-    if (!this.config.enabled || !this.config.memes.enabled) return { found: false }
-    const key = termKey(term)
-    const memes = (await this.notes.notes()).filter(candidate => candidate.kind === 'meme')
-    const note = memes.find(candidate => termKey(candidate.term) === key)
-      ?? memes.find(candidate => candidate.related?.some(other => termKey(other) === key) ?? false)
-    if (note !== undefined) {
-      return {
-        found: true, from: 'groups', term: note.term, meaning: note.meaning ?? '', example: note.example,
-        ...note.related === undefined ? {} : { related: [...note.related] }, source: note.source,
-        ...note.meaningSource === undefined ? {} : { meaningSource: note.meaningSource },
-      }
-    }
-    if ((await this.notes.blocked()).has(key)) return { found: false }
-    const hot = await this.hotwatch?.lookup(term)
-    return hot === undefined ? { found: false } : { found: true, from: 'hotwatch', term: hot.title, meaning: hot.summary }
+    return await this.writes.lookup(term)
   }
 
   /**
@@ -487,38 +430,9 @@ export class StyleService {
    * @returns `recorded`, or `rejected` with a reason code.
    */
   async updateCard(input: { readonly card: string; readonly reason: string; readonly sessionId?: string }): Promise<WriteAnswer> {
-    const reject = (reason: string): WriteAnswer => {
-      this.ctx.logger.info('speaking-style: persona_update rejected (%s)', reason)
-      return { status: 'rejected', reason }
-    }
-    if (!this.config.enabled || !this.config.persona.enabled) return reject('off')
-    const card = normalizeCard(input.card)
-    const refused = screenNote(card.replace(/\s+/gu, ' '), this.config.persona.maxChars, this.config.blocklist)
-    if (refused !== undefined) return reject(refused)
-    const last = (await this.notes.cards()).at(-1)
-    if (last !== undefined && Date.now() - last.at < this.config.persona.minIntervalHours * 3_600_000) return reject('too_soon')
-    const reason = Array.from(normalizeLine(input.reason)).slice(0, 120).join('')
-    const refusal = await this.gate.check(`${card}\n${reason}`, 'persona', input.sessionId)
-    if (refusal !== undefined) return reject(refusal)
-    const version = await this.notes.setCard({ card, author: 'agent', reason })
-    const before = Array.from(last?.card ?? '').length
-    const after = Array.from(card).length
-    this.ctx.logger.info('speaking-style: persona card version %d by the agent (%d → %d chars)', version.version, before, after)
-    const notifier = this.ctx.get('ownerNotifier')
-    if (notifier !== undefined) {
-      await notifier.send({
-        title: `人设卡更新到第 ${String(version.version)} 版`, body: `${String(before)} → ${String(after)} 字（设置 → 说话风格 可回滚）`,
-        safety: true, origin: 'speaking-style (the persona card; size only)',
-      }).catch((error: unknown) => { this.ctx.logger.warn('speaking-style: card notice failed: %s', error instanceof Error ? error.message : String(error)) })
-    }
-    return { status: 'recorded' }
+    return await this.writes.updateCard(input)
   }
 }
 
 const isHotSource = (value: object | undefined): value is HotSource =>
   value !== undefined && 'comments' in value && typeof value.comments === 'function' && 'words' in value && typeof value.words === 'function'
-
-/** A card with its lines trimmed and empty lines collapsed. */
-function normalizeCard(text: string): string {
-  return text.split('\n').map(line => line.trim()).filter((line, index, lines) => line !== '' || (index > 0 && lines[index - 1] !== '')).join('\n').trim()
-}

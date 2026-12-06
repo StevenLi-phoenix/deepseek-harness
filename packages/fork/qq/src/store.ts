@@ -276,7 +276,7 @@ export class QqStore {
    * Mark a message recalled and drop what it said: its text, its raw segments, and its media rows.
    * @param groupId - the QQ group number.
    * @param messageId - the OneBot message id.
-   * @returns the local files of its media, for the caller to delete; undefined when the message is unknown.
+   * @returns the local files of its media that no other row references, for the caller to delete; undefined when the message is unknown.
    */
   recall(groupId: string, messageId: string): string[] | undefined {
     return this.transaction(() => {
@@ -286,8 +286,19 @@ export class QqStore {
       const paths = (this.db.prepare('SELECT local_path FROM media WHERE message_row = ? AND local_path IS NOT NULL').all(id) as Row[]).map(r => String(r['local_path']))
       this.db.prepare('DELETE FROM media WHERE message_row = ?').run(id)
       this.db.prepare("UPDATE messages SET text = '', raw = NULL, recalled = 1 WHERE id = ?").run(id)
-      return paths
+      return this.unreferenced(paths)
     })
+  }
+
+  /**
+   * Which of these files no media row points to. Files are content-addressed per group and month, so rows with the same bytes
+   * share one path.
+   * @param paths - candidate local paths.
+   * @returns each distinct path that no row references.
+   */
+  unreferenced(paths: readonly string[]): string[] {
+    const statement = this.db.prepare('SELECT 1 FROM media WHERE local_path = ? LIMIT 1')
+    return [...new Set(paths)].filter(path => statement.get(path) === undefined)
   }
 
   private messageRow(row: Row): MessageRow {
@@ -496,7 +507,7 @@ export class QqStore {
   /**
    * Delete messages older than `beforeMs` with their media rows (the index follows).
    * @param beforeMs - the cutoff in epoch milliseconds.
-   * @returns how many messages went and the local files of their media, for the caller to delete.
+   * @returns how many messages went and the local files of their media that no remaining row references, for the caller to delete.
    */
   pruneMessages(beforeMs: number): { messages: number; files: string[] } {
     return this.transaction(() => {
@@ -505,7 +516,7 @@ export class QqStore {
         WHERE messages.at < ? AND media.local_path IS NOT NULL
       `).all(beforeMs) as Row[]).map(row => String(row['local_path']))
       const result = this.db.prepare('DELETE FROM messages WHERE at < ?').run(beforeMs)
-      return { messages: Number(result.changes), files }
+      return { messages: Number(result.changes), files: this.unreferenced(files) }
     })
   }
 

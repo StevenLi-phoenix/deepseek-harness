@@ -40,6 +40,9 @@
     },
     {
       "path": "../turn-taint"
+    },
+    {
+      "path": "../service-kit"
     }
   ]
 }

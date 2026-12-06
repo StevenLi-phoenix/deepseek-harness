@@ -10,7 +10,7 @@ interface Route {
   fetch: (request: Request) => Promise<Response>
 }
 
-/** Mount the plugin with real probes, a macmon path that cannot exist, and one mount that does. */
+/** Mount the plugin with real probes on this platform, a macmon path that cannot exist, and one mount that does. */
 async function mount(config: Record<string, unknown> = {}) {
   const ctx = new Context()
   const routes: Route[] = []
@@ -41,27 +41,21 @@ describe('sysmon Host route', () => {
     expect(routes.map(route => [route.path, route.methods, route.requestBody])).toEqual([['/api/sysmon', ['GET'], 'buffered']])
   })
 
-  it('answers the snapshot shape with null for what it could not read', async () => {
+  it('answers this platform\'s snapshot, with what it could not read as null or skipped', async () => {
     const { get, logs } = await mount()
-    const { sampledAt, uptime, cpu, memory, disks, ...rest } = await get()
-    expect(rest).toEqual({
-      power: null,
-      temperature: null,
-      skippedMounts: [{ mount: '/nonexistent/sysmon-test', label: 'Gone', reason: 'not found' }],
-      sources: { macmon: 'missing' },
-    })
+    const { sampledAt, uptime, cpu, memory, disks, skippedMounts, sources } = await get()
+    expect(sources.platform).toBe(process.platform === 'darwin' ? 'macos' : 'linux')
+    expect(skippedMounts).toEqual([{ mount: '/nonexistent/sysmon-test', label: 'Gone', reason: 'not found' }])
     expect(Object.keys(cpu).sort()).toEqual(['cores', 'load', 'usage'])
-    // Without macmon the first sample has no CPU window of its own.
-    expect(cpu.usage).toBeNull()
     expect(cpu.cores).toBeGreaterThan(0)
     expect(cpu.load).toHaveLength(3)
-    expect(memory).toMatchObject({ swapTotal: null, swapUsed: null, approximate: true })
-    expect([sampledAt, uptime, ...cpu.load, memory.total, memory.used].every(Number.isFinite)).toBe(true)
+    expect([sampledAt, uptime.service, uptime.host, ...cpu.load, memory.total, memory.used].every(Number.isFinite)).toBe(true)
+    // This process started after the machine booted.
+    expect(uptime.service).toBeLessThanOrEqual(uptime.host)
     expect(disks.map(disk => [disk.mount, disk.label])).toEqual([['/', 'Root']])
     const [disk] = disks
     expect(disk!.total).toBeGreaterThan(0)
     expect(disk!.used + disk!.free).toBe(disk!.total)
-    expect(logs).toContain('info sysmon: macmon not found at /nonexistent/sysmon-test/macmon; power and temperature are not shown (brew install macmon)')
     expect(logs).toContain('warn sysmon: /nonexistent/sysmon-test skipped (not found)')
   })
 
@@ -78,17 +72,14 @@ describe('sysmon Host route', () => {
     expect((await get('?fresh=1')).sampledAt).toBe(now)
   })
 
-  it('refuses relative paths, which would be looked up on PATH', async () => {
+  it('refuses relative paths at load, which would be looked up on PATH', () => {
     const ctx = new Context()
     ctx.provide('connection', { fetch: { register: () => () => Promise.resolve() } } as never)
     expect(() => { plugin.apply(ctx, plugin.Config({ macmonPath: 'macmon' } as never)) }).toThrow('macmonPath must be an absolute path')
     expect(() => { plugin.apply(ctx, plugin.Config({ mounts: [{ mount: 'Volumes/x', label: 'x' }] } as never)) }).toThrow('must be an absolute path')
   })
 
-  it('defaults to the Mac mini volumes and a 2 s cache', () => {
-    expect(plugin.Config({} as never)).toEqual({
-      mounts: [{ mount: '/System/Volumes/Data', label: 'Internal' }, { mount: '/Volumes/MiniSSD', label: 'MiniSSD' }],
-      cacheMs: 2000,
-    })
+  it('leaves the volumes to the platform default and caches for 2 s', () => {
+    expect(plugin.Config({} as never)).toEqual({ cacheMs: 2000 })
   })
 })

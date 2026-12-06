@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session'
+import { BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import { readJson, sha256, writeJson } from './files.ts'
 import { textOf, ticHits, TICS } from './tics.ts'
 
@@ -53,6 +54,9 @@ export function mountSessionWatch(ctx: Context, stateDir: string, ticPresets: Re
   const personaFile = join(stateDir, 'persona.json')
   const ticsFile = join(stateDir, 'tics.json')
   const tics: TicCounts = { days: {} }
+  // Teardown waits for the writes below, so nothing lands in a directory being removed; the chain keeps each file's writes in order.
+  const background = new BackgroundWork((error) => { ctx.logger.warn('integrity-watch: writing the session state failed: %s', errorText(error)) })
+  ctx.effect(() => async () => { await background.drain() }, 'integrity-watch: finish session writes')
   let ticsLoaded: Promise<void> | undefined
   const loadTics = (): Promise<void> => {
     ticsLoaded ??= readJson<typeof tics>(ticsFile).then((stored) => { if (stored?.days !== undefined) tics.days = stored.days })
@@ -74,16 +78,17 @@ export function mountSessionWatch(ctx: Context, stateDir: string, ticPresets: Re
       // An empty prompt means "none yet"; it carries no persona to hash.
       if (text === '') return
       const sha = sha256(text).slice(0, 12)
-      void (async () => {
+      background.track((async () => {
         await loadPersona()
         const was = seenPersona.get(preset)
         ctx.logger.info('integrity-watch: session %s preset %s system prompt sha256:%s (%d chars)', session.id, preset, sha, text.length)
         if (was !== undefined && was !== sha) ctx.logger.warn('integrity-watch: the system prompt of preset %s changed (sha256:%s -> sha256:%s); expected after an upgrade or a model switch, not otherwise', preset, was, sha)
         if (was !== sha) {
           seenPersona.set(preset, sha)
-          await writeJson(personaFile, Object.fromEntries(seenPersona)).catch(() => undefined)
+          const stored = Object.fromEntries(seenPersona)
+          await background.serialize(() => writeJson(personaFile, stored))
         }
-      })()
+      })())
     } else if (event.type === 'turn/end' && ticPresets.has(preset)) {
       let answer = ''
       for (let seq = event.seq - 1; seq >= 0; seq -= 1) {
@@ -97,13 +102,13 @@ export function mountSessionWatch(ctx: Context, stateDir: string, ticPresets: Re
       }
       if (answer.trim() === '' || answer.trim() === 'NO_REPLY') return
       const hits = ticHits(answer)
-      void (async () => {
+      background.track((async () => {
         await loadTics()
         const day = new Date().toISOString().slice(0, 10)
         const entry = countAnswer(tics, day, hits)
         ctx.logger.info('integrity-watch: tics session %s preset %s answer %d chars: %d of %d forbidden lines (day %s: %d/%d answers)', session.id, preset, answer.length, hits.length, TICS.length, day, entry.answersWithHits, entry.answers)
-        await writeJson(ticsFile, tics).catch(() => undefined)
-      })()
+        await background.serialize(() => writeJson(ticsFile, tics))
+      })())
     }
   })
 }

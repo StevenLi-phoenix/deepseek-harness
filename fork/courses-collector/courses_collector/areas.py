@@ -12,7 +12,9 @@ import re
 from typing import Any, Callable, Protocol
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit, urlunsplit
 
-from .model import Course, Material, NeedsUI, ReadError, Reading
+from .assignments import iso
+from .model import Course, Material, NeedsUI, ReadError, Reading, TaskEvidence
+from .text import rich_plain
 
 
 class ReadClient(Protocol):
@@ -289,6 +291,9 @@ class AreaReader:
         self.page_reader = page_reader
         self.origin = client.base_url.rstrip('/')
         self._inventories: dict[tuple[str, int, str], list[Any]] = {}
+        self._quiz_tasks: dict[tuple[int, str], list[TaskEvidence]] = {}
+        # Items an area listed but could not read, with the reason, by (area, org unit, read time).
+        self._uncompared: dict[tuple[str, int, str], list[dict[str, str]]] = {}
         self._missing_ids: dict[tuple[str, int, str], MissingIds] = {}
 
     def read(self, area: str, course: Course, checked_at: str) -> Reading:
@@ -317,11 +322,14 @@ class AreaReader:
             except ReadError as page_error:
                 error_type = NeedsUI if needs_ui else ReadError
                 raise error_type(f'{error}; page fallback: {page_error}', status) from None
-            return replace(result, source='page', fallback_http=status)
+            return replace(result, source='page', fallback_http=status, listing_complete=False)
         _unique(records)
         missing = self._missing_ids.get((area, course.org_unit_id, checked_at))
         skips = missing.report(course, 'toc' if area == 'content' else area) if missing else []
-        return Reading(records=records, source='api', count=len(records), skips=skips)
+        tasks = self._quiz_tasks.pop((course.org_unit_id, checked_at), []) if area == 'quizzes' else []
+        uncompared = self._uncompared.pop((area, course.org_unit_id, checked_at), [])
+        return Reading(records=records, source='api', count=len(records), skips=skips, tasks=tasks,
+                       uncompared=uncompared)
 
     def _path(self, course: Course, resource: str) -> str:
         return f'/d2l/api/le/{self.client.le_version}/{_id(course.org_unit_id)}{resource}'
@@ -347,7 +355,8 @@ class AreaReader:
             metadata['links'] = links
         return Material(id=f'{course.id}-{id_type or kind}-{key}', title=title, url=url,
                         kind=kind, text=text, filename=filename, download_path=download_path,
-                        expected_size=expected_size, metadata=metadata, skip_reason=skip_reason)
+                        expected_size=expected_size, metadata=metadata, skip_reason=skip_reason,
+                        plain=rich_plain(rich, self.origin))
 
     def _news(self, course: Course, checked_at: str) -> list[Row]:
         key = ('news', course.org_unit_id, checked_at)
@@ -389,7 +398,7 @@ class AreaReader:
                 })}))
         return records
 
-    def _discussions(self, course: Course, _checked_at: str) -> list[Material]:
+    def _discussions(self, course: Course, checked_at: str) -> list[Material]:
         base = '/discussions/forums/'
         ou = course.org_unit_id
         records = []
@@ -403,7 +412,19 @@ class AreaReader:
                 kind='discussion', id_type='discussion-forum', rich=forum.get('Description'),
                 extra=_fields(forum, {**_DATE_FIELDS, 'PostStartDate': 'post_starts_at',
                                       'PostEndDate': 'post_ends_at', 'IsLocked': 'locked'})))
-            for topic in _objects(self._get(course, f'{base}{fid}/topics/'), 'discussion topics'):
+            try:
+                topics = _objects(self._get(course, f'{base}{fid}/topics/'), 'discussion topics')
+            except ReadError as error:
+                if error.http_status != 403:
+                    raise
+                # One forum closed to this account costs that forum's topics, not the course: the rendered list
+                # shows forum names without their topics, so no page can stand in for it.
+                self._uncompared.setdefault(('discussions', ou, checked_at), []).append({
+                    'key': records[-1].id, 'title': records[-1].title, 'url': self._ui(f'/d2l/le/{ou}/discussions/List'),
+                    'reason': 'its topic list answers HTTP 403 to this account and the rendered list shows only forum names, '
+                              'so its topics were not read'})
+                continue
+            for topic in topics:
                 if topic.get('IsHidden') is True:
                     continue
                 if _id(topic.get('ForumId')) != fid:
@@ -435,8 +456,8 @@ class AreaReader:
             route = _continuation(page['Next'], self.origin, path)
         raise ReadError('Brightspace quiz page limit exceeded')
 
-    def _quizzes(self, course: Course, _checked_at: str) -> list[Material]:
-        records = []
+    def _quizzes(self, course: Course, checked_at: str) -> list[Material]:
+        records, tasks = [], []
         for row in self._quiz_pages(course):
             if row.get('IsActive') is False:
                 continue
@@ -462,7 +483,23 @@ class AreaReader:
                 extra=metadata,
                 rich={'Text' if primary['format'] == 'plain' else 'Html': primary['text']} if primary else None,
             ))
+            tasks.append(self._quiz_task(course, item, row, [description, instructions]))
+        self._quiz_tasks[(course.org_unit_id, checked_at)] = tasks
         return records
+
+    def _quiz_task(self, course: Course, item: str, row: Row, blocks: list[dict[str, str]]) -> TaskEvidence:
+        dates = {}
+        for key, name in (('DueDate', 'due_at'), ('StartDate', 'opens_at'), ('EndDate', 'closes_at')):
+            if row.get(key) is not None and iso(row[key]) is None:
+                raise ReadError('invalid Brightspace quiz date')
+            dates[name] = iso(row.get(key))
+        texts = [rich_plain({'Text' if block['format'] == 'plain' else 'Html': block['text']}, self.origin)
+                 for block in blocks if block]
+        ou = course.org_unit_id
+        return TaskEvidence(item, _title(row, 'Name'), self._ui(f'/d2l/lms/quizzing/user/quiz_summary.d2l?qi={item}&ou={ou}'),
+                            dates['due_at'], kind='quiz', opens_at=dates['opens_at'], closes_at=dates['closes_at'],
+                            requirements='\n'.join(text for text in texts if text),
+                            fields=('title', 'due_at', 'opens_at', 'closes_at', 'requirements'))
 
     def _toc(self, course: Course, checked_at: str) -> list[TocEntry]:
         key = ('toc', course.org_unit_id, checked_at)

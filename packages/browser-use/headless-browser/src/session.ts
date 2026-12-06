@@ -65,6 +65,7 @@ import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampl
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
 import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
+import { pollPage, selectorCheckScript, type PageWaitOutcome, type PageWaitRequest } from './wait.ts'
 
 /** How long a context gets to close before shutdown stops waiting for it. */
 export const SHUTDOWN_TIMEOUT_MS = 10_000
@@ -2164,24 +2165,96 @@ export class HeadlessBrowserSession {
   async evaluate(code: string, tabId?: string, allowOrigin = false): Promise<{ readonly url: string; readonly outcome: ScriptOutcome }> {
     return await this.#guarded('running a script', async () => {
       const page = await this.page(tabId)
-      const url = page.url()
-      this.#assertJobUrl(url)
-      const decision = this.#activeGuard().decideEval({ url, script: code, allowOrigin })
-      if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
-      await this.#deps.checkWrite?.(code, url)
-      const cdp = await this.cdp(tabId)
-      const nonce = `_${randomUUID().replaceAll('-', '')}`
-      const run = async (body: string, replMode: boolean): Promise<EvaluateAnswer> => await cdp.send('Runtime.evaluate', {
-        expression: pinnedExpression(url, nonce, body), returnByValue: true, awaitPromise: true, replMode, timeout: SCRIPT_TIMEOUT_MS,
-      })
-      const first = await run(`{${code}\n}`, true)
-      const answer = isIllegalReturn(first) ? await run(`(async()=>{\n${code}\n})()`, false) : first
-      const outcome = scriptOutcome(answer, nonce)
+      const url = await this.#judgeScript(page.url(), code, allowOrigin)
+      const outcome = await this.#runScript(await this.cdp(tabId), url, code)
       this.#log.info('headless-browser: ran a %d-character script on %s: %s', code.length, pageOrigin(url), outcome.kind)
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
       return { url: page.url(), outcome }
     })
+  }
+
+  /**
+   * Check one tab's page once per interval until the check's result is non-empty or changes, the timeout passes, a
+   * check throws, or the call is cancelled. A code check is judged once, as {@link evaluate} judges a script, and every
+   * check is pinned to the page the wait was judged on; a selector check reads the text of the elements it matches.
+   * The tab is held against idle and capacity reclaim until the wait ends, and each check touches it.
+   * @param request - the check, when the wait is met, its timing, and the tab.
+   * @param signal - cancellation of the call; no check starts after it aborts.
+   * @param beforeCheck - runs before each check and throws to end the wait, as when the user takes the browser.
+   * @returns how the wait ended; met and changed results are screened as a read is.
+   * @throws ActionRefusedError - when the guard refuses a URL in a code check; nothing runs.
+   */
+  async waitForPage(request: PageWaitRequest, signal: AbortSignal, beforeCheck: () => void): Promise<PageWaitOutcome> {
+    const { check } = request
+    const judged = await this.#guarded('judging a page check', async () => {
+      const page = await this.page(request.tabId)
+      const url = check.kind === 'code' ? await this.#judgeScript(page.url(), check.code, request.allowOrigin) : page.url()
+      return { url, tab: request.tabId ?? (await this.tabs().active()).id }
+    })
+    const script = check.kind === 'code' ? check.code : selectorCheckScript(check.selector)
+    let checks = 0
+    const release = this.tabs().hold(judged.tab)
+    try {
+      const outcome = await pollPage(request, {
+        signal,
+        check: async () => {
+          beforeCheck()
+          if (this.#closed) throw new BrowserUnavailableError('the browser plugin is shutting down')
+          checks += 1
+          return await this.#guarded('checking the page', async () => {
+            const page = await this.page(judged.tab)
+            return { url: page.url(), outcome: await this.#runScript(await this.#cdpFor(page), judged.url, script) }
+          })
+        },
+      })
+      this.#log.info('headless-browser: a %s wait on %s ended %s after %d checks in %d ms',
+        check.kind, pageOrigin(judged.url), outcome.kind, checks, outcome.waitedMs)
+      const screen = this.#deps.screen
+      if (screen === undefined) return outcome
+      if (outcome.kind === 'met') return { ...outcome, text: (await screen(outcome.text, outcome.url)).text }
+      if (outcome.kind === 'timeout' && outcome.last !== undefined) return { ...outcome, last: (await screen(outcome.last, outcome.url)).text }
+      return outcome
+    } catch (error: unknown) {
+      this.#log.info('headless-browser: a %s wait on %s stopped after %d checks: %s', check.kind, pageOrigin(judged.url), checks, firstLine(error))
+      throw error
+    } finally {
+      release()
+    }
+  }
+
+  /**
+   * Judge a script before it runs: the job-application deny list, the guard's site boundary for URLs it names, and the
+   * write check, which reads it as text the agent puts into the page.
+   * @param url - the page it would run on.
+   * @param code - the script.
+   * @param allowOrigin - whether the caller allowed a URL of another registrable domain in it.
+   * @returns the page URL its runs are pinned to.
+   * @throws ActionRefusedError - when the guard refuses a URL in the script.
+   */
+  async #judgeScript(url: string, code: string, allowOrigin: boolean): Promise<string> {
+    this.#assertJobUrl(url)
+    const decision = this.#activeGuard().decideEval({ url, script: code, allowOrigin })
+    if (!decision.allowed) throw new ActionRefusedError(blockedAction(refusalOf(decision)))
+    await this.#deps.checkWrite?.(code, url)
+    return url
+  }
+
+  /**
+   * Run a judged script once with REPL semantics, again inside an async function when it uses a top-level `return`.
+   * @param cdp - the tab's CDP session.
+   * @param url - the page it was judged on; a tab showing another page runs nothing.
+   * @param code - the script.
+   * @returns how the run ended.
+   */
+  async #runScript(cdp: CDPSession, url: string, code: string): Promise<ScriptOutcome> {
+    const nonce = `_${randomUUID().replaceAll('-', '')}`
+    const run = async (body: string, replMode: boolean): Promise<EvaluateAnswer> => await cdp.send('Runtime.evaluate', {
+      expression: pinnedExpression(url, nonce, body), returnByValue: true, awaitPromise: true, replMode, timeout: SCRIPT_TIMEOUT_MS,
+    })
+    const first = await run(`{${code}\n}`, true)
+    const answer = isIllegalReturn(first) ? await run(`(async()=>{\n${code}\n})()`, false) : first
+    return scriptOutcome(answer, nonce)
   }
 
   /**
@@ -2467,8 +2540,7 @@ export class HeadlessBrowserSession {
       const dateMenu = /(?:^|\.)myworkdayjobs\.com$/u.test(URL.parse(resolution.url)?.hostname ?? '') && await element.evaluate(isDateMenu)
       if (dateMenu && !inputCombobox) {
         const pageUrl = page.url()
-        const facts = resolution.facts[target.index]
-        this.#accept(this.#activeGuard().decideTarget({ action: 'click', url: resolution.url, ref: resolution.ref, candidates: facts === undefined ? [] : [facts], allowOrigin }))
+        this.#accept(this.#activeGuard().decideTarget({ action: 'click', url: resolution.url, ref: resolution.ref, candidates: resolution.facts.slice(target.index, target.index + 1), allowOrigin }))
         await element.click()
         const choices = await this.#comboboxOptions(page, element)
         const index = matchOption(choices, text)
@@ -2536,7 +2608,7 @@ export class HeadlessBrowserSession {
     try {
       const pageUrl = page.url()
       await pinned.focus()
-      for (const key of ['ControlOrMeta+A', 'Backspace', ...text]) {
+      for (const key of ['ControlOrMeta+A', 'Backspace', ...Array.from(text)]) {
         this.#assertFieldPage(page, pageUrl, resolution)
         if (!await pinned.evaluate(hasFieldFocus)) throw new Error(`${resolution.ref} lost focus before all date digits were typed`)
         await page.keyboard.press(key)
@@ -2657,6 +2729,8 @@ export class HeadlessBrowserSession {
       await element.evaluate(codeSlots, index)
       await this.#guardJobFocus(page)
       await page.keyboard.type(character)
+      // Oracle's boxes move focus on from their input handler; the next box is focused only after it has run.
+      await page.waitForTimeout(FIELD_KEY_SETTLE_MS)
     }
     const typed = (await element.evaluate(codeSlots, -1)).value.slice(0, characters.length)
     const matches = typed === text
@@ -3773,8 +3847,10 @@ export class HeadlessBrowserSession {
     // One identity for the whole context: the launch settings, and later the
     // per-page overrides that keep the client hints in step with it.
     const stealth = this.#config.stealth ? stealthIdentity() : undefined
+    // Playwright adds `--no-sandbox` unless `chromiumSandbox` is true.
     const options: Record<string, unknown> = {
       headless: this.#config.headless,
+      chromiumSandbox: this.#config.chromiumSandbox === true,
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
       ...stealth === undefined ? {} : stealthLaunch(stealth),
     }
@@ -4066,15 +4142,22 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
  * The row of one-character boxes a field starts, as a security-code form draws
  * one: the inputs that hold one character each under the nearest ancestor (four
  * levels at most) holding more than one input, when every input there is such a
- * box. Optionally focuses one box and selects its contents, so the keystroke
- * sent next replaces it. Playwright serialises this function.
+ * box. A box either holds one character (maxlength 1) or names itself a digit of
+ * a code: Oracle Recruiting's verification code sets no maxlength, labels each
+ * box "Enter verification code digit 2 of six." and gives it the id pin-code-2,
+ * and Workday labels its boxes "Please enter OTP character 2"; clearing such a
+ * box with Backspace moves its focus back a box, and the whole code written into
+ * the first keeps only its first character, so it has to be typed as a code. Optionally focuses one box and selects its contents, so the
+ * keystroke sent next replaces it. Playwright serialises this function.
  * @param element - the field about to be typed into.
  * @param focus - the box to focus, counted from this one; -1 focuses none.
  * @returns how many boxes there are from this one on (0 when it starts no row) and their values joined.
  */
 function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
-  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement && node.maxLength === 1
+  const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement
     && !node.readOnly && !node.disabled && /^(?:text|tel|number|password|search)$/u.test(node.type)
+    && (node.maxLength === 1 || /\bdigit\b|\bcharacter \d/iu.test(node.getAttribute('aria-label') ?? '')
+      || /(?:pin|otp|code)[-_]?(?:code[-_]?)?\d$/iu.test(node.id))
   if (!box(element)) return { count: 0, value: '' }
   let row: HTMLInputElement[] = [element]
   let node = element.parentElement
@@ -4129,13 +4212,14 @@ function dateMatches(field: Element, text: string): boolean {
 function isExperienceTitleInput(field: Element): boolean {
   if (!(field instanceof HTMLInputElement) || !field.isConnected || field.type !== 'text' || field.readOnly || field.matches(':disabled')) return false
   if (!field.id.startsWith('spl-form-element_') || !field.classList.contains('c-spl-input')
-    || field.closest('.c-spl-input-wrapper') === null || field.getAttribute('aria-autocomplete') !== 'both') return false
+    || field.closest('.c-spl-input-wrapper') === null || field.getAttribute('aria-autocomplete') !== 'both' || field.labels === null) return false
   const root = field.getRootNode()
+  const scope = root instanceof ShadowRoot ? root : field.ownerDocument
   const labels = field.getAttribute('aria-labelledby')?.split(/\s+/u).flatMap((id) => {
-    const label = root instanceof ShadowRoot || root instanceof Document ? root.getElementById(id) : null
+    const label = scope.getElementById(id)
     return label === null ? [] : [label.textContent]
   }) ?? []
-  return [field.getAttribute('aria-label'), ...labels, ...Array.from(field.labels ?? [], label => label.textContent)]
+  return [field.getAttribute('aria-label'), ...labels, ...Array.from(field.labels, label => label.textContent)]
     .some(label => /^(?:experience\s+)?title\s*\*?$/iu.test(label?.trim() ?? ''))
 }
 
@@ -4148,9 +4232,9 @@ function writeTitleEvents(field: Element, text: string): void {
     || field.type !== 'text' || field.readOnly || field.matches(':disabled')) {
     throw new Error('the experience title is no longer focused and editable')
   }
-  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-  if (setValue === undefined) throw new Error('the page has no native text input setter')
-  setValue.call(field, text)
+  const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+  if (value?.set === undefined) throw new Error('the page has no native text input setter')
+  value.set.call(field, text)
   field.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
   field.dispatchEvent(new Event('change', { bubbles: true, composed: true }))
 }

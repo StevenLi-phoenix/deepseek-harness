@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import Timer from '@deepseek-ai/cordis-plugin-timer'
 import type { CredentialInfo, CredentialRecord, ResolvedCredential } from '@deepseek-ai/dsh-credentials'
-import type { OwnerNote } from '@deepseek-ai/dsh-event-bus'
+import type { BusEventInput, OwnerNote, PublishOutcome } from '@deepseek-ai/dsh-event-bus'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility, type Domain } from '@deepseek-ai/dsh-storage-domain'
 import { vi } from 'vitest'
@@ -383,6 +383,8 @@ export interface MountOptions {
   readonly noNotifier?: boolean | undefined
   /** The notifier throws this value. */
   readonly notifierThrows?: unknown
+  /** An event bus service with this `publish`. */
+  readonly eventBus?: { publish(event: BusEventInput): Promise<PublishOutcome> } | undefined
 }
 
 export interface Mounted {
@@ -452,6 +454,8 @@ export async function host(options: MountOptions = {}): Promise<Omit<Mounted, 'g
       },
     })
   }
+  // The partial bus stands for the service; the Gmail service calls only `publish`.
+  if (options.eventBus !== undefined) ctx.provide('eventBus', options.eventBus as never)
   const google = options.google ?? new FakeGoogle()
   vi.stubGlobal('fetch', vi.fn(google.fetch))
   return { ctx, facility, credentials, google, pool, notes, logs }

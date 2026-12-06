@@ -6,7 +6,7 @@
  */
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import z from '@deepseek-ai/schemastery'
-import { CLOCK_PATTERN, PRESENCE_PATH, type PresenceAction, type PresenceAnswer, type PresenceView, type QuietWindow } from '@deepseek-ai/dsh-wechat-settings/presence-view'
+import { CLOCK_PATTERN, PRESENCE_PATH, type PresenceAction, type PresenceAnswer, type PresenceView, type QuietWindow } from './view.ts'
 import { jsonFailure, NO_STORE, readJsonAction } from '@deepseek-ai/dsh-service-kit'
 
 /** What the route needs of the presence service. */

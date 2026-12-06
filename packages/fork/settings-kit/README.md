@@ -1,5 +1,5 @@
 ---
-description: "Browser helpers the fork's Settings sections share: polling while the page is visible, a read shared while in flight, time and duration text, the status line, and the card, status header, and pending markup."
+description: "Browser helpers the fork's Settings sections share: polling while the page is visible, a read shared while in flight, one polled Host resource with its actions, time and duration text, the status line, and the card, status header, and pending markup."
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The fork's Settings sections refresh, word their status, and lay out their cards the same way, so they share one copy of that code. It polls while the page is visible, shares one read among callers while it is in flight, prints times and durations, and renders the status header, the titled card, and the line a section shows before its first answer. Every part takes the section's own stylesheet and copy, so each page keeps its look and its eight languages.
+The fork's Settings sections refresh, word their status, and lay out their cards the same way, so they share one copy of that code. It polls while the page is visible, shares one read among callers while it is in flight, loads one Host resource into a store and runs its actions, prints times and durations, and renders the status header, the titled card, and the line a section shows before its first answer. Every part takes the section's own stylesheet and copy, so each page keeps its look and its eight languages.
 
 ## Table of Contents
 
@@ -43,7 +43,7 @@ return <section className={css.section}><StatusHeader css={css} line={status} />
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`startPolling(refresh, interval, page)` refreshes at once and then after each period, which is a number or a function asked after every refresh; a hidden page stops the timer and showing it refreshes at once. `shareInFlight(run)` returns the run in flight to every caller until it settles, rejected or not. `statusLine(shownAt, stale, t, wording)` reads `status.loading`, `status.failed`, `status.stale`, and `status.live` from the section's dictionary. The components read the class names listed on each from the section's CSS module and carry no copy.
+`startPolling(refresh, interval, page)` refreshes at once and then after each period, which is a number or a function asked after every refresh; a hidden page stops the timer and showing it refreshes at once. `shareInFlight(run)` returns the run in flight to every caller until it settles, rejected or not. `ResourceLoader` reads one Host route into a `createResourceStore` store, one request at a time, keeping the last answer through failures with `checkedAt` and `stale` and warning once per outage; its `act(key, send, optimistic?)` marks the key busy, shows the optimistic patch, takes the Host's answer, or puts the previous data back with a `notice` (`ActionFailure` carries the Host's code), and starts no second action under a key already in flight. A read that lands while an action is in flight is stamped but leaves the data to the action. `requestJson` sends a GET, or a JSON POST when given a body, with the sign-in cookie and turns a `{ error, detail }` failure body into an `ActionFailure`. `statusLine(shownAt, stale, t, wording)` reads `status.loading`, `status.failed`, `status.stale`, and `status.live` from the section's dictionary. The components read the class names listed on each from the section's CSS module and carry no copy.
 
 | File | Role |
 |---|---|
@@ -51,6 +51,7 @@ return <section className={css.section}><StatusHeader css={css} line={status} />
 | [`src/index.ts`](src/index.ts) | The root's types |
 | [`src/polling.ts`](src/polling.ts) | `startPolling` and the page visibility it watches |
 | [`src/in-flight.ts`](src/in-flight.ts) | `shareInFlight` |
+| [`src/resource.ts`](src/resource.ts) | `createResourceStore`, `ResourceLoader`, `ActionFailure`, `failureOf`, `requestJson`, `isBusy` |
 | [`src/time-text.ts`](src/time-text.ts) | `stampTime`, `dateTime`, `formatDuration`, `minutesAgo` |
 | [`src/status.ts`](src/status.ts) | `statusLine` and its tones |
 | [`src/parts.tsx`](src/parts.tsx) | `StatusHeader`, `Card`, `PendingSection` |

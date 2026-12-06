@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ConfigRejected, MediaNotSaved, mediaIdOf, mediaRef } from '../src/recorder.ts'
+import { ConfigRejected, MediaNotSaved } from '../src/recorder.ts'
+import { mediaIdOf, mediaRef } from '../src/refs.ts'
 import { FakeOneBot, groupMessage } from './fake-onebot.ts'
 import { TOKEN, bootRecorder, connected, recorderConfig, shutdown, sleep, until, type Booted } from './recorder-harness.ts'
 

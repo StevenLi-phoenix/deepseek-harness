@@ -49,7 +49,7 @@ The Host half registers `GET /api/courses` (the status from `ctx.courses.status(
 | [`src/index.ts`](src/index.ts) | Host half: the two routes and the wire mapping |
 | [`src/view.ts`](src/view.ts) | Wire types and paths shared by both halves |
 | [`src/client/index.ts`](src/client/index.ts) | Browser entry: dictionaries, the loader, the section registration |
-| [`src/client/courses.ts`](src/client/courses.ts) | Store, loader, and the text of each card |
+| [`src/client/courses.ts`](src/client/courses.ts) | The poll period, the check of the route's answer, and the text of each card; the store and loader are `@deepseek-ai/dsh-settings-kit`'s |
 | [`src/client/CoursesSection.tsx`](src/client/CoursesSection.tsx) | The section |
 
 This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md).

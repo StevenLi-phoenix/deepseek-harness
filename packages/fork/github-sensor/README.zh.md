@@ -59,7 +59,11 @@ kind: "package-reference"
 | `perPage` | `20` | 每次列表请求的条目数；两次轮询之间超过这个数的新条目会漏掉 |
 | `maxTextChars` | `2000` | 保留的 release 说明与提交信息字符数 |
 | `maxSeenPerStream` | `200` | 每个流记住的已见 id 数 |
-| `webhookOwners` | 无 | 允许其 webhook 投递的 GitHub login（账号或组织，不区分大小写）；挂载了 webhook 运行时就必须配置且不能为空：缺失时传感器加载失败，运行时晚于传感器出现则规则拒绝注册。只做轮询时不需要 |
+| `webhookOwners` | `[]` | 在 token 所属用户和该用户担任 admin 的组织之外，额外允许其 webhook 投递的 GitHub login（不区分大小写） |
+| `webhookOwnersRefreshMs` | 无 | token 所属用户与所管理组织的读取结果超过这个毫秒数后，在下一次投递时重新读取；挂载了 webhook 运行时就必须配置（缺失时传感器加载失败，运行时晚于传感器出现则规则拒绝注册），只做轮询时不需要 |
+| `webhookOwnersMinRefreshMs` | 无 | 两次这类读取之间的最短毫秒数；来自已知集合之外的 owner 的投递会触发一次读取，除非更近的时候刚读过；与 `webhookOwnersRefreshMs` 一起必须配置 |
+| `mentions` | `[]` | 一组 login（App 的 bot 名）；新评论、review、review 评论、issue 或 PR 里 @ 到它们时，另外发布 `github.mention` |
+| `mentionSenders` | `[]` | 除 token 所属用户外，@ 也算数的 login（不分大小写）；其他人的 @ 只是普通评论事件，并记一行日志 |
 | `timeoutMs` | `20000` | 单次请求的截止时间 |
 | `apiBase` | `https://api.github.com` | REST 地址 |
 
@@ -85,10 +89,11 @@ kind: "package-reference"
 | `github.commit` | `<repo>:commit:<sha>` | 仓库 | GitHub 登录名，否则为 git 作者名 |
 | `github.notification.<type>` | `notification:<thread>:<updated_at>` | 仓库 | — |
 | `github.<event>.<action>`（仅 webhook） | `<repo>:<event>:<delivery id>` | 仓库 | 发送者 login |
+| `github.mention`（仅 webhook） | `<repo>:mention:<delivery id>` | 仓库 | 发送者 login（token 所属用户或 `mentionSenders` 里的 login） |
 
 ### Webhook
 
-挂载了 `@deepseek-ai/dsh-webhook` 和 `@deepseek-ai/dsh-webhook-github` 时，传感器还会注册一条 webhook 规则（`github-sensor`，kind 为 `github`）。通过校验的投递被映射后发布到总线，规则本身从不创建 Session：发布的 release、新建的 tag、推到默认分支的提交，都变成上表中 key 相同的事件，所以同一变化即使 webhook 和轮询都看到，也只算一个事件；webhook 让它几秒内到达，轮询兜住漏掉的投递。PR、issue、issue 评论、review、已结束的 workflow run 以及其他仓库事件变成 `github.<event>.<action>`，例如 `github.pull_request.opened` 或 `github.workflow_run.completed`。`ping` 和 App 安装类事件会被丢弃。映射之前，owner 不在 `webhookOwners` 里的投递就被丢弃，到不了总线：同一个 GitHub App 给所有安装方的投递用同一个 secret 签名，陌生人安装公开 App 后，他们的事件否则会喂给订阅。owner 取 `repository.owner.login`，安装类事件取 `installation.account.login`；取不到 owner 的投递同样丢弃。每个 owner 与事件名的第一次丢弃记一条 warning（含投递 id），之后丢弃数每到十的幂次再记一条并带总数；非名单账号安装 App 每次都记 warning。fork 事件服务通过 phm 上的 `github-relay` 服务接收 GitHub App 的投递（见 [runbook](../../../fork/deploy/RUNBOOK.md)）。
+挂载了 `@deepseek-ai/dsh-webhook` 和 `@deepseek-ai/dsh-webhook-github` 时，传感器还会注册一条 webhook 规则（`github-sensor`，kind 为 `github`）。通过校验的投递被映射后发布到总线，规则本身从不创建 Session：发布的 release、新建的 tag、推到默认分支的提交，都变成上表中 key 相同的事件，所以同一变化即使 webhook 和轮询都看到，也只算一个事件；webhook 让它几秒内到达，轮询兜住漏掉的投递。PR、issue、issue 评论、review、已结束的 workflow run 以及其他仓库事件变成 `github.<event>.<action>`，例如 `github.pull_request.opened` 或 `github.workflow_run.completed`。`ping` 和 App 安装类事件会被丢弃。映射之前，除非投递的 owner 是传感器 `tokenEnv` token 所属用户（`GET /user`）、该用户担任 admin 的组织（`GET /user/memberships/orgs`，需要 `read:org` scope）或 `webhookOwners` 里的 login，否则投递被丢弃，到不了总线：同一个 GitHub App 给所有安装方的投递用同一个 secret 签名，陌生人安装公开 App 后，他们的事件否则会喂给订阅。owner 取 `repository.owner.login`，安装类事件取 `installation.account.login`；取不到 owner 的投递同样丢弃。这个集合缓存在内存里，超过 `webhookOwnersRefreshMs` 后重新读取；来自集合之外 owner 的投递也会触发重新读取，但每 `webhookOwnersMinRefreshMs` 至多一次，所以刚加入的组织或刚获得的 admin 角色在下一次投递就生效。读取失败时沿用上一次的集合；还没有任何一次读取成功时，除 `webhookOwners` 之外的投递全部丢弃，并用 warning 说明原因。信任范围包括这些组织的其他 admin，因为他们能给组织安装 App。每次读取记一行日志（登录、admin 组织数、毫秒数）。每个 owner 与事件名的第一次丢弃记一条 warning（含投递 id），之后丢弃数每到十的幂次再记一条并带总数；非放行账号安装 App 每次都记 warning。fork 事件服务通过 phm 上的 `github-relay` 服务接收 GitHub App 的投递（见 [runbook](../../../fork/deploy/RUNBOOK.md)）。
 
 -----
 
@@ -105,7 +110,8 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | 服务、配置、运行时 watch、probe、tick、条件请求、限流退避 |
 | [`src/streams.ts`](src/streams.ts) | 仓库流及其游标键；`tool-watch` 导入的 `./streams` 子路径 |
 | [`src/github.ts`](src/github.ts) | 响应解析与事件映射 |
-| [`src/webhook.ts`](src/webhook.ts) | webhook 投递映射 |
+| [`src/webhook.ts`](src/webhook.ts) | webhook 投递映射与 owner 提取 |
+| [`src/owners.ts`](src/owners.ts) | owner 闸门：放行账号集合、重新读取与丢弃日志 |
 | [`src/storage.ts`](src/storage.ts) | 游标表与 watch 表 |
 
 这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。`tests/fake-github.ts` 是带 ETag、Last-Modified、X-Poll-Interval 与限流行为的 REST 替身；`@deepseek-ai/dsh-tool-watch` 的测试复用了它。

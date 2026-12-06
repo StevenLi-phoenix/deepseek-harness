@@ -36,6 +36,7 @@ import type {} from '@deepseek-ai/dsh-qq'
 import type {} from '@deepseek-ai/dsh-session'
 // Type-only: the compaction events' SessionEventMap merge.
 import type {} from '@deepseek-ai/dsh-compaction'
+import { assertTimeZone } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { webResultText } from './inputs.ts'
 import { BLOCK_TAG, localDay } from './render.ts'
@@ -370,11 +371,7 @@ function assertConfig(config: Config): void {
   if ((config.miner.provider === undefined) !== (config.miner.model === undefined)) {
     throw new Error('speaking-style: miner.provider and miner.model must be set together, or both left to the default route')
   }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch {
-    throw new Error(`speaking-style: timeZone "${config.timeZone}" is not a valid IANA time zone`)
-  }
+  assertTimeZone('speaking-style: timeZone', config.timeZone)
 }
 
 /**
@@ -448,7 +445,7 @@ function applyCollect(ctx: Context, config: Config): void {
   void service.panel().catch((error: unknown) => { ctx.logger.warn('speaking-style: first read failed: %s', error instanceof Error ? error.message : String(error)) })
 
   // Answer lengths for the page's trend: the turn's last assistant text, counted when the turn ends.
-  const answers = new AnswerLog(join(dir, 'answers.json'))
+  const answers = new AnswerLog(join(dir, 'answers.json'), (message) => { ctx.logger.warn('speaking-style: %s', message) })
   const presets = new Set(config.answerPresets)
   const lastAnswer = new Map<string, string>()
   ctx.on('session/event', (session, event) => {

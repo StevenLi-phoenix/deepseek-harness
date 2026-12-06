@@ -1,5 +1,5 @@
 ---
-description: "Profile layer for the event service's Settings → System status: this Mac's CPU, memory, power, temperature and disks per volume."
+description: "Profile layer for the event service's Settings → System status: the host's CPU, memory, power, temperature and disks per volume."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This layer adds Settings → System status: CPU, memory, power, temperature and disks per volume for the Mac the service runs on. Power and temperature come from a sudoless helper; the defaults name the volumes this deployment uses.
+This layer adds Settings → System status: CPU, memory, power, temperature and disks per volume for the machine the service runs on. On macOS power and temperature come from a sudoless helper; on Linux the package reads them from `/proc` and `/sys` by itself. The defaults name the volumes this deployment uses.
 
 ## Table of Contents
 
@@ -35,7 +35,7 @@ The layer ships with this repository: `fork/deploy/setup-profile.sh` links every
 
 ### What it needs
 
-The `macmon` helper at `/Users/dsh-runtime/bin/macmon` for power and temperature; without it those two fields stay empty.
+On macOS, the `macmon` helper at `/Users/dsh-runtime/bin/macmon` for power and temperature; without it those two fields stay empty. Linux needs nothing; the container host lists its volume in `fork/deploy/container/linux-overrides.yml`.
 
 -----
 

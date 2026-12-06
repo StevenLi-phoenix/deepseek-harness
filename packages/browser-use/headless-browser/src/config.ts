@@ -53,6 +53,14 @@ export interface Config {
    */
   stealth: boolean
   /**
+   * Run Chromium with its own sandbox: the launch passes Playwright's `chromiumSandbox: true`, so `--no-sandbox` is
+   * not on the command line. The host must let an unprivileged process create user namespaces (a Linux container
+   * needs a seccomp profile that allows `clone`, `unshare`, and `chroot`); otherwise Chromium does not start. Off,
+   * Chromium runs without its sandbox, which starts under any service account.
+   * @default false
+   */
+  chromiumSandbox?: boolean
+  /**
    * Whether the action guard refuses a click or type whose target's accessible
    * name or value matches the sensitive table: submit, pay, delete, and the rest
    * of `SENSITIVE_ACTIONS`. Off, that action runs and the skip is still recorded
@@ -140,12 +148,20 @@ export interface Config {
   tabIdleMinutes?: number
   /**
    * Offer `headless_browser_javascript`, which runs the agent's script in a page as Claude in Chrome's javascript_tool
-   * does. A script runs as the page itself: it can press a control the action guard would refuse by name or
-   * visibility, and the guard only holds the site boundary for the URLs written in it. Turn it off to keep every page
-   * action behind the guard. The job-application browser never offers it.
+   * does, and script checks in `headless_browser_wait`. A script runs as the page itself: it can press a control the
+   * action guard would refuse by name or visibility, and the guard only holds the site boundary for the URLs written in
+   * it. Turn it off to keep every page action behind the guard; the wait then checks by selector only. The
+   * job-application browser never offers it.
    * @default true
    */
   javascript?: boolean
+  /**
+   * Offer `headless_browser_cookies`, whose result holds the context's cookie values, so they reach the model and the
+   * Session log. Turn it off when the agent should never see a session credential; in-process consumers read cookies
+   * from the browser service either way.
+   * @default true
+   */
+  cookies?: boolean
   /**
    * Move the mouse and type as a person does, as Claude in Chrome's humanize setting does: curved cursor paths,
    * off-centre presses with a real hold, and a key down and up per typed character with human gaps. Outcomes stay the
@@ -159,12 +175,36 @@ export interface Config {
   humanizeSeed?: number
   /**
    * Record agents' actions and the DOM of the pages they touch, replayable on the take-over page's audits view, as Claude
-   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from.
+   * in Chrome's audit mode does: `off` or `audit`. This is the default `headless_browser_set_config` starts from. A
+   * `jobApply` mount drives the shared browser and follows that browser's setting; its own is not read.
    * @default 'off'
    */
   auditMode?: AuditMode
-  /** Where audits are kept: each Session's actions and each page's DOM recording. */
+  /**
+   * Save each DSH Session's browser actions as GIFs without a tool call: a frame of the page after every action
+   * `headless_browser_gif` frames, with that tool's marks, written to `<auditDir>/gifs` when the Session's turn ends,
+   * after five idle minutes, and every 100 frames. Frames are kept on disk until written. A `jobApply` mount follows
+   * the shared browser's setting.
+   * @default false
+   */
+  autoGif?: boolean
+  /**
+   * Record what was typed as it is: every value as it is typed in the audit's DOM recording, password fields
+   * included, and the text `headless_browser_type` typed in the audit's action labels and on GIF frames. Off, password
+   * fields are masked, a field's value is recorded when the focus leaves it, and labels name only the target.
+   * @default false
+   */
+  recordTypedText?: boolean
+  /** Where audits are kept: each Session's actions and each page's DOM recording, and the automatic GIFs under `gifs/`. */
   auditDir?: string
+  /**
+   * Most megabytes the audits and automatic GIFs take together; past it the oldest are deleted, when an audit starts
+   * or a GIF is written, until the rest fit. Recordings still being made are never deleted. Unset, nothing is deleted
+   * by size.
+   */
+  auditMaxMB?: number
+  /** Days an audit or automatic GIF is kept after its last action; unset, they are kept at any age. */
+  auditMaxDays?: number
   /** Where teach recordings are kept, one bundle per recording. */
   recordingsDir?: string
   /** Base URL of the OpenAI-compatible API that transcribes a teach recording's narration. @default 'https://api.openai.com/v1' */
@@ -185,6 +225,7 @@ export const Config: z<Config> = z.object({
   profileDir: z.string().default(dshPath('data', 'headless-browser', 'profile')),
   headless: z.boolean().default(true),
   stealth: z.boolean().default(true),
+  chromiumSandbox: z.boolean().default(false),
   sensitiveActions: z.boolean().default(true),
   screenReads: z.boolean().default(false),
   screenWrites: z.boolean().default(false),
@@ -205,11 +246,16 @@ export const Config: z<Config> = z.object({
   maxTabs: z.natural().min(1).max(32).default(8),
   tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
   javascript: z.boolean().default(true),
+  cookies: z.boolean().default(true),
   humanize: z.boolean().default(false),
   humanizeSpeed: z.union(HUMAN_SPEEDS).default('fast'),
   humanizeSeed: z.natural().max(0xffff_ffff),
   auditMode: z.union(AUDIT_MODES).default('off'),
+  autoGif: z.boolean().default(false),
+  recordTypedText: z.boolean().default(false),
   auditDir: z.string().default(dshPath('data', 'headless-browser', 'audits')),
+  auditMaxMB: z.natural().min(1),
+  auditMaxDays: z.natural().min(1),
   recordingsDir: z.string().default(dshPath('data', 'headless-browser', 'recordings')),
   transcribeBaseUrl: z.string().default('https://api.openai.com/v1'),
   transcribeModel: z.string().default('whisper-1'),

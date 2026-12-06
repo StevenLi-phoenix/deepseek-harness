@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-speaking-style-settings",
   "description": "Speaking style settings section: the real QQ and Bilibili exchanges that tune the main agent's voice, one-tap deletion, review, lines of the owner's own, and the stock-line trend",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -68,5 +68,8 @@
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
     "src"
-  ]
+  ],
+  "dependencies": {
+    "@deepseek-ai/dsh-service-kit": "workspace:*"
+  }
 }

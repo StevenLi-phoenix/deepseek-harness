@@ -589,6 +589,29 @@ describe('blocked result', () => {
     expect(blocked.hint).toContain('Do not reach it another way')
   })
 
+  it('tells the agent to finish an open modal dialog when the target behind it is covered and aria-hidden', () => {
+    // Staples' Oracle HCM terms dialog stayed open over Next (2026-12-02): ariaHidden 0, occlusion 0, covered by its text.
+    const { guard } = guarded()
+    const decision = guard.decideTarget({
+      action: 'click',
+      url: 'https://site.example/apply/email',
+      ref: 'role=button[name="Next"]',
+      candidates: [facts({ name: 'Next', ariaHidden: true, ariaHiddenOwn: false, occlusion: 0, coveredBy: 'p "SMS Communications By continuing"' })],
+      allowOrigin: false,
+    })
+    const blocked = blockedAction(refusalOf(decision))
+    expect(blocked.hint).toContain('A dialog is open over the page')
+    expect(blocked.hint).toContain('Do not reach the covered element another way')
+    const plain = guard.decideTarget({
+      action: 'click',
+      url: 'https://site.example/apply/email',
+      ref: 'role=button[name="Next"]',
+      candidates: [facts({ name: 'Next', occlusion: 0, coveredBy: 'div#banner "Cookies"' })],
+      allowOrigin: false,
+    })
+    expect(blockedAction(refusalOf(plain)).hint).toContain('Something on top covers this element')
+  })
+
   it('carries the markup of a refused target as page data, and none on a refusal for its name', () => {
     const { guard } = guarded()
     const markup = '<input id="year" role="spinbutton"> in <div id="wrap">; under <div id="year-display" aria-hidden="true"> in <div id="wrap">'

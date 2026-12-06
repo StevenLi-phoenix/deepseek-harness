@@ -115,7 +115,7 @@ kind: "package-reference"
 - **暂不可用**——Session 此刻接不了新一轮（写入者被占用、没有 controller）时，这一批得到一个一次性 Session（`detached`），存储的那个保留。
 - **轮换**——存储的 Session 满 `rolloverDays` 天后，下一批开一个新 Session，它的第一条消息以 `previous_summary_json` 带上最后一次压缩摘要，并标为由不可信数据派生。这个 Session 的第一条消息到达后，它成为订阅的 Session，旧的用 `ctx.workspaceRegistry.archiveSession()` 归档：DSH 没有删除 Session 的功能，归档保留日志可读，并阻止它再跑模型步骤。
 
-设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。`ensureProject(path, name)` 创建项目目录并在 Web UI 里登记一次；总线为 `session.project` 调用它，其他插件也可以通过 `ctx.eventBus.ensureProject()` 调用。
+设置 `key: subject` 时，总线改为每个事件对象保留一个 Session：它把一批按对象拆成子批次行（不计入 `maxPerHour`），各自接入该对象的 Session，Session 存在 `<subscription>|<subject>` 下，标题为 `<titlePrefix>: <subject>`。常驻 Session 的标题是固定的（`titlePrefix`，或订阅 id），不随每一批的事件重新生成。对于 `session.project`，总线创建项目目录，并在 Web UI 里按路径登记一次。
 
 `persistentSessions()` 列出每个订阅的 Session（id、开始时间、批次数、压缩次数、它替换的 Session），`persistentSubscriptionOf(sessionId)` 说出这是哪个订阅当前的 Session；tool-up 在写频道笔记或查证据前会问它。每个批次记录带有 `delivery`：`fresh`、`persistent-new`、`persistent`、`rollover` 或 `detached`。
 
@@ -134,6 +134,8 @@ kind: "package-reference"
 ### 结果回报
 
 总线启动的 Session 结束第一轮、或常驻 Session 结束某一批的那一轮时，总线把结局记到批次上，在日志里记下订阅、Session、投递方式、最后一次请求的输入 token、是否跑了压缩以及这一轮按名字统计的工具调用，并把最终的 assistant 文本发给 `ctx.ownerNotifier`，标题用批次标题：一个事件时写这个事件本身，多个事件时写主题和条数（`ci: octo/repo (3 events)`），不拿其中某一个事件的标题。正常结束的一轮不加标记；其他结局的标题是 `⚠️ <标题> (<结局>)`。Host schedule 提醒（`source.kind: schedule`）在没有被 [`ctx.ownerRelay`](../owner-relay/README.zh.md) 的任何通道认领的 Session（`ownerOf(sessionId)` 为 `undefined`）里开启一轮时，总线把这一轮的最终回答发出去，标题为 `⏰ <任务标题>`：轮次开始时按框架里的 `schedule_id` 向 `ctx.schedule.view()` 取的标题（批次加 `(+N)`），读不到任务时为 `⏰ 定时任务`。提醒 prompt 是给 agent 的指令，不进回报。两种情况下，最终回答恰好是 `NO_REPLY`（`SILENT_REPLY`）时什么也不发；批次记录 `silent: true`。owner 停下的轮次（以 `aborted` 结束、原因为 `user`，来自 Web UI 或微信 `/stop`）只记录、不报告，因为停它的人已经知道。
+
+提醒轮次完成时，若其 Session 的 goal（[`ctx.goals`](../../goal/goal/README.zh.md)）处于 active 且已启用续行，该轮会被暂扣，因为 goal 的 Round 驱动器会继续这次运行：goal 的 Round（`source.kind: goal`）本身不回报，只更新暂扣的回答，回报在 goal 停止时（`goal/change` 事件，或 `goal/activation-changed` 变为停用）发出一次。goal 完成时照常回报最后的回答；其他停止方式的标题为 `⚠️ ⏰ <任务标题> (goal-blocked | goal-paused | goal-disarmed | goal-cleared)`，被阻塞的 goal 把其 blocker 作为原因附上（在 Round 上限处被阻塞时即仍未完成的内容），即使最后的回答是 `NO_REPLY` 也照发。重启后没有暂扣的轮次，所以由完成检查拥有的 goal 的 Round 会重新开始跟踪其 Session，标题取 goal 目标第一个冒号之前的部分。这类 goal 处于 active 时被关机打断的提醒轮次（`aborted`，原因为 `disposed`）不回报，因为重启后的 Host 会恢复这次运行；之后若该 goal 在没有暂扣或运行中的 Round 时完成或被阻塞（重新启用时已达 Round 上限），会以同样的标题回报一次，不带回答。
 
 -----
 
@@ -155,7 +157,7 @@ kind: "package-reference"
 | [`src/status.ts`](src/status.ts) | 快照：已存的事件与批次、带实时状态的订阅视图、`flowRoutes()` 与 `stats()` |
 | [`src/dispatch.ts`](src/dispatch.ts) | actuator：notify 批次、经 webhook runtime 新建的 Session，以及 webhook 规则的主体 |
 | [`src/persistent.ts`](src/persistent.ts) | 常驻 Session：后续轮次、轮换、替换、接管与压缩记录 |
-| [`src/turns.ts`](src/turns.ts) | 按 Session 事件跟踪总线发起的轮次、提醒轮次与监视器轮次 |
+| [`src/turns.ts`](src/turns.ts) | 按 Session 事件跟踪总线发起的轮次、提醒轮次与监视器轮次，以及 goal 继续期间暂扣的提醒轮次 |
 | [`src/report.ts`](src/report.ts) | 结束轮次的回答去向：notifier、主 agent、流程事件，或不发送 |
 | [`src/handover.ts`](src/handover.ts) | `handOverSessions()` 与登记的转移器 |
 | [`src/archive-host.ts`](src/archive-host.ts) | 自动归档检查所见的 Host，以及总线自己保留、不让检查归档的 Session |

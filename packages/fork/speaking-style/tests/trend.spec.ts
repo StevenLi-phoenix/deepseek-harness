@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AnswerLog, readTrend, TREND_DAYS } from '../src/trend.ts'
 
 const dirs: string[] = []
@@ -17,7 +17,7 @@ async function dir(): Promise<string> {
 describe('AnswerLog', () => {
   it('counts answers and characters per day, keeping the other days', async () => {
     const root = await dir()
-    const log = new AnswerLog(join(root, 'sub', 'answers.json'))
+    const log = new AnswerLog(join(root, 'sub', 'answers.json'), () => undefined)
     await log.record('2026-11-01', 10)
     await log.record('2026-11-01', 5)
     await log.record('2026-11-02', 7)
@@ -29,7 +29,7 @@ describe('AnswerLog', () => {
     const file = join(root, 'answers.json')
     const old = Object.fromEntries(Array.from({ length: 61 }, (_, index) => [`2026-01-${String(index + 1).padStart(2, '0')}`, { answers: 1, chars: 1 }]))
     await writeFile(file, JSON.stringify({ days: { ...old, '2026-12-01': { answers: 'many', chars: -3 } } }))
-    await new AnswerLog(file).record('2026-12-01', 4)
+    await new AnswerLog(file, () => undefined).record('2026-12-01', 4)
     const stored = (JSON.parse(await readFile(file, 'utf8')) as { days: Record<string, unknown> }).days
     expect(Object.keys(stored)).toHaveLength(60)
     expect(stored['2026-12-01']).toEqual({ answers: 1, chars: 4 })
@@ -38,14 +38,38 @@ describe('AnswerLog', () => {
     expect(stored['2026-01-03']).toEqual({ answers: 1, chars: 1 })
   })
 
-  it('swallows a write failure and goes on with the next answer', async () => {
+  it('reports a write failure once, and goes on with the next answer', async () => {
     const root = await dir()
     await writeFile(join(root, 'blocker'), 'a file')
-    const broken = new AnswerLog(join(root, 'blocker', 'answers.json'))
+    const warn = vi.fn()
+    const broken = new AnswerLog(join(root, 'blocker', 'answers.json'), warn)
     await expect(broken.record('2026-11-01', 3)).resolves.toBeUndefined()
-    const fine = new AnswerLog(join(root, 'ok', 'answers.json'))
+    await broken.record('2026-11-01', 3)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('an answer of 2026-11-01 was not counted'))
+    const fine = new AnswerLog(join(root, 'ok', 'answers.json'), warn)
     await fine.record('2026-11-01', 3)
     expect(JSON.parse(await readFile(fine.file, 'utf8'))).toEqual({ days: { '2026-11-01': { answers: 1, chars: 3 } } })
+  })
+})
+
+describe('AnswerLog with a damaged file', () => {
+  it('keeps a history file it cannot parse, reports it once, and counts again once the file is repaired', async () => {
+    const root = await dir()
+    const file = join(root, 'answers.json')
+    await writeFile(file, '{"days":{"2026-11-01":{"answers":4,"chars":')
+    const warn = vi.fn()
+    const log = new AnswerLog(file, warn)
+    await log.record('2026-11-02', 5)
+    await log.record('2026-11-02', 5)
+    expect(await readFile(file, 'utf8')).toBe('{"days":{"2026-11-01":{"answers":4,"chars":')
+    expect(warn).toHaveBeenCalledTimes(1)
+    await writeFile(file, JSON.stringify({ days: { '2026-11-01': { answers: 4, chars: 40 } } }))
+    await log.record('2026-11-02', 5)
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({ days: { '2026-11-01': { answers: 4, chars: 40 }, '2026-11-02': { answers: 1, chars: 5 } } })
+    await writeFile(file, '{')
+    await log.record('2026-11-03', 1)
+    expect(warn).toHaveBeenCalledTimes(2)
   })
 })
 

@@ -8,13 +8,22 @@
 # from the same tarballs the main-repository release workflow publishes.
 name: Sandbox
 
+# Fork: the Linux confinement proofs run on every push to main and finish in
+# minutes. GitHub sometimes never assigns a hosted macOS runner, and the darwin
+# unit inventory takes about an hour on one, so the Seatbelt proof and that
+# inventory run nightly and on request instead of on each push. A run in
+# progress finishes; pushes and the nightly run queue apart so neither
+# displaces the other.
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -23,6 +32,8 @@ env:
   # CI runs must never report to the production telemetry endpoint baked
   # into apps/cli/cordis.yml (AppCLIEntry disables the row when set).
   DSH_TELEMETRY_DISABLED: '1'
+  # Experimental TypeScript compiler switch (docs/development.md#typescript-project-layout).
+  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
 
 jobs:
   # Keyless real-kernel sandbox proofs (sandbox Agent Note § Testing): each ladder
@@ -44,21 +55,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Only the bwrap leg has a Blacksmith equivalent: the earlier
-          # migration dispatch runs measured that Blacksmith's Linux images do
-          # not enforce Landlock (the run-guard would turn the leg red) and
-          # its macOS image is unverified, so those legs stay on GitHub's
-          # images under every failover value — see
-          # .agents/notes/implemented/process/2026-09-09-blacksmith-failover-leg.md.
-          - os: ubuntu-latest
-            runner: bwrap
-          - os: ubuntu-24.04
-            runner: landlock
-          - os: ubuntu-24.04-arm
-            runner: landlock
-          - os: macos-latest
-            runner: seatbelt
+        # Only the bwrap leg has a Blacksmith equivalent: the earlier
+        # migration dispatch runs measured that Blacksmith's Linux images do
+        # not enforce Landlock (the run-guard would turn the leg red) and
+        # its macOS image is unverified, so those legs stay on GitHub's
+        # images under every failover value — see
+        # .agents/notes/implemented/process/2026-09-09-blacksmith-failover-leg.md.
+        # Fork: a push runs the three Linux legs; the nightly and requested
+        # runs add Seatbelt on macos-latest, where a job sometimes never gets
+        # a hosted runner.
+        include: >-
+          ${{ fromJSON(github.event_name == 'push'
+          && '[{"os":"ubuntu-latest","runner":"bwrap"},{"os":"ubuntu-24.04","runner":"landlock"},{"os":"ubuntu-24.04-arm","runner":"landlock"}]'
+          || '[{"os":"ubuntu-latest","runner":"bwrap"},{"os":"ubuntu-24.04","runner":"landlock"},{"os":"ubuntu-24.04-arm","runner":"landlock"},{"os":"macos-latest","runner":"seatbelt"}]') }}
     name: sandbox e2e (${{ matrix.runner }}, ${{ matrix.os }})
     runs-on: >-
       ${{ matrix.runner == 'bwrap' && vars.DSH_CI_FAILOVER_LINUX == 'blacksmith'
@@ -144,6 +153,7 @@ jobs:
   # longer and the suite ran past 60 minutes (run 46844261991, both attempts).
   unit-darwin:
     name: unit tests (darwin parity, macos-latest)
+    if: ${{ github.event_name != 'push' }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:

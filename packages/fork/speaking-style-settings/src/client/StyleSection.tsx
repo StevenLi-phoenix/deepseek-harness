@@ -8,7 +8,7 @@
  * page is visible. Every edit shows on the page at once and is replaced by the Host's answer.
  */
 
-import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
+import { isBusy, startPolling } from '@deepseek-ai/dsh-settings-kit/client'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -318,7 +318,9 @@ export function StyleSection({ useStyle, refresh, edit, collect, renderFactorySl
   const state = useStyle(value => value)
   useEffect(() => startPolling(refresh, POLL_INTERVAL_MS), [refresh])
   const translate = t as Translate
-  const { panel } = state
+  const panel = state.data
+  const saving = isBusy(state)
+  const error = state.notice?.code ?? null
   const runId = useId()
 
   const status = panel === null
@@ -339,7 +341,7 @@ export function StyleSection({ useStyle, refresh, edit, collect, renderFactorySl
   const persona = active.length + panel.notes.length + (panel.cards.at(-1)?.card ? 1 : 0)
   const tone = !panel.enabled ? 'off' : persona === 0 ? 'empty' : 'on'
   const filtered = Object.entries(panel.lastRun?.filtered ?? {}).filter(([, count]) => count > 0).toSorted((a, b) => b[1] - a[1])
-  const busy = state.saving || panel.running
+  const busy = saving || panel.running
 
   return (
     <section className={css.section} aria-label={translate('title')} data-stale={state.stale ? '' : undefined}>
@@ -362,7 +364,7 @@ export function StyleSection({ useStyle, refresh, edit, collect, renderFactorySl
           </div>
         </div>
       </div>
-      {state.error === null ? null : <p className={css.notice} role="alert">{translate(`error.${state.error === 'not_found' || state.error === 'network' || state.error === 'current_version' ? state.error : 'invalid_input'}`)}</p>}
+      {error === null ? null : <p className={css.notice} role="alert">{translate(`error.${error === 'not_found' || error === 'network' || error === 'current_version' ? error : 'invalid_input'}`)}</p>}
       {pending.length === 0
         ? null
         : (
@@ -370,7 +372,7 @@ export function StyleSection({ useStyle, refresh, edit, collect, renderFactorySl
             {pending.map(sample => <SampleRow key={sample.id} sample={sample} translate={translate} edit={edit} pending />)}
           </Column>
         )}
-      <CardSection panel={panel} translate={translate} edit={edit} saving={state.saving} />
+      <CardSection panel={panel} translate={translate} edit={edit} saving={saving} />
       <div className={css.columns}>
         <Column
           title={`${translate('col.traits', { count: traits.length, max: panel.limits.maxTraits })}${panel.parts.traits ? '' : ` ${translate('part.off')}`}`}

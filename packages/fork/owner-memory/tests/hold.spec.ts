@@ -7,7 +7,8 @@ import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { UNTRUSTED_REQUEST_PREFIX } from '@deepseek-ai/dsh-turn-taint/src/origin.ts'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -49,7 +50,7 @@ function agentOn(session: Session): Agent {
 
 /** A chat Session whose open turn began with `inputs` and in which `tools` already ran. */
 function turn(inputs: Source[], tools: string[] = [], id = 'chat'): Agent {
-  const session = Session.create(SessionId(id))
+  const session = memorySession(SessionId(id))
   session.append('turn/start', { turn: 1 })
   for (const source of inputs) session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source }), { surfaceOp: 'append' })
   for (const name of tools) session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(`${name}-0`), name, arguments: '{}' })

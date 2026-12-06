@@ -10,7 +10,7 @@ interface Registration {
 
 interface Face {
   hooks: {
-    qq: { getSnapshot: () => { panel: unknown; stale: boolean; codeDeclined: boolean; codeRequested: boolean } }
+    qq: { getSnapshot: () => { data: unknown; stale: boolean; notice: unknown; busy: Record<string, true> } }
     groupsForm: unknown
   }
   refresh: () => void
@@ -85,7 +85,7 @@ describe('qq-login browser entry', () => {
     apply(ctx as never)
     const face = registered[0]!.options.inject() as Face
     face.refresh()
-    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().panel).not.toBeNull() })
+    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().data).not.toBeNull() })
     expect(calls[0]).toEqual([QQ_ROUTE, { credentials: 'same-origin', cache: 'no-store' }])
     expect((registered[0]!.options.inject() as Face).hooks.qq).toBe(face.hooks.qq)
   })
@@ -99,7 +99,7 @@ describe('qq-login browser entry', () => {
     const face = registered[0]!.options.inject() as Face
     face.refresh()
     await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().stale).toBe(true) })
-    expect(face.hooks.qq.getSnapshot().panel).toBeNull()
+    expect(face.hooks.qq.getSnapshot().data).toBeNull()
   })
 
   it('asks the refresh route with a POST when a fresh code is wanted, and reads the verdict', async () => {
@@ -114,9 +114,9 @@ describe('qq-login browser entry', () => {
     const face = registered[0]!.options.inject() as Face
     face.renewCode()
     await vi.waitFor(() => { expect(calls).toHaveLength(1) })
-    expect(calls[0]).toEqual([QQ_REFRESH_ROUTE, { method: 'POST', credentials: 'same-origin', cache: 'no-store' }])
-    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().panel).not.toBeNull() })
-    expect(face.hooks.qq.getSnapshot().codeDeclined).toBe(false)
+    expect(calls[0]).toEqual([QQ_REFRESH_ROUTE, { credentials: 'same-origin', cache: 'no-store', method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }])
+    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().data).not.toBeNull() })
+    expect(face.hooks.qq.getSnapshot().notice).toBeNull()
   })
 
   it('treats a refresh answer without a verdict as not refreshed', async () => {
@@ -126,8 +126,8 @@ describe('qq-login browser entry', () => {
     apply(ctx as never)
     const face = registered[0]!.options.inject() as Face
     face.renewCode()
-    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().panel).not.toBeNull() })
-    expect(face.hooks.qq.getSnapshot().codeDeclined).toBe(true)
+    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().data).not.toBeNull() })
+    expect(face.hooks.qq.getSnapshot().notice).not.toBeNull()
   })
 
   it('says the fresh code was declined when the refresh route answers an error', async () => {
@@ -138,8 +138,8 @@ describe('qq-login browser entry', () => {
     apply(ctx as never)
     const face = registered[0]!.options.inject() as Face
     face.renewCode()
-    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().codeDeclined).toBe(true) })
-    expect(face.hooks.qq.getSnapshot().codeRequested).toBe(false)
+    await vi.waitFor(() => { expect(face.hooks.qq.getSnapshot().notice).not.toBeNull() })
+    expect(face.hooks.qq.getSnapshot().busy).toEqual({})
   })
 
   it('writes the list through the form: adds a valid number, refuses a bad one, removes by exact number', async () => {

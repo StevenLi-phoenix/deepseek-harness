@@ -31,7 +31,10 @@ export const runProgram: Run = (file, args) => new Promise((resolve) => {
 
 /** Settings for a `Spawner`: tmux and launcher paths, working directory, model, session cap, and an optional `Run` override. */
 export interface SpawnOptions {
+  /** tmux: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /** The only `PATH` tmux and its sessions get. */
+  commandPath: string
   /** The launcher that sets HOME and the token, then execs Claude Code. */
   command: string
   workDir: string
@@ -54,12 +57,20 @@ function shellQuote(text: string): string {
 export class Spawner {
   private readonly run: Run
 
+  /**
+   * @param o - tmux, its search path, the launcher, and the session limits.
+   * @throws Error - when a `commandPath` entry or a `tmux` path is relative: either would resolve against the Host's working directory.
+   */
   constructor(private readonly o: SpawnOptions) {
+    for (const dir of o.commandPath.split(':')) {
+      if (!dir.startsWith('/')) throw new Error(`cc-bridge: commandPath entry ${JSON.stringify(dir)} must be an absolute directory`)
+    }
+    if (o.tmux.includes('/') && !o.tmux.startsWith('/')) throw new Error(`cc-bridge: tmux ${JSON.stringify(o.tmux)} must be an absolute path or a bare name`)
     this.run = o.run ?? runProgram
   }
 
   private tmux(...args: string[]): Promise<RunResult> {
-    return this.run('/usr/bin/env', ['-i', `HOME=${this.o.home}`, 'PATH=/opt/homebrew/bin:/usr/bin:/bin', 'LANG=en_US.UTF-8', 'TERM=xterm-256color', this.o.tmux, '-L', SOCKET, ...args])
+    return this.run('/usr/bin/env', ['-i', `HOME=${this.o.home}`, `PATH=${this.o.commandPath}`, 'LANG=en_US.UTF-8', 'TERM=xterm-256color', this.o.tmux, '-L', SOCKET, ...args])
   }
 
   /**

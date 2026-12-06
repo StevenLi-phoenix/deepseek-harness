@@ -42,7 +42,7 @@ The feiyu key goes into `$DSH_HOME/.env` as `FEIYU_API_KEY` (restart after chang
 | `tts.provider` / `tts.fallback` | `feiyu` / `none` | First provider and the one tried after it fails (`none` stops after one). The Mac mini TTS service (`mac-mini`) was stopped on 2026-10-31, so nothing falls back to it |
 | `tts.format` | `mp3` | `mp3` converts with ffmpeg (`tts.ffmpegPath`, default `/opt/homebrew/bin/ffmpeg`) and delivers the WAV when that fails |
 | `tts.maxChars` | `200` | Longest text; longer text is refused so the agent splits it (feiyu needs 6-8 s per sentence once loaded) |
-| `tts.cache` | `true` | A text spoken before reuses its file (until `keepDays` removes it) instead of calling a service again; a changed voice setting takes effect once the old file is gone or with `false` |
+| `tts.cache` | `true` | A text spoken before reuses its file (until `keepDays` removes it) instead of calling a service again (with `mp3` set, a WAV that a failed conversion delivered counts); a changed voice setting takes effect once the old file is gone or with `false` |
 | `tts.retries` / `tts.retryDelayMs` | `2` / `1000` | Extra attempts of one HTTP call; 429, 5xx, timeouts, and network errors retry, other 4xx fail at once |
 | `tts.feiyu.*` | laptop `http://100.117.175.117:19880`, voice `feiyu`, style `cute` | `timeoutMs` 30 s per call, `jobTimeoutMs` 180 s per job (the first request after idle loads the model, about 45 s), `pollMs` 2 s |
 | `tts.macMini.*` | `http://127.0.0.1:8098`, speaker `vivian`, `Chinese` | Used only when `mac-mini` is selected; `timeoutMs` 240 s. Retired 2026-10-31 |

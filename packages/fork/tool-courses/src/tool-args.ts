@@ -1,6 +1,7 @@
 /** Small helpers the course tools share: model-supplied arguments, and the text of a failure. */
 
 import { CoursesApiError } from '@deepseek-ai/dsh-courses'
+import { errorText as messageOf } from '@deepseek-ai/dsh-service-kit'
 
 /** A tool problem the model should read, not a crash. */
 export class ToolProblem extends Error {}
@@ -13,7 +14,7 @@ export class ToolProblem extends Error {}
 export function errorText(error: unknown): string {
   if (error instanceof CoursesApiError && error.failure === 'not-configured') return 'The course records are not reachable: the courses token is not configured. Tell the owner; do not retry.'
   if (error instanceof CoursesApiError && error.failure === 'auth') return 'The courses service refused the token. Tell the owner; do not retry.'
-  return error instanceof Error ? error.message : String(error)
+  return messageOf(error)
 }
 
 /**

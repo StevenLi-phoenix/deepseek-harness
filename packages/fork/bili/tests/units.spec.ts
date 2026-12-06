@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HotStore } from '../src/hot.ts'
 import { ManageClient, ManageError, type ManageHooks } from '../src/manage.ts'
 import { ManageSettings, type SettingsHooks } from '../src/settings.ts'
-import { dayKey, formatStamp, isTimeZone } from '../src/time.ts'
+import { dayKey, formatStamp } from '../src/time.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -16,11 +16,6 @@ describe('time zones', () => {
     expect(dayKey(ms, 'America/New_York')).toBe('2026-10-22')
     expect(dayKey(ms, 'Asia/Shanghai')).toBe('2026-10-23')
     expect(formatStamp(ms, 'Asia/Shanghai')).toBe('Fri 2026-10-23 11:41')
-  })
-
-  it('knows a zone from a name the runtime refuses', () => {
-    expect(isTimeZone('Asia/Shanghai')).toBe(true)
-    expect(isTimeZone('Mars/Olympus')).toBe(false)
   })
 })
 

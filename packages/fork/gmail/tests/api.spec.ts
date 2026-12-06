@@ -17,7 +17,7 @@ function urlOf(input: RequestInfo | URL): string {
 function client(answers: Answer[], extra: { timeoutMs?: number; retryDelaysMs?: number[] } = {}) {
   const calls: Call[] = []
   const tokens: boolean[] = []
-  const sleep = vi.fn(async (_ms: number) => undefined)
+  const sleep = vi.fn(async (_ms: number, _signal: AbortSignal) => undefined)
   const api = new GmailApi({
     timeoutMs: extra.timeoutMs ?? 5000,
     accessToken: async (fresh) => {
@@ -242,7 +242,7 @@ describe('rate limits and retries', () => {
     const { api, calls, sleep } = client([limited(), limited(), limited()])
     expect(await failure(api.send('raw'))).toMatchObject({ failure: 'rate', status: 429 })
     expect(calls).toHaveLength(3)
-    expect(sleep.mock.calls).toEqual([[10], [20]])
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([10, 20])
   })
 
   it('retries a 403 that names a rate limit, by reason or by status', async () => {
@@ -250,7 +250,7 @@ describe('rate limits and retries', () => {
       const { api, calls, sleep } = client([googleError(403, error), ok(PROFILE)])
       expect(await api.profile()).toEqual(PROFILE)
       expect(calls).toHaveLength(2)
-      expect(sleep.mock.calls).toEqual([[10]])
+      expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([10])
     }
   })
 
@@ -258,7 +258,7 @@ describe('rate limits and retries', () => {
     const { api, calls, sleep } = client([googleError(503, { message: 'Backend Error' }), new Error('socket hang up'), ok(PROFILE)])
     expect(await api.profile()).toEqual(PROFILE)
     expect(calls).toHaveLength(3)
-    expect(sleep.mock.calls).toEqual([[10], [20]])
+    expect(sleep.mock.calls.map(([ms]) => ms)).toEqual([10, 20])
     const upload = client([googleError(500, {}), ok({ id: 'd1' })])
     expect(await upload.api.updateDraft('d1', 'raw')).toEqual({ id: 'd1' })
     expect(upload.calls).toHaveLength(2)
@@ -314,6 +314,29 @@ describe('error answers', () => {
     const { api } = client([googleError(400, {}), googleError(400, { errors: [{}], message: 'Invalid label' })])
     expect(await failure(api.labels())).toMatchObject({ failure: 'http', message: 'Gmail GET /labels failed with HTTP 400' })
     expect(await failure(api.labels())).toMatchObject({ failure: 'http', message: 'Gmail GET /labels failed with HTTP 400: Invalid label' })
+  })
+})
+
+describe('an aborted call', () => {
+  it('stops waiting out a retry pause at once, for a 429 and for a broken connection', async () => {
+    vi.useFakeTimers()
+    for (const first of [googleError(429, { status: 'RESOURCE_EXHAUSTED' }), new Error('socket hang up')]) {
+      const answers = [first, ok(PROFILE)]
+      const fetchImpl = vi.fn(async () => {
+        const next = answers.shift() ?? ok(PROFILE)
+        if (next instanceof Error) throw next
+        return next
+      })
+      const api = new GmailApi({ timeoutMs: 5000, accessToken: async () => 'token', fetch: fetchImpl })
+      const controller = new AbortController()
+      const listing = api.listMessages('in:inbox', 5, controller.signal)
+      const settled = expect(listing).rejects.toThrow('stop')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      controller.abort(new Error('stop'))
+      await settled
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+    }
   })
 })
 

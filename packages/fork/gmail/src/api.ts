@@ -7,6 +7,7 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { errorText, pause } from '@deepseek-ai/dsh-service-kit'
 import { z } from 'zod'
 import { gmailMessageSchema, type GmailMessage } from './message.ts'
 
@@ -39,8 +40,8 @@ export interface GmailApiOptions {
   readonly accessToken: (fresh: boolean) => Promise<string>
   /** Fetch implementation; tests replace it. */
   readonly fetch?: typeof fetch | undefined
-  /** Pause between retries; tests replace it. */
-  readonly sleep?: ((ms: number) => Promise<void>) | undefined
+  /** Pause between retries; it settles early when the signal aborts. Tests replace it. */
+  readonly sleep?: ((ms: number, signal: AbortSignal) => Promise<void>) | undefined
   /** Pauses before each retry of a 429 or a repeatable failure. */
   readonly retryDelaysMs?: readonly number[] | undefined
 }
@@ -64,6 +65,8 @@ interface RequestSpec {
 const MAX_ERROR_CHARS = 300
 /** Default pauses before retries. */
 const RETRY_DELAYS_MS: readonly number[] = [1000, 3000]
+/** Stands in for the caller's signal when the call has none, so every retry pause is abortable. */
+const NEVER_ABORTED: AbortSignal = new AbortController().signal
 
 const googleErrorSchema = z.object({
   error: z.object({
@@ -128,13 +131,13 @@ function isRateReason(reason: string): boolean {
 /** The Gmail API of one account. */
 export class GmailApi {
   private readonly fetchImpl: typeof fetch
-  private readonly sleep: (ms: number) => Promise<void>
+  private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
   private readonly delays: readonly number[]
 
   /** @param options - timeout, token source, and test seams. */
   constructor(private readonly options: GmailApiOptions) {
     this.fetchImpl = options.fetch ?? ((...args) => fetch(...args))
-    this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+    this.sleep = options.sleep ?? pause
     this.delays = options.retryDelaysMs ?? RETRY_DELAYS_MS
   }
 
@@ -180,6 +183,7 @@ export class GmailApi {
   private async request(spec: RequestSpec): Promise<unknown> {
     const url = this.url(spec)
     const { body, type } = GmailApi.body(spec)
+    const callerSignal = spec.signal ?? NEVER_ABORTED
     let freshToken = false
     let retries = 0
     for (;;) {
@@ -201,12 +205,12 @@ export class GmailApi {
         const delay = spec.repeatable ? this.delays[retries] : undefined
         if (delay !== undefined) {
           retries++
-          await this.sleep(delay)
+          await this.sleep(delay, callerSignal)
           continue
         }
         throw new GmailApiError(failure, failure === 'timeout'
           ? `Gmail did not answer within ${this.options.timeoutMs} ms`
-          : `Gmail could not be reached (${error instanceof Error ? error.message : String(error)})`)
+          : `Gmail could not be reached (${errorText(error)})`)
       }
       const text = await response.text()
       let parsed: unknown
@@ -225,7 +229,7 @@ export class GmailApi {
       const delay = rate || (response.status >= 500 && spec.repeatable) ? this.delays[retries] : undefined
       if (delay !== undefined) {
         retries++
-        await this.sleep(delay)
+        await this.sleep(delay, callerSignal)
         continue
       }
       const failure: GmailApiFailure = rate ? 'rate' : response.status === 401 || response.status === 403 ? 'auth' : response.status === 404 ? 'not-found' : 'http'

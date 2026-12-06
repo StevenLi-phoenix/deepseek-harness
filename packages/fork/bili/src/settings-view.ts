@@ -4,8 +4,9 @@
  * share. With the manage token the status comes from the management read; without it, from the
  * agent's own token, read-only.
  */
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import { errorText, type ServiceStatus } from './client.ts'
+import type { ServiceStatus } from './client.ts'
 import type { ManageGate } from './manage.ts'
 import type { ManageSettings, ManageSnapshot } from './settings.ts'
 import type { DailyShare } from './share.ts'

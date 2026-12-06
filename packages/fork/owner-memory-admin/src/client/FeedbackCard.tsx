@@ -3,13 +3,14 @@
  * read as examples of tone. The owner can add one by hand or remove one.
  */
 
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import type { FeedbackView } from '../view.ts'
 import type { MemoryActions, MemoryState } from './memory.ts'
 import { Button, Card, Tag, when, type Translate } from './parts.tsx'
 import css from './Memory.module.css'
 
 function Verdict({ item, busy, actions, t }: { item: FeedbackView; busy: boolean; actions: MemoryActions; t: Translate }): ReactNode {
+  const forget = useCallback(() => { void actions.feedbackForget(item.id) }, [actions, item.id])
   return (
     <li className={css.item} data-feedback={item.id}>
       <div className={css.itemHead}>
@@ -21,7 +22,7 @@ function Verdict({ item, busy, actions, t }: { item: FeedbackView; busy: boolean
       <p className={css.text}>{item.text}</p>
       {item.note === undefined ? null : <p className={css.sub}>{item.note}</p>}
       <div className={css.actions}>
-        <Button busy={busy} onClick={() => { void actions.feedbackForget(item.id) }}>{t('feedback.remove')}</Button>
+        <Button busy={busy} onClick={forget}>{t('feedback.remove')}</Button>
       </div>
     </li>
   )
@@ -34,14 +35,15 @@ function AddForm({ actions, close, t }: { actions: MemoryActions; close: () => v
   const [text, setText] = useState('')
   const [note, setNote] = useState('')
   const [saving, setSaving] = useState(false)
-  const save = async (): Promise<void> => {
+  const save = useCallback((): void => {
     setSaving(true)
-    const ok = await actions.feedbackAdd({
+    void actions.feedbackAdd({
       action: 'feedback.add', scope, verdict, kind, text: text.trim(), ...note.trim() === '' ? {} : { note: note.trim() },
+    }).then((ok) => {
+      setSaving(false)
+      if (ok) close()
     })
-    setSaving(false)
-    if (ok) close()
-  }
+  }, [actions, scope, verdict, kind, text, note, close])
   return (
     <div className={css.form}>
       <div className={css.formRow}>
@@ -61,7 +63,7 @@ function AddForm({ actions, close, t }: { actions: MemoryActions; close: () => v
       <textarea className={css.input} rows={3} maxLength={300} placeholder={t('feedback.text')} aria-label={t('feedback.text')} value={text} onChange={(event) => { setText(event.target.value) }} />
       <input className={css.input} maxLength={200} placeholder={t('feedback.note')} aria-label={t('feedback.note')} value={note} onChange={(event) => { setNote(event.target.value) }} />
       <div className={css.actions}>
-        <Button kind="primary" busy={saving} disabled={text.trim() === ''} onClick={() => { void save() }}>{t('feedback.save')}</Button>
+        <Button kind="primary" busy={saving} disabled={text.trim() === ''} onClick={save}>{t('feedback.save')}</Button>
         <Button disabled={saving} onClick={close}>{t('feedback.cancel')}</Button>
       </div>
     </div>
@@ -75,6 +77,8 @@ function AddForm({ actions, close, t }: { actions: MemoryActions; close: () => v
 export function FeedbackCard({ state, actions, t }: { state: MemoryState; actions: MemoryActions; t: Translate }): ReactNode {
   const [adding, setAdding] = useState(false)
   const items = state.view?.feedback ?? []
+  const closeAdd = useCallback(() => { setAdding(false) }, [])
+  const openAdd = useCallback(() => { setAdding(true) }, [])
   return (
     <Card title={t('feedback.title')} id="feedback" {...items.length === 0 ? {} : { meta: t('pending.count', { count: items.length }) }}>
       <p className={css.sub}>{t('feedback.hint')}</p>
@@ -86,8 +90,8 @@ export function FeedbackCard({ state, actions, t }: { state: MemoryState; action
           </ul>
         )}
       {adding
-        ? <AddForm actions={actions} close={() => { setAdding(false) }} t={t} />
-        : <div className={css.actions}><Button onClick={() => { setAdding(true) }}>{t('feedback.add')}</Button></div>}
+        ? <AddForm actions={actions} close={closeAdd} t={t} />
+        : <div className={css.actions}><Button onClick={openAdd}>{t('feedback.add')}</Button></div>}
     </Card>
   )
 }

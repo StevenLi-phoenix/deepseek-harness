@@ -23,6 +23,10 @@ echo "upgrade: building $SHA"
 node "$ROOT/fork/deploy/check-owner-names.mjs" --self-test
 node "$ROOT/fork/deploy/check-owner-names.mjs"
 pnpm install --frozen-lockfile
+# A row in the owner's profile patch replaces a bundle's whole config, so a bundle value it leaves out never runs; say
+# which, in the upgrade log, before the build (2026-12-04: the bundle's 20-tab cap sat behind the owner's 12 all night).
+node "$ROOT/fork/deploy/check-profile-shadow.mjs" --self-test
+node "$ROOT/fork/deploy/check-profile-shadow.mjs"
 # The mini has 16 GB shared with the running DSH, its browser and the digest model. Ten parallel build workers (one per
 # core, the local default) took about 9 GB and, with the digest model, pushed it into swap (2026-11-30). DSH_BUILD_WORKERS
 # caps the build gates and the Vitest forks; a build takes longer, the running service keeps its memory.
@@ -43,6 +47,7 @@ elif [ ! -d "$DIST/dsh" ]; then
   mv "$DIST/dsh.partial" "$DIST/dsh"
 fi
 "$ROOT/fork/deploy/check-prune-builds.sh"
+"$ROOT/fork/deploy/check-journal-gate.sh"
 # Only this commit's tarballs stay: every deploy adds a directory, and any commit rebuilds from git.
 "$ROOT/fork/deploy/prune-builds.sh" --dist "${DIST%/*}" "$SHA"
 if [ -z "$BUILD_ONLY" ]; then

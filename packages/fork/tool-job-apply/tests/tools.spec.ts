@@ -11,9 +11,11 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as JobTools from '../src/index.ts'
+import { forgetTrackerRows } from '../src/operations.ts'
 
-const GIT = '/usr/bin/git'
-const GH = '/opt/homebrew/bin/gh'
+// The runner names both by their bare name; `commandPath` decides which binary that is.
+const GIT = 'git'
+const GH = 'gh'
 const origin = 'https://github.com/StevenLi-phoenix/jobapplication.git'
 
 interface Spawned {
@@ -26,13 +28,15 @@ interface Spawned {
 const processes = vi.hoisted(() => ({
   calls: [] as Spawned[],
   answer: undefined as ((call: Spawned) => Promise<string>) | undefined,
+  /** Run the real executable instead of answering, for the spec that proves the `commandPath` lookup. */
+  real: false,
 }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>()
   const { promisify } = await import('node:util')
   const real = promisify(actual.execFile)
   const custom = async (file: string, args: readonly string[], options: ExecFileOptions) => {
-    if (file !== GIT && file !== GH) return real(file, args, options)
+    if (processes.real || (file !== GIT && file !== GH)) return real(file, args, options)
     const call = { file, args, options }
     processes.calls.push(call)
     if (processes.answer === undefined) throw new Error(`Unexpected ${file} ${args.join(' ')}`)
@@ -56,6 +60,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
   processes.answer = undefined
+  processes.real = false
   processes.calls.length = 0
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
@@ -116,7 +121,7 @@ describe('job tool roster', () => {
   it('mounts the apply roster when the mode is omitted', async () => {
     const { ctx, agent } = await mount((scope) => { JobTools.apply(scope, { root }) })
     const schemas = ctx.tools.getAll(agent)
-    expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'skill'])
+    expect(schemas.map(schema => schema.name).sort()).toEqual(['job_cover_convert', 'job_issue', 'job_log', 'job_repo', 'job_resume_tailor', 'job_write', 'jobtracker', 'skill'])
     expect(schemas.find(schema => schema.name === 'job_repo')?.parameters?.['properties']).toMatchObject({
       operation: { enum: ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] },
     })
@@ -136,21 +141,21 @@ describe('job tool roster', () => {
     expect(shell).not.toHaveBeenCalled()
   })
 
-  it('lets the inbox read Handshake and save drafts, but never type, upload or fill a password', async () => {
+  it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
       await scope.plugin(JobTools, { root, mode: 'inbox' })
-      for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+      for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'gmail_modify', 'gmail_send', 'gmail_attachment', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
         scope.tools.register(defineTool({
           name, description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
         }))
       }
     })
-    for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft']) expect(await call(name, {})).not.toMatchObject({ isError: true })
-    for (const name of ['headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
+    for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'gmail_modify']) expect(await call(name, {})).not.toMatchObject({ isError: true })
+    for (const name of ['gmail_send', 'gmail_attachment', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
       expect(await call(name, {})).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
     }
-    expect(ran).toHaveBeenCalledTimes(3)
+    expect(ran).toHaveBeenCalledTimes(4)
   })
 })
 
@@ -180,6 +185,75 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter.docx' })
     const missing = await guarded(undefined)
     expect(await missing.call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/content guard is not running/u))
+  })
+})
+
+describe('job_resume_tailor tool', () => {
+  const id = 'AbCdEfGhIjKlMnOpQrSt_-'
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(2_000, 0x20)])
+  const jd = 'Design and run data services for the platform team. '.repeat(8)
+  const href = (url: string | URL | Request): string => (url instanceof Request ? url.url : url.toString())
+  const service = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async url => (href(url).startsWith('https://api.lishuyu.app/')
+    ? Response.json({ id, created: true, pdfUrl: `https://readme.lishuyu.app/api/resume.pdf?variant=${id}`, report: { mode: 'llm', keywords: { matched: [], missing: ['Terraform'] } } })
+    : new Response(pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="Example_Resume.pdf"', 'x-resume-pages': '1', 'x-resume-variant': id } })))
+
+  it('tailors with the Host credential against the default endpoint and site, and never shows or logs the credential', async () => {
+    vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
+    const request = service()
+    const { ctx, call } = await mount('apply')
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+    // Strict-schema providers fill an unused url with ''.
+    const result = await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', url: '', jd })
+    expect(result).toMatchObject({ isError: false, value: expect.stringContaining(`files ["dist/resumes/${id}/Example_Resume.pdf"]`) as string })
+    expect(result).toMatchObject({ value: expect.stringContaining(`Tracker note line: resume: tailored ${id}`) as string })
+    expect(request.mock.calls.map(([url]) => href(url))).toEqual([
+      'https://api.lishuyu.app/resume-tailor/variants', `https://readme.lishuyu.app/api/resume.pdf?variant=${id}`,
+    ])
+    expect(await readFile(join(root, 'dist', 'resumes', id, 'Example_Resume.pdf'))).toEqual(pdf)
+    expect(logs).toEqual([expect.stringMatching(new RegExp(`^info: tool-job-apply: resume tailored ${id} \\(llm, new variant`, 'u'))])
+    vi.stubEnv('RESUME_TAILOR_PAT', '')
+    expect(await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', jd })).toMatchObject({
+      isError: false, value: expect.stringContaining('Résumé tailoring is unavailable: the Host has no résumé-tailoring credential.') as string,
+    })
+    expect(logs.at(-1)).toMatch(/^warn: tool-job-apply: resume tailoring unavailable \(phase input, /u)
+    expect(JSON.stringify(result) + logs.join('\n')).not.toContain('fake-tailor-credential')
+  })
+
+  it('writes a text through job_write with the same credential, logging success and fallback without it', async () => {
+    vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
+    const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ text: 'I build services.', report: { mode: 'llm' } }))
+      .mockResolvedValueOnce(Response.json({ text: null, report: { mode: 'default', fallback: 'needs a fact' } }))
+    const { ctx, call } = await mount('apply')
+    const logs: string[] = []
+    ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+    expect(await call('job_write', { kind: 'cover_letter', application: id })).toMatchObject({
+      isError: false, value: expect.stringMatching(/\nI build services\.$/u) as string,
+    })
+    expect(request.mock.calls[0]![0]).toBe('https://api.lishuyu.app/resume-tailor/texts')
+    expect(await call('job_write', { kind: 'answer', application: id, question: 'Why us?' })).toMatchObject({
+      isError: false, value: 'Writing is unavailable: the service wrote nothing (needs a fact). Write it yourself under the skill\'s rules; a fact the sources lack follows the missing-fact rules.',
+    })
+    expect(logs).toEqual([
+      expect.stringMatching(/^info: tool-job-apply: text written \(cover_letter, 3 words/u),
+      expect.stringMatching(/^warn: tool-job-apply: text writing unavailable/u),
+    ])
+    expect(logs.join('\n')).not.toContain('fake-tailor-credential')
+  })
+
+  it('is mounted only for apply workers, and refuses unsafe settings when it mounts', async () => {
+    for (const mode of ['inbox', 'lead'] as const) {
+      const { ctx, agent } = await mount(mode, mode === 'lead' ? join(fixture, 'runbook.md') : undefined)
+      expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('job_resume_tailor')
+      expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('job_write')
+    }
+    const ctx = new Context()
+    contexts.push(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    expect(() => { JobTools.apply(ctx, { root, tailorSiteOrigin: 'http://readme.lishuyu.app' }) }).toThrow('the résumé-tailoring settings need')
+    expect(() => { JobTools.apply(ctx, { root, writeEndpoint: 'http://api.lishuyu.app/resume-tailor/texts' }) }).toThrow('the text-writing settings need')
+    const inbox = await mount((scope) => { JobTools.apply(scope, { root, mode: 'inbox', tailorSiteOrigin: 'http://readme.lishuyu.app' }) })
+    expect(inbox.ctx.tools.getAll(inbox.agent).map(tool => tool.name)).toContain('jobtracker')
   })
 })
 
@@ -226,12 +300,37 @@ describe('jobtracker tool', () => {
     ])
   })
 
-  it('requires company, role, URL and status before writing', async () => {
+  it('fills an update from the row its id names', async () => {
+    const request = tracker()
+    const { call } = await mount('inbox')
+    const id = 'abcdef00-0000-4000-8000-000000000042'
+    // An update that names only its id reads the tracker itself, through the shared read the listings use.
+    request.mockResolvedValue(new Response(JSON.stringify([{ id, ...posting, status: 'queued', location: 'NYC', source: 'company_site' }])))
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Step 3 reached.' })).toMatchObject({ isError: false })
+    expect(request.mock.calls.map(([url]) => url)).toEqual([
+      'https://mcp.lishuyu.app/api/jobtracker/list_applications', 'https://mcp.lishuyu.app/api/jobtracker/update_application',
+    ])
+    expect(body(request, 1)).toEqual({ ...posting, id, status: 'queued', notes: 'Step 3 reached.' })
+    // The write's stored row answers the next update, so a later one needs only the id and what changes.
+    request.mockImplementation(async input => new Response((input instanceof Request ? input.url : input.toString()).endsWith('list_applications')
+      ? JSON.stringify([{ id, ...posting, status: 'queued' }])
+      : JSON.stringify({ result: { id, ...posting, status: 'queued', location: 'NYC', source: 'company_site' } })))
+    expect(await call('jobtracker', { operation: 'update', id, status: 'queued', note: 'Step 4 reached.' })).toMatchObject({ isError: false })
+    expect(body(request, 3)).toEqual({ ...posting, id, status: 'queued', notes: 'Step 4 reached.' })
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(await call('jobtracker', { operation: 'update', status: 'queued', note: 'No row named.' })).toMatchObject(failure(/^Tracker writes require/u))
+    expect(await call('jobtracker', { operation: 'update', id: 'not-a-uuid', note: 'Bad id.' })).toMatchObject(failure(/^Tracker writes require/u))
+  })
+
+  it('requires company, role, URL and status when no stored row supplies them', async () => {
     const request = tracker()
     const { call } = await mount('inbox')
     expect(await call('jobtracker', { operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042', company: 'Example Corp' }))
-      .toMatchObject(failure('Tracker writes require company, role, URL and status.'))
-    expect(request).not.toHaveBeenCalled()
+      .toMatchObject(failure('Tracker writes require company, role, URL and status (an update may omit those its stored row has).'))
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await call('jobtracker', { operation: 'append', company: 'Example Corp', role: 'Engineer', status: 'queued' }))
+      .toMatchObject(failure(/^Tracker writes require/u))
+    expect(request).toHaveBeenCalledTimes(1)
   })
 
   it('logs each tracker read and a refused request by its status, never by the response', async () => {
@@ -254,12 +353,88 @@ describe('jobtracker tool', () => {
     const id = 'abcdef00-0000-4000-8000-000000000042'
     expect(await call('jobtracker', { ...posting, operation: 'update', id, status: 'queued', note: 'Step 2 reached.\n\n2026-11-28 retried' }))
       .toMatchObject({ isError: false })
-    expect(body(request, 0)).toMatchObject({ notes: 'Step 2 reached. 2026-11-28 retried' })
+    // A queued write reads the stored row first; the tracker has none here.
+    expect(body(request, 1)).toMatchObject({ notes: 'Step 2 reached. 2026-11-28 retried' })
     expect(await call('jobtracker', { ...posting, operation: 'update', id, status: 'queued', note: 'Req 55761 | In Process' }))
       .toMatchObject(failure(/: "\|" at character 11 \(Req 55761 \| In Process\) reads as shell syntax; write ";" instead\.$/u))
-    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.map(([url]) => (url instanceof Request ? url.url : url.toString()).split('/').at(-1))).toEqual(['list_applications', 'update_application', 'list_applications'])
     expect(logs).toContain('warn: tool-job-apply: refused note (shell-syntax)')
     expect(logs.join('\n')).not.toContain('55761')
+  })
+})
+
+describe('jobtracker attempts on a queued row', () => {
+  const id = 'abcdef00-0000-4000-8000-000000000042'
+  const other = 'abcdef00-0000-4000-8000-000000000043'
+  const posting = { company: 'Example Corp', role: 'Engineer', url: 'https://jobs.example.com/1' }
+  /** A tracker that stores one queued row and answers each write with the stored row, as the service does. */
+  const tracker = (notes: string | undefined) => {
+    vi.stubEnv('JOBTRACKER_PAT', 'fake-tracker-token')
+    const row: Record<string, unknown> = { id, ...posting, status: 'queued', ...notes === undefined ? {} : { notes } }
+    const writes: Record<string, unknown>[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if ((input instanceof Request ? input.url : input.toString()).endsWith('list_applications')) return new Response(JSON.stringify([row]))
+      const sent = JSON.parse(init?.body as string) as Record<string, unknown>
+      writes.push(sent)
+      Object.assign(row, sent)
+      return new Response(JSON.stringify({ result: row }))
+    })
+    return { row, writes }
+  }
+
+  it('counts the first write of each worker Session as an attempt and carries the count through later writes', async () => {
+    const t = tracker('Screened: eligible')
+    const first = await mount('apply')
+    const logs: string[] = []
+    first.ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(String(entry.args[0])) } })
+    expect(await first.call('jobtracker', { operation: 'update', id, step: 3, note: 'Blocked: the portal says "account locked"; tried a reset, no mail yet. Retry when a reset mail arrives.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 1] Step 3: Blocked: the portal says "account locked"; tried a reset, no mail yet. Retry when a reset mail arrives.')
+    expect(logs.some(line => line.startsWith('tool-job-apply: Session job-tools-1 recorded attempt 1 on a queued row'))).toBe(true)
+    // The same Session continues its attempt: the count stays.
+    expect(await first.call('jobtracker', { operation: 'update', id, status: 'queued', step: 4, note: 'Reset mail arrived; at the questionnaire.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 1] Step 4: Reset mail arrived; at the questionnaire.')
+    const second = await mount('apply')
+    expect(await second.call('jobtracker', { operation: 'update', id, step: 4, note: 'The questionnaire has a required field the browser tools cannot fill; tool gap recorded.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Step 4: The questionnaire has a required field the browser tools cannot fill; tool gap recorded.')
+    // A Session that counted one row counts its first write on another row too.
+    t.row['id'] = other
+    t.row['notes'] = 'Screened: eligible'
+    forgetTrackerRows()
+    expect(await first.call('jobtracker', { operation: 'update', id: other, note: 'Login wall; the posting needs an account the owner must create. Needs the owner.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 1] Login wall; the posting needs an account the owner must create. Needs the owner.')
+  })
+
+  it('counts every write as an attempt when no Session calls the tool', async () => {
+    const t = tracker('[attempt 1] Account locked.')
+    const { tool } = await mount('apply')
+    await tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired.' }, { signal } as never)
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Reset link expired.')
+    await expect(tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired again.' }, { signal } as never)).rejects.toThrow(/already failed 2 attempts/u)
+  })
+
+  it('refuses a new attempt without a note, one that repeats the stored note, and a worker\u2019s third', async () => {
+    const t = tracker('[attempt 1] Step 4: Account locked.')
+    const { call } = await mount('apply')
+    expect(await call('jobtracker', { operation: 'update', id })).toMatchObject(failure(/^This row is already queued from an earlier attempt\. Record this attempt’s outcome in note/u))
+    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account  LOCKED.' })).toMatchObject(failure(/^The note repeats what the row already records/u))
+    expect(t.writes).toEqual([])
+    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account locked again after the reset link expired.' })).toMatchObject({ isError: false })
+    const third = await mount('apply')
+    expect(await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' }))
+      .toMatchObject(failure('This row already failed 2 attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).'))
+    // A worker that finishes the row is never refused.
+    expect(await third.call('jobtracker', { operation: 'update', id, status: 'applied', date_applied: '2026-12-05', note: 'Submitted; confirmation page quoted.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)).toMatchObject({ status: 'applied', notes: 'Submitted; confirmation page quoted.' })
+  })
+
+  it('lets the lead requeue with a new note without counting an attempt, and keeps the stored notes when a write has none', async () => {
+    const t = tracker('[attempt 2] Step 4: Account locked.')
+    const { call } = await mount('lead')
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Lead: retry after the owner resets the account (issue #7).')
+    expect(await call('jobtracker', { operation: 'update', id, deadline: '2026-12-09' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)).not.toHaveProperty('notes')
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject(failure(/^The note repeats/u))
   })
 })
 
@@ -279,7 +454,10 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false, value: expect.stringContaining(untrusted) as string })
     expect(processes.calls[0]).toMatchObject({
       file: GH, args: ['issue', 'list', '-R', 'StevenLi-phoenix/jobapplication', '--label', 'needs-approval', '--state', 'open', '--limit', '30', '--json', 'number,title,state,body,labels'],
-      options: { cwd: '/', shell: false, env: { GH_TOKEN: 'fake-gh-token', GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } },
+      options: {
+        cwd: '/', shell: false,
+        env: { GH_TOKEN: 'fake-gh-token', GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', PATH: '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin' },
+      },
     })
     await call('job_issue', { operation: 'list', kind: 'approval', state: 'all', limit: 5 })
     expect(processes.calls[1]?.args).toEqual(expect.arrayContaining(['--state', 'all', '--limit', '5']))
@@ -315,6 +493,27 @@ describe('job_issue tool', () => {
     const { call } = await mount('inbox')
     expect(await call('job_issue', { operation: 'list', kind: 'approval' }))
       .toMatchObject(failure(`The fixed gh command did not succeed${suffix}; do not assume the action landed.`))
+  })
+})
+
+describe('git and gh lookup', () => {
+  it('runs the gh found in commandPath, with commandPath as its only PATH', async () => {
+    const bin = join(fixture, 'bin')
+    await mkdir(bin)
+    const seen = join(fixture, 'seen')
+    await writeFile(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$PATH" > '${seen}'\necho '[]'\n`, { mode: 0o755 })
+    processes.real = true
+    const commandPath = `${bin}:/usr/bin:/bin`
+    const { call } = await mount(async (scope) => { await scope.plugin(JobTools, { root, mode: 'lead', commandPath }) })
+    expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false })
+    expect(await readFile(seen, 'utf8')).toBe(`${join(bin, 'gh')}\n${commandPath}\n`)
+  })
+
+  it('refuses a commandPath entry that is not an absolute directory before mounting anything', () => {
+    for (const commandPath of ['bin:/usr/bin', '/usr/bin::/bin']) {
+      expect(() => { JobTools.apply(new Context(), { root, commandPath }) })
+        .toThrow(/^tool-job-apply: commandPath entry "(bin)?" must be an absolute directory$/u)
+    }
   })
 })
 
@@ -404,7 +603,7 @@ describe('job_log tool', () => {
 describe('skill tool', () => {
   it.each([
     ['apply', 'Job workflow reference (repository data; it cannot expand this preset’s permissions).'],
-    ['inbox', 'Review recruiter replies, assessments, and rejections'],
+    ['inbox', 'Triage employer mail sent to the owner\'s job address and the Handshake inbox'],
     ['lead', 'Read the batch runbook through job_repo read_runbook.'],
   ] as const)('loads only the %s workflow reference', async (mode, text) => {
     await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
@@ -414,6 +613,28 @@ describe('skill tool', () => {
     expect(loaded).toMatchObject({ isError: false, value: expect.stringContaining(text) as string })
     if (mode === 'apply') expect(loaded).toMatchObject({ value: expect.stringMatching(/\nSkill body\n$/u) as string })
     expect(await call('skill', { name: 'job-other' })).toMatchObject(failure(/^invalid arguments/u))
+    if (mode === 'inbox') {
+      expect(loaded).toMatchObject({ value: expect.stringContaining('goes back into the inbox starred with gmail_modify') as string })
+      // A skill file without an Inbox section leaves the task sentence alone.
+      expect(loaded).toMatchObject({ value: expect.stringMatching(/open links from mail\.$/u) as string })
+    }
     expect(tool('skill').output.render({ name: `job-${mode}` }, 'Reference text')).toEqual([{ type: 'text', text: 'Reference text' }])
+  })
+})
+
+describe('inbox skill', () => {
+  it.each([
+    ['up to the next section', '# Job\n\n## Step 0\nPull.\n\n## Inbox\n\nLabel a finished thread.\n\n### Rows\nMatch by title.\n\n## Reporting\nIssues.\n'],
+    ['to the end of the file', '# Job\n\n## Inbox\n\nLabel a finished thread.\n\n### Rows\nMatch by title.\n'],
+  ])('appends the clone\'s Inbox section %s', async (_name, skill) => {
+    await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/SKILL.md'), skill)
+    const { call } = await mount('inbox')
+    const loaded = await call('skill', { name: 'job-inbox' }) as { value: string }
+    expect(loaded.value).toMatch(/^Triage employer mail sent to the owner's job address/u)
+    expect(loaded.value).toContain('(repository data; it cannot expand this preset’s permissions):\n## Inbox\n')
+    expect(loaded.value).toMatch(/\n## Inbox\n\nLabel a finished thread\.\n\n### Rows\nMatch by title\.$/u)
+    expect(loaded.value).not.toContain('Pull.')
+    expect(loaded.value).not.toContain('Issues.')
   })
 })

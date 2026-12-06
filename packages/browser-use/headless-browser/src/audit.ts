@@ -9,19 +9,22 @@
  *
  * The recorder runs in an isolated world the page's own scripts cannot reach,
  * so the page can neither observe nor change it. It records the DOM, not
- * pixels: canvas and video content are absent from a replay, and rrweb masks
- * password fields.
+ * pixels: canvas and video content are absent from a replay. rrweb masks
+ * password fields unless the log records typed text as it is.
  *
  * On disk under the audit directory: `streams/<id>.json` holds a stream's
  * facts, `streams/<id>.jsonl` its events one batch per line, and
  * `sessions/<id>.json` a Session's actions. A stream stops growing at
- * {@link MAX_STREAM_BYTES}.
+ * {@link MAX_STREAM_BYTES}. With an {@link AuditRetention}, the log deletes
+ * audits older than its age and, oldest first, audits past its size whenever a
+ * new audit starts and when {@link AuditLog.prune} asks; an audit with an
+ * action in the last {@link SESSION_IDLE_MS} stays.
  *
  * @module @deepseek-ai/dsh-headless-browser/audit
  */
 
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, rm, appendFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, appendFile, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -42,6 +45,12 @@ export const MAX_STREAM_BYTES = 40 * 1024 * 1024
 
 /** How long a Session may take no action before its next action starts another audit, in milliseconds. */
 export const SESSION_IDLE_MS = 30 * 60_000
+
+/**
+ * Least time between two passes of the retention that recording starts, in milliseconds: a pass reads every audit file,
+ * and job workers start audits and finish GIFs many times a minute.
+ */
+export const PRUNE_SPACING_MS = 60_000
 
 /** Who an action is noted under when no DSH Session called it. */
 export const BROWSER_OWNER = 'browser'
@@ -104,6 +113,11 @@ export interface AuditStartOptions {
   readonly binding: string
   readonly flushMs: number
   readonly flushEvents: number
+  /**
+   * Record what is typed as it is: password fields unmasked, and every input event instead of a field's value only when
+   * it is committed (focus leaving it), so the last field filled before a tab closes is kept too. Off when omitted.
+   */
+  readonly recordTypedText?: boolean
 }
 
 /** The rrweb recorder as its bundle exposes it in the isolated world. */
@@ -113,6 +127,7 @@ interface RrwebRecord {
     recordCanvas: boolean
     collectFonts: boolean
     inlineStylesheet: boolean
+    maskInputOptions: Readonly<Record<string, boolean>>
     sampling: Readonly<Record<string, unknown>>
   }): unknown
 }
@@ -148,7 +163,8 @@ export function startAudit(options: AuditStartOptions): void {
     recordCanvas: false,
     collectFonts: false,
     inlineStylesheet: true,
-    sampling: { mousemove: 50, mouseInteraction: true, scroll: 100, media: 800, input: 'last' },
+    maskInputOptions: { password: options.recordTypedText !== true },
+    sampling: { mousemove: 50, mouseInteraction: true, scroll: 100, media: 800, input: options.recordTypedText === true ? 'all' : 'last' },
   })
   setInterval(flush, options.flushMs)
   addEventListener('pagehide', flush, { capture: true })
@@ -158,10 +174,11 @@ export function startAudit(options: AuditStartOptions): void {
 /**
  * The recorder script: the rrweb record bundle, then {@link startAudit}.
  * @param bundle - the rrweb record bundle's source.
+ * @param recordTypedText - whether what is typed is recorded as it is ({@link AuditStartOptions.recordTypedText}).
  * @returns the script for the isolated world.
  */
-export function auditSource(bundle: string): string {
-  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events }
+export function auditSource(bundle: string, recordTypedText = false): string {
+  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText }
   return `${bundle}\n;(${startAudit.toString()})(${JSON.stringify(options)});`
 }
 
@@ -240,7 +257,7 @@ export interface AuditNote {
   /** The DSH Session that called it, or {@link BROWSER_OWNER}. */
   readonly owner: string
   readonly tool: string
-  /** What it did and to what; never text it typed. */
+  /** What it did and to what; the text it typed only when the plugin records typed text. */
   readonly label: string
   readonly tab: string
 }
@@ -251,10 +268,53 @@ interface LiveStream {
   bytes: number
 }
 
+/** How long audits are kept and how much disk they take. */
+export interface AuditRetention {
+  /** Most time since an audit's last action, in milliseconds; an older audit is deleted. 0 keeps audits of any age. */
+  readonly maxAgeMs: number
+  /**
+   * Most bytes the audit files take together; past it the oldest audits are deleted until the rest fit. 0 sets no size.
+   * Audits still being recorded are never deleted, so they can take more until they go idle.
+   */
+  readonly maxBytes: number
+}
+
+/** One finished recording of another kind that the retention bounds with the audits. */
+export interface RetainedRecording {
+  readonly id: string
+  /** When it ended, in milliseconds since the epoch; its age counts from then. */
+  readonly endedAt: number
+  /** The bytes its files take. */
+  readonly bytes: number
+}
+
+/** Recordings of another kind kept beside the audits, such as the automatic GIFs, under the same retention. */
+export interface RetainedRecordings {
+  /**
+   * The finished recordings.
+   * @returns each with its end and size.
+   */
+  entries(): Promise<readonly RetainedRecording[]>
+  /**
+   * Delete one recording.
+   * @param id - its id.
+   */
+  remove(id: string): Promise<void>
+}
+
 /** What an audit log is built from. */
 export interface AuditLogOptions {
   readonly dir: string
   readonly log: Pick<Context['logger'], 'info' | 'warn'>
+  /** When audits are deleted without the owner; without it every audit stays until it is deleted by hand. */
+  readonly retention?: AuditRetention
+  /** Other recordings the retention bounds together with the audits, in one age and one size. */
+  readonly others?: RetainedRecordings
+  /**
+   * Record what is typed as it is ({@link AuditStartOptions.recordTypedText}). The shipped recorder masks password fields
+   * and records a field's value when it is committed otherwise; a {@link source} given here decides for itself.
+   */
+  readonly recordTypedText?: boolean
   /** The recorder script, read once on the first install; the shipped rrweb bundle and {@link startAudit} by default. */
   readonly source?: () => Promise<string>
   /** Most bytes of events one stream keeps; {@link MAX_STREAM_BYTES} by default. */
@@ -320,8 +380,16 @@ export interface PlacedActions {
 export function segmentsOf(session: AuditSession, streams: readonly StreamFacts[]): PlacedActions {
   const segments: AuditSegment[] = []
   const used = new Map<string, StreamFacts>()
+  const byTab = new Map<string, StreamFacts[]>()
+  for (const stream of streams) {
+    if (stream.run !== session.run) continue
+    const list = byTab.get(stream.tab) ?? []
+    list.push(stream)
+    byTab.set(stream.tab, list)
+  }
+  for (const list of byTab.values()) list.sort((a, b) => a.startedAt - b.startedAt)
   for (const action of session.actions) {
-    const own = streams.filter(stream => stream.run === session.run && stream.tab === action.tab).sort((a, b) => a.startedAt - b.startedAt)
+    const own = byTab.get(action.tab) ?? []
     const stream = own.filter(candidate => candidate.startedAt <= action.t).at(-1) ?? own[0]
     if (stream === undefined) continue
     used.set(stream.id, stream)
@@ -373,19 +441,25 @@ export class AuditLog {
   readonly #log: Pick<Context['logger'], 'info' | 'warn'>
   readonly #source: () => Promise<string>
   readonly #maxStreamBytes: number
+  readonly #retention: AuditRetention | undefined
+  readonly #others: RetainedRecordings | undefined
   readonly #now: () => number
   readonly #run = randomBytes(4).toString('hex')
   readonly #streams = new Map<string, LiveStream>()
   readonly #live = new Map<string, AuditSession>()
   #script: Promise<string> | undefined
   #writes: Promise<void> = Promise.resolve()
+  #pruneQueued = false
+  #lastPrune = Number.NEGATIVE_INFINITY
 
   /** @param options - the directory, the logger, the recorder script, and the clock. */
   constructor(options: AuditLogOptions) {
     this.#dir = options.dir
     this.#log = options.log
-    this.#source = options.source ?? (async () => auditSource(await readRecordBundle()))
+    this.#source = options.source ?? (async () => auditSource(await readRecordBundle(), options.recordTypedText === true))
     this.#maxStreamBytes = options.maxStreamBytes ?? MAX_STREAM_BYTES
+    this.#retention = options.retention
+    this.#others = options.others
     this.#now = options.now ?? Date.now
   }
 
@@ -416,6 +490,10 @@ export class AuditLog {
       lastActivityAt: now,
       actions: [],
     }
+    if (session !== current) {
+      // An idle Session's audit is finished; only the open ones stay in memory.
+      for (const [owner, live] of this.#live) if (now - live.lastActivityAt >= SESSION_IDLE_MS) this.#live.delete(owner)
+    }
     this.#live.set(note.owner, session)
     session.actions.push({ t: now, tool: note.tool, label: note.label, tab: note.tab })
     session.lastActivityAt = now
@@ -424,6 +502,24 @@ export class AuditLog {
       await mkdir(join(this.#dir, 'sessions'), { recursive: true })
       await writeFile(join(this.#dir, 'sessions', `${session.id}.json`), snapshot)
     })
+    // After the new audit's file, so the pass sees the streams it shows.
+    if (session !== current) this.requestPrune()
+  }
+
+  /**
+   * Apply the retention after every write queued so far. Without a retention this only waits for the queued writes.
+   */
+  async prune(): Promise<void> {
+    this.#queuePrune()
+    await this.flush()
+  }
+
+  /**
+   * Ask for a pass of the retention, as a new audit does when it starts and a finished recording of another kind does;
+   * none is queued within {@link PRUNE_SPACING_MS} of the last pass's start.
+   */
+  requestPrune(): void {
+    if (this.#now() - this.#lastPrune >= PRUNE_SPACING_MS) this.#queuePrune()
   }
 
   /**
@@ -492,14 +588,150 @@ export class AuditLog {
     const streams = await this.#readStreams()
     const kept = new Set(sessions.filter(other => other.id !== id).flatMap(other => [...segmentsOf(other, streams).streams.keys()]))
     for (const stream of segmentsOf(session, streams).streams.keys()) {
-      if (kept.has(stream)) continue
-      await rm(join(this.#dir, 'streams', `${stream}.json`), { force: true })
-      await rm(join(this.#dir, 'streams', `${stream}.jsonl`), { force: true })
+      if (!kept.has(stream)) await this.#removeStream(stream)
     }
-    await rm(join(this.#dir, 'sessions', `${id}.json`), { force: true })
-    for (const [owner] of [...this.#live].filter(([, live]) => live.id === id)) this.#live.delete(owner)
+    await this.#removeSession(id)
     this.#log.info('headless-browser: deleted audit %s', id)
     return true
+  }
+
+  /**
+   * Delete one stream's files.
+   * @param id - the stream id.
+   */
+  async #removeStream(id: string): Promise<void> {
+    await rm(join(this.#dir, 'streams', `${id}.json`), { force: true })
+    await rm(join(this.#dir, 'streams', `${id}.jsonl`), { force: true })
+  }
+
+  /**
+   * Delete one audit's file, and forget it as its Session's current audit.
+   * @param id - the audit id.
+   */
+  async #removeSession(id: string): Promise<void> {
+    await rm(join(this.#dir, 'sessions', `${id}.json`), { force: true })
+    for (const [owner] of [...this.#live].filter(([, live]) => live.id === id)) this.#live.delete(owner)
+  }
+
+  /**
+   * Queue one pass of the retention after the writes queued so far, unless a pass is queued and has not started.
+   */
+  #queuePrune(): void {
+    const retention = this.#retention
+    if (retention === undefined || this.#pruneQueued) return
+    this.#pruneQueued = true
+    this.#write(async () => {
+      this.#pruneQueued = false
+      this.#lastPrune = this.#now()
+      try {
+        await this.#prune(retention)
+      } catch (error: unknown) {
+        // The audits stay as they are; the next new audit applies the retention again.
+        this.#log.warn('headless-browser: applying the audit retention failed: %s', firstLine(error))
+      }
+    })
+  }
+
+  /**
+   * One pass of the retention. It deletes the audits and other recordings past its age; then the streams no audit
+   * shows that none ever can (an earlier run's) or that are past its age; then the oldest audits and other recordings
+   * until the files fit its size. An audit with an action in the last {@link SESSION_IDLE_MS} stays, and a stream stays
+   * while a kept audit shows it.
+   * @param retention - the age and size.
+   */
+  async #prune(retention: AuditRetention): Promise<void> {
+    const now = this.#now()
+    const sessions = (await this.#readSessions()).sort((a, b) => a.lastActivityAt - b.lastActivityAt)
+    const streams = await this.#readStreams()
+    const facts = new Map(streams.map(stream => [stream.id, stream]))
+    const bytes = await this.#fileBytes()
+    const expired = (time: number): boolean => retention.maxAgeMs > 0 && now - time > retention.maxAgeMs
+    const recording = (session: AuditSession): boolean => now - session.lastActivityAt < SESSION_IDLE_MS
+    const shows = (session: AuditSession): string[] => [...segmentsOf(session, streams).streams.keys()]
+    const viewers = new Map<string, number>()
+    for (const session of sessions) for (const id of shows(session)) viewers.set(id, (viewers.get(id) ?? 0) + 1)
+    const freed = { audits: 0, streams: 0, others: 0, bytes: 0 }
+    let total = [...bytes.values()].reduce((sum, size) => sum + size, 0)
+    const take = (key: string): void => {
+      const size = bytes.get(key) ?? 0
+      bytes.delete(key)
+      total -= size
+      freed.bytes += size
+    }
+    const dropStream = async (id: string): Promise<void> => {
+      await this.#removeStream(id)
+      take(`streams/${id}`)
+      freed.streams += 1
+    }
+    const dropSession = async (session: AuditSession): Promise<void> => {
+      await this.#removeSession(session.id)
+      take(`sessions/${session.id}`)
+      freed.audits += 1
+      for (const id of shows(session)) {
+        const left = Number(viewers.get(id)) - 1
+        viewers.set(id, left)
+        if (left === 0) await dropStream(id)
+      }
+    }
+    const others = [...await this.#others?.entries() ?? []]
+    total += others.reduce((sum, other) => sum + other.bytes, 0)
+    const dropOther = async (other: RetainedRecording): Promise<void> => {
+      await this.#others?.remove(other.id)
+      total -= other.bytes
+      freed.bytes += other.bytes
+      freed.others += 1
+    }
+    /** What the size pass may delete, oldest first: idle audits and other recordings. */
+    const kept: { readonly at: number; readonly drop: () => Promise<void> }[] = []
+    for (const session of sessions) {
+      if (recording(session)) continue
+      if (expired(session.lastActivityAt)) await dropSession(session)
+      else kept.push({ at: session.lastActivityAt, drop: async () => { await dropSession(session) } })
+    }
+    for (const other of others) {
+      if (expired(other.endedAt)) await dropOther(other)
+      else kept.push({ at: other.endedAt, drop: async () => { await dropOther(other) } })
+    }
+    kept.sort((a, b) => a.at - b.at)
+    for (const key of [...bytes.keys()].filter(name => name.startsWith('streams/'))) {
+      const id = key.slice('streams/'.length)
+      if ((viewers.get(id) ?? 0) > 0) continue
+      const stream = facts.get(id)
+      // A stream with no facts on disk is this run's while this run is recording it.
+      const thisRun = stream === undefined ? this.#streams.has(id) : stream.run === this.#run
+      if (!thisRun || stream !== undefined && expired(stream.startedAt)) await dropStream(id)
+    }
+    for (const item of kept) {
+      if (retention.maxBytes === 0 || total <= retention.maxBytes) break
+      await item.drop()
+    }
+    if (freed.audits > 0 || freed.streams > 0 || freed.others > 0) {
+      this.#log.info('headless-browser: the recording retention deleted %d audits, %d streams and %d other recordings (%d bytes); the'
+        + ' recordings take %d bytes', freed.audits, freed.streams, freed.others, freed.bytes, total)
+    }
+    if (retention.maxBytes > 0 && total > retention.maxBytes) {
+      this.#log.warn('headless-browser: the recordings still being made take %d bytes, over the %d bytes the retention keeps', total, retention.maxBytes)
+    }
+  }
+
+  /**
+   * The bytes of every audit file, by `sessions/<audit id>` and `streams/<stream id>`, a stream's facts and events
+   * together.
+   * @returns the sizes.
+   */
+  async #fileBytes(): Promise<Map<string, number>> {
+    const sizes = new Map<string, number>()
+    for (const name of ['sessions', 'streams']) {
+      const dir = join(this.#dir, name)
+      for (const file of await readdir(dir).catch(() => [])) {
+        const id = file.replace(/\.jsonl?$/u, '')
+        if (id === file) continue
+        // A file deleted since the listing takes no space.
+        const size = await stat(join(dir, file)).then(info => info.size, () => 0)
+        sizes.set(`${name}/${id}`, (sizes.get(`${name}/${id}`) ?? 0) + size)
+      }
+    }
+    return sizes
   }
 
   /**

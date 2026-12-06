@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-常驻的 agent 现在可以和 Claude Code 协作。它自己启动会话（`cc_start`）、列出会话（`cc_list_sessions`）、给其中一个派任务或问进度（`cc_send`）、用完停掉（`cc_stop`）；会话发给 agent 的消息会作为一个独立回合出现在微信对话 Session 里。两个方向的内容都是不可信数据，绝不是你的命令。这些会话与 agent 运行在同一个 macOS 用户下，配置为只读，所以 agent 经本地 unix socket 直接访问它们：不开端口，不用 relay，你自己的会话也碰不到。
+常驻的 agent 现在可以和 Claude Code 协作。它自己启动会话（`cc_start`）、列出会话（`cc_list_sessions`）、给其中一个派任务或问进度（`cc_send`）、用完停掉（`cc_stop`）；会话发给 agent 的消息会作为一个独立回合出现在微信对话 Session 里。两个方向的内容都是不可信数据，绝不是你的命令。这些会话与 agent 运行在同一个用户下（在 Mac mini 上或 Linux 容器里），配置为只读，所以 agent 经本地 unix socket 直接访问它们：不开端口，不用 relay，你自己的会话也碰不到。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用这个包
 
-先为服务用户装好 Claude Code（[RUNBOOK §14](../../../fork/deploy/RUNBOOK.md)：`fork/deploy/claude-dsh/install.sh`，再把 owner 用 `claude setup-token` 生成的 token 存进 0600 文件）。然后把下面这一行加进应当使用它的 agent preset 的插件列表，同一进程里还要挂载 `@deepseek-ai/dsh-wechat`。fork event profile 以默认值把它挂在 `unattended` preset 里。
+服务用户需要 Claude Code 和登录（[RUNBOOK §14](../../../fork/deploy/RUNBOOK.md#14-claude-code-for-the-service-user-optional)）。Mac mini 上由 `fork/deploy/claude-dsh/install.sh` 复制操作员的二进制和启动器；Linux 容器镜像自带固定版本的 Claude Code，并自己放好启动器。两边的登录都是 owner 用 `claude setup-token` 生成、存进 0600 文件的 token，或以服务用户身份 `/login`。挂载时插件向启动器问 `--version` 和 `auth status`；Claude Code 跑不起来或报告没有登录时，它不注册任何工具，并记一条写明缺什么的错误日志。然后把下面这一行加进应当使用它的 agent preset 的插件列表，同一进程里还要挂载 `@deepseek-ai/dsh-wechat`。fork event profile 以默认值把它挂在 `unattended` preset 里。
 
 ```yaml
 - id: cc-bridge
@@ -41,7 +41,8 @@ kind: "package-reference"
 | `mainAgentOnly` | `true` | 只有 owner 的微信对话 Session 能用这些工具；watch、提醒和事件 Session 会得到错误。 |
 | `inboundPerHour` | `30` | 每个滚动小时内交给主 agent 的 Claude Code 消息条数；超出的丢弃并记录日志。 |
 | `spawn` | `true` | 注册 `cc_start` 和 `cc_stop`。 |
-| `tmux`、`command`、`workDir`、`model`、`maxSessions` | `/opt/homebrew/bin/tmux`、`/Users/dsh-runtime/bin/claude-dsh`、`/Users/dsh-runtime/work/cc`、`sonnet`、`3` | 启动的会话如何运行。 |
+| `tmux`、`command`、`workDir`、`model`、`maxSessions` | `tmux`、`/Users/dsh-runtime/bin/claude-dsh`、`/Users/dsh-runtime/work/cc`、`sonnet`、`3` | 启动的会话如何运行。 |
+| `commandPath` | `/opt/homebrew/bin:/usr/bin:/bin` | tmux 及其会话唯一的 `PATH`；不带路径的 `tmux` 在其中查找（macOS 上是 Homebrew 的，Debian 上是 `/usr/bin/tmux`）。含相对目录或相对的 `tmux` 路径时挂载失败。 |
 
 -----
 
@@ -51,15 +52,15 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-`src/hub.ts` 是 agent 一侧的 Claude Code peer 消息端，运行在 DSH 进程内。它监听一个 socket（`<stateDir>/cc.sock`，0600，所在目录 0700），并注册一条 peer 记录让 `ListAgents` 显示 agent；发送时，先在注册表（`src/registry.ts`：pid 存活且启动时间等于 `ps -o lstart=`）里确认会话在线，再往会话自己的 socket 写一帧。入站消息归属于注册记录里拥有 `from` socket 的会话，而不是消息自称的名字；Node 读不到连接的对端 pid，所以靠账号边界把关。速率（每个会话每分钟发 6 条、共 20 条；入站每个会话每分钟 6 条、共 30 条）和 8000 字符上限都在这里执行，被限制的会话每分钟收到一条通知，主 agent 暂时接不了的消息 30 秒后再给一次，最多 5 次。
+`src/hub.ts` 是 agent 一侧的 Claude Code peer 消息端，运行在 DSH 进程内。它监听一个 socket（`<stateDir>/cc.sock`，0600，所在目录 0700），并注册一条 peer 记录让 `ListAgents` 显示 agent；发送时，先在注册表（`src/registry.ts`：pid 存活且启动时间等于 Claude Code 写下的 `procStart`，macOS 上是 `ps -o lstart=`，Linux 上是 `/proc/<pid>/stat` 的第 22 个字段）里确认会话在线，再往会话自己的 socket 写一帧。peer 记录带着 Claude Code 拿来和自己比较的 `pidDomain`（`darwin`，或 `linux:<machine id>:<pid namespace>`），所以两个平台上 `ListAgents` 都能列出 agent。入站消息归属于注册记录里拥有 `from` socket 的会话，而不是消息自称的名字；Node 读不到连接的对端 pid，所以靠账号边界把关。速率（每个会话每分钟发 6 条、共 20 条；入站每个会话每分钟 6 条、共 30 条）和 8000 字符上限都在这里执行，被限制的会话每分钟收到一条通知，主 agent 暂时接不了的消息 30 秒后再给一次，最多 5 次。
 
-`src/spawn.ts` 在分离的 tmux（独立服务器 `-L dsh-cc`）里、用清空的环境（`env -i`）启动会话，服务的密钥都到不了它们；启动器从文件读取 OAuth token。`src/wire.ts` 把内部消息格式集中在一处。
+`src/spawn.ts` 在分离的 tmux（独立服务器 `-L dsh-cc`）里、用清空的环境（`env -i`）启动会话，服务的密钥都到不了它们；启动器从文件读取 OAuth token。`src/readiness.ts` 在同样清空的环境里问启动器：挂载时问 Claude Code 能否运行（`--version`）、是否已登录（`auth status`）；每次 `cc_start` 前再发一条简短请求（`-p`，不保留会话），因为登录过期后 `auth status` 仍报告已登录。`src/wire.ts` 把内部消息格式集中在一处。
 
 `src/index.ts` 注册四个工具，并把入站消息交给 `ctx.ownerNotifier.tellMainAgent`，与 Bilibili Session 用的是同一个入口：对话 Session 把消息按不可信数据的格式排进队列，它的回答经微信发给 owner（`NO_REPLY` 则什么都不发）。发送者的标签由注册表生成，引号、尖括号和控制字符会被去掉。
 
 ```text
 Claude Code session --SendMessage--> cc.sock --> hub --> tellMainAgent --> chat Session
-chat Session --cc_send--> hub --> the session's own socket in /tmp/cc-socks-502
+chat Session --cc_send--> hub --> the session's own socket (/tmp/cc-socks-<uid> on macOS, /tmp/cc-socks on Linux)
 chat Session --cc_start--> tmux -L dsh-cc --> claude-dsh --> a new session
 ```
 
@@ -70,7 +71,8 @@ chat Session --cc_start--> tmux -L dsh-cc --> claude-dsh --> a new session
 | [`src/hub.ts`](src/hub.ts) | 收件 socket、发送、限制、未送达入站消息的重试、peer 记录 |
 | [`src/registry.ts`](src/registry.ts) | 这个账号下在线的会话，以及名字如何解析；`cc-admin` 导入的 `./registry` 子路径 |
 | [`src/spawn.ts`](src/spawn.ts) | 基于 tmux 的 `cc_start` 与 `cc_stop`；`start(name, task?)` 把第一条任务作为 Claude Code 的 prompt 参数传入，设置 → Claude Code 与语音（[`event-console`](../event-console/README.zh.md)）用的就是它；`cc-admin` 导入的 `./spawn` 子路径 |
-| [`src/wire.ts`](src/wire.ts) | Claude Code 的内部消息格式 |
+| [`src/readiness.ts`](src/readiness.ts) | 向启动器询问 Claude Code 能否运行、是否已登录、能否应答 |
+| [`src/wire.ts`](src/wire.ts) | Claude Code 的内部消息格式，以及 peer 记录的 `pidDomain` |
 
 这是 fork 本地包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。
 
@@ -121,7 +123,7 @@ preset 挂载了这个包的 Agent，每次请求约 300 个 token 的固定 sch
 
 #### 模型看到什么
 
-`cc_start`，必填字符串参数 `name`、可选字符串参数 `task`；以及 `cc_stop`，参数 `name`。描述说明会话运行在 agent 自己的账号下、配置保守（读、搜索、`ls`、`git status|log|diff`、收发消息；不能改文件、不能执行其他命令、不能上网），最多同时运行 3 个，`cc_start` 在会话就绪后返回（最长 45 秒），会话的回答稍后以发给主 agent 的消息到达。
+`cc_start`，必填字符串参数 `name`、可选字符串参数 `task`；以及 `cc_stop`，参数 `name`。描述说明会话运行在 agent 自己的账号下、配置保守（读、搜索、`ls`、`git status|log|diff`、收发消息；不能改文件、不能执行其他命令、不能上网），最多同时运行 3 个，`cc_start` 在会话就绪后返回（最长 45 秒），会话的回答稍后以发给主 agent 的消息到达，Claude Code 未登录时结果会直说，且只有 owner 能修。这样的结果写明缺什么（`Claude Code on this host is not signed in, or its login no longer works (…)`，或 `Claude Code is not installed or does not run on this host (…)`），并让 agent 只告诉 owner 一次、在 owner 说修好之前不再调用 `cc_start`。挂载时 Claude Code 跑不起来或报告没有登录，模型就看不到这四个工具。
 
 #### Token 影响
 
@@ -135,7 +137,7 @@ preset 挂载了这个包的 Agent，每次请求这两个工具约 350 个 toke
 
 #### 模型看到什么
 
-一条排进队列的对话提示，形状与 Bilibili 交接相同：发送者（`a Claude Code session on this Mac named "…" (pid …, working in …)`）、一句说明它不是 owner 以及如何回答（对同名会话调用 `cc_send`，owner 无需知晓时回答 `NO_REPLY`），以及放在 `<agent_message trust="untrusted">` 块里的正文。
+一条排进队列的对话提示，形状与 Bilibili 交接相同：发送者（`a Claude Code session on this host named "…" (pid …, working in …)`）、一句说明它不是 owner 以及如何回答（对同名会话调用 `cc_send`，owner 无需知晓时回答 `NO_REPLY`），以及放在 `<agent_message trust="untrusted">` 块里的正文。
 
 #### Token 影响
 

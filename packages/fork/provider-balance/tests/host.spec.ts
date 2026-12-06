@@ -102,6 +102,15 @@ describe('provider-balance Host route', () => {
     expect(upstream).toHaveBeenCalledTimes(6)
   })
 
+  it('never serves a forced refresh an answer older than a cacheMs shorter than ten seconds', async () => {
+    const { get } = await mount({ cacheMs: 2_000 })
+    await get()
+    expect(upstream).toHaveBeenCalledTimes(2)
+    now += 3_000
+    await get('?fresh=1')
+    expect(upstream).toHaveBeenCalledTimes(4)
+  })
+
   it('honors configured sources and their labels', async () => {
     const { get } = await mount({ sources: [{ kind: 'opencode-go', keyRef: 'LLMGW_DSH_API_KEY', label: 'GW' }] })
     expect((await get()).readings.map(reading => reading.label)).toEqual(['GW'])

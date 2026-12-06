@@ -1,0 +1,30 @@
+# The AMS escalation gate, handed to dsh as events (RUNBOOK §17): fork/deploy/journal-gate.mjs from the helpers checkout /Users/dsh-runtime/opt/dsh-helpers (service-ops deploys it) runs
+# `ams watch journal` and posts each line it prints as `host.ams.finding` to dsh's /hooks/events (source `host`), where the
+# `repair` route queues them for a repair Session. Installed at /Users/dsh-runtime/.ams/services/journal-gate/; the secret is
+# the `host` source token (`ams secret set journal-gate EVENT_INGEST_TOKEN`, the value disk-watch holds).
+id = "journal-gate"
+name = "AMS escalation gate to dsh events"
+secrets = ["EVENT_INGEST_TOKEN"]
+
+[start]
+argv = ["/opt/homebrew/bin/node", "/Users/dsh-runtime/opt/dsh-helpers/fork/deploy/journal-gate.mjs", "--", "/Users/dsh-runtime/ams/.venv/bin/python", "-m", "ams", "watch", "journal", "--journal-config", "/Users/dsh-runtime/work/ga-watch/journal.toml", "--state-dir", "/Users/dsh-runtime/.ams"]
+workdir = "/Users/dsh-runtime"
+
+[runtime]
+kind = "none"
+
+[health]
+kind = "none"
+
+[restart]
+policy = "always"
+max_retries = 5
+backoff_s = 5
+backoff_max_s = 300
+
+[logging]
+format = "json"
+
+[env]
+# DSH event ingest by its Tailscale Service name, so the sender follows DSH to whichever host serves it
+EVENT_INGEST_URL = "https://dsh.tailc2559b.ts.net/hooks/events"

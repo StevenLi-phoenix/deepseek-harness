@@ -7,8 +7,8 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type { NoteSource } from './view.ts'
 
 /**
@@ -112,10 +112,7 @@ export class NotesStore {
   }
 
   private async save(state: NotesFile): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const temporary = `${this.file}.${String(process.pid)}.tmp`
-    await writeFile(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 })
-    await rename(temporary, this.file)
+    await writeFileAtomic(this.file, `${JSON.stringify(state)}\n`, { mode: 0o600, dirMode: 0o700 })
   }
 
   /** Expired memes go; the rest are capped, newest first. */

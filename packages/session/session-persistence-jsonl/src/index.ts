@@ -47,6 +47,7 @@ import {
 } from './zstd.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
 import { verifyCurrentGenerationInWorker } from './migration-verifier.ts'
+import { freezeEventGraph } from './freeze.ts'
 import { prepareCatalogFacts } from './catalog-migration.ts'
 import {
   JsonlGenerationSourceChangedError,
@@ -163,32 +164,9 @@ interface PreparedStoredLog extends StoredLogBase {
 /** A validated logical log, either durable current state or prepared historical state. */
 type StoredLog = CurrentStoredLog | PreparedStoredLog
 
-/** Deep-freeze acyclic stored JSON; its arrays contain only indexed JSON values. */
-function freezeStoredEvent(event: SessionEvent): void {
-  const pending: object[] = [event]
-  while (pending.length > 0) {
-    // The non-empty check proves an object remains to visit.
-    // oxlint-disable-next-line typescript/no-non-null-assertion
-    const current = pending.pop()!
-    Object.freeze(current)
-    if (Array.isArray(current)) {
-      for (let index = 0; index < current.length; index += 1) {
-        const child: unknown = current[index]
-        if (child !== null && typeof child === 'object') pending.push(child)
-      }
-    } else {
-      for (const key in current) {
-        const child = (current as Record<string, unknown>)[key]
-        if (child !== null && typeof child === 'object') pending.push(child)
-      }
-    }
-  }
-}
-
-/** Establish immutable sharing for one decoded event graph and report that state. */
+/** Establish immutable sharing for one decoded event graph, long strings included, and report that state. */
 function freezeStoredEvents(events: SessionEvent[]): FrozenStoredEvents {
-  for (const event of events) freezeStoredEvent(event)
-  Object.freeze(events)
+  freezeEventGraph(events)
   return { eventState: 'shared-frozen', events }
 }
 
@@ -244,6 +222,28 @@ function corpusDigest(revisions: ReadonlyArray<readonly [string, string]>): stri
 /** Whether a filesystem error means absence; every non-ENOENT failure must surface. */
 function isENOENT(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+}
+
+/**
+ * Select the numerically highest canonical generation of one encoding in a Session directory.
+ * @param dir - the Session directory.
+ * @param entries - its entries.
+ * @param compression - the encoding whose generation filenames count.
+ * @returns the generation path and version, or `undefined` when none exists.
+ */
+function latestGeneration(
+  dir: string,
+  entries: readonly Dirent[],
+  compression: JsonlCompression,
+): { readonly path: string; readonly version: number } | undefined {
+  let latest: { readonly path: string; readonly version: number } | undefined
+  for (const entry of entries) {
+    const version = parseGenerationLogFilename(entry.name, compression)
+    if (version !== undefined && (latest === undefined || version > latest.version)) {
+      latest = { path: join(dir, entry.name), version }
+    }
+  }
+  return latest
 }
 
 /**
@@ -1227,9 +1227,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     revisions: Array<readonly [string, string]>
   }> {
     signal?.throwIfAborted()
-    await this.ensureRootEncoding()
-    signal?.throwIfAborted()
-    const generations = await this.listGenerations(signal)
+    const generations = await this.listCheckedGenerations(signal)
     const previous = this.listedHeaders
     const listed = new Map<string, ListedHeader>()
     const headers = await settleLimited(this.listLimit, generations, async (selected) => {
@@ -1662,20 +1660,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
       throw error
     }
     signal?.throwIfAborted()
-    const generations: Array<{ readonly path: string; readonly version: number }> = []
-    const opposite: string[] = []
-    for (const entry of entries) {
-      const version = parseGenerationLogFilename(entry.name, this.compression)
-      if (version !== undefined) {
-        generations.push({ path: join(dir, entry.name), version })
-        continue
-      }
-      if (parseGenerationLogFilename(entry.name, this.oppositeCompression()) !== undefined) {
-        opposite.push(join(dir, entry.name))
-      }
-    }
-    if (opposite.length > 0) throw this.encodingMismatch(opposite[0] as string)
-    const latest = generations.sort((left, right) => right.version - left.version)[0]
+    const incompatible = latestGeneration(dir, entries, this.oppositeCompression())
+    if (incompatible !== undefined) throw this.encodingMismatch(incompatible.path)
+    const latest = latestGeneration(dir, entries, this.compression)
     if (latest === undefined) return undefined
     return {
       sourcePath: latest.path,
@@ -1810,15 +1797,41 @@ export class JsonlSessionPersistence extends SessionPersistence {
 
   /** Reject a root that already belongs to the other physical encoding. */
   private ensureRootEncoding(): Promise<void> {
-    this.rootEncodingCheck ??= this.checkRootEncoding()
-    return this.rootEncodingCheck
+    return this.rootEncodingCheck ?? this.checkRootEncoding().checked
   }
 
-  private async checkRootEncoding(): Promise<void> {
-    await this.mapSessionDirectories(async (dir) => {
-      const incompatible = await this.findOppositeGenerationInDirectory(dir)
-      if (incompatible !== undefined) throw this.encodingMismatch(incompatible)
-    })
+  /**
+   * Start the one root encoding check. Its traversal is a complete generation
+   * selection, which the listing that starts the check reuses.
+   * @returns the check and the selection it traversed.
+   */
+  private checkRootEncoding(): {
+    readonly checked: Promise<void>
+    readonly generations: Promise<ResolvedJsonlGeneration[]>
+  } {
+    const generations = this.listGenerations()
+    this.rootEncodingCheck = generations.then(() => {})
+    return { checked: this.rootEncodingCheck, generations }
+  }
+
+  /**
+   * Select every Session directory's generation once the root encoding check
+   * passes. A listing that starts the check returns the check's traversal,
+   * which ignores `signal`; later listings traverse again, so no result
+   * predates its listing's pending-Session snapshot.
+   * @param signal - optional cancellation.
+   * @returns the selected generations in traversal order.
+   */
+  private async listCheckedGenerations(signal?: AbortSignal): Promise<ResolvedJsonlGeneration[]> {
+    if (this.rootEncodingCheck !== undefined) {
+      await this.rootEncodingCheck
+      signal?.throwIfAborted()
+      return await this.listGenerations(signal)
+    }
+    const { checked, generations } = this.checkRootEncoding()
+    await checked
+    signal?.throwIfAborted()
+    return await generations
   }
 
   private async rejectLegacyFlatArtifact(
@@ -1850,13 +1863,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       if (isENOENT(error)) return undefined
       throw error
     }
-    const generations: Array<{ readonly name: string; readonly version: number }> = []
-    for (const entry of entries) {
-      const version = parseGenerationLogFilename(entry.name, this.oppositeCompression())
-      if (version !== undefined) generations.push({ name: entry.name, version })
-    }
-    const latest = generations.sort((left, right) => right.version - left.version)[0]
-    return latest === undefined ? undefined : join(dir, latest.name)
+    return latestGeneration(dir, entries, this.oppositeCompression())?.path
   }
 
   private oppositeCompression(): JsonlCompression {

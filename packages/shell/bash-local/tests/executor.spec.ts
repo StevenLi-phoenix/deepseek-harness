@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
+import { MAX_OOM_SCORE_ADJ, oomScoreArgv } from '../src/oom-score.ts'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import SubprocessRuntime from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessOutputReader } from '@deepseek-ai/dsh-subprocess'
@@ -20,6 +21,16 @@ function start(x: { execute(spec: ShellExecSpec): Promise<ShellExecution> }, spe
   return x.execute({ ...spec, onExpiry: 'none' })
 }
 
+
+/** A file's trimmed text, or `undefined` where it does not exist (`/proc` off Linux). */
+function readFileSyncIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').trim()
+  } catch (error: unknown) {
+    void error
+    return undefined
+  }
+}
 
 const spillDir = mkdtempSync(join(tmpdir(), 'dsh-bash-exec-spec-'))
 
@@ -80,6 +91,29 @@ describe('LocalBashExecutor.run', () => {
     const { bash } = await setup({ timeoutMs: 1_000, maxTimeoutMs: 2_000 })
     const result = await run(bash, bash.resolve({ command: 'true', timeoutMs: 99_999 }))
     expect(result.timeoutMs).toBe(2_000)
+  })
+
+  it('builds the oomScoreAdj wrapper only for a nonzero value on Linux, keeping the argv exact after it', () => {
+    const argv = ['bash', '-c', 'echo "$1"']
+    expect(oomScoreArgv(argv, 0, 'linux')).toBe(argv)
+    expect(oomScoreArgv(argv, 1000, 'darwin')).toBe(argv)
+    expect(oomScoreArgv(argv, 500, 'linux')).toEqual([
+      '/bin/sh', '-c', '{ echo 500 >/proc/self/oom_score_adj; } 2>/dev/null; exec "$@"', 'sh', 'bash', '-c', 'echo "$1"',
+    ])
+    expect(() => LocalBashExecutor.Config({ oomScoreAdj: MAX_OOM_SCORE_ADJ + 1 })).toThrow()
+    expect(() => LocalBashExecutor.Config({ oomScoreAdj: -1 })).toThrow()
+  })
+
+  it('starts each command and its children with the configured oomScoreAdj on Linux, and the default everywhere else', async () => {
+    const { bash } = await setup({ oomScoreAdj: 700 })
+    // A child of the command (`cat` after `true`), so inheritance by descendants is what is read.
+    const result = await run(bash, bash.resolve({ command: 'true; cat /proc/self/oom_score_adj 2>/dev/null || echo none; echo "exit $?"' }))
+    expect(result.exitCode).toBe(0)
+    const own = Number(readFileSyncIfPresent('/proc/self/oom_score_adj') ?? Number.NaN)
+    expect(result.stdout.text).toBe(process.platform === 'linux' ? '700\nexit 0\n' : 'none\nexit 0\n')
+    const { bash: off } = await setup()
+    const unchanged = await run(off, off.resolve({ command: 'cat /proc/self/oom_score_adj 2>/dev/null || echo none' }))
+    expect(unchanged.stdout.text.trim()).toBe(process.platform === 'linux' ? String(own) : 'none')
   })
 
   it('rejects unusable numeric config at the next command and invalid timeout overrides at resolve', async () => {

@@ -3,8 +3,10 @@
  * Claude in Chrome's gif_creator does ({@link GifRecorder}), and
  * {@link recordedTool} makes each browser action add its frame while a
  * recording runs: after the action succeeds, a frame of the page it acted on,
- * labelled with what it did. The label names the action and its target, never
- * the text typed, so a recording never shows a typed password.
+ * labelled with what it did. The label names the action and its target, and
+ * the typed text only when the plugin's `recordTypedText` is on.
+ * {@link autoGifTool} adds the same frames to each Session's automatic GIF
+ * ({@link SessionGifs}).
  *
  * @module @deepseek-ai/dsh-headless-browser/gif-tool
  */
@@ -13,8 +15,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { BROWSER_OWNER } from './audit.ts'
 import { firstLine } from './error.ts'
-import { GIF_QUALITY, renderGif, type FramePage, type GifAction, type GifRecorder } from './gif.ts'
+import { GIF_QUALITY, MAX_GIF_FRAMES, renderGif, type FramePage, type GifAction, type GifRecorder } from './gif.ts'
+import type { SessionGifs } from './session-gifs.ts'
 import type { ActionOutcome, UploadPayload, ViewportPoint } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import { BLOCKED_SCHEMA, ERROR_SCHEMA, guarded, isFailure, outcomeFields, registerTool, renderJson } from './tools.ts'
@@ -33,6 +37,10 @@ export interface GifToolDeps {
   /** Where an export saves the GIF: the snapshot directory. */
   readonly snapshotDir: string
   readonly log: Pick<Context['logger'], 'info' | 'warn'>
+  /** Label a typed action with the text it typed. */
+  readonly typed?: boolean
+  /** Where the automatic GIFs are written, when they are on; the tool's description tells the agent. */
+  readonly autoDir?: string
 }
 
 /** Arguments of a recorded action, as its tool received them. */
@@ -106,15 +114,41 @@ const RECORDED = new Map<string, (args: ActionArgs) => GifAction>([
 ])
 
 /**
- * What one call of a browser tool did, as a recording frame and an audit label it: the action and its target, never
- * the text it typed.
+ * The frame one call of a browser tool adds: its action, its target, and, when asked, the text it typed.
  * @param name - the tool's name.
  * @param args - the call's arguments.
+ * @param typed - whether the label carries the typed text.
+ * @returns the action, or nothing for a tool whose calls are never framed.
+ */
+export function frameAction(name: string, args: unknown, typed: boolean): GifAction | undefined {
+  const frame = RECORDED.get(name)
+  return frame === undefined || !isArgs(args) ? undefined : typedFrame(frame, name, args, typed)
+}
+
+/**
+ * The frame of one call of a framed tool.
+ * @param frame - how the tool names its frame.
+ * @param name - the tool's name.
+ * @param args - the call's arguments.
+ * @param typed - whether the label carries the typed text.
+ * @returns the action.
+ */
+function typedFrame(frame: (args: ActionArgs) => GifAction, name: string, args: ActionArgs, typed: boolean): GifAction {
+  const action = frame(args)
+  const text = name === 'headless_browser_type' && typed ? args['text'] : undefined
+  return typeof text === 'string' ? { ...action, label: action.label.replace(/^Type into /u, `Type ${JSON.stringify(text)} into `) } : action
+}
+
+/**
+ * What one call of a browser tool did, as a recording frame and an audit label it: the action and its target, and the
+ * text it typed only when asked.
+ * @param name - the tool's name.
+ * @param args - the call's arguments.
+ * @param typed - whether the label carries the typed text.
  * @returns the label; the tool's short name for a tool whose calls are never framed.
  */
-export function actionLabel(name: string, args: unknown): string {
-  const label = RECORDED.get(name)
-  return label === undefined || !isArgs(args) ? name.replace(/^headless_browser_/u, '') : label(args).label
+export function actionLabel(name: string, args: unknown, typed = false): string {
+  return frameAction(name, args, typed)?.label ?? name.replace(/^headless_browser_/u, '')
 }
 
 /**
@@ -123,15 +157,15 @@ export function actionLabel(name: string, args: unknown): string {
  * @param deps - the recorder, the browser it takes frames from, and the log.
  * @returns the tool, unchanged when its calls are never framed.
  */
-export function recordedTool(definition: ToolDefinition, deps: Pick<GifToolDeps, 'browser' | 'recorder' | 'log'>): ToolDefinition {
-  const name = RECORDED.get(definition.name)
-  if (name === undefined) return definition
+export function recordedTool(definition: ToolDefinition, deps: Pick<GifToolDeps, 'browser' | 'recorder' | 'log' | 'typed'>): ToolDefinition {
+  const frame = RECORDED.get(definition.name)
+  if (frame === undefined) return definition
   return {
     ...definition,
     execute: async (args, exec) => {
       const result = await definition.execute(args, exec)
       if (!deps.recorder.recording || isFailure(result) || !isArgs(args)) return result
-      const action = name(args)
+      const action = typedFrame(frame, definition.name, args, deps.typed === true)
       const tab = text(args, 'tab')
       try {
         await deps.recorder.capture(await deps.browser.page(tab), action)
@@ -139,6 +173,48 @@ export function recordedTool(definition: ToolDefinition, deps: Pick<GifToolDeps,
         // A frame is a record of the action, never part of it: the action's own result stands.
         deps.log.warn('headless-browser: recording a frame of %s failed: %s', definition.name, firstLine(error))
       }
+      return result
+    },
+  }
+}
+
+/** What the automatic GIF wrapper uses. */
+export interface AutoGifDeps {
+  readonly gifs: SessionGifs
+  readonly browser: Pick<GifBrowser, 'page'>
+  /**
+   * Whether a call that names no tab and opens none frames the active tab. A job worker's call never does: the shared
+   * browser's active tab may be another Session's.
+   */
+  readonly activeTab: boolean
+  readonly typed: boolean
+  readonly log: Pick<Context['logger'], 'warn'>
+}
+
+/**
+ * Make one browser tool add a frame to its Session's automatic GIF after each call that succeeds. The frame is taken as
+ * the call returns, without the call waiting for it.
+ * @param definition - the tool.
+ * @param deps - the GIFs, the browser, and the log.
+ * @returns the tool, unchanged when its calls are never framed.
+ */
+export function autoGifTool(definition: ToolDefinition, deps: AutoGifDeps): ToolDefinition {
+  const frame = RECORDED.get(definition.name)
+  if (frame === undefined) return definition
+  return {
+    ...definition,
+    execute: async (args, exec) => {
+      const result = await definition.execute(args, exec)
+      if (isFailure(result) || !isArgs(args)) return result
+      const action = typedFrame(frame, definition.name, args, deps.typed)
+      const opened: unknown = Reflect.get(Object(result) as object, 'tab')
+      const tab = typeof opened === 'string' ? opened : text(args, 'tab')
+      if (tab === undefined && !deps.activeTab) return result
+      const owner = exec.agent?.session.id ?? BROWSER_OWNER
+      void deps.browser.page(tab).then(async (page) => { await deps.gifs.capture(owner, page, action) }, (error: unknown) => {
+        // The action's own result stands; its GIF misses one frame.
+        deps.log.warn('headless-browser: framing %s for the automatic GIF failed: %s', definition.name, firstLine(error))
+      })
       return result
     },
   }
@@ -169,7 +245,9 @@ export function registerGifTool(ctx: Context, deps: GifToolDeps, register = regi
   const recorder = deps.recorder
   register(ctx, defineTool({
     name: 'headless_browser_gif',
-    description: 'Record the browser\'s actions as an animated GIF, as Claude in Chrome\'s gif_creator does. start_recording begins a recording with a frame of the page; every browser action that succeeds after it adds a frame of the page it acted on; stop_recording ends it with a last frame; export draws the actions on the frames (rings at clicked points, arrows along drags, labels, a progress bar), saves the GIF, and returns its path, or drops it onto the page at x and y; clear discards the recording. Labels name each action\'s target, never typed text.',
+    description: 'Record the browser\'s actions as an animated GIF, as Claude in Chrome\'s gif_creator does. start_recording begins a recording with a frame of the page; every browser action that succeeds after it adds a frame of the page it acted on; stop_recording ends it with a last frame; export draws the actions on the frames (rings at clicked points, arrows along drags, labels, a progress bar), saves the GIF, and returns its path, or drops it onto the page at x and y; clear discards the recording. '
+      + (deps.typed === true ? 'Labels name each action\'s target and the text it typed.' : 'Labels name each action\'s target, never typed text.')
+      + (deps.autoDir === undefined ? '' : ` Without this tool, every Session's browser actions are also saved as GIFs in ${deps.autoDir}: one per turn, or per ${String(MAX_GIF_FRAMES)} actions, named <Session id>-<time>.gif, with a .json beside each naming its Session, start, end, and frames; send one as a file when asked for a GIF of earlier browser work.`),
     parameters: {
       action: { type: 'string', required: true, enum: ['start_recording', 'stop_recording', 'export', 'clear'], description: 'start_recording, stop_recording, export, or clear the recording.' },
       tab: { type: 'string', description: 'Tab whose page start_recording and stop_recording frame; the active tab when omitted.' },

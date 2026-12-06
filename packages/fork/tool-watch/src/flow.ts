@@ -7,7 +7,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { FlowError, type FlowChange, type FlowEdit, type FlowRouteView, type RoutePatch, type RouteResult } from '@deepseek-ai/dsh-event-bus'
 import { flowResultKind, ROUTE_RESULTS } from '@deepseek-ai/dsh-event-bus/flow'
-import { defineTool, type GenericCallView } from '@deepseek-ai/dsh-tools'
+import { errorText, renderJson } from '@deepseek-ai/dsh-service-kit'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { errorSchema, isIntegerIn, newLimits, ownerAudit, present, sessionDefaults } from './common.ts'
 import type { Config } from './index.ts'
 import { ID_PATTERN, MAX_COALESCE_SECONDS, MAX_PER_HOUR } from './limits.ts'
 
@@ -16,14 +18,7 @@ const DAY_MS = 86_400_000
 const OPS = ['set', 'remove', 'reset', 'pause', 'resume'] as const
 const ERROR_CODES = ['invalid_arguments', 'invalid_route', 'not_found', 'not_config', 'cycle', 'internal_error'] as const
 
-const ERROR_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    code: { type: 'string', required: true, enum: ERROR_CODES },
-    message: { type: 'string', required: true },
-  },
-} as const
+const ERROR_SCHEMA = errorSchema(ERROR_CODES)
 
 const READ_DESCRIPTION =
   'Read the notification flow: every route from an incoming event to the owner, with what it takes, what its Session is told, where its answer '
@@ -57,11 +52,10 @@ interface EditArgs {
 function argumentProblem(args: EditArgs): string | undefined {
   if (!ID_PATTERN.test(args.id)) return 'id must be 1-63 lowercase letters, digits, or hyphens.'
   if (args.note.trim() === '') return 'note must say why, in a line the owner can read.'
-  const within = (value: number, min: number, max: number): boolean => Number.isSafeInteger(value) && value >= min && value <= max
-  if (args.coalesce_seconds !== undefined && !within(args.coalesce_seconds, 0, MAX_COALESCE_SECONDS)) {
+  if (args.coalesce_seconds !== undefined && !isIntegerIn(args.coalesce_seconds, 0, MAX_COALESCE_SECONDS)) {
     return `coalesce_seconds must be a whole number from 0 to ${MAX_COALESCE_SECONDS}.`
   }
-  if (args.max_per_hour !== undefined && !within(args.max_per_hour, 1, MAX_PER_HOUR)) {
+  if (args.max_per_hour !== undefined && !isIntegerIn(args.max_per_hour, 1, MAX_PER_HOUR)) {
     return `max_per_hour must be a whole number from 1 to ${MAX_PER_HOUR}.`
   }
   if (args.workspace_path?.startsWith('/') === false) return 'workspace_path must be absolute.'
@@ -98,15 +92,7 @@ function patchOf(args: EditArgs, existing: FlowRouteView | undefined, config: Co
   const session = sessionOf(args, config)
   const action = args.action ?? existing?.action ?? (args.instructions === undefined ? 'notify' : 'session')
   const needsDefaults = action === 'session' && existing?.action !== 'session'
-  const defaults = needsDefaults
-    ? {
-      workspacePath: config.defaultWorkspacePath,
-      agentPreset: config.defaultAgentPreset,
-      permissionPreset: config.defaultPermissionPreset,
-      maxPromptEvents: config.defaultMaxPromptEvents,
-      maxTextChars: config.defaultMaxTextChars,
-    }
-    : {}
+  const defaults = needsDefaults ? sessionDefaults(config) : {}
   const merged = { ...defaults, ...session }
   return {
     ...(args.sources === undefined ? {} : { sources: args.sources }),
@@ -115,12 +101,7 @@ function patchOf(args: EditArgs, existing: FlowRouteView | undefined, config: Co
     ...(existing === undefined || args.action !== undefined ? { action } : {}),
     ...(args.coalesce_seconds === undefined ? {} : { coalesceMs: args.coalesce_seconds * 1000 }),
     ...(args.max_per_hour === undefined ? {} : { maxPerHour: args.max_per_hour }),
-    ...(existing === undefined
-      ? {
-        coalesceMs: (args.coalesce_seconds ?? config.defaultCoalesceSeconds) * 1000,
-        maxPerHour: args.max_per_hour ?? (action === 'session' ? config.defaultSessionMaxPerHour : config.defaultNotifyMaxPerHour),
-      }
-      : {}),
+    ...(existing === undefined ? newLimits(config, action, args) : {}),
     ...(Object.keys(merged).length === 0 ? {} : { session: merged }),
   }
 }
@@ -176,11 +157,6 @@ function changeView(change: FlowChange) {
   }
 }
 
-const renderValue = (_args: unknown, value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
-
-const present = (title: string, kind: 'read' | 'other', rawInput?: string): GenericCallView =>
-  ({ card: 'generic', title, kind, ...rawInput === undefined ? {} : { rawInput } })
-
 const ROUTE_SCHEMA = { type: 'object', additionalProperties: true, properties: { id: { type: 'string', required: true } } } as const
 
 /**
@@ -189,14 +165,7 @@ const ROUTE_SCHEMA = { type: 'object', additionalProperties: true, properties: {
  * @param config - defaults of a route the model creates.
  */
 export function registerFlowTools(ctx: Context, config: Config): void {
-  /** Tell the owner about a change made from a Session the notifier does not relay itself. Never fails the call. */
-  const audit = (sessionId: string | undefined, edit: FlowEdit, note: string): void => {
-    const notifier = ctx.get('ownerNotifier')
-    if (notifier === undefined || (sessionId !== undefined && notifier.ownsSession?.(sessionId) === true)) return
-    void Promise.resolve()
-      .then(() => notifier.send({ title: `通知流程改动：${edit.op} ${edit.id}`, body: `${note}\nSession: ${sessionId ?? 'unknown'}` }))
-      .catch((error: unknown) => { ctx.logger.warn(`tool-watch: audit note for ${edit.id} failed: ${String(error)}`) })
-  }
+  const audit = ownerAudit(ctx)
 
   ctx.tools.register(defineTool({
     name: 'flow_read',
@@ -220,7 +189,7 @@ export function registerFlowTools(ctx: Context, config: Config): void {
           history: { type: 'array', required: true, items: { type: 'object', additionalProperties: true, properties: {} } },
         },
       },
-      render: renderValue,
+      render: renderJson,
     },
     execute() {
       const since = Date.now() - DAY_MS
@@ -282,7 +251,7 @@ export function registerFlowTools(ctx: Context, config: Config): void {
           ERROR_SCHEMA,
         ],
       },
-      render: renderValue,
+      render: renderJson,
     },
     async execute(args, exec) {
       const edit: EditArgs = args
@@ -296,11 +265,11 @@ export function registerFlowTools(ctx: Context, config: Config): void {
       const note = edit.note.trim()
       try {
         const { route, warnings } = await ctx.eventBus.editFlow(request, { ...(sessionId === undefined ? {} : { by: sessionId }), note })
-        audit(sessionId, request, note)
+        audit(sessionId, edit.id, `通知流程改动：${request.op} ${request.id}`, note)
         return { route: route === null ? null : routeView(route), warnings }
       } catch (error: unknown) {
         if (error instanceof FlowError) return { code: error.code, message: error.message }
-        ctx.logger.warn(`tool-watch: flow_edit ${edit.id} failed: ${error instanceof Error ? error.message : String(error)}`)
+        ctx.logger.warn(`tool-watch: flow_edit ${edit.id} failed: ${errorText(error)}`)
         return { code: 'internal_error' as const, message: 'The flow change failed.' }
       }
     },

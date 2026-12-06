@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-notify-learning",
   "description": "Notification rules learned from the owner's reactions to the agent's proactive messages: captured from the chat Session log, learned nightly only when the owner's own words agree in two exchanges, shown to the main agent as data, and listed or deleted with notify_rules and notify_rules_forget",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

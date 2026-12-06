@@ -136,10 +136,9 @@ class CollectorTests(unittest.TestCase):
         self.wire.add_task(due='2026-11-27T19:00:00-05:00')
         report = self.run_areas('assignments')
         self.assertTrue(report['ok'])
-        delta = self.course(report, 'assignments')['task_changes'][0]
-        self.assertEqual(delta['id'], 'saved-task')
-        self.assertEqual(delta['version'], 4)
-        self.assertEqual(delta['fields'], {'submission_status': {'before': 'unknown', 'after': 'submitted'}})
+        delta = self.course(report, 'assignments')['items'][0]
+        self.assertEqual((delta['outcome'], delta['record']['id'], delta['record']['version']), ('changed', 'saved-task', 4))
+        self.assertEqual(delta['fields'], {'submission_status': {'before': 'unknown', 'after': 'submitted', 'kind': 'changed'}})
         self.assertFalse(self.wire.operations('save_material'))
 
     def test_platform_identity_wins_over_link_and_title_breaks_an_identity_tie(self):
@@ -158,8 +157,8 @@ class CollectorTests(unittest.TestCase):
         report = self.run_areas('assignments', dry=True)
         row = self.course(report, 'assignments')
         self.assertTrue(report['ok'])
-        self.assertEqual([delta['id'] for delta in row['task_changes']], ['saved-task'])
-        self.assertEqual(row['ambiguous_tasks'], [])
+        self.assertEqual([(item['outcome'], item['record']['id'], item['matched_by']) for item in row['items']],
+                         [('changed', 'saved-task', 'identity')])
 
     def test_ambiguous_assignment_does_not_drop_the_other_assignment(self):
         self.wire.add_assignment()
@@ -174,10 +173,14 @@ class CollectorTests(unittest.TestCase):
         }}
         report = self.run_areas('assignments', dry=True)
         row = self.course(report, 'assignments')
-        self.assertTrue(report['ok'])
-        self.assertEqual([delta['id'] for delta in row['task_changes']], ['distinct'])
-        self.assertEqual([item['id'] for item in row['ambiguous_tasks']], [f'{COURSE.id}-assignment-21'])
+        self.assertFalse(report['ok'])
+        self.assertEqual(row['status'], 'needs_action')
+        outcomes = {item['key']: item['outcome'] for item in row['items']}
+        self.assertEqual(outcomes, {f'{COURSE.id}-assignment-21': 'ambiguous', f'{COURSE.id}-assignment-22': 'changed'})
+        ambiguous = next(item for item in row['items'] if item['outcome'] == 'ambiguous')
+        self.assertEqual({c['id'] for c in ambiguous['candidates']}, {'saved-task', 'same-title'})
         self.assertIn('ambiguous', human_summary(report))
+        self.assertIn('not compared example-term-demo-assignment-21 (ambiguous)', report['record_sync']['detail'])
 
     def test_assignment_http_500_is_not_hidden_by_group_ui_requirement(self):
         self.wire.add_assignment(submissions=Reply(500, b''))
@@ -187,26 +190,30 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual((row['status'], row['http_status']), ('failed', 500))
         self.assertNotEqual(report['areas']['assignments']['status'], 'needs_ui')
 
-    def test_unmatched_title_never_creates_or_updates_a_task(self):
+    def test_same_title_without_identity_or_link_is_proposed_as_a_link(self):
         self.wire.add_assignment()
         self.wire.add_task(source=False)
         row = self.course(self.run_areas('assignments'), 'assignments')
-        self.assertEqual(row['task_changes'], [])
-        self.assertEqual(row['unmatched_tasks'][0]['id'], f'{COURSE.id}-assignment-21')
+        item = row['items'][0]
+        self.assertEqual((item['outcome'], item['matched_by'], item['record']['id']), ('link', 'title', 'saved-task'))
+        self.assertEqual(item['write'], {'platform_identity': {'platform': 'brightspace', 'course_id': '900001',
+                                                               'task_id': '21'}})
+        self.assertEqual(row['status'], 'checked')
+        self.assertEqual(row['counts']['link'], 1)
 
     def test_known_existing_verified_submission_is_not_erased(self):
         self.wire.add_assignment(due=None)
         self.wire.add_task(submitted='submitted', verified=True)
         row = self.course(self.run_areas('assignments'), 'assignments')
-        self.assertEqual(row['task_changes'], [])
-        self.assertEqual(row['checked_ids'], [])
+        self.assertEqual(row['items'][0]['outcome'], 'unchanged')
+        self.assertNotIn('fields', row['items'][0])
 
     def test_unchanged_verified_row_keeps_checked_id(self):
         self.wire.add_assignment(due=None)
         self.wire.add_task(submitted='not_submitted', verified=True)
         row = self.course(self.run_areas('assignments'), 'assignments')
         self.assertEqual(row['checked_ids'], ['saved-task'])
-        self.assertEqual(row['task_changes'], [])
+        self.assertEqual(row['items'][0]['outcome'], 'unchanged')
 
     def test_empty_render_after_403_needs_ui_and_never_infers_not_submitted(self):
         self.wire.add_assignment(due=None, submissions=Reply(403, b''))
@@ -215,7 +222,9 @@ class CollectorTests(unittest.TestCase):
         report = self.run_areas('assignments', page=page)
         row = self.course(report, 'assignments')
         self.assertEqual((row['status'], row['http_status'], row['source']), ('needs_ui', 403, 'api+page'))
-        self.assertEqual(row['task_changes'], [])
+        self.assertEqual(row['items'][0]['outcome'], 'not_compared')
+        self.assertIn('submission_status', row['items'][0]['not_compared'])
+        self.assertEqual(row['counts']['not_compared'], 1)
         self.assertIn('HTTP 403', human_summary(report))
 
     def test_403_uses_exact_rendered_status_column(self):
@@ -229,7 +238,7 @@ class CollectorTests(unittest.TestCase):
         row = self.course(report, 'assignments')
         self.assertTrue(report['ok'])
         self.assertEqual((row['source'], row['fallback_http']), ('api+page', 403))
-        self.assertEqual(row['task_changes'][0]['fields']['submission_status']['after'], 'submitted')
+        self.assertEqual(row['items'][0]['fields']['submission_status']['after'], 'submitted')
 
     def test_paginated_status_page_resolves_visible_rows_and_leaves_the_rest_unverified(self):
         self.wire.add_assignment(due=None, submissions=Reply(403, b''))
@@ -245,7 +254,7 @@ class CollectorTests(unittest.TestCase):
         row = self.course(report, 'assignments')
         self.assertEqual(row['status'], 'needs_ui')
         self.assertIn('1 submission rows not verified', row['reason'])
-        self.assertEqual(row['task_changes'][0]['fields']['submission_status']['after'], 'submitted')
+        self.assertEqual(row['items'][0]['fields']['submission_status']['after'], 'submitted')
 
     def test_discussion_403_needs_ui_but_400_is_a_hard_failure(self):
         for status, classification in ((403, 'needs_ui'), (400, 'failed')):
@@ -274,7 +283,7 @@ class CollectorTests(unittest.TestCase):
                 self.assertIn('not captured', self.course(report, area)['reason'])
         self.assertEqual([(p['area'], p['course']) for p in report['pages_needed']],
                          [('assignments', 'demo'), ('discussions', 'demo')])
-        self.assertIn('pages to capture with courses_capture_pages: assignments/demo, discussions/demo',
+        self.assertIn('Pages to capture with courses_capture_pages, then rerun with merge_report: assignments/demo, discussions/demo',
                       human_summary(report))
 
     def test_news_403_fails_without_requesting_a_page(self):
@@ -348,7 +357,7 @@ class CollectorTests(unittest.TestCase):
         report = self.run_areas('announcements', dry=True)
         row = self.course(report, 'announcements')
         self.assertTrue(report['ok'])
-        self.assertEqual(row['changes'], [{'id': f'{COURSE.id}-announcement-8', 'action': 'new'}])
+        self.assertEqual([(c['id'], c['action']) for c in row['changes']], [(f'{COURSE.id}-announcement-8', 'new')])
         self.assertFalse(self.wire.operations('get'))
         exact_id = f'{COURSE.id}-announcement-8'
         self.wire.rows[exact_id] = {'id': exact_id, 'kind': 'material', 'version': 1, 'data': {'course_id': None}}
@@ -367,7 +376,7 @@ class CollectorTests(unittest.TestCase):
         row = self.course(report, 'assignments')
         self.assertFalse(report['ok'])
         self.assertIn('record scope', row['reason'])
-        self.assertEqual(row['task_changes'], [])
+        self.assertEqual(row['items'], [])
 
     def test_optimistic_conflict_is_not_a_saved_change(self):
         self.wire.add_announcements('Body')
@@ -407,7 +416,7 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([x['id'] for x in row['skips']], [
             f'{COURSE.id}-material-topic-8', f'{COURSE.id}-announcement-8-attachment-1',
         ])
-        self.assertEqual(row['changes'], [{'id': f'{COURSE.id}-announcement-8-attachment-2', 'action': 'new'}])
+        self.assertEqual([(c['id'], c['action']) for c in row['changes']], [(f'{COURSE.id}-announcement-8-attachment-2', 'new')])
         self.assertNotIn(f'{LE}/news/8/attachments/1', [x[2] for x in self.wire.requests])
         self.assertFalse(self.wire.operations('save_material'))
         self.assertFalse(any(request[1] == 'PUT' for request in self.wire.requests))
@@ -442,7 +451,7 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(report['ok'])
         self.assertEqual(row['file_downloads'], {'eligible': 0, 'http_errors': 0})
         key = f'{COURSE.id}-material-topic-8'
-        self.assertEqual(row['changes'], [{'id': key, 'action': 'new'}])
+        self.assertEqual([(c['id'], c['action']) for c in row['changes']], [(key, 'new')])
         archive = self.wire.rows[key]['data']
         self.assertTrue(archive['url'].startswith(ORIGIN + LE + '/content/toc#'))
         self.assertNotIn('sha256', archive)

@@ -311,10 +311,11 @@ interface SubagentResult {
    */
   readonly structured?: unknown
   /**
-   * Provider-authored, non-assistant failure detail for a non-`completed`
-   * result. Providers keep this text free of tool inputs, file contents,
-   * environment values, credentials, and raw protocol payloads, and limit it
-   * to 4096 UTF-8 bytes. Consumers present it separately from {@link output}.
+   * Provider-authored, non-assistant detail about why a non-`completed`
+   * result ended, such as a failure or a user stop. Providers keep this text
+   * free of tool inputs, file contents, environment values, credentials, and
+   * raw protocol payloads, and limit it to 4096 UTF-8 bytes. Consumers present
+   * it separately from {@link output}.
    */
   readonly diagnostic?: string
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */
@@ -524,6 +525,13 @@ startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
 rootOf(caller: Agent): Agent
 
 /**
+ * Name the root of a subagent tree.
+ * @param root - exact live tree root, as returned by {@link SubagentRuntime.rootOf}.
+ * @returns the Config `rootNames` entry for the root's agent preset, otherwise `lead`.
+ */
+rootNameOf(root: Agent): string
+
+/**
  * Observe the shared concurrency capacity of the caller's subagent tree.
  * @param caller - exact live root or resident tree member.
  * @returns occupied slots and the current limit; this observation reserves no capacity.
@@ -549,7 +557,7 @@ namesOf(agent: Agent): SubagentMemberNames
  * reaching a member lookup as an unknown id. Resolution grants no authority:
  * messaging, interruption, and assignment authorize the result.
  * @param caller - exact live Agent whose tree root anchors the lookup.
- * @param name - `lead`, a full name from the root, or a Session id.
+ * @param name - the root's name (`lead` unless its preset configures another), a full name from the root, or a Session id.
  * @param signal - cancellation forwarded to each catalog read.
  * @returns the referenced Session id.
  * @throws {@link SubagentError} `AGENT_NAME_NOT_FOUND` when a path names no member;

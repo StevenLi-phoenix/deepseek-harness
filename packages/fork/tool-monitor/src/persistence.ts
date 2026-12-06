@@ -7,7 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
-import { errorText } from './error-text.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { MonitorRegistry } from './monitor.ts'
 import { monitorDomain, type MonitorRecord } from './storage.ts'
 

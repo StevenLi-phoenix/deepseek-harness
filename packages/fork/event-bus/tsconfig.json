@@ -43,6 +43,12 @@
     },
     {
       "path": "../service-kit"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../goal/goal"
     }
   ]
 }

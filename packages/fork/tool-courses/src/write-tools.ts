@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto'
 import type { ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+import { dateArgument } from './dates.ts'
 import { text, ToolProblem } from './tool-args.ts'
 
 const PROGRESS = ['not_started', 'in_progress', 'partial', 'completed', 'reopened'] as const
@@ -18,7 +19,8 @@ export interface WriteSpec {
   description: string
   parameters: ParameterSchemaSpec
   title: (args: Record<string, unknown>) => string
-  build: (args: Record<string, unknown>) => Record<string, unknown>
+  /** Makes the request body; `timeZone` is the zone a date without an offset is read in. */
+  build: (args: Record<string, unknown>, timeZone: string) => Record<string, unknown>
 }
 
 /**
@@ -75,13 +77,13 @@ export function memoTool(): WriteSpec {
       category: { type: 'string', enum: [...MEMO_CATEGORIES], description: 'idea, plan, question, decision, or note (default note).' },
       course: { type: 'string', description: 'Course id or short name.' },
       task_id: { type: 'string', description: 'Task id.' },
-      planned_at: { type: 'string', description: 'When the owner plans to do it, ISO 8601 with offset.' },
+      planned_at: { type: 'string', description: 'When the owner plans to do it, ISO 8601 with offset (a time without one is read in the courses time zone).' },
       id: { type: 'string', description: 'An existing memo to edit.' },
       expected_version: { type: 'integer', description: '0 for a new memo (default); the current version to edit one.' },
       request_id: { type: 'string', description: 'Leave it out: the tool derives one, the same for an identical retry.' },
     },
     title: args => `Save course memo "${text(args['title'])}"`,
-    build: (args) => {
+    build: (args, timeZone) => {
       const title = text(args['title'])
       if (title === '') throw new ToolProblem('give the memo a title')
       const fields = {
@@ -90,7 +92,7 @@ export function memoTool(): WriteSpec {
         ...text(args['body']) === '' ? {} : { body: text(args['body']) },
         ...text(args['course']) === '' ? {} : { course_id: text(args['course']) },
         ...text(args['task_id']) === '' ? {} : { task_id: text(args['task_id']) },
-        ...text(args['planned_at']) === '' ? {} : { planned_at: text(args['planned_at']) },
+        ...dateArgument(args['planned_at'], 'planned_at', timeZone, false),
       }
       const id = text(args['id']) === '' ? `memo-dsh-${createHash('sha256').update(JSON.stringify(fields)).digest('hex').slice(0, 12)}` : text(args['id'])
       return { id, expected_version: typeof args['expected_version'] === 'number' ? args['expected_version'] : 0, evidence: { kind: 'user', detail: 'The owner asked DSH to keep this note.' }, ...fields }
@@ -100,6 +102,7 @@ export function memoTool(): WriteSpec {
 
 const SUBMISSION = ['unknown', 'not_submitted', 'submitted'] as const
 const CERTAINTY = ['confirmed', 'tentative', 'unknown'] as const
+const CATEGORIES = ['assignment', 'quiz', 'discussion', 'reading', 'project', 'other'] as const
 /** The areas a sync run reports on, as the courses service names them. */
 export const SYNC_AREAS = ['announcements', 'assignments', 'quizzes', 'discussions', 'content', 'gradescope', 'grades', 'materials'] as const
 
@@ -145,6 +148,39 @@ function materials(value: unknown): Record<string, string>[] {
 }
 
 /**
+ * The platform identity an observation attaches to its task.
+ * @param value - the model's `platform_identity` argument.
+ * @returns `{ platform_identity }`, or nothing when the argument is absent.
+ * @throws `ToolProblem` for an identity without platform, course_id, and task_id.
+ */
+function identity(value: unknown): Record<string, Record<string, string>> {
+  if (value === undefined || value === null) return {}
+  const fields = typeof value === 'object' ? value as Record<string, unknown> : {}
+  const platform = text(fields['platform'])
+  const courseId = text(fields['course_id'])
+  const taskId = text(fields['task_id'])
+  if (platform === '' || courseId === '' || taskId === '') throw new ToolProblem('platform_identity needs platform, course_id, and task_id')
+  return { platform_identity: { platform, course_id: courseId, task_id: taskId } }
+}
+
+/**
+ * The submission an observation saves: a read status, with the submission page when given.
+ * @param args - the model's arguments.
+ * @param url - the page the observation was read on.
+ * @returns `{ submission }`, or nothing when no status was read.
+ * @throws `ToolProblem` for a submission_url without a submission_status.
+ */
+function submission(args: Record<string, unknown>, url: string): Record<string, Record<string, string>> {
+  const status = text(args['submission_status'])
+  const page = text(args['submission_url'])
+  if (status === '' || status === 'unknown') {
+    if (page !== '') throw new ToolProblem('submission_url goes with the submission_status the page showed')
+    return {}
+  }
+  return { submission: { status, platform: platformOf(page === '' ? url : page), ...page === '' ? {} : { url: page } } }
+}
+
+/**
  * Define `courses_observe`, the write of what the agent itself read on a course platform page for one task: its dates,
  * certainty, submission status, or a task the records lack.
  * @param now - the clock; observed_at is its minute.
@@ -156,7 +192,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
   return {
     name: 'courses_observe',
     operation: 'save_task_observation',
-    description: 'Save what you yourself read on a course platform page (Brightspace, Gradescope) in this turn for one task: its due date, late date, deadline certainty, submission status, requirements, materials, date warning, or a task the records lack. Only what the page showed: never what the owner told you (that is courses_set_progress), never a guess. To update a task, read it with courses_get and pass its id and version, and send only the fields that differ from the record; the others keep their saved values. When a date changes, also compare the saved requirements and date_warning: send the page\'s current requirements, and replace the warning or clear it with "none", so no earlier text keeps contradicting the new date. Before adding a task, search with courses_find by a short title word, because record titles can differ from the platform\'s ("Homework 5" for "Homework Assignment 5"); only when it is really absent pass expected_version 0 with course, title, and due_at ("none" when the page shows no date). Unchanged tasks are not rewritten: list them in courses_record_sync checked_ids.',
+    description: 'Save what a course platform showed for one task: what you read on the page yourself in this turn, or what the courses collector report shows for the item (its fields, evidence and write). Fields: due, late, opening and closing dates, deadline certainty, submission status, requirements, materials, the item\'s own URL, its platform identity, a date warning, or a task the records lack. Only what the platform showed, in its own wording: never what the owner told you (that is courses_set_progress), never a guess. To update a task, read it with courses_get and pass its id and version, and send only the fields that differ from the record; the others keep their saved values. When the collector proposes a link, send its write fields (platform_identity, or source_url, or submission_status with submission_url) with the changed fields in the same call. When a date changes, also compare the saved requirements and date_warning: send the page\'s current requirements, and replace the warning or clear it with "none", so no earlier text keeps contradicting the new date. Before adding a task, search with courses_find by a short title word, because record titles can differ from the platform\'s ("Homework 5" for "Homework Assignment 5"); only when it is really absent pass expected_version 0 with course, title, and due_at ("none" when the page shows no date), and its platform_identity when the collector gives one. Unchanged tasks are not rewritten: list them in courses_record_sync checked_ids.',
     parameters: {
       id: { type: 'string', description: 'The task id from courses_get. Leave it out for a new task: one is derived.' },
       expected_version: { type: 'integer', required: true, description: 'The version courses_get showed; 0 for a new task.' },
@@ -164,11 +200,26 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       observed: { type: 'string', required: true, description: 'What the page showed, briefly and in its own words, e.g. "Due on Nov 28, 2026 11:59 PM · 1 Submission, 1 File".' },
       course: { type: 'string', description: 'Course id or short name; required for a new task.' },
       title: { type: 'string', description: 'The platform title; required for a new task.' },
-      due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00); "none" when the page shows no date.' },
-      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset.' },
+      category: { type: 'string', enum: [...CATEGORIES], description: 'For a new task: assignment (default), quiz, discussion, reading, project, or other.' },
+      due_at: { type: 'string', description: 'Due date as ISO 8601 with offset (New York time, e.g. 2026-11-28T23:59:00-05:00; a time without an offset is read as New York time, a date without a time is refused); "none" when the page shows no date.' },
+      late_at: { type: 'string', description: 'Last date late work is accepted, ISO 8601 with offset; "none" when the platform shows no late window.' },
+      opens_at: { type: 'string', description: 'When the platform starts accepting work or opens the item (availability start), ISO 8601 with offset; "none" when it no longer shows one.' },
+      closes_at: { type: 'string', description: 'When the platform stops accepting work (availability end), ISO 8601 with offset; "none" when it no longer shows one.' },
+      source_url: { type: 'string', description: 'The item\'s own page (the assignment folder, quiz, or Gradescope assignment), not a list page; replaces the saved requirements link.' },
+      submission_url: { type: 'string', description: 'The page where the submission is made or shown, e.g. the Gradescope assignment; only together with submission_status.' },
+      platform_identity: {
+        type: 'object',
+        description: 'The platform item this task is, as the collector report\'s identity or write gives it; saved once, then the collector matches the task by it.',
+        additionalProperties: false,
+        properties: {
+          platform: { type: 'string', required: true, description: 'brightspace or gradescope.' },
+          course_id: { type: 'string', required: true, description: 'The platform\'s course id (Brightspace org unit, Gradescope course).' },
+          task_id: { type: 'string', required: true, description: 'The platform\'s item id (folder id, quiz-<id>, Gradescope assignment id).' },
+        },
+      },
       deadline_certainty: { type: 'string', enum: [...CERTAINTY], description: 'confirmed when the page states the date; tentative when it says the date may change.' },
       submission_status: { type: 'string', enum: [...SUBMISSION], description: 'submitted when the page shows a submission (e.g. "1 Submission"); not_submitted when it shows none. Leave it out when you did not read it: unknown is not a finding and is never sent.' },
-      requirements: { type: 'string', description: 'The assignment\'s instructions and deliverables as the platform words them; replaces the saved text. Leave it out when unchanged or when the page shows none.' },
+      requirements: { type: 'string', description: 'The assignment\'s instructions and deliverables as the platform words them (the collector report\'s plain text); replaces the saved text. "none" removes saved instructions the platform no longer shows. Leave it out when unchanged.' },
       materials: {
         type: 'array',
         description: 'Files and links the assignment hands out, added to the ones already saved (none is removed).',
@@ -185,7 +236,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       date_warning: { type: 'string', description: 'What is still uncertain or conflicting about the dates; replaces the saved warning. "none" removes a warning the page no longer supports.' },
     },
     title: args => `Save what the platform showed for ${text(args['id']) === '' ? `"${text(args['title'])}"` : text(args['id'])}`,
-    build: (args) => {
+    build: (args, timeZone) => {
       const url = text(args['url'])
       const observed = text(args['observed'])
       if (url === '' || observed === '') throw new ToolProblem('give the page url and what it showed')
@@ -195,12 +246,22 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       const course = text(args['course'])
       const title = text(args['title'])
       const handed = materials(args['materials'])
+      for (const field of ['requirements', 'date_warning']) {
+        // An empty text is not a value the tool can save: the model means either "the platform shows none" or "unchanged".
+        if (typeof args[field] === 'string' && args[field].trim() === '') {
+          throw new ToolProblem(`${field} "" saves nothing: send "none" to clear the saved text when the platform shows none, or leave ${field} out to keep it`)
+        }
+      }
       const facts: Record<string, unknown> = {
-        ...text(args['due_at']).toLowerCase() === 'none' ? { due_at: null } : text(args['due_at']) === '' ? {} : { due_at: text(args['due_at']) },
-        ...text(args['late_at']) === '' ? {} : { late_at: text(args['late_at']) },
+        ...dateArgument(args['due_at'], 'due_at', timeZone, true),
+        ...dateArgument(args['late_at'], 'late_at', timeZone, true),
+        ...dateArgument(args['opens_at'], 'opens_at', timeZone, true),
+        ...dateArgument(args['closes_at'], 'closes_at', timeZone, true),
+        ...text(args['source_url']) === '' ? {} : { source_url: text(args['source_url']) },
+        ...identity(args['platform_identity']),
         ...text(args['deadline_certainty']) === '' ? {} : { deadline_certainty: text(args['deadline_certainty']) },
-        ...text(args['submission_status']) === '' || text(args['submission_status']) === 'unknown' ? {} : { submission: { status: text(args['submission_status']), platform: platformOf(url) } },
-        ...text(args['requirements']) === '' ? {} : { requirements: text(args['requirements']) },
+        ...submission(args, url),
+        ...text(args['requirements']).toLowerCase() === 'none' ? { requirements: null } : text(args['requirements']) === '' ? {} : { requirements: text(args['requirements']) },
         ...handed.length === 0 ? {} : { materials: handed },
         ...text(args['date_warning']).toLowerCase() === 'none' ? { date_warning: null } : text(args['date_warning']) === '' ? {} : { date_warning: text(args['date_warning']) },
       }
@@ -215,7 +276,7 @@ export function observeTool(now: () => Date = () => new Date()): WriteSpec {
       return {
         id,
         expected_version: version,
-        ...fresh ? { course_id: course, category: 'assignment', source_url: url } : {},
+        ...fresh ? { course_id: course, category: text(args['category']) === '' ? 'assignment' : text(args['category']), source_url: url } : {},
         ...course !== '' && !fresh ? { course_id: course } : {},
         ...title === '' ? {} : { title },
         ...facts,

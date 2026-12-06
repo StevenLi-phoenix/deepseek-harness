@@ -7,7 +7,23 @@
 
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { MacmonStatus, PowerReading, TemperatureReading } from './snapshot.ts'
+import type { MacmonStatus } from './snapshot.ts'
+
+/** Power draw in watts as macmon reports it. */
+export interface MacmonPower {
+  /** Whole machine, from the SMC. */
+  readonly system: number | null
+  readonly cpu: number | null
+  readonly gpu: number | null
+  /** Apple Neural Engine. */
+  readonly ane: number | null
+}
+
+/** Average die temperatures in °C as macmon reports them. */
+export interface MacmonTemperature {
+  readonly cpu: number | null
+  readonly gpu: number | null
+}
 
 /** One sample of 500 ms, then exit. Nothing from a request ever reaches these. */
 export const MACMON_ARGS: readonly string[] = ['pipe', '-s', '1', '-i', '500']
@@ -44,8 +60,8 @@ export interface MacmonMemory {
 
 /** The parts of a macmon line this package uses; each is null when the line lacks it. */
 export interface MacmonReading {
-  readonly power: PowerReading | null
-  readonly temperature: TemperatureReading | null
+  readonly power: MacmonPower | null
+  readonly temperature: MacmonTemperature | null
   readonly memory: MacmonMemory | null
 }
 
@@ -73,7 +89,7 @@ function nonNegative(value: number | null): number | null {
   return value !== null && value >= 0 ? value : null
 }
 
-function readPower(line: Fields): PowerReading | null {
+function readPower(line: Fields): MacmonPower | null {
   const system = finite(line['sys_power'])
   const cpu = finite(line['cpu_power'])
   const gpu = finite(line['gpu_power'])
@@ -84,7 +100,7 @@ function readPower(line: Fields): PowerReading | null {
   return { system: positive(system), cpu: nonNegative(cpu), gpu: nonNegative(gpu), ane: nonNegative(ane) }
 }
 
-function readTemperature(line: Fields): TemperatureReading | null {
+function readTemperature(line: Fields): MacmonTemperature | null {
   const temp = record(line['temp'])
   if (temp === undefined) return null
   const cpu = positive(finite(temp['cpu_temp_avg']))

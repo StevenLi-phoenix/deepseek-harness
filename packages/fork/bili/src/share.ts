@@ -7,6 +7,7 @@
  * sleeps, is messaging the account, or has messages queued, and is `missed` two hours after the window.
  * The owner turns it off in Settings or sends one at once (现在发一条).
  */
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { biliDomain, type ShareRecord } from './storage.ts'
 import { codePoints, sharePrompt, type ShareMemory } from './text.ts'
@@ -76,11 +77,6 @@ function rowView(row: ShareRecord): ShareRow {
     day: row.day, reason: row.reason, planAt: row.planAt, firedAt: row.firedAt ?? null,
     outcome: row.outcome ?? null, detail: row.detail ?? null, text: row.text ?? null,
   }
-}
-
-/** An error's message, or the thrown value as text. */
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Keep at most `max` code points. */
@@ -180,7 +176,7 @@ export class DailyShare {
     try {
       sessionId = await this.host.prompt(text)
     } catch (error: unknown) {
-      const detail = messageOf(error)
+      const detail = errorText(error)
       this.host.logger.warn(`bili: prompting the Session for the share ${key} failed: ${detail}`)
       return `the Session could not be prompted: ${detail}`
     }
@@ -225,7 +221,7 @@ export class DailyShare {
       const recent = this.memory(await this.host.ready)
       sessionId = await this.host.prompt(sharePrompt({ now, timeZone: this.host.timeZone, manual: true, recent }))
     } catch (error: unknown) {
-      const detail = messageOf(error)
+      const detail = errorText(error)
       this.host.logger.warn(`bili: prompting the Session for a manual share failed: ${detail}`)
       return `the Session could not be prompted: ${detail}`
     }

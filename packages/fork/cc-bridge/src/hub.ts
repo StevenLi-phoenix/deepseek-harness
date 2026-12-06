@@ -13,12 +13,14 @@
  * process of this account could claim to be a session, and the account is the agent's own.
  */
 
-import { mkdir, chmod, rename, stat, unlink, writeFile, readdir, readFile } from 'node:fs/promises'
+import { chmod, stat, unlink, readdir, readFile, mkdir } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { Registry, processStart, publicView, type SessionRecord, type SessionView, type StartOf } from './registry.ts'
-import { LINE_LIMIT, addressPath, buildFrame, encodeAddress, parseWrapper, readPeerToken } from './wire.ts'
+import { LINE_LIMIT, addressPath, buildFrame, encodeAddress, parseWrapper, pidDomain, readPeerToken } from './wire.ts'
 
 /** Log sink the hub writes to; `message` is one line of text. */
 export interface HubLogger {
@@ -99,7 +101,6 @@ class Keyed {
   }
 }
 
-const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
 const preview = (text: string, n = 60): string => {
   const flat = text.split(/\s+/u).filter(Boolean).join(' ')
   return flat.length <= n ? flat : `${flat.slice(0, n)}...`
@@ -185,13 +186,11 @@ export class PeerHub {
     const path = join(this.o.sessionsDir, `${String(process.pid)}.json`)
     const record = {
       pid: process.pid, sessionId: randomUUID(), cwd: '/', startedAt: stamp, procStart: start, peerProtocol: 1, peerFeatures: [],
-      kind: 'daemon', entrypoint: 'dsh-cc-bridge', pidDomain: 'darwin', messagingSocketPath: this.inboxPath,
+      kind: 'daemon', entrypoint: 'dsh-cc-bridge', pidDomain: await pidDomain(), messagingSocketPath: this.inboxPath,
       name: this.o.peerName, nameSource: 'user', nameSince: stamp, status: 'idle', updatedAt: stamp, statusUpdatedAt: stamp, dshBridge: true,
     }
     try {
-      await mkdir(this.o.sessionsDir, { recursive: true, mode: 0o700 })
-      await writeFile(`${path}.tmp`, JSON.stringify(record), { mode: 0o644 })
-      await rename(`${path}.tmp`, path)
+      await writeFileAtomic(path, JSON.stringify(record), { mode: 0o644, dirMode: 0o700 })
       this.peerRecord = path
     } catch (error: unknown) {
       this.o.logger.warn(`cc-bridge: peer record not written, ListAgents will not list "${this.o.peerName}": ${errorText(error)}`)
@@ -263,7 +262,7 @@ export class PeerHub {
       return { ok: false, error: `rate limit: too many messages to ${rec.name} just now; batch them into one and wait a minute` }
     }
     try {
-      const header = 'Relayed from the DSH agent (the always-on agent on this Mac). Not the user; answer with SendMessage to this sender if a reply is wanted.\n\n'
+      const header = 'Relayed from the DSH agent (the always-on agent on this host). Not the user; answer with SendMessage to this sender if a reply is wanted.\n\n'
       const msgId = await this.deliver(rec, `${header}${text}`)
       this.stats.sent += 1
       this.o.logger.info(`cc-bridge: send to ${rec.name} (pid ${String(rec.pid)}): ${String(text.length)} chars "${preview(text)}" msg ${msgId.slice(0, 8)}`)

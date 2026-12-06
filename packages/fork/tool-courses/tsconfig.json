@@ -28,6 +28,24 @@
     },
     {
       "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../service-kit"
+    },
+    {
+      "path": "../../util/atomic-write"
+    },
+    {
+      "path": "../../subprocess/subprocess"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../goal/goal"
     }
   ]
 }

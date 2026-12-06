@@ -55,9 +55,15 @@
   50% { opacity: 0.35; }
 }
 
+/* Service and host uptime side by side; on a narrow page the host line wraps under the service line. */
 .uptime {
-  flex: none;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 12px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .grid {
@@ -179,15 +185,22 @@
   user-select: all;
 }
 
-.volume {
+.volume,
+.limit {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.volume + .volume {
+.volume + .volume,
+.limit {
   padding-top: 12px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* The service's memory limit sits under the machine figures, a peer of a volume row. */
+.limit {
+  margin-top: 4px;
 }
 
 .volumeName {

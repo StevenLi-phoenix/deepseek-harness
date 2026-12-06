@@ -16,6 +16,7 @@ import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import { assertTimeZone, errorText } from '@deepseek-ai/dsh-service-kit'
 // Type-only: the compaction events' SessionEventMap merge.
 import type {} from '@deepseek-ai/dsh-compaction'
 // Type-only: ctx.sessionProjections.
@@ -150,11 +151,7 @@ function assertConfig(config: Config): void {
   if (config.minExchanges > config.maxEvidence) throw new Error('notify-learning: minExchanges must not exceed maxEvidence')
   const unknown = config.toolPresets.filter(preset => !config.presets.includes(preset))
   if (unknown.length > 0) throw new Error(`notify-learning: toolPresets ${unknown.join(', ')} are not in presets`)
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: config.timeZone })
-  } catch (error: unknown) {
-    throw new Error(`notify-learning: timeZone "${config.timeZone}" is not a valid IANA time zone`, { cause: error })
-  }
+  assertTimeZone('notify-learning: timeZone', config.timeZone)
 }
 
 /** The revision of the block a Session last got; a compaction may summarize it away, so it clears the mark. */
@@ -202,7 +199,7 @@ async function mountBlock(ctx: Context, service: NotifyLearning, config: Config)
     try {
       block = await service.block(toolPresets.has(preset))
     } catch (error: unknown) {
-      ctx.logger.warn('notify-learning: rules not loaded for Session %s: %s', session.id, error instanceof Error ? error.message : String(error))
+      ctx.logger.warn('notify-learning: rules not loaded for Session %s: %s', session.id, errorText(error))
       return decision
     }
     if (block === undefined || projection.stateOf(session).revision === block.revision) return decision
@@ -222,7 +219,7 @@ async function mountBlock(ctx: Context, service: NotifyLearning, config: Config)
 function applyLearn(ctx: Context, config: Config): void {
   const dir = config.dir ?? join(resolveDshHome(), 'notify-learning')
   const store = new LearningStore(dir, (error) => {
-    ctx.logger.warn('notify-learning: capture write failed: %s', error instanceof Error ? error.message : String(error))
+    ctx.logger.warn('notify-learning: capture write failed: %s', errorText(error))
   })
   const service = new NotifyLearning(ctx, {
     enabled: config.enabled, channel: config.channel, timeZone: config.timeZone, hour: config.hour, notify: config.notify,
@@ -240,7 +237,7 @@ function applyLearn(ctx: Context, config: Config): void {
   ctx.inject(['sessionProjections'], scope => mountBlock(scope, service, config))
   const check = (): void => {
     void service.runIfDue().catch((error: unknown) => {
-      ctx.logger.warn('notify-learning: nightly pass failed (tried again in an hour, at most three times a day): %s', error instanceof Error ? error.message : String(error))
+      ctx.logger.warn('notify-learning: nightly pass failed (tried again in an hour, at most three times a day): %s', errorText(error))
     })
   }
   ctx.effect(() => {

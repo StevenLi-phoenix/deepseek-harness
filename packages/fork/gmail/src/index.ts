@@ -10,9 +10,11 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
+// Type-only: ctx.timer.
+import type {} from '@deepseek-ai/cordis-plugin-timer'
 // Type-only: ctx.credentials.
 import type {} from '@deepseek-ai/dsh-credentials'
-// Type-only: ctx.get('ownerNotifier').
+// Type-only: ctx.get('ownerNotifier') and ctx.get('eventBus').
 import type {} from '@deepseek-ai/dsh-event-bus'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
@@ -34,6 +36,7 @@ import { SignIns } from './sign-in.ts'
 import { OAUTH_PATH, oauthRedirect } from './sign-in-store.ts'
 import { gmailDomain, type PendingRecord } from './storage.ts'
 import { AccountTokens } from './tokens.ts'
+import { assertWatches, MailWatcher, type MailWatch } from './watch.ts'
 import type { VerificationProof, VerificationLookup } from './verification.ts'
 import type {
   AccountView, ClientInfo, DraftOutcome, GmailStatus, Outgoing, SavedAttachment, SearchOptions, SearchResult, SendOutcome, SendRequest,
@@ -57,6 +60,7 @@ export { OAuthError } from './oauth.ts'
 export type * from './storage.ts'
 export type * from './types.ts'
 export type { VerificationProof, VerificationLookup } from './verification.ts'
+export type { MailWatch } from './watch.ts'
 
 /** Fail at load on configuration that cannot work. */
 function assertConfig(config: Config): void {
@@ -71,6 +75,7 @@ function assertConfig(config: Config): void {
       throw new Error(`gmail: trustedRecipients entry "${address}" is not an email address`)
     }
   }
+  assertWatches(config.watches)
 }
 
 /** Plugin configuration. */
@@ -101,6 +106,8 @@ export interface Config {
   maxAttachmentBytes: number
   /** Bytes of one received attachment saved. */
   maxDownloadBytes: number
+  /** Mail watches: each polls one account with a search query and publishes an event-bus event per new matching thread. */
+  watches: MailWatch[]
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -113,7 +120,7 @@ declare module '@deepseek-ai/cordis' {
  * The owner's Gmail accounts.
  */
 export class Gmail extends Service {
-  static inject = ['storageDomain', 'credentials']
+  static inject = ['storageDomain', 'credentials', 'timer']
   /** Configuration schema. */
   static Config: z<Config> = z.object({
     clientIdEnv: z.string().default('GMAIL_CLIENT_ID').description('Name of the Google OAuth client id in the credential store or $DSH_HOME/.env.'),
@@ -129,6 +136,15 @@ export class Gmail extends Service {
     maxThreadMessages: z.natural().min(1).default(10).description('Newest messages of one thread shown; older ones are only counted.'),
     maxAttachmentBytes: z.natural().min(1).default(18 * 1_048_576).description('Bytes of all attachments of one outgoing message (Gmail caps a message at 25 MB encoded).'),
     maxDownloadBytes: z.natural().min(1).default(25 * 1_048_576).description('Bytes of one received attachment saved.'),
+    watches: z.array(z.object({
+      id: z.string().required().description('Lower-case letters, digits, and dashes; unique among the watches; it names the event kind gmail.mail.<id> and the event subject.'),
+      account: z.string().required().description('Account id as connected in Settings, for example nyu.'),
+      query: z.string().required().description('Gmail search syntax; each new matching thread publishes one event.'),
+      everyMinutes: z.natural().min(1).default(5).description('Minutes between polls.'),
+      ignoreSubjects: z.array(z.string()).default([]).description('Regular-expression sources matched case-insensitively against the thread subject; a match skips the thread.'),
+      ignoreSenders: z.array(z.string()).default([]).description('Lower-case domains or full addresses; a thread whose sender is the address, or in the domain or a subdomain of it, is skipped.'),
+      maxPages: z.natural().min(1).default(3).description('Pages of maxSearchResults threads one poll reads at most.'),
+    })).default([]).description('Mail watches that publish an event-bus event per new matching thread, with no model involved.'),
   })
 
   private readonly ready: Promise<Domain<typeof gmailDomain>>
@@ -190,6 +206,32 @@ export class Gmail extends Service {
     const accounts = Array.from(domain.table('accounts').entries(), ([, row]) => row)
     const held = this.holds.held(domain).length
     this.ctx.logger.info(`gmail: ${accounts.length} account(s)${accounts.length === 0 ? '' : ` (${accounts.map(row => `${row.id} ${row.policy}${row.needsReconnect ? ' needs-reconnect' : ''}`).join(', ')})`}, ${held} held message(s), cap ${this.config.maxSendsPerDay}/day`)
+    this.startWatches()
+  }
+
+  /**
+   * Start the configured mail watches. The event bus is read when each event is published, so a bus that mounts after
+   * this service, or is replaced, costs a failed poll (one warning) and the threads are published by a later one.
+   */
+  private startWatches(): void {
+    const { ctx, config } = this
+    if (config.watches.length === 0) return
+    const watcher = new MailWatcher({
+      search: (account, query, options) => this.search(account, query, options),
+      publish: async (event) => {
+        const bus = ctx.get('eventBus')
+        if (bus === undefined) throw new Error('no event bus is mounted')
+        return await bus.publish(event)
+      },
+      pageSize: config.maxSearchResults,
+      schedule: {
+        timeout: (callback, delayMs) => ctx.timeout(callback, delayMs),
+        interval: (callback, delayMs) => ctx.interval(callback, delayMs),
+      },
+      logger: ctx.logger,
+    }, config.watches)
+    ctx.effect(() => watcher.start(), 'gmail.watches()')
+    ctx.logger.info(`gmail: ${config.watches.length} mail watch(es) (${config.watches.map(watch => `${watch.id} every ${watch.everyMinutes} min`).join(', ')})`)
   }
 
   // ── accounts ────────────────────────────────────────────────────────────────

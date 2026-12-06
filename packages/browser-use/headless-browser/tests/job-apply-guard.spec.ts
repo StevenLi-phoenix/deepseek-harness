@@ -51,7 +51,7 @@ describe.each(['named', 'point'] as const)('job-apply guard for %s actions', (mo
 
   it.each(['click', 'type'] as const)('allows %s on salary fields and ignores selector and field value', (action) => {
     const guard = new ActionGuard({ sensitivePolicy: 'job-apply' })
-    for (const name of ['Desired pay', 'Expected pay range (USD)', 'Feedback', 'Coffee preferences', 'Transfer application']) {
+    for (const name of ['Desired pay', 'Desired Pay *', 'What is your desired pay?', 'Pay expectations:', 'Expected pay range (USD) * (required)', 'Feedback', 'Coffee preferences', 'Transfer application']) {
       const value = 'Pay the fee; revoke and delete account'
       expect(act(guard, mode, action, control(name, { tag: 'input', value })).allowed).toBe(true)
     }
@@ -61,6 +61,7 @@ describe.each(['named', 'point'] as const)('job-apply guard for %s actions', (mo
   it('applies blocked labels on the type path as well as the click path', () => {
     const guard = new ActionGuard({ sensitivePolicy: 'job-apply' })
     expect(refusalOf(act(guard, mode, 'type', control('Pay now'))).rule).toBe('sensitive')
+    expect(refusalOf(act(guard, mode, 'type', control('Desired pay now *', { tag: 'input' }))).rule).toBe('sensitive')
     expect(guard.log.list()[0]).toMatchObject({ kind: 'refusal', action: 'type' })
   })
 

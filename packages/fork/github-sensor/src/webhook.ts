@@ -34,9 +34,6 @@ const ownerFields = z.object({
 /** Events about an App installation; their owner is the installed account. */
 const INSTALLATION_EVENTS: ReadonlySet<string> = new Set(['installation', 'installation_repositories', 'installation_target'])
 
-/** Distinct unlisted owners remembered for counting; reaching it forgets them all, so memory and warn rate stay bounded. */
-const MAX_TRACKED_OWNERS = 1000
-
 /**
  * GitHub account that owns the subject of one delivery.
  * @param delivery - event name and payload.
@@ -48,53 +45,6 @@ export function deliveryOwner(delivery: GithubDelivery): string | undefined {
   const { repository, installation, account } = fields.data
   if (INSTALLATION_EVENTS.has(delivery.name)) return installation?.account?.login ?? account?.login ?? repository?.owner?.login
   return repository?.owner?.login
-}
-
-/** Where {@link OwnerGate} reports; the sensor's logger satisfies it. */
-export interface GateLog {
-  warn: (message: string) => void
-}
-
-/**
- * Admits only deliveries owned by listed GitHub accounts. A GitHub App's webhook secret signs the
- * deliveries of every account that installs it, so the signature alone does not show that a
- * delivery concerns this deployment.
- */
-export class OwnerGate {
-  private readonly owners: ReadonlySet<string>
-  private readonly dropped = new Map<string, number>()
-
-  /**
-   * @param owners - allowed account logins, compared case-insensitively.
-   * @param log - receives one warning per unlisted owner and event kind, then one at each power of ten of its drops.
-   */
-  constructor(owners: readonly string[], private readonly log: GateLog) {
-    this.owners = new Set(owners.map(owner => owner.toLowerCase()))
-  }
-
-  /**
-   * Whether the delivery may continue to the bus.
-   * @param delivery - event name and payload.
-   * @param deliveryId - `X-GitHub-Delivery`, named in the log.
-   * @returns true for a listed owner and for `ping`, which names none; false otherwise, after logging.
-   */
-  admit(delivery: GithubDelivery, deliveryId: string): boolean {
-    if (delivery.name === 'ping') return true
-    const owner = deliveryOwner(delivery)
-    if (owner !== undefined && this.owners.has(owner.toLowerCase())) return true
-    const who = owner ?? '(none)'
-    const key = `${who.toLowerCase()}\u0000${delivery.name}`
-    if (this.dropped.size >= MAX_TRACKED_OWNERS && !this.dropped.has(key)) this.dropped.clear()
-    const total = (this.dropped.get(key) ?? 0) + 1
-    this.dropped.set(key, total)
-    const installed = owner !== undefined && delivery.name === 'installation' && ownerFields.safeParse(delivery.payload).data?.action === 'created'
-    if (installed) {
-      this.log.warn(`github-sensor: webhook dropped: unlisted owner ${who} installed the App (delivery ${deliveryId})`)
-    } else if (Number.isInteger(Math.log10(total))) {
-      this.log.warn(`github-sensor: webhook dropped: ${delivery.name} ${deliveryId} from ${owner === undefined ? 'a payload without an owner' : `unlisted owner ${who}`}${total === 1 ? '' : ` (${total} dropped so far)`}`)
-    }
-    return false
-  }
 }
 
 const envelope = z.object({
@@ -122,7 +72,7 @@ const detailSchema = z.object({
   number: z.number().optional(),
   pull_request: linked.optional(),
   issue: linked.optional(),
-  comment: z.object({ body: z.string().nullable().optional(), html_url: z.string().optional() }).optional(),
+  comment: z.object({ body: z.string().nullable().optional(), html_url: z.string().optional(), path: z.string().optional() }).optional(),
   review: z.object({ state: z.string().optional(), body: z.string().nullable().optional(), html_url: z.string().optional() }).optional(),
   workflow_run: z.object({
     name: z.string().nullable().optional(),
@@ -134,7 +84,6 @@ const detailSchema = z.object({
 
 type Detail = z.infer<typeof detailSchema>
 
-/** Title, link, and body excerpt of a non-polled event; undefined drops it. */
 /** What the bus shows for one non-polled event. */
 interface Described {
   title: string
@@ -152,6 +101,8 @@ function describe(name: string, action: string | undefined, detail: Detail): Des
       return { title: `issue #${issue?.number ?? '?'} ${action ?? 'updated'}: ${issue?.title ?? ''}`.trimEnd(), url: issue?.html_url, text: issue?.body }
     case 'issue_comment':
       return { title: `comment on #${issue?.number ?? '?'}: ${issue?.title ?? ''}`.trimEnd(), url: detail.comment?.html_url ?? issue?.html_url, text: detail.comment?.body }
+    case 'pull_request_review_comment':
+      return { title: `review comment on PR #${pr?.number ?? '?'}: ${pr?.title ?? ''}`.trimEnd(), url: detail.comment?.html_url ?? pr?.html_url, text: detail.comment?.body }
     case 'pull_request_review':
       return { title: `review ${detail.review?.state ?? action ?? ''} on PR #${pr?.number ?? '?'}: ${pr?.title ?? ''}`.trimEnd(), url: detail.review?.html_url ?? pr?.html_url, text: detail.review?.body }
     case 'check_suite':
@@ -228,5 +179,78 @@ export function deliveryEvents(delivery: GithubDelivery, deliveryId: string, max
         ...(described.text ? { text: clip(described.text, maxTextChars) } : {}),
       }]
     }
+  }
+}
+
+/** Deliveries whose text a person wrote just now, with the action that carries it. */
+const MENTION_ACTIONS: Readonly<Record<string, string>> = {
+  issue_comment: 'created',
+  pull_request_review_comment: 'created',
+  pull_request_review: 'submitted',
+  issues: 'opened',
+  pull_request: 'opened',
+}
+
+const issueWithPr = z.object({ issue: z.object({ pull_request: z.unknown().optional() }).optional() })
+
+/**
+ * Whether `text` @-mentions one of `logins` as a whole login (`@name`, `@name[bot]`), case-insensitively.
+ * @param text - body a person wrote.
+ * @param logins - GitHub logins without `@`.
+ * @returns the login mentioned first in `logins` order, or undefined.
+ */
+export function mentionedLogin(text: string, logins: readonly string[]): string | undefined {
+  for (const login of logins) {
+    const name = login.trim().replace(/^@/, '').replace(/\[bot\]$/i, '')
+    if (name === '') continue
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`(?:^|[^A-Za-z0-9_-])@${escaped}(?![A-Za-z0-9_-])`, 'i').test(text)) return name
+  }
+  return undefined
+}
+
+/**
+ * A `github.mention` event when a newly written comment, review, issue, or pull request @-mentions one of `logins`.
+ * The caller decides whether the sender may address the agent; this only reads the payload.
+ * @param delivery - event name and payload.
+ * @param deliveryId - `X-GitHub-Delivery`, part of the key.
+ * @param logins - logins that count as addressing the agent, such as the App's bot name.
+ * @param maxTextChars - characters of the body kept.
+ * @returns the event, or undefined when nothing mentions them.
+ */
+export function mentionEvent(
+  delivery: GithubDelivery,
+  deliveryId: string,
+  logins: readonly string[],
+  maxTextChars: number,
+): BusEventInput | undefined {
+  if (logins.length === 0) return undefined
+  const head = envelope.safeParse(delivery.payload)
+  if (!head.success || MENTION_ACTIONS[delivery.name] !== head.data.action) return undefined
+  const parsed = detailSchema.safeParse(delivery.payload)
+  if (!parsed.success) return undefined
+  const detail = parsed.data
+  const body = delivery.name === 'issues' ? detail.issue?.body
+    : delivery.name === 'pull_request' ? detail.pull_request?.body
+      : delivery.name === 'pull_request_review' ? detail.review?.body
+        : detail.comment?.body
+  if (!body) return undefined
+  const login = mentionedLogin(body, logins)
+  if (login === undefined) return undefined
+  const isPr = delivery.name.startsWith('pull_request') || issueWithPr.safeParse(delivery.payload).data?.issue?.pull_request != null
+  const target = detail.pull_request ?? detail.issue
+  const number = target?.number ?? detail.number
+  const where = `${isPr ? 'PR' : 'issue'} #${number ?? '?'}${target?.title ? `: ${target.title}` : ''}`
+  const file = delivery.name === 'pull_request_review_comment' && detail.comment?.path ? ` (${detail.comment.path})` : ''
+  const actor = head.data.sender?.login
+  return {
+    source: 'github',
+    kind: 'github.mention',
+    key: `${head.data.repository.full_name}:mention:${deliveryId}`,
+    subject: head.data.repository.full_name,
+    title: `@${login} on ${where}${file}`,
+    url: detail.comment?.html_url ?? detail.review?.html_url ?? target?.html_url ?? head.data.repository.html_url ?? '',
+    ...(actor === undefined ? {} : { actor }),
+    text: clip(body, maxTextChars),
   }
 }

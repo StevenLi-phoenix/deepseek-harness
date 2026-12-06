@@ -121,6 +121,7 @@ describe('dsh-tool-subagent-control', () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.getAll().filter(schema => schema.name === 'send_message')
     expect(schemas).toHaveLength(1)
+    expect(ctx.tools.get('send_message')?.environment).toBe('independent')
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props).sort()).toEqual(['agent', 'message'])
     // The continuable path has no Task, so the schema must not promise one.
@@ -299,6 +300,23 @@ describe('dsh-tool-subagent-control', () => {
     expect(listed.isError ? undefined : listed.value).toMatchObject({
       agents: [{ name: 'lead', description: 'the job application lead' }],
     })
+  })
+
+  it('shows the configured root name in the root identity, each member\'s view of the root, and list_agents', async () => {
+    const { ctx, parent } = await setup([])
+    vi.spyOn(ctx.subagents, 'rootNameOf').mockReturnValue('shuangge')
+    const { agent: child } = await ctx.agents.create({
+      sessionId: brandString<SessionId>('named-root-child'),
+      meta: { origin: 'subagent', parentSession: parent.id },
+      setup: (_ctx, agent) => { bindSubagentActivation(ctx, agent, parent) },
+    })
+    const identity = async (agent: typeof parent) => (await ctx.systemPrompt.assemble({ agent, scope: agent }))
+      .contexts.find(context => context.name === 'subagent:identity')?.text
+
+    expect(await identity(parent)).toContain('You are the root agent. Your name is "shuangge".')
+    expect(await identity(child)).toContain('The root agent of your collaboration tree is "shuangge".')
+    const listed = await callTool(ctx, 'list_agents', {}, parent)
+    expect(listed.isError ? undefined : listed.value).toMatchObject({ agents: [{ name: 'shuangge', description: 'root agent' }] })
   })
 
   it.each([
@@ -567,6 +585,7 @@ describe('dsh-tool-subagent-control interrupt_agent', () => {
     const { ctx } = await setup([])
     const schemas = ctx.tools.getAll().filter(schema => schema.name === 'interrupt_agent')
     expect(schemas).toHaveLength(1)
+    expect(ctx.tools.get('interrupt_agent')?.environment).toBe('independent')
     const props = (schemas[0]!.parameters as { properties?: Record<string, unknown> }).properties ?? {}
     expect(Object.keys(props)).toEqual(['agent'])
     expect(schemas[0]!.description).toContain('stop its current work')

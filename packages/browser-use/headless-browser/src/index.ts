@@ -14,18 +14,20 @@ import { dshPath } from '@deepseek-ai/dsh-home-paths'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
 import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { CredentialVault } from './credentials.ts'
 import { registerBatchTool } from './batch-tool.ts'
 import { GifRecorder } from './gif.ts'
-import { recordedTool, registerGifTool } from './gif-tool.ts'
+import { autoGifTool, recordedTool, registerGifTool } from './gif-tool.ts'
 import { registerDebugTools } from './debug-tools.ts'
 import { registerElementTools } from './element-tools.ts'
 import { firstLine } from './error.ts'
 import { registerFormTools } from './form-tools.ts'
 import { registerInputTools } from './input-tools.ts'
+import { registerWaitTool } from './wait-tool.ts'
 import { BrowserSettings } from './settings.ts'
-import { AuditLog } from './audit.ts'
+import { AuditLog, type AuditRetention } from './audit.ts'
 import { mountAuditRoutes } from './audit-routes.ts'
 import { auditedTool } from './audit-tool.ts'
 import { TeachRecorder } from './teach.ts'
@@ -34,11 +36,12 @@ import { heardTool, recordingHandoff, registerTeachTools } from './teach-tools.t
 import { transcriptionFrom } from './transcribe.ts'
 import { registerSettingsTools } from './settings-tools.ts'
 import { ActionGuard, type SecurityEvent } from './guard.ts'
-import { mountJobApplyBrowser } from './job-apply.ts'
+import { mountJobApplyBrowser, type JobBridgeRecording } from './job-apply.ts'
 import { KeepaliveService, type KeepaliveEvent } from './keepalive.ts'
 import { LiveView } from './live-view.ts'
 import { PAGE_PATH, mountTakeoverRoutes } from './routes.ts'
 import { HeadlessBrowserSession } from './session.ts'
+import { SessionGifs } from './session-gifs.ts'
 import { guardDeps } from './content-guard.ts'
 import { TabStore } from './tab-store.ts'
 import { TakeoverState } from './takeover.ts'
@@ -54,6 +57,8 @@ declare module '@deepseek-ai/cordis' {
       readonly browser: HeadlessBrowserSession
       readonly takeover: TakeoverState
       readonly credentials: CredentialVault
+      /** The shared browser's recordings, which the restricted mount's calls go into as the shared tools' do. */
+      readonly recording?: JobBridgeRecording
     }
     /** Trusted current-tab context for the verification-code tool in the job-apply scope. */
     jobApplyBrowser: {
@@ -115,7 +120,28 @@ export function apply(ctx: Context, config: Config): void {
     humanize_seed: config.humanizeSeed ?? null,
     audit_mode: config.auditMode ?? 'off',
   })
-  const audit = new AuditLog({ dir: config.auditDir ?? dshPath('data', 'headless-browser', 'audits'), log: ctx.logger })
+  const auditDir = config.auditDir ?? dshPath('data', 'headless-browser', 'audits')
+  const typed = config.recordTypedText === true
+  const retention: AuditRetention | undefined = config.auditMaxMB === undefined && config.auditMaxDays === undefined ? undefined : {
+    maxAgeMs: (config.auditMaxDays ?? 0) * 86_400_000,
+    maxBytes: (config.auditMaxMB ?? 0) * 1024 * 1024,
+  }
+  const gifs = config.autoGif === true
+    ? new SessionGifs({ dir: join(auditDir, 'gifs'), log: ctx.logger, onWritten: () => { audit.requestPrune() } })
+    : undefined
+  const audit = new AuditLog({
+    dir: auditDir,
+    log: ctx.logger,
+    recordTypedText: typed,
+    ...retention === undefined ? {} : { retention },
+    ...gifs === undefined ? {} : { others: gifs },
+  })
+  if (retention !== undefined) void audit.prune()
+  if (gifs !== undefined) {
+    void gifs.recover()
+    // A Session's turn ending writes out its GIF.
+    ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') void gifs.end(agent.session.id, 'turn') })
+  }
   const transcription = {
     baseUrl: config.transcribeBaseUrl ?? 'https://api.openai.com/v1',
     model: config.transcribeModel ?? 'whisper-1',
@@ -147,7 +173,9 @@ export function apply(ctx: Context, config: Config): void {
   })
   const takeover = new TakeoverState()
   const credentials = new CredentialVault(config.credentialsPath)
-  ctx.provide('headlessBrowserJobBridge', { browser, takeover, credentials })
+  ctx.provide('headlessBrowserJobBridge', {
+    browser, takeover, credentials, recording: { audit, settings, typed, ...gifs === undefined ? {} : { gifs } },
+  })
   const uploads = new UploadPolicy(config.uploadDirs, config.maxUploadMB)
   // The first upload directory is where the owner drops a task's files, so it exists from the first mount.
   const firstUploadDir = config.uploadDirs[0]
@@ -190,6 +218,7 @@ export function apply(ctx: Context, config: Config): void {
       await keepalives.close()
       await view.close()
       await teach.close()
+      await gifs?.close()
       await browser.close()
       await audit.flush()
     }
@@ -199,10 +228,11 @@ export function apply(ctx: Context, config: Config): void {
   const recorder = new GifRecorder()
   const offered = new Map<string, ToolDefinition>()
   const offer = (scope: Context, definition: ToolDefinition): void => {
-    const audited = auditedTool(heardTool(definition, teach), { audit, browser, settings, log: ctx.logger })
-    const recorded = recordedTool(audited, { browser, recorder, log: ctx.logger })
-    offered.set(recorded.name, recorded)
-    registerTool(scope, recorded)
+    const audited = auditedTool(heardTool(definition, teach), { audit, browser, settings, log: ctx.logger, typed })
+    const recorded = recordedTool(audited, { browser, recorder, log: ctx.logger, typed })
+    const framed = gifs === undefined ? recorded : autoGifTool(recorded, { gifs, browser, activeTab: true, typed, log: ctx.logger })
+    offered.set(framed.name, framed)
+    registerTool(scope, framed)
   }
 
   registerBrowserTools(ctx, {
@@ -214,11 +244,14 @@ export function apply(ctx: Context, config: Config): void {
       const server = ctx.get('webServer')
       return server === undefined ? PAGE_PATH : `${server.getOrigin()}${PAGE_PATH}`
     },
+    cookies: config.cookies !== false,
   }, offer)
 
   registerElementTools(ctx, { browser, takeover }, offer)
 
   registerInputTools(ctx, { browser, takeover }, offer)
+
+  registerWaitTool(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
   registerDebugTools(ctx, { browser, takeover, javascript: config.javascript !== false }, offer)
 
@@ -228,7 +261,10 @@ export function apply(ctx: Context, config: Config): void {
 
   registerTeachTools(ctx, { recorder: teach }, offer)
 
-  registerGifTool(ctx, { browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger })
+  registerGifTool(ctx, {
+    browser, takeover, recorder, snapshotDir: config.snapshotDir, log: ctx.logger, typed,
+    ...gifs === undefined ? {} : { autoDir: gifs.dir },
+  })
 
   registerBatchTool(ctx, { tools: offered })
 
@@ -247,7 +283,7 @@ export function apply(ctx: Context, config: Config): void {
       }),
       'headless-browser: take-over routes',
     )
-    web.effect(() => mountAuditRoutes(web.webServer, { audit }), 'headless-browser: audit routes')
+    web.effect(() => mountAuditRoutes(web.webServer, { audit, ...gifs === undefined ? {} : { gifs } }), 'headless-browser: audit routes')
     web.effect(() => mountTeachRoutes(web.webServer, { recorder: teach }), 'headless-browser: teach routes')
   })
 }

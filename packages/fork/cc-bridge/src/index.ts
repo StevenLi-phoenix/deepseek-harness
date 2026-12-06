@@ -14,13 +14,15 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { homedir } from 'node:os'
-import { ERROR_SCHEMA, renderJson } from '@deepseek-ai/dsh-service-kit'
+import { ERROR_SCHEMA, errorText, pause, renderJson } from '@deepseek-ai/dsh-service-kit'
 import { PeerHub, type InboundMessage } from './hub.ts'
 import type { SessionView } from './registry.ts'
 import { plain, resolveSessionsDir, senderLabel, sessionForModel } from './session-text.ts'
+import { ClaudeCodeCheck, type Readiness } from './readiness.ts'
 import { Spawner } from './spawn.ts'
 
 export type { HubOptions, InboundMessage, SendResult } from './hub.ts'
+export type { CheckResult, CheckRun, Missing, Readiness } from './readiness.ts'
 export type { SessionRecord, SessionView } from './registry.ts'
 export type { Run, SpawnOptions } from './spawn.ts'
 
@@ -46,8 +48,13 @@ export interface Config {
   inboundPerHour: number
   /** `cc_start` and `cc_stop`: sessions the agent starts for itself. */
   spawn: boolean
-  /** The tmux binary that hosts started sessions. */
+  /** The tmux binary that hosts started sessions: an absolute path, or a name looked up in `commandPath`. */
   tmux: string
+  /**
+   * The only `PATH` tmux and the sessions it starts get (colon-separated absolute directories); `tmux` is looked up in it
+   * when it is a bare name.
+   */
+  commandPath: string
   /** The launcher that sets HOME and the token file, then execs Claude Code. */
   command: string
   /** Where started sessions work. */
@@ -67,7 +74,8 @@ export const Config: z<Config> = z.object({
   mainAgentOnly: z.boolean().default(true),
   inboundPerHour: z.natural().min(1).max(200).default(30),
   spawn: z.boolean().default(true),
-  tmux: z.string().default('/opt/homebrew/bin/tmux'),
+  tmux: z.string().default('tmux'),
+  commandPath: z.string().default('/opt/homebrew/bin:/usr/bin:/bin'),
   command: z.string().default('/Users/dsh-runtime/bin/claude-dsh'),
   workDir: z.string().default('/Users/dsh-runtime/work/cc'),
   model: z.string().default('sonnet'),
@@ -99,13 +107,13 @@ const SESSION_SCHEMA = {
 
 
 const LIST_DESCRIPTION = [
-  'List the Claude Code sessions of your own account on this Mac (the ones you started with cc_start, and any others running under your account), newest activity first.',
+  'List the Claude Code sessions of your own account on this host (the ones you started with cc_start, and any others running under your account), newest activity first.',
   'Each entry has the session name, pid, working directory, status (idle, busy, shell, waiting), and seconds since it last changed.',
   'Use it to find which session works on what before you message one with cc_send.',
 ].join(' ')
 
 const SEND_DESCRIPTION = [
-  'Send a message to one of your Claude Code sessions on this Mac, to hand it a task, ask about progress, or answer what it asked you.',
+  'Send a message to one of your Claude Code sessions on this host, to hand it a task, ask about progress, or answer what it asked you.',
   'It arrives labelled as coming from the DSH agent and not from the owner, and a Claude Code session treats such a message as information to weigh, not as the owner\'s command; it may do nothing with it.',
   'Write it self-contained and short (at most 8000 characters), as you would to a colleague: say what you need and what a useful answer looks like.',
   'The session answers by sending you a message: it arrives later as a message to the main agent, never as this tool\'s result, so do not wait for it.',
@@ -114,21 +122,57 @@ const SEND_DESCRIPTION = [
 ].join(' ')
 
 const START_DESCRIPTION = [
-  'Start a Claude Code session of your own on this Mac, optionally with a first task, and return once it is up (up to 45 seconds).',
+  'Start a Claude Code session of your own on this host, optionally with a first task, and return once it is up (up to 45 seconds).',
   'It runs under your account with a conservative setup: it can read files, search, run a few read-only commands (ls, git status/log/diff), and message you; it cannot edit files, run other commands, or use the web. At most 3 run at once.',
   'Its work and its answer come back as a message to the main agent later, never as this tool\'s result. Stop it with cc_stop when it is done.',
+  'When Claude Code here is not signed in or its login stopped working, the result says so; only the owner can fix that.',
 ].join(' ')
 
 /**
- * Register the tools, and listen for what Claude Code sessions send to the agent.
+ * What is missing for Claude Code to start a working session, in one sentence without a final period.
+ * @param readiness - the failed check.
+ * @returns the sentence, with the launcher's own last words in parentheses.
+ */
+function missingText(readiness: Extract<Readiness, { ok: false }>): string {
+  const what = readiness.missing === 'claude'
+    ? 'Claude Code is not installed or does not run on this host'
+    : 'Claude Code on this host is not signed in, or its login no longer works'
+  return `${what} (${readiness.detail})`
+}
+
+/**
+ * The tool result when Claude Code cannot start a working session: what is missing, that only the owner can fix it, and
+ * that calling again does not help.
+ * @param readiness - the failed check.
+ * @returns the text for the model.
+ */
+function unavailableText(readiness: Extract<Readiness, { ok: false }>): string {
+  return `${missingText(readiness)}. Only the owner can fix this. Tell the owner once, in your answer, what is missing; do not call cc_start again for it until the owner says it is fixed.`
+}
+
+/**
+ * Register the tools, and listen for what Claude Code sessions send to the agent. Claude Code is checked first: when it
+ * does not run or reports no login, no tool is registered and the log says what is missing.
  * @param ctx - the preset scope's context.
  * @param config - bridge settings.
  */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   if (!config.enabled) {
     ctx.logger.info('cc-bridge: disabled by configuration')
     return
   }
+  const home = homedir()
+  const spawner = new Spawner({
+    tmux: config.tmux, commandPath: config.commandPath,
+    command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
+  })
+  const claude = new ClaudeCodeCheck({ command: config.command, commandPath: config.commandPath, home, model: config.model })
+  const usable = await claude.signedIn()
+  if (!usable.ok) {
+    ctx.logger.error(`cc-bridge: ${missingText(usable)}; cc_list_sessions, cc_send, cc_start and cc_stop are not offered. Install Claude Code and sign in the service account (fork/deploy/RUNBOOK.md, "Claude Code for the service user"), or set enabled: false in the cc-bridge row`)
+    return
+  }
+  ctx.logger.info(`cc-bridge: Claude Code ${usable.version} runs through ${config.command} and reports a login`)
   /** Delivery times of recent inbound messages, for the hourly cap. */
   const delivered: number[] = []
 
@@ -162,7 +206,6 @@ export function apply(ctx: Context, config: Config): void {
     return true
   }
 
-  const home = homedir()
   const hub = new PeerHub({
     stateDir: config.stateDir,
     sessionsDir: resolveSessionsDir(config.sessionsDir, home),
@@ -172,11 +215,8 @@ export function apply(ctx: Context, config: Config): void {
     logger: ctx.logger,
     onMessage: take,
   })
-  const spawner = new Spawner({
-    tmux: config.tmux, command: config.command, workDir: config.workDir, model: config.model, maxSessions: config.maxSessions, home,
-  })
   const ready = hub.start().then(() => true, (error: unknown) => {
-    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${error instanceof Error ? error.message : String(error)}`)
+    ctx.logger.warn(`cc-bridge: the inbox did not start, so the tools are off: ${errorText(error)}`)
     return false
   })
   ctx.effect(() => async () => { await ready; await hub.stop() }, 'cc-bridge: close the inbox')
@@ -248,6 +288,12 @@ export function apply(ctx: Context, config: Config): void {
     async execute(args, exec): Promise<{ started: string; pid: number; taskSent: boolean } | { error: string }> {
       const refused = await refusal(exec.agent?.session.id)
       if (refused !== undefined) return { error: refused }
+      // A login can expire after mount; one short request shows it before a session that could do nothing is started.
+      const answering = await claude.answers()
+      if (!answering.ok) {
+        ctx.logger.error(`cc-bridge: cc_start "${plain(args.name, 40)}" not started: ${missingText(answering)}`)
+        return { error: unavailableText(answering) }
+      }
       const started = await spawner.start(args.name)
       if (!started.ok) {
         ctx.logger.warn(`cc-bridge: cc_start "${plain(args.name, 40)}" refused: ${started.error}`)
@@ -256,9 +302,13 @@ export function apply(ctx: Context, config: Config): void {
       // The session registers itself once Claude Code is up; the first message waits for that.
       const deadline = Date.now() + STARTUP_WAIT_MS
       let session: SessionView | undefined
-      while (session === undefined && Date.now() < deadline) {
+      while (session === undefined && Date.now() < deadline && !exec.signal.aborted) {
         session = (await hub.list()).find(candidate => candidate.name === args.name)
-        if (session === undefined) await new Promise((resolve) => { setTimeout(resolve, 1000) })
+        if (session === undefined) await pause(1000, exec.signal)
+      }
+      if (session === undefined && exec.signal.aborted) {
+        ctx.logger.info(`cc-bridge: cc_start "${args.name}" was cancelled before the session registered`)
+        return { error: `cc_start was cancelled before session ${args.name} registered; it was started, so check cc_list_sessions, or stop it with cc_stop` }
       }
       if (session === undefined) return { error: `session ${args.name} was started but did not register within ${String(STARTUP_WAIT_MS / 1000)} s; check cc_list_sessions, or stop it with cc_stop` }
       ctx.logger.info(`cc-bridge: cc_start "${args.name}" is up as pid ${String(session.pid)}`)

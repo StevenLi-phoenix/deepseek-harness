@@ -56,6 +56,8 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 把驱动器挂载到现有 agent 上绝不会启用任何 goal 的续行；会话 resume 或 fork 后，active 的 goal 会保持停用续行，直到用户明确授权 resume——驱动器绝不会自行复活工作。卸载插件会取消进行中的 Round，并确保不再启动后续 Round。
 
+由[完成检查](../goal/README.zh.md)拥有的 goal 是例外，因为由检查而不是人决定它何时结束：会话开始边界（重启、resume 或 fork）之后的第一次驱动时，驱动器会重新启用这类 active goal 的续行；没有剩余 Round 时则以 `round-limit` 阻塞它。在那次驱动之前发生的取消、错误或 max tokens 结束会放弃这次重新启用。
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -84,6 +86,10 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 保留的提示词是一个文本块：前几行为 JSON 引用的目标与 `round/maxGoalRounds`，其后是工作指令。
 
+### 完成检查拥有的 goal
+
+每个 Round 之前，驱动器先等待 `ctx.goals.refreshCompletion(agent)`，再调用 `ctx.goals.evaluateCompletion(agent)`；刷新期间到达的 goal 变更会让它在下一轮处理时重新判定。某个 Round 之后的判定带 `countsTowardLimit: false` 时，驱动器通过 `ctx.goals.edit` 把 `maxGoalRounds` 加一（每个 Round 只加一次，并记日志），因此检查度量到有进展的 Round 不计入上限；上限只用来停住不收敛的运行。没有未完成工作的判定会直接完成 goal，不再启动 Round；有未完成工作的判定会把其 `continuation` 放进 Round 提示词，提示词随之说明由检查决定是否完成，而不是让模型把 goal 标记为完成；到达 Round 上限时，`round-limit` blocker 的消息以 `Outstanding: ` 加检查的摘要结尾。
+
 </details>
 
 -----
@@ -105,7 +111,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 #### 模型看到的内容
 
-每个已准入 Round 都是一段保留的用户角色 `<goal_round>` 块，其中点明完整目标与正数 Round 编号。更早的用户消息、goal 状态快照、assistant 输出与工具记录仍保留在同一会话历史中。
+每个已准入 Round 都是一段保留的用户角色 `<goal_round>` 块，其中点明完整目标与正数 Round 编号；对完成检查拥有的 goal，它还带有检查列出的未完成工作，长度由拥有该检查的插件限定。更早的用户消息、goal 状态快照、assistant 输出与工具记录仍保留在同一会话历史中。
 
 #### Token 影响
 
@@ -122,7 +128,7 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 这些限制说明驱动器何时不合适或需要特别注意。它们是当前包约束，不是任务积压。
 
-- **没有独立评估器**——面向模型的 goal 策略会判断证据是否足以完成，以及 blocker 在语义上是否未变；评估器支持的认证仍保持暂缓。
+- **只有存在检查时才认证完成**——对没有完成检查拥有的 goal，由面向模型的 goal 策略判断证据是否足以完成；blocker 在语义上是否未变始终由模型判断。
 - **只在同一会话执行**——此包有意不 spawn 新 agent、不 fork 会话前缀，也不实现 Ralph 风格的独立尝试；该工作流属于单独的插件层。
 - **已接受队列的卸载竞态**——Cordis 插件卸载是异步的。已经被 agent inbox 接受的 goal 提示词可以在卸载开始前启动并消耗其 Round；teardown 随后会取消请求、停用 goal 的续行并等待完全停稳。不会再启动后续 Round。
 - **只有 Round 上限，不是资源预算**——token、货币、时间与提供方配额策略保持独立。对应的会话事件不会归属于 goal 消息，也不会映射为 goal 阻塞代码。

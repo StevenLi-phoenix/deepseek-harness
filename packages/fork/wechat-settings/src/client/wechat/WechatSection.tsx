@@ -7,12 +7,12 @@
  */
 
 import { Card, startPolling } from '@deepseek-ai/dsh-settings-kit/client'
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import { VERIFY_CODE_PATTERN, type ChannelLink, type LoginSnapshot, type WechatView } from '../../wechat-view.ts'
+import { VERIFY_CODE_PATTERN, type ChannelLink, type LoginSnapshot, type WechatView } from '../../view.ts'
 import { SectionFrame } from '../SectionFrame.tsx'
 import { agoText, dateTime, spanText, type Translate } from './format.ts'
 import { qrPath, qrViewSize, isWeixinLink } from './qr.ts'
@@ -317,18 +317,19 @@ export function WechatSection(props: WechatProps): ReactNode {
   const now = Date.now()
   const actions: Actions = { startLogin, pollLogin, submitCode, cancelLogin, dismissLogin, unbind }
   const busy: ActionBusy = { login: state.busy === 'login.start', code: state.busy === 'login.code', unbind: state.busy === 'unbind' }
+  const cards = useCallback((shown: WechatView) => (
+    <>
+      <StatusCard view={shown} now={now} t={translate} />
+      <WindowCard view={shown} now={now} t={translate} />
+      <BindCard view={shown} login={state.login} busy={busy} actions={actions} t={translate} />
+      {shown.binding.state === 'bound' ? <UnbindCard busy={busy.unbind} actions={actions} t={translate} /> : null}
+    </>
+  ), [now, translate, state.login, busy, actions])
 
   return (
     <SectionFrame
       css={css} label={translate('title')} state={state} now={now} t={translate}
-      cards={shown => (
-        <>
-          <StatusCard view={shown} now={now} t={translate} />
-          <WindowCard view={shown} now={now} t={translate} />
-          <BindCard view={shown} login={state.login} busy={busy} actions={actions} t={translate} />
-          {shown.binding.state === 'bound' ? <UnbindCard busy={busy.unbind} actions={actions} t={translate} /> : null}
-        </>
-      )}
+      cards={cards}
     />
   )
 }

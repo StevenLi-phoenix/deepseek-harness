@@ -8,7 +8,12 @@ interface Registration {
   component: unknown
 }
 
-interface Snapshot { panel: { samples: Array<{ id: string }>; enabled: boolean } | null; error: string | null; stale: boolean }
+interface Snapshot {
+  data: { samples: Array<{ id: string }>; enabled: boolean } | null
+  notice: { code: string } | null
+  busy: Record<string, true>
+  stale: boolean
+}
 
 interface Face {
   hooks: { style: { getSnapshot: () => Snapshot } }
@@ -68,19 +73,21 @@ describe('speaking-style-settings browser entry', () => {
     expect((registered[0]!.options.inject() as Face).refresh).toBe(face.refresh)
 
     face.refresh()
-    await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().panel?.samples).toHaveLength(2) })
+    await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().data?.samples).toHaveLength(2) })
     expect(calls[0]).toEqual([STYLE_ROUTE, { credentials: 'same-origin', cache: 'no-store' }])
 
     expect(await face.edit({ op: 'remove', id: 'a' })).toBe(true)
     expect(calls[1]).toEqual([STYLE_EDIT_ROUTE, {
       credentials: 'same-origin', cache: 'no-store', method: 'POST', body: JSON.stringify({ op: 'remove', id: 'a' }), headers: { 'content-type': 'application/json' },
     }])
-    expect(face.hooks.style.getSnapshot().panel?.samples).toEqual([{ id: 'b' }])
+    expect(face.hooks.style.getSnapshot().data?.samples).toEqual([{ id: 'b' }])
 
     face.collect()
     await vi.waitFor(() => { expect(calls).toHaveLength(3) })
-    expect(calls[2]).toEqual([STYLE_COLLECT_ROUTE, { credentials: 'same-origin', cache: 'no-store', method: 'POST' }])
-    await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().panel?.samples).toHaveLength(2) })
+    expect(calls[2]).toEqual([STYLE_COLLECT_ROUTE, {
+      credentials: 'same-origin', cache: 'no-store', method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    }])
+    await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().data?.samples).toHaveLength(2) })
   })
 
   it('marks the page stale when the Host answers something that is not a panel', async () => {
@@ -91,6 +98,31 @@ describe('speaking-style-settings browser entry', () => {
     const face = registered[0]!.options.inject() as Face
     face.refresh()
     await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().stale).toBe(true) })
-    expect(face.hooks.style.getSnapshot().panel).toBeNull()
+    expect(face.hooks.style.getSnapshot().data).toBeNull()
+  })
+
+  it('removes a sample at once, puts it back with the Host\'s code when the edit is refused, and reports a lost answer as network', async () => {
+    let answer: Response | Promise<Response> = Response.json(PANEL)
+    vi.stubGlobal('fetch', (url: string) => (url === STYLE_EDIT_ROUTE ? answer : Promise.resolve(Response.json(PANEL))))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const { ctx, registered } = fakeContext()
+    apply(ctx as never)
+    const face = registered[0]!.options.inject() as Face
+    face.refresh()
+    await vi.waitFor(() => { expect(face.hooks.style.getSnapshot().data?.samples).toHaveLength(2) })
+
+    const gate = Promise.withResolvers<Response>()
+    answer = gate.promise
+    const refused = face.edit({ op: 'remove', id: 'a' })
+    expect(face.hooks.style.getSnapshot().data?.samples).toEqual([{ id: 'b' }])
+    expect(face.hooks.style.getSnapshot().busy).toEqual({ 'remove:a': true })
+    gate.resolve(Response.json({ ok: false, error: 'not_found', panel: PANEL }, { status: 404 }))
+    expect(await refused).toBe(false)
+    expect(face.hooks.style.getSnapshot()).toMatchObject({ data: PANEL, busy: {}, notice: { code: 'not_found' } })
+
+    answer = Promise.resolve(new Response('<html>', { status: 502 }))
+    expect(await face.edit({ op: 'remove', id: 'b' })).toBe(false)
+    expect(face.hooks.style.getSnapshot()).toMatchObject({ data: PANEL, busy: {}, notice: { code: 'network' } })
   })
 })

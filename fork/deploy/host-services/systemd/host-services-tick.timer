@@ -1,0 +1,11 @@
+# Runs host-services-tick.service a minute after the previous pass ended (fork/deploy/RUNBOOK.md, "Host services").
+[Unit]
+Description=Periodic deploy, watch and status pass of the host-services compose project
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

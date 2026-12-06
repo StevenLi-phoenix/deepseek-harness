@@ -102,6 +102,8 @@ export interface Tab<Page extends TabsPage = TabsPage> {
   loading: boolean
   /** Set while this manager closes the page, so the close event is not handled twice. */
   closing: boolean
+  /** Calls watching this tab ({@link BrowserTabs.hold}); a held tab is never reclaimed as idle or for capacity. */
+  holds: number
   /** The tab whose page opened this one as a popup. */
   openerId?: string
   /** Remove this tab's page listeners. */
@@ -461,7 +463,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   }
 
   #canEvict(tab: Tab<Page>): boolean {
-    return !this.#disposed && !tab.page.isClosed() && !tab.closing && !tab.loading
+    return !this.#disposed && !tab.page.isClosed() && !tab.closing && !tab.loading && tab.holds === 0
       && (tab.openedBySessionId === null || this.#options.eviction?.isOwnerRunning(tab.openedBySessionId) !== true)
   }
 
@@ -519,6 +521,23 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
   #touch(tab: Tab<Page>): void {
     tab.lastTouchedAt = this.#now()
     this.#lastCallerActiveId = this.#activeId
+  }
+
+  /**
+   * Keep one tab out of idle and capacity reclaim while a call watches it, however long since its last touch; an
+   * explicit close still closes it.
+   * @param id - tab id.
+   * @returns the release, which ends this hold once however often it is called.
+   * @throws TabNotFoundError - when the id names no open tab.
+   */
+  hold(id: string): () => void {
+    const tab = this.#resolve(id)
+    tab.holds += 1
+    let held = true
+    return () => {
+      if (held) tab.holds -= 1
+      held = false
+    }
   }
 
   /**
@@ -730,6 +749,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       openedBySessionId,
       loading: false,
       closing: false,
+      holds: 0,
     }
     this.#tabs.set(id, tab)
     const onLoad = (): void => { this.#settle(tab) }

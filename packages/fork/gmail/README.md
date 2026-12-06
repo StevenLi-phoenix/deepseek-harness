@@ -46,6 +46,7 @@ To connect accounts, create a Google Cloud project with the Gmail API enabled, a
 | `maxBodyChars` / `maxHtmlChars` | `20000` / `500000` | Characters of one body shown to the model, and of an HTML body read at most |
 | `maxThreadMessages` | `10` | Newest messages of one thread shown; older ones are only counted |
 | `maxAttachmentBytes` / `maxDownloadBytes` | 18 MiB / 25 MiB | All attachments of one outgoing message, and one received attachment saved |
+| `watches` | `[]` | [Mail watches](#mail-watches): each has `id` (lower-case letters, digits, dashes; unique), `account`, `query`, `everyMinutes` (default 5), `ignoreSubjects` (regular expressions, default `[]`), `ignoreSenders` (domains or addresses, default `[]`), and `maxPages` (default 3); checked at load |
 
 ### Policies
 
@@ -67,6 +68,15 @@ To connect accounts, create a Google Cloud project with the Gmail API enabled, a
 - **Reconnect** — when Google refuses a refresh token, the account is marked, every call on it fails, and the owner gets one WeChat notice to sign in again in Settings.
 - **Remove** — revokes the token at Google, deletes it, and discards the account's held messages.
 
+<a id="mail-watches"></a>
+### Mail watches
+
+A watch polls one connected account with a Gmail search query every `everyMinutes` (the first poll runs right after start) and publishes one event-bus event per new matching thread, with no model involved; a deployment routes these events to a Session with a bus subscription. It needs the event bus, read at each publish: while none is mounted a poll fails with one warning and its threads are published by the first poll after one is. A poll reads pages of `maxSearchResults` threads, newest first, and stops at a page with nothing new, at the last page, or after `maxPages`. A thread is new to a watch when its id and message count were not seen, so a new message in a known thread counts again; each watch remembers up to 5,000 such identities in memory, and the bus dedupes by `key` across restarts. Threads whose subject matches an `ignoreSubjects` pattern, or whose sender address equals an `ignoreSenders` entry or lies in that domain or a subdomain of it (`workday.com` matches `mail.workday.com`, not `notworkday.com`), are skipped without an event.
+
+Each event has `source: gmail`, `kind: gmail.mail.<id>`, `key: <id>:<thread id>:<message count>`, `subject: <id>`, the title `New mail for <id>`, the sender address as `actor` (omitted when `From` is not one plain address), the thread's newest-message time as `occurredAt`, and a `text` of thread id, `From`, subject, and snippet. The `text` is written by the sender and is untrusted; the bus presents it to a Session as data.
+
+A failed poll (the account is not connected or needs a new sign-in, Google is down, or the bus refuses) logs one warning naming the watch and the message, stays silent while the same failure repeats, and logs one info line when a poll works again; a thread whose publish failed is retried on the next poll. Each poll logs one debug line with the counts only, never mail text, subjects, or addresses.
+
 -----
 
 <a id="understand-the-implementation"></a>
@@ -85,6 +95,7 @@ The sign-in is an authorization-code request with PKCE (S256), offline access, a
 | [`src/oauth-client.ts`](src/oauth-client.ts) | The OAuth client in the credential store: lookup, its Settings view, import from Google's JSON file |
 | [`src/sign-in.ts`](src/sign-in.ts) | The sign-in flow: consent URL, redirect check, code exchange, the account's address |
 | [`src/read.ts`](src/read.ts) | Search, threads, messages, and saved attachments |
+| [`src/watch.ts`](src/watch.ts) | Mail watches: polling, the seen set, ignore rules, events, and failure logging |
 | [`src/outgoing.ts`](src/outgoing.ts) | A new message composed from the tool's arguments, and a draft read back for the gate |
 | [`src/outbox.ts`](src/outbox.ts) | Drafts, sends, and confirmed sends: the gate decision, the cap, the hold |
 | [`src/holds.ts`](src/holds.ts) | Held messages: codes, the lookup a confirmation makes, discards, expiry, pruning |
@@ -144,7 +155,7 @@ Append-only; the notice follows the reusable request prefix and does not invalid
 <a id="known-limitations-and-deferred-work"></a>
 
 - **The gate guards the tools, not the machine** — the refresh tokens sit in the credential store of the DSH user, so a shell or code tool running as that user could read them and call Google directly; real isolation needs the tokens under another user.
-- **No new-mail trigger** — the agent reads mail when asked or when a schedule runs; Gmail push (Pub/Sub watch) is not wired.
+- **New mail by polling only** — [mail watches](#mail-watches) see new mail within `everyMinutes`; Gmail push (Pub/Sub watch) is not wired, and a restart forgets the seen set (the bus dedupes by `key`).
 - **Earlier turns** — a clean turn may still carry words read in an earlier turn in the model's context; the named-or-written-before rule for recipients limits what such words can do.
 - **Workspace accounts** — an organization's Google Workspace admin can block an app that Google has not verified.
 - **Accepted is not delivered** — a held message's notice queues while the WeChat reply window is closed; Settings shows every held message either way.

@@ -17,14 +17,14 @@ interface Registration {
 
 const SNAPSHOT: SysmonSnapshot = {
   sampledAt: 1_000,
-  uptime: 600,
+  uptime: { service: 60, host: 600 },
   cpu: { usage: 0.5, cores: 10, load: [1, 2, 3] },
-  memory: { total: 100, used: 50, swapTotal: 10, swapUsed: 1, approximate: false },
+  memory: { total: 100, used: 50, swapTotal: 10, swapUsed: 1, estimate: null, limit: { used: 20, max: 80 } },
   power: null,
-  temperature: null,
+  temperature: [],
   disks: [],
   skippedMounts: [],
-  sources: { macmon: 'missing' },
+  sources: { platform: 'linux', cgroup: 'v2', temperature: 'none', power: 'none' },
 }
 
 function fakeContext() {
@@ -48,7 +48,7 @@ function fakeContext() {
 async function refreshed(registered: Registration[]) {
   const face = registered[0]!.options.inject()
   face.refresh()
-  const store = face.hooks as { sysmon: { getSnapshot: () => { checkedAt: number | null; stale: boolean; snapshot: unknown } } }
+  const store = face.hooks as { sysmon: { getSnapshot: () => { checkedAt: number | null; stale: boolean; data: unknown } } }
   await vi.waitFor(() => { expect(store.sysmon.getSnapshot().checkedAt).not.toBeNull() })
   return store.sysmon.getSnapshot()
 }
@@ -84,7 +84,7 @@ describe('sysmon browser entry', () => {
     const state = await refreshed(registered)
     expect(calls).toHaveLength(1)
     expect(calls[0]![1]).toEqual({ credentials: 'same-origin', cache: 'no-store' })
-    expect(state.snapshot).toEqual(SNAPSHOT)
+    expect(state.data).toEqual(SNAPSHOT)
     expect(state.stale).toBe(false)
     expect(registered[0]!.options.inject().refresh).toBe(registered[0]!.options.inject().refresh)
   })
@@ -95,6 +95,6 @@ describe('sysmon browser entry', () => {
     const { ctx, registered } = fakeContext()
     apply(ctx as never)
     const state = await refreshed(registered)
-    expect(state).toMatchObject({ stale: true, snapshot: null })
+    expect(state).toMatchObject({ stale: true, data: null })
   })
 })

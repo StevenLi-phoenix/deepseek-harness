@@ -1,0 +1,51 @@
+# service-ops: status, logs, restart and deploy of the allow-listed services for DSH, which runs in a container on
+# another host and has no shell here (fork/deploy/service-ops/service_ops.py; RUNBOOK "Operating the mini's services
+# from the container"). Listens on 127.0.0.1:18091; Tailscale serves it tailnet-only as
+# https://ams-intake.tailc2559b.ts.net/service-ops (a path of svc:ams-intake). The code and the allow-list with the
+# deploy recipes live in /Users/Shared/service-ops (owner-owned, read-only here), so neither a deployed commit nor the
+# service user can change what a deploy runs. Installed at /Users/dsh-runtime/.ams/services/service-ops/service.toml.
+# Secrets (ams secret set service-ops <NAME>, value on stdin):
+#   SERVICE_OPS_TOKEN    the bearer token DSH sends; generated here, the same value as SERVICE_OPS_TOKEN in DSH's .env
+#   EVENT_INGEST_TOKEN   the `host` source token of DSH's /hooks/events (the value journal-gate holds)
+# Switch the whole unit off: ams ctl stop service-ops (and remove this file to keep it off across a reload).
+id = "service-ops"
+name = "Service verbs for DSH (status, logs, restart, deploy)"
+secrets = ["SERVICE_OPS_TOKEN", "EVENT_INGEST_TOKEN"]
+
+[start]
+argv = ["/Users/Shared/ams-apps/python/cpython-3.13.18-macos-aarch64-none/bin/python3.13", "-I", "/Users/Shared/service-ops/service_ops.py"]
+workdir = "/Users/dsh-runtime/opt/service-ops"
+
+[env]
+SERVICE_OPS_CONFIG = "/Users/Shared/service-ops/services.toml"
+SERVICE_OPS_PORT = "${PORT_main}"
+# DSH event ingest by its Tailscale Service name, so the sender follows DSH to whichever host serves it
+EVENT_INGEST_URL = "https://dsh.tailc2559b.ts.net/hooks/events"
+TMPDIR = "/Users/dsh-runtime/opt/service-ops/tmp"
+
+[ports]
+main = 18091
+
+[runtime]
+kind = "none"
+
+[health]
+kind = "http"
+port = "main"
+path = "/healthz"
+interval_s = 30
+timeout_s = 5
+start_period_s = 30
+
+[stop]
+signal = "SIGTERM"
+timeout_s = 10
+
+[restart]
+policy = "always"
+max_retries = 5
+backoff_s = 5
+backoff_max_s = 300
+
+[logging]
+format = "json"

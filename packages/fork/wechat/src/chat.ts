@@ -11,14 +11,15 @@ import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import { forgetOldest, openPresetSession, unavailableReason, type BackgroundWork } from '@deepseek-ai/dsh-service-kit'
-import { errorText } from './errors.ts'
+import { type BackgroundWork, errorText, forgetOldest, openPresetSession, unavailableReason } from '@deepseek-ai/dsh-service-kit'
 import type { Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
 import type { Outbox } from './outbox.ts'
 import type { wechatDomain } from './storage.ts'
-import { fitText, handoverFailureText, handoverNotice, handoverText, NEW_CHAT_REPLY, sharedNoteText, WECHAT_RELAY_CHANNEL, type HandoverPart } from './text.ts'
+import { handoverFailureText, type HandoverPart, handoverText, NEW_CHAT_REPLY, WECHAT_RELAY_CHANNEL } from './owner-replies.ts'
+import { handoverNotice, sharedNoteText } from './prompts.ts'
+import { fitText } from './split.ts'
 
 /** Chat Sessions remembered for {@link ChatSessions.ownsSession}; the oldest are forgotten first. */
 const MAX_REMEMBERED_SESSIONS = 200

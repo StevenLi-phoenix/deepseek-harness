@@ -9,13 +9,14 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
 // Type-only: the style service's Context merge (ctx.speakingStyle).
+import { NO_STORE, readJsonBody } from '@deepseek-ai/dsh-service-kit'
 import type {} from '@deepseek-ai/dsh-speaking-style'
 import { STYLE_COLLECT_PATH, STYLE_EDIT_PATH, STYLE_PATH, type StyleEditAnswer } from './view.ts'
 
 /** Required Host services. */
 export const inject = ['connection']
 
-const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
+const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: NO_STORE })
 
 /**
  * Register the style routes.
@@ -36,13 +37,10 @@ export function apply(ctx: Context): void {
     fetch: async (request) => {
       const style = ctx.get('speakingStyle')
       if (style === undefined) return unavailable()
-      let body: unknown
-      try {
-        body = await request.json()
-      } catch {
-        return json({ ok: false, error: 'invalid_input', panel: await style.panel() } satisfies StyleEditAnswer, 400)
-      }
-      const answer = await style.edit(body)
+      const read = await readJsonBody(request)
+      // The client reads the edit answer's `ok`, `error`, and `panel` on every status.
+      if (!read.ok) return json({ ok: false, error: 'invalid_input', panel: await style.panel() } satisfies StyleEditAnswer, read.answer.status)
+      const answer = await style.edit(read.body)
       return json(answer, answer.ok ? 200 : answer.error === 'not_found' ? 404 : 400)
     },
   }), `speaking-style-settings: ${STYLE_EDIT_PATH}`)

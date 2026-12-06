@@ -46,6 +46,29 @@ const repositorySchema = z.object({
   default_branch: z.string(),
 })
 
+const userSchema = z.object({ login: z.string() })
+const membershipsSchema = z.array(z.object({ role: z.string(), organization: z.object({ login: z.string() }) }))
+
+/**
+ * Parse the authenticated user.
+ * @param body - decoded `GET /user` body.
+ * @returns the login, or undefined for a malformed body.
+ */
+export function parseUserLogin(body: unknown): string | undefined {
+  const parsed = userSchema.safeParse(body)
+  return parsed.success ? parsed.data.login : undefined
+}
+
+/**
+ * Parse the authenticated user's organization memberships.
+ * @param body - decoded `GET /user/memberships/orgs` body.
+ * @returns logins of the organizations where the user is an admin, or undefined for a malformed body.
+ */
+export function parseAdminOrgs(body: unknown): string[] | undefined {
+  const parsed = membershipsSchema.safeParse(body)
+  return parsed.success ? parsed.data.filter(membership => membership.role === 'admin').map(membership => membership.organization.login) : undefined
+}
+
 /** One repository as `GET /repos/{owner}/{name}` returns it. */
 export type Repository = z.infer<typeof repositorySchema>
 

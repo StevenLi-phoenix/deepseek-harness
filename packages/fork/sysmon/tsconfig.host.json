@@ -7,7 +7,10 @@
   },
   "files": [
     "src/index.ts",
+    "src/linux.ts",
     "src/macmon.ts",
+    "src/macos.ts",
+    "src/resolve.ts",
     "src/sampler.ts",
     "src/snapshot.ts"
   ],
@@ -20,6 +23,9 @@
     },
     {
       "path": "../../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../service-kit"
     }
   ]
 }

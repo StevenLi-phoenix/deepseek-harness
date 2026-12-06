@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { WECHAT_ROUTE, type WechatAction } from '../../wechat-view.ts'
+import { WECHAT_ROUTE, type WechatAction } from '../../view.ts'
 import { WechatLoader, WechatRefused, createWechatStore, parseAnswer } from './wechat.ts'
 import { WechatSection, type WechatInjected } from './WechatSection.tsx'
 import { de, en, es, fr, ja, pt, ru, zh } from './locales.ts'

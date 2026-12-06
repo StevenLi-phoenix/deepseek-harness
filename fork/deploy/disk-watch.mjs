@@ -4,10 +4,12 @@
 // `host.disk.full` to dsh's event-ingest route. The key carries the volume and the date, so the
 // bus turns a full disk into at most one warning per volume per day. Runs as an AMS service
 // (dsh-runtime), so no launchd job of its own; push failures are logged at level "error", which AMS
-// escalates. No dependencies; nothing is read from the network.
+// escalates; on a Linux container host it is a compose service (fork/deploy/container/compose.yaml).
+// No dependencies; nothing is read from the network.
 //   env: EVENT_INGEST_TOKEN (required, the `host` source token), EVENT_INGEST_URL,
 //        DISK_WATCH_MOUNTS ("/path:Label,..."), DISK_WATCH_THRESHOLD, DISK_WATCH_INTERVAL_S
 //   --once: check once and exit (exit 1 when a push failed), for testing.
+//   Exits 66 at start when none of DISK_WATCH_MOUNTS can be read.
 import { statfs } from 'node:fs/promises'
 
 const URL = process.env.EVENT_INGEST_URL || 'http://127.0.0.1:3081/hooks/events'
@@ -86,6 +88,15 @@ if (TOKEN === '') {
 if (!(THRESHOLD > 0 && THRESHOLD < 1) || !(INTERVAL_S >= 10)) {
   log('error', 'bad DISK_WATCH_THRESHOLD or DISK_WATCH_INTERVAL_S', { threshold: THRESHOLD, intervalS: INTERVAL_S })
   process.exit(64)
+}
+// A watcher whose every mount fails statfs would run forever and watch nothing; one readable mount is enough to start.
+const readable = await Promise.all(MOUNTS.map(target => statfs(target.mount).then(() => true, (error) => {
+  log('warn', 'statfs failed', { mount: target.mount, error: error.code ?? String(error) })
+  return false
+})))
+if (!readable.includes(true)) {
+  log('error', 'no configured mount can be read', { mounts: MOUNTS.map(m => m.mount) })
+  process.exit(66)
 }
 if (process.argv.includes('--once')) {
   process.exit((await check()) ? 1 : 0)

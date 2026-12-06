@@ -166,7 +166,7 @@ export function detailRows(panel: QqPanel, now: number, t: Translate): DetailRow
  * @returns when the shown answer was built, and whether it is current.
  */
 export function statusLine(state: QqState, t: Translate): StatusLine {
-  return kitStatusLine(state.panel === null ? null : state.panel.at, state.stale, t, { time: clock, waiting: 'loading' })
+  return kitStatusLine(state.data === null ? null : state.data.at, state.stale, t, { time: clock, waiting: 'loading' })
 }
 
 /** The quiet zone around a QR code, in modules (the standard asks for four; two scans reliably on screens). */

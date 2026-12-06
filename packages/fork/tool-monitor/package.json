@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-monitor",
   "description": "Model-facing monitor tools: a bash command whose stdout lines come back to the same Session as they appear, like Claude Code's Monitor",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },

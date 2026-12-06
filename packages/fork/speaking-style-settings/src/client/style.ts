@@ -1,11 +1,11 @@
 /**
- * The 说话风格 section's store and its loader: one panel read at a time, kept through failures; the owner's edits
- * applied to the page at once (a deleted sample, note, or meme title disappears before the Host answers) and then replaced by the Host's
- * panel, which also undoes an edit the Host refused; and a collection run started on demand.
+ * The 说话风格 section's reading: the poll period, the owner's edits as the page shows them before the Host answers
+ * (a deleted sample, note, or meme title disappears at once, and the Host's panel replaces it or undoes a refused edit),
+ * and the checks of the Host's answers. The store, the loader (one panel read at a time, kept through failures; edits
+ * and a collection run as actions), and the poller are `@deepseek-ai/dsh-settings-kit`'s.
  */
 
-import { shareInFlight } from '@deepseek-ai/dsh-settings-kit/client'
-import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { ResourceState } from '@deepseek-ai/dsh-settings-kit/client'
 import type { StyleEdit, StyleEditAnswer, StylePanel } from '../view.ts'
 
 export type { StyleEdit, StyleEditAnswer, StylePanel } from '../view.ts'
@@ -13,27 +13,11 @@ export type { StyleEdit, StyleEditAnswer, StylePanel } from '../view.ts'
 /** How often the open section refreshes. */
 export const POLL_INTERVAL_MS = 5000
 
-/** What the section renders. */
-export interface StyleState {
-  /** The last panel; a failed read keeps it. */
-  panel: StylePanel | null
-  /** Time of the last settled read, answered or not. */
-  checkedAt: number | null
-  /** The last read failed. */
-  stale: boolean
-  /** An edit or a run request is on its way. */
-  saving: boolean
-  /** Why the last edit did not go through (`not_found`, `invalid_input`, `network`); cleared by the next one. */
-  error: string | null
-}
-
 /**
- * Create the style store in its not-yet-loaded state (no panel, no timestamp, not stale, not saving).
- * @returns a fresh store; each call returns an independent one.
+ * What the section renders. An edit or a run request on its way is a busy mark; the notice's code says why the last one
+ * did not go through (`not_found`, `invalid_input`, `network`), until the next one starts.
  */
-export function createStyleStore(): SnapshotStore<StyleState> {
-  return createSnapshotStore<StyleState>({ panel: null, checkedAt: null, stale: false, saving: false, error: null })
-}
+export type StyleState = ResourceState<StylePanel>
 
 /**
  * Check a panel's outer fields. The Host half of this package wrote the body.
@@ -57,8 +41,14 @@ export function parseEditAnswer(body: unknown): StyleEditAnswer {
   return fields.ok === true ? { ok: true, panel } : { ok: false, panel, error: typeof fields.error === 'string' ? fields.error : 'invalid_input' }
 }
 
-/** The page applied before the Host answers. */
-function optimistic(panel: StylePanel, edit: StyleEdit, now: number): StylePanel {
+/**
+ * The page's panel with an edit applied before the Host answers.
+ * @param panel - the panel on the page.
+ * @param edit - the owner's edit.
+ * @param now - the time to stamp a new card version with.
+ * @returns the panel as the Host will report it, or the same panel when the edit changes nothing the page shows.
+ */
+export function applyEdit(panel: StylePanel, edit: StyleEdit, now: number): StylePanel {
   switch (edit.op) {
     case 'remove':
       return {
@@ -79,95 +69,28 @@ function optimistic(panel: StylePanel, edit: StyleEdit, now: number): StylePanel
   }
 }
 
+/**
+ * What an edit is acted on, for the busy mark: the sample, note, term, or version it names, or the card.
+ * @param edit - the owner's edit.
+ * @returns the key.
+ */
+export function editKey(edit: StyleEdit): string {
+  switch (edit.op) {
+    case 'remove':
+    case 'keep':
+      return `${edit.op}:${edit.id}`
+    case 'block':
+      return `block:${edit.term}`
+    case 'card':
+      return 'card'
+    case 'rollback':
+    case 'deleteVersion':
+      return `${edit.op}:${String(edit.version)}`
+  }
+}
+
 /** The panel with the owner's new card version on top, as the Host will record it. */
 function withOwnerCard(panel: StylePanel, card: string, reason: string, now: number): StylePanel {
   const version = (panel.cards.at(-1)?.version ?? 0) + 1
   return { ...panel, cards: [...panel.cards, { version, card, author: 'owner' as const, reason, at: now }] }
-}
-
-/** Reads and edits the panel through the Host routes. */
-export class StyleLoader {
-  /**
-   * @param store - the store the section renders.
-   * @param transport - the three Host calls; each rejects on transport failure.
-   * @param now - clock, replaceable in tests.
-   */
-  constructor(
-    private readonly store: SnapshotStore<StyleState>,
-    private readonly transport: {
-      readonly read: () => Promise<StylePanel>
-      readonly edit: (edit: StyleEdit) => Promise<StyleEditAnswer>
-      readonly collect: () => Promise<StylePanel>
-    },
-    private readonly now: () => number = Date.now,
-  ) {}
-
-  /**
-   * Read the panel and publish it to the store.
-   * @returns settlement after the panel is published; concurrent callers share the read in flight.
-   */
-  readonly refresh: () => Promise<void> = shareInFlight(() => this.query())
-
-  private async query(): Promise<void> {
-    let panel: StylePanel | undefined
-    try {
-      panel = await this.transport.read()
-    } catch {
-      if (!this.store.getSnapshot().stale) console.warn('[speaking-style] panel read failed')
-    }
-    const at = this.now()
-    this.store.update((draft) => {
-      draft.checkedAt = at
-      draft.stale = panel === undefined
-      // An edit on its way owns the page until the Host answers it.
-      if (panel !== undefined && !draft.saving) draft.panel = panel
-    })
-  }
-
-  /**
-   * Apply one edit: on the page at once, then as the Host answers.
-   * @param edit - remove, keep, or add.
-   * @returns whether the Host accepted it.
-   */
-  async edit(edit: StyleEdit): Promise<boolean> {
-    const before = this.store.getSnapshot().panel
-    this.store.update((draft) => {
-      draft.saving = true
-      draft.error = null
-      if (draft.panel !== null) draft.panel = optimistic(draft.panel, edit, this.now())
-    })
-    let answer: StyleEditAnswer | undefined
-    try {
-      answer = await this.transport.edit(edit)
-    } catch {
-      console.warn('[speaking-style] edit failed')
-    }
-    this.store.update((draft) => {
-      draft.saving = false
-      if (answer === undefined) {
-        draft.panel = before
-        draft.error = 'network'
-        return
-      }
-      draft.panel = answer.panel
-      draft.error = answer.ok ? null : answer.error
-    })
-    return answer?.ok === true
-  }
-
-  /** Start a collection run; the panel says `running` until it ends. */
-  async collect(): Promise<void> {
-    this.store.update((draft) => { draft.saving = true; draft.error = null })
-    let panel: StylePanel | undefined
-    try {
-      panel = await this.transport.collect()
-    } catch {
-      console.warn('[speaking-style] collection request failed')
-    }
-    this.store.update((draft) => {
-      draft.saving = false
-      if (panel === undefined) draft.error = 'network'
-      else draft.panel = panel
-    })
-  }
 }

@@ -1,4 +1,8 @@
-"""Command entry point and owner-only JSON report output."""
+"""Command entry point and owner-only JSON report output.
+
+Exit 0 means the report was written in full; whether anything changed or failed is in the report, never in the
+exit code. Exit 2 means there is no usable report.
+"""
 from __future__ import annotations
 
 import argparse
@@ -11,11 +15,12 @@ import tempfile
 from dataclasses import replace
 
 from .captures import FileCapture
-from .collector import AREAS, collect, human_summary, merge_reports
+from .collector import AREAS, collect, digest, merge_reports
 from .config import load_config
 from .gradescope import Gradescope
 from .model import ReadError
 from .pages import RenderedPageReader
+from .snapshots import Snapshots
 from .store import Courses
 from .transport import Brightspace
 
@@ -51,7 +56,25 @@ def main(argv=None) -> int:
                         help="older captures count as missing and are listed in pages_needed (default: 120)")
     parser.add_argument("--merge-report", action="store_true",
                         help="fold this narrower rerun into the existing --report instead of replacing it")
+    parser.add_argument("--snapshots", help="platform snapshot store (default: $DSH_HOME/data/courses/snapshots; "
+                        "a dry run uses its dry-run/ subdirectory)")
+    parser.add_argument("--ack", nargs="+", metavar="KEY",
+                        help="remove handled changes from to_read and exit; reads nothing and needs no credentials")
     args = parser.parse_args(argv)
+    home = Path(os.environ.get("DSH_HOME") or Path.home() / ".dsh")
+    store_root = Path(args.snapshots) if args.snapshots else home / "data" / "courses" / "snapshots"
+    if args.dry_run:
+        store_root = store_root / "dry-run"
+    if args.ack:
+        try:
+            with Snapshots.open(store_root) as store:
+                done = store.ack(args.ack)
+        except (OSError, ReadError) as error:
+            print(f"courses-collector: cannot update the pending changes list: {error}", file=sys.stderr)
+            return 2
+        unknown = sorted(set(args.ack) - set(done))
+        print(f"acknowledged {len(done)}" + (f"; not pending: {', '.join(unknown)}" if unknown else ""))
+        return 0
     if args.merge_report and not args.report:
         parser.error("--merge-report requires --report")
     if not 1 <= args.capture_max_age_minutes <= 1440:
@@ -77,11 +100,12 @@ def main(argv=None) -> int:
         gradescope_cookie = os.environ.get("GS_COOKIE", "").strip()
         gradescope = Gradescope(gradescope_cookie) if gradescope_cookie else None
         now = datetime.now(timezone.utc)
-        home = Path(os.environ.get("DSH_HOME") or Path.home() / ".dsh")
         capture = FileCapture(config.brightspace_origin, Path(args.captures) if args.captures else home / "data" / "courses" / "captures",
                               read_at=now, max_age=timedelta(minutes=args.capture_max_age_minutes))
         page_reader = RenderedPageReader(config.brightspace_origin, capture)
-        report = collect(config, areas, client, courses, page_reader, gradescope=gradescope, read_at=now.isoformat())
+        with Snapshots.open(store_root) as snapshots:
+            report = collect(config, areas, client, courses, page_reader, gradescope=gradescope,
+                             read_at=now.isoformat(), snapshots=snapshots)
         if args.merge_report:
             try:
                 previous = json.loads(Path(args.report).read_text(encoding="utf-8"))
@@ -91,11 +115,15 @@ def main(argv=None) -> int:
         text = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         if args.report:
             write_report(args.report, text)
-            print(human_summary(report))
+            # The digest beside the report, for a reader whose copy of stdout was cut.
+            digest_path = str(Path(args.report).with_suffix(".digest.txt"))
+            summary = digest(report, args.report) + f"\nDigest file: {digest_path}"
+            write_report(digest_path, summary + "\n")
+            print(summary)
         else:
             sys.stdout.write(text)
-            print(human_summary(report), file=sys.stderr)
-        return 0 if report["ok"] else 1
+            print(digest(report), file=sys.stderr)
+        return 0
     except ReadError as error:
         print(f"courses-collector: {error}", file=sys.stderr)
         return 2

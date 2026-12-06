@@ -28,14 +28,21 @@ function regularUnlinked(stat: BigIntStats): boolean {
   return stat.isFile() && stat.nlink === 1n
 }
 
-interface ParentDirectory {
+/** An open directory checked to have no link in its path, and the path prefix that reaches its entries through it. */
+export interface ParentDirectory {
   readonly handle: FileHandle
   readonly path: string
   readonly prefix: string
   readonly noFollow: number
 }
 
-async function openParent(path: string): Promise<ParentDirectory> {
+/**
+ * Open an existing directory whose every path component is a real directory, not a link.
+ * @param path - absolute, normalized directory path.
+ * @returns the open directory; the caller closes `handle`.
+ * @throws Error - when a component is missing, is a link, or the platform has no descriptor-based check.
+ */
+export async function openParent(path: string): Promise<ParentDirectory> {
   try {
     /* v8 ignore if -- Linux CI coverage cannot run the macOS descriptor branch; tests/cover-convert.spec.ts exercises it on macOS */
     if (process.platform === 'darwin') {
@@ -63,7 +70,12 @@ async function openParent(path: string): Promise<ParentDirectory> {
   throw new CoverConvertError('Cover letter conversion requires macOS or Linux with descriptor-based path checks.')
 }
 
-async function verifyParent(parent: ParentDirectory): Promise<void> {
+/**
+ * Check that an opened directory is still the one its path names.
+ * @param parent - the directory {@link openParent} opened.
+ * @throws Error - when the directory moved or cannot be checked.
+ */
+export async function verifyParent(parent: ParentDirectory): Promise<void> {
   try {
     /* v8 ignore else -- Linux CI coverage cannot run the macOS descriptor branch; tests/cover-convert.spec.ts exercises it on macOS */
     if (parent.noFollow !== DARWIN_NOFOLLOW_ANY) {

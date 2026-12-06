@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { agentEvents } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { GoalId } from '@deepseek-ai/dsh-goal/types'
 import GoalService from '@deepseek-ai/dsh-goal'
@@ -1284,7 +1284,7 @@ describe('same-session goal driving', () => {
 
   it('ignores session events without an exact owning agent and retires disposed agent state', async () => {
     const test = await harness([])
-    const orphan = test.ctx.sessions.create(brandString<SessionId>('goal-session-orphan'))
+    const orphan = await createLiveSession(test.ctx, { id: brandString<SessionId>('goal-session-orphan') })
     orphan.append('turn/start', {
       turn: 1,
     })
@@ -1297,5 +1297,186 @@ describe('same-session goal driving', () => {
     await handle.dispose()
 
     expect(test.ctx.agents.get(handle.agent.id)).toBeUndefined()
+  })
+})
+
+describe('goals a completion check owns', () => {
+  /** Count the ended turns of one Agent, so a check can report less work after each. */
+  function countTurns(test: Harness): { ended: number } {
+    const counter = { ended: 0 }
+    test.ctx.on('session/event', (session, event) => {
+      if (session === test.agent.session && event.type === 'turn/end') counter.ended += 1
+    })
+    return counter
+  }
+
+  it('renders the outstanding work and leaves completion to the check', () => {
+    const goal: GoalView = {
+      id: brandString<GoalId>('goal-checked-prompt'),
+      revision: 1,
+      objective: 'write every record',
+      phase: 'active',
+      maxGoalRounds: 4,
+      roundsStarted: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      activation: 'armed',
+    }
+    const block = goalSession.renderGoalRoundPrompt(goal, 1, '- record-7: due_at differs')[0]
+    if (block?.type !== 'text') throw new Error('expected a text goal-round prompt')
+    expect(block.text).toBe('<goal_round>\nObjective: "write every record"\nRound: 1/4\n\n'
+      + 'A completion check decides when this goal is complete, and it still reports this work as outstanding:\n\n'
+      + '- record-7: due_at differs\n\n'
+      + 'Continue in this same session. Treat the current workspace, tool results, and durable session state as '
+      + 'authoritative; do not repeat work they show as done. The goal completes when the check reports nothing '
+      + 'outstanding, and marking it complete is refused while the check reports work.\n</goal_round>')
+  })
+
+  it('continues with what the check reports until it reports nothing, then completes the goal itself', async () => {
+    const test = await harness([textResponse('wrote one'), textResponse('wrote the other')])
+    const turns = countTurns(test)
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      evaluate: () => turns.ended < 2
+        ? { outstanding: true, summary: `${2 - turns.ended} open`, continuation: `- record-${2 - turns.ended} differs` }
+        : { outstanding: false, summary: 'every record written' },
+    })
+    test.ctx.goals.create(test.agent, { objective: 'write records', maxGoalRounds: 5 })
+
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'complete')
+
+    expect(final).toMatchObject({ roundsStarted: 2, activation: 'disarmed' })
+    expect(test.adapter.requests).toHaveLength(2)
+    expect(requestText(test.adapter.requests[0]!)).toContain('- record-2 differs')
+    expect(requestText(test.adapter.requests[1]!)).toContain('- record-1 differs')
+    expect(goalOperations(test.agent)).toEqual(['create', 'complete'])
+  })
+
+  it('blocks at the round cap with what the check still reports', async () => {
+    const test = await harness([textResponse('tried')])
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      evaluate: () => ({ outstanding: true, summary: 'record-9: due_at differs', continuation: '- record-9: due_at differs' }),
+    })
+    test.ctx.goals.create(test.agent, { objective: 'write records', maxGoalRounds: 1 })
+
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+
+    expect(final?.blockedReason).toEqual({
+      code: 'round-limit',
+      message: 'Goal reached its configured limit of 1 rounds. Outstanding: record-9: due_at differs',
+    })
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('does not count a round the check measured as progress, refreshing the check before it judges', async () => {
+    const test = await harness([textResponse('round one'), textResponse('round two'), textResponse('round three')])
+    const turns = countTurns(test)
+    const refreshed: number[] = []
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      refresh: async () => {
+        refreshed.push(turns.ended)
+        await Promise.resolve()
+      },
+      // Rounds one and two make progress; round three does not.
+      evaluate: () => ({
+        outstanding: true,
+        summary: `${4 - turns.ended} open`,
+        continuation: '- record-1 differs',
+        ...turns.ended === 1 || turns.ended === 2 ? { countsTowardLimit: false } : {},
+      }),
+    })
+    test.ctx.goals.create(test.agent, { objective: 'write records', maxGoalRounds: 1 })
+
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+
+    expect(final).toMatchObject({ roundsStarted: 3, maxGoalRounds: 3 })
+    expect(final?.blockedReason?.message).toBe('Goal reached its configured limit of 3 rounds. Outstanding: 1 open')
+    expect(test.adapter.requests).toHaveLength(3)
+    expect(goalOperations(test.agent)).toEqual(['create', 'edit', 'edit', 'block'])
+    expect(refreshed.slice(0, 2)).toEqual([0, 1])
+  })
+
+  it('judges again after a goal change that lands while its check refreshes', async () => {
+    const test = await harness([])
+    let paused = false
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      refresh: async (agent, goal) => {
+        await Promise.resolve()
+        if (!paused) {
+          paused = true
+          test.ctx.goals.pause(agent, { id: goal.id, revision: goal.revision })
+        }
+      },
+      evaluate: () => ({ outstanding: true, summary: 'open', continuation: '- record-1 differs' }),
+    })
+    test.ctx.goals.create(test.agent, { objective: 'write records', maxGoalRounds: 2 })
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'paused')
+    expect(final?.roundsStarted).toBe(0)
+    expect(test.adapter.requests).toHaveLength(0)
+    expect(goalOperations(test.agent)).toEqual(['create', 'pause'])
+  })
+
+  it('rearms a goal its check owns at the first drive pass after a session-start edge', async () => {
+    const test = await harness([textResponse('finished after the restart')])
+    const turns = countTurns(test)
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      evaluate: () => turns.ended < 1
+        ? { outstanding: true, summary: 'record-1 open', continuation: '- record-1 differs' }
+        : { outstanding: false, summary: 'every record written' },
+    })
+    test.ctx.goals.create(test.agent, { objective: 'survive a restart', maxGoalRounds: 3 })
+    await agentEvents(test.ctx, test.agent).serial('agent/created', { source: 'resume' })
+
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'complete')
+
+    expect(final).toMatchObject({ roundsStarted: 1 })
+    expect(test.adapter.requests).toHaveLength(1)
+    expect(requestText(test.adapter.requests[0]!)).toContain('- record-1 differs')
+    expect(goalOperations(test.agent)).toEqual(['create', 'resume', 'complete'])
+  })
+
+  it('leaves a goal no check owns disarmed after a session-start edge', async () => {
+    const test = await harness([textResponse('ordinary turn')])
+    test.ctx.goals.registerCompletionCheck({ name: 'other', evaluate: () => undefined })
+    test.ctx.goals.create(test.agent, { objective: 'wait for a human', maxGoalRounds: 3 })
+    await agentEvents(test.ctx, test.agent).serial('agent/created', { source: 'resume' })
+    await Promise.resolve()
+
+    test.agent.followup(createUserMessage({ content: [{ type: 'text', text: 'unrelated work' }], source: { kind: 'test' } }))
+    await waitForRequests(test.adapter, 1)
+    await test.agent.whenIdle()
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({ phase: 'active', activation: 'disarmed', roundsStarted: 0 })
+    expect(test.adapter.requests).toHaveLength(1)
+  })
+
+  it('blocks instead of rearming when the session starts again with no rounds left', async () => {
+    const test = await harness([textResponse('the only round')])
+    test.ctx.goals.registerCompletionCheck({
+      name: 'records',
+      evaluate: () => ({ outstanding: true, summary: 'record-3 open', continuation: '- record-3 differs' }),
+    })
+    test.ctx.on('session/event', (session, event) => {
+      if (session !== test.agent.session || event.type !== 'turn/end') return
+      queueMicrotask(() => {
+        const goal = test.ctx.goals.get(test.agent)!
+        test.ctx.goals.edit(test.agent, goal, { maxGoalRounds: 1 })
+        void agentEvents(test.ctx, test.agent).serial('agent/created', { source: 'resume' })
+      })
+    })
+    test.ctx.goals.create(test.agent, { objective: 'restart at the cap', maxGoalRounds: 2 })
+
+    const final = await waitForGoal(test.ctx, test.agent, goal => goal?.phase === 'blocked')
+
+    expect(final?.blockedReason).toEqual({
+      code: 'round-limit',
+      message: 'Goal reached its configured limit of 1 rounds. Outstanding: record-3 open',
+    })
+    expect(goalOperations(test.agent)).toEqual(['create', 'edit', 'block'])
   })
 })

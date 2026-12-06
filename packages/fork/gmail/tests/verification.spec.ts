@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GmailApi } from '../src/api.ts'
 import type { GmailMessage, GmailPart } from '../src/message.ts'
-import { readVerificationCode, type VerificationLookup } from '../src/verification.ts'
+import { readVerificationCode, unwrapProofpoint, type VerificationLookup } from '../src/verification.ts'
 
 const NOW = 1_700_000_000_000
 const LOOKUP: VerificationLookup = {
@@ -164,6 +164,30 @@ describe('Gmail verification proofs', () => {
     expect(await h.run()).toEqual({ code: null, link: 'https://pinned-mailer.example/verify?token=001234&other=x', domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
   })
 
+  it('reads the verification link a Proofpoint gateway wrapped, as NYU wrapped Paradox.ai\'s (2026-12-03)', async () => {
+    const v2 = 'https://urldefense.proofpoint.com/v2/url?u=https-3A__mail.example.co.uk_verify-3Ftoken-3Dabc&d=DwMF&c=slrr&r=x&m=y&s=z&e='
+    const h = fixture([message('link', 'Verify your account', { body: simplePart(`Verify: ${v2}`) })])
+    expect(await h.run()).toEqual({ code: null, link: 'https://mail.example.co.uk/verify?token=abc', domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
+    const v3 = `https://urldefense.com/v3/__https://mail.example.co.uk/verify*token*abc__;${Buffer.from('?=').toString('base64url')}!!Abc!Def$`
+    const h3 = fixture([message('link', 'Verify your account', { body: simplePart(`Verify: ${v3}`) })])
+    expect(await h3.run()).toEqual({ code: null, link: 'https://mail.example.co.uk/verify?token=abc', domain: 'example.co.uk', receivedAt: NOW - 1000, ambiguous: false })
+  })
+
+  it('judges the wrapped link, never the gateway, and refuses a wrapper that does not decode', async () => {
+    const evil = 'https://urldefense.proofpoint.com/v2/url?u=https-3A__evil.example_verify-3Ftoken-3Dabc&d=x'
+    expect(await fixture([message('link', 'Verify your account', { body: simplePart(`Verify: ${evil}`) })]).run()).toBeNull()
+    expect(unwrapProofpoint(new URL('https://urldefense.proofpoint.com/v2/url?d=x'))).toBeNull()
+    expect(unwrapProofpoint(new URL('https://urldefense.com/v3/__https://a.example/x*y__;!!A$'))).toBeNull()
+    expect(unwrapProofpoint(new URL(`https://urldefense.com/v3/__https://a.example/**Bx__;${Buffer.from('abc').toString('base64url')}!!A$`))?.href).toBe('https://a.example/abcx')
+    expect(unwrapProofpoint(new URL('https://urldefense.proofpoint.com/v1/url?u=https%3A%2F%2Fa.example%2Fverify'))?.href).toBe('https://a.example/verify')
+    expect(unwrapProofpoint(new URL('https://urldefense.proofpoint.com/v2/url?u=https-3A__a.example_x-ZZ'))).toBeNull()
+    expect(unwrapProofpoint(new URL('https://urldefense.com/v4/__https://a.example/x__;!!A$'))).toBeNull()
+    expect(unwrapProofpoint(new URL('https://urldefense.com/v3/__https://a.example/**!x__;YWJj!!A$'))).toBeNull()
+    expect(await fixture([message('link', 'Verify your account', { body: simplePart('Verify: https://% now') })]).run()).toBeNull()
+    const plain = new URL('https://mail.example.co.uk/verify')
+    expect(unwrapProofpoint(plain)).toBe(plain)
+  })
+
   it.each([
     'http://mail.example.co.uk/verify?token=foo',
     'https://mail.example.co.uk.evil.example/verify?token=foo',
@@ -251,6 +275,17 @@ describe('Gmail verification proofs', () => {
     await expect(h.run({ ...LOOKUP, senderHost: 'mail.other.example' })).rejects.toThrow('invalid verification sender host')
     await expect(h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk OR from:x.com' })).rejects.toThrow('invalid verification sender host')
     await expect(h.run({ ...LOOKUP, senderHost: 'mail.example.co.uk', address: 'a@mail.example.co.uk' })).rejects.toThrow('invalid verification sender host')
+  })
+
+  it('reads only senders whose local part starts with the tenant prefix, as Oracle Cloud HCM mails from egay.fa.sender@', async () => {
+    const h = fixture([
+      message('other', 'Your one-time pass code : 111111', { sender: 'Careers <hdpc.fa.sender@workflow.mail.example.co.uk>' }),
+      message('near', 'Your one-time pass code : 333333', { beforeMs: 1000, sender: 'Careers <egay.fa.senderx@workflow.mail.example.co.uk>' }),
+      message('tenant', 'Your one-time pass code : 222222', { beforeMs: 2000, sender: 'NOV <egay.fa.sender.cnstag.1@Workflow.Mail.Example.co.uk>' }),
+    ])
+    expect(await h.run({ ...LOOKUP, localPrefix: 'egay.fa.sender' })).toEqual(result('222222', NOW - 2000))
+    expect(h.calls[0]?.searchParams.get('q')).toBe('from:example.co.uk after:1699998199 in:anywhere -in:sent -in:drafts -in:trash')
+    await expect(h.run({ ...LOOKUP, localPrefix: 'egay OR from:x.com' })).rejects.toThrow('invalid verification sender prefix')
   })
 
   // Draper's Workday account email (2026-11-28 08:43) went to spam and the reader, which skipped spam, answered found=false.

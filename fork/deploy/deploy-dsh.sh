@@ -30,7 +30,9 @@ case "$1" in
     ams ctl start dsh-upgrade >/dev/null
     ;;
   log)
-    newest=$(ls -1t "$LOGS"/upgrade-*.log "$SERVICE_LOGS"/dsh-upgrade-*.log 2>/dev/null | head -1)
+    # Either directory may hold no log, or be unreadable over SSH; `ls` then fails though it listed the other, which must not end the deploy.
+    newest=$({ ls -1t "$LOGS"/upgrade-*.log "$SERVICE_LOGS"/dsh-upgrade-*.log 2>/dev/null || true; } | head -1)
+    [ -n "$newest" ] || { echo "no upgrade log under $LOGS or $SERVICE_LOGS"; exit 0; }
     echo "$newest"
     /usr/bin/grep -E '^[0-9-]+ [0-9:]+ dsh-upgrade:|^reconcile:' "$newest" | cut -c1-200 || tail -c 400 "$newest"
     ;;
@@ -100,7 +102,7 @@ UPGRADE_LOG=$(mini log)
 printf '%s\n' "$UPGRADE_LOG" | sed 's/^/  /'
 # `current` points at the new build while the old process still runs (it is switched before the wait for turns), so a service stopped
 # mid-wait leaves the new commit "running" on paper; only the upgrade's own last line says it finished.
-printf '%s\n' "$UPGRADE_LOG" | /usr/bin/grep -q 'dsh-upgrade: done$' || die "the upgrade ended without finishing (stopped or failed), so $SHORT is not deployed even if the mini's current build says so; see the log above"
+printf '%s\n' "$UPGRADE_LOG" | /usr/bin/grep -Eq 'dsh-upgrade: done(, still pid [0-9]+)?$' || die "the upgrade ended without finishing (stopped or failed), so $SHORT is not deployed even if the mini's current build says so; see the log above"
 NOW=$(mini commit)
 PID_AFTER=$(mini pid)
 [ "$(git rev-parse -q --verify "$NOW^{commit}" 2>/dev/null || true)" = "$SHA" ] || die "the deploy ended but $NOW runs, not $SHORT"

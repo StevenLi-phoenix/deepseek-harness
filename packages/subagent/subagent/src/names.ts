@@ -1,7 +1,8 @@
 /**
  * Model-facing agent names. Each child's name is unique among its creator's
  * children and is recorded in the creator's catalog; a member's full name is
- * the slash-separated path of names from the root, whose own name is `lead`.
+ * the slash-separated path of names from the root, whose own name is `lead`
+ * unless the Config `rootNames` maps the root's agent preset to another name.
  *
  * @module @deepseek-ai/dsh-subagent/names
  */
@@ -9,11 +10,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { SubagentError } from './error.ts'
 
-/** The root agent's fixed name; no child may take it. */
+/** The root agent's name when its preset has no `rootNames` entry; no child may take it. */
 export const ROOT_AGENT_NAME = 'lead'
 
 /** One lower-case segment of at most 32 characters, so a 36-character UUID never matches. */
-const NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
+export const NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}$/u
 
 /**
  * Whether a string is a valid child name.
@@ -39,10 +40,11 @@ export function joinAgentPath(parentPath: string | undefined, name: string | und
  * Select the model-facing name of one tree member.
  * @param path - the member's path; `''` for the root and undefined for unnamed history.
  * @param id - the member's Session id, used when no complete path exists.
- * @returns `lead`, the full path, or the Session id.
+ * @param rootName - the name of this tree's root, `lead` unless its preset configures another.
+ * @returns the root name, the full path, or the Session id.
  */
-export function agentAddress(path: string | undefined, id: string): string {
-  if (path === '') return ROOT_AGENT_NAME
+export function agentAddress(path: string | undefined, id: string, rootName: string): string {
+  if (path === '') return rootName
   return path ?? id
 }
 
@@ -71,11 +73,12 @@ export class SiblingNameReservations {
    * Claim a name synchronously before startup awaits, so concurrent siblings cannot share it.
    * @param parent - exact live creator whose catalog receives the name.
    * @param committed - names already recorded in the creator's catalog.
+   * @param rootName - the tree root's name, which no child may take.
    * @param requested - requested name; omission selects the first free `agent-N`.
    * @returns the claimed name and its release.
    * @throws {@link SubagentError} `INVALID_AGENT_NAME` or `DUPLICATE_AGENT_NAME`.
    */
-  reserve(parent: Agent, committed: ReadonlySet<string>, requested?: string): SiblingNameReservation {
+  reserve(parent: Agent, committed: ReadonlySet<string>, rootName: string, requested?: string): SiblingNameReservation {
     const pending = this.pending.get(parent) ?? new Set<string>()
     const taken = (name: string): boolean => committed.has(name) || pending.has(name)
     let name: string
@@ -84,10 +87,10 @@ export class SiblingNameReservations {
       while (taken(`agent-${ordinal}`)) ordinal++
       name = `agent-${ordinal}`
     } else {
-      if (!isAgentName(requested)) {
+      if (!isAgentName(requested) || requested === rootName) {
         throw new SubagentError(
           `agent name ${JSON.stringify(requested)} is invalid; use 1-32 lower-case letters, digits, or hyphens `
-          + `starting with a letter, other than "${ROOT_AGENT_NAME}"`,
+          + `starting with a letter, other than "${rootName}"`,
           'INVALID_AGENT_NAME',
         )
       }

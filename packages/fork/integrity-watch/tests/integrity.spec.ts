@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createSystemMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import * as Integrity from '../src/index.ts'
@@ -126,6 +127,7 @@ describe('the watch', () => {
     const { home: dir, workspace } = await home()
     const notices: Array<{ title: string; body?: string }> = []
     await mount({ workspaces: [workspace], intervalSec: 60, minGapSec: 0 }, notices)
+    await until(() => existsSync(join(dir, 'integrity-watch', 'baseline.json')))
     await settle()
     const baseline = JSON.parse(await readFile(join(dir, 'integrity-watch', 'baseline.json'), 'utf8')) as { digests: Record<string, string> }
     expect(baseline.digests[`${workspace}/AGENTS.md`]).toBe(ABSENT)
@@ -337,7 +339,7 @@ const assistantMessage = (text: string) => createAssistantMessage({ content: [{ 
 
 describe('system prompt hashes and stock lines', () => {
   function chatSession(preset: string): Session {
-    return Session.create(SessionId(`s-${preset}`), undefined, { version: SESSION_FORMAT_VERSION, id: SessionId(`s-${preset}`), createdAt: 0, isSeeded: false, agentPreset: preset })
+    return memorySession(SessionId(`s-${preset}`), { createdAt: 0, agentPreset: preset })
   }
 
   const emit = (ctx: Context, session: Session, event: Partial<SessionEvent> & { type: string }): void => {
@@ -429,7 +431,7 @@ describe('the bundle\'s persona', () => {
 describe('defaults and failures of the watch', () => {
   /** Mount with a notifier of the test's own and every log line captured. */
   async function mountWith(
-    config: Partial<Integrity.Config>, send: (note: { title: string; body?: string }) => Promise<void>, raw = false,
+    config: Partial<Integrity.Config>, send: (note: { title: string; body?: string }) => Promise<void>,
   ): Promise<{ ctx: Context; logs: string[] }> {
     const ctx = new Context()
     contexts.push(ctx)
@@ -439,16 +441,15 @@ describe('defaults and failures of the watch', () => {
       warn: (format: string, ...args: unknown[]) => { logs.push(`warn ${format} ${args.map(String).join(' ')}`) },
     })
     ctx.provide('ownerNotifier', { send } as never)
-    if (raw) await ctx.plugin({ name: 'integrity-watch-raw', apply: (inner: Context) => { Integrity.apply(inner, config) } })
-    else await ctx.plugin(Integrity, config)
+    await ctx.plugin(Integrity, config)
     return { ctx, logs }
   }
 
-  it('scans every five minutes, tells the owner, and counts stock lines for the default presets when given no settings', async () => {
+  it('scans every five minutes, tells the owner, and counts stock lines for the default presets when the settings are left to their schema defaults', async () => {
     const { home: dir } = await home()
     vi.stubEnv('HOME', dir)
     const notices: Array<{ title: string; body?: string }> = []
-    const { ctx } = await mountWith({}, (note) => { notices.push(note); return Promise.resolve() }, true)
+    const { ctx } = await mountWith({}, (note) => { notices.push(note); return Promise.resolve() })
     await settle()
     await writeFile(join(dir, 'AGENTS.md'), 'x')
     await vi.advanceTimersByTimeAsync(299_000)
@@ -457,9 +458,7 @@ describe('defaults and failures of the watch', () => {
     await vi.advanceTimersByTimeAsync(1000)
     await until(() => notices.length === 1)
     expect(notices[0]).toMatchObject({ title: 'DSH_HOME/AGENTS.md 新出现了（不显示内容）', safety: true })
-    const chat = Session.create(SessionId('s-default'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('s-default'), createdAt: 0, isSeeded: false, agentPreset: 'bili',
-    })
+    const chat = memorySession(SessionId('s-default'), { createdAt: 0, agentPreset: 'bili' })
     chat.append('turn/start', { turn: 1 })
     chat.append('assistant/message', { turn: 1, step: 1, message: assistantMessage('这话我记下了') } as never, { surfaceOp: 'append' })
     ctx.emit('session/event', chat, { seq: chat.seq, time: 0, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } } as never)

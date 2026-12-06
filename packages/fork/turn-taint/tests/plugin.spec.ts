@@ -3,12 +3,14 @@ import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Taint from '../src/index.ts'
 import { untrustedRequestId } from '../src/origin.ts'
+import { resetsPrivacyGrants } from '../src/privacy-reset.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -45,7 +47,7 @@ function agentOn(session: Session): Agent {
 }
 
 function turn(inputs: Source[], tools: string[] = [], id = 'chat'): Agent {
-  const session = Session.create(SessionId(id))
+  const session = memorySession(SessionId(id))
   session.append('turn/start', { turn: 1 })
   for (const source of inputs) session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source }), { surfaceOp: 'append' })
   for (const name of tools) session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(`${name}-0`), name, arguments: '{}' })
@@ -53,8 +55,6 @@ function turn(inputs: Source[], tools: string[] = [], id = 'chat'): Agent {
 }
 
 interface MountOptions {
-  /** Pass the configuration to `apply` as given, without the schema filling in defaults. */
-  raw?: boolean
   /** `none` registers no notifier; `fail` and `fail-text` register one whose send rejects with an Error or a bare string. */
   notifier?: 'none' | 'fail' | 'fail-text'
   /** Live Sessions the plugin may look a parent up in. */
@@ -78,7 +78,7 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
   const ran: string[] = []
-  for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create']) {
+  for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create', 'bash']) {
     ctx.tools.register(defineTool({
       name: toolName,
       description: toolName,
@@ -88,8 +88,7 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
       presentCall: () => ({ card: 'generic', title: toolName, kind: 'other' }),
     }))
   }
-  if (options.raw === true) await ctx.plugin({ name: 'turn-taint-raw', apply: (inner: Context) => { Taint.apply(inner, config) } })
-  else await ctx.plugin(Taint, config)
+  await ctx.plugin(Taint, config)
   const call = async (toolName: string, agent: Agent, args: unknown = {}): Promise<string> => {
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, agent, calls: [{ type: 'tool-call', id: ToolCallId(`${toolName}-call`), name: toolName, arguments: JSON.stringify(args) }] })
     const result = batch.results[0]!.result
@@ -153,6 +152,47 @@ describe('owner-only tools', () => {
     expect(await call('cc_list_sessions', turn([PEER]))).toContain('only available')
     expect(await call('cc_send', turn([PEER]))).toContain('"ok":true')
     expect(ran).toEqual(['cc_send'])
+  })
+})
+
+describe('privacy grant reset', () => {
+  it.each([
+    ['the bare reset', 'tccutil reset All'],
+    ['a reset for one service and bundle', 'tccutil reset SystemPolicyAllFiles com.apple.python3 2>&1 | head -3'],
+    ['a reset behind other commands', 'tccutil help 2>&1 | head -20; echo ---; tccutil reset All 2>&1 | head -3'],
+    ['a reset by full path under sudo', 'sudo -n /usr/bin/tccutil reset Accessibility'],
+  ])('refuses %s in the owner\'s own turn, with enforcement off, and says what to do instead', async (_label, command) => {
+    const { call, ran, logs } = await mount({ enforce: false })
+    const text = await call('bash', turn([OWNER]), { command })
+    expect(text).toContain('resets the machine\'s privacy grants')
+    expect(text).toContain('needs-owner')
+    expect(ran).toEqual([])
+    expect(logs.some(line => line.includes('resets the machine\'s privacy grants') && line.endsWith('bash chat'))).toBe(true)
+  })
+
+  it('refuses the reset outside any Agent too', async () => {
+    const { ctx, ran } = await mount()
+    const batch = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('x'), name: 'bash', arguments: JSON.stringify({ command: 'tccutil reset All' }) }] })
+    expect(batch.results[0]!.result.content.map(block => (block.type === 'text' ? block.text : '')).join('\n')).toContain('It was not run')
+    expect(ran).toEqual([])
+  })
+
+  it.each([
+    ['its help', 'tccutil help 2>&1 | head -20'],
+    ['a search for the word', 'grep -rn tccutil fork/deploy; git reset --hard'],
+    ['an unrelated reset', 'git reset --soft HEAD~1'],
+    ['a command with no text', undefined],
+  ])('runs %s', async (_label, command) => {
+    const { call, ran } = await mount()
+    expect(await call('bash', turn([PEER]), command === undefined ? {} : { command })).toContain('"ok":true')
+    expect(ran).toEqual(['bash'])
+  })
+
+  it('looks only at tools that run a shell command', () => {
+    expect(resetsPrivacyGrants('bash', { command: 'tccutil reset All' })).toBe(true)
+    expect(resetsPrivacyGrants('pwsh', { command: 'tccutil reset All' })).toBe(true)
+    expect(resetsPrivacyGrants('cc_send', { command: 'tccutil reset All' })).toBe(false)
+    expect(resetsPrivacyGrants('bash', null)).toBe(false)
   })
 })
 
@@ -239,21 +279,6 @@ describe('audited tools', () => {
   })
 })
 
-describe('defaults without a configuration', () => {
-  it('refuses the owner-only tools and audits the lingering ones when apply gets an empty configuration', async () => {
-    const { call, ran, notices, logs, endTurn } = await mount({}, { raw: true })
-    expect(logs[0]).toContain('enforce %s (%s)')
-    expect(logs[0]).toContain(' on ')
-    expect(logs[0]).toContain('cc_send, cc_start')
-    expect(await call('cc_send', turn([PEER]))).toContain('only available')
-    const agent = turn([PEER])
-    expect(await call('schedule_create', agent)).toContain('"ok":true')
-    endTurn(agent)
-    await vi.waitFor(() => { expect(notices).toHaveLength(1) })
-    expect(ran).toEqual(['schedule_create'])
-  })
-})
-
 describe('audit notice delivery', () => {
   it('drops the queued lines without error when no notifier is mounted', async () => {
     const { call, notices, logs, endTurn } = await mount({}, { notifier: 'none' })
@@ -314,9 +339,7 @@ describe('audit notice delivery', () => {
 describe('subagent turns', () => {
   it('looks up the parent Session through the sessions service and refuses when the parent turn was a peer\'s', async () => {
     const parent = turn([PEER], [], 'parent').session
-    const child = Session.create(SessionId('child'), undefined, {
-      version: SESSION_FORMAT_VERSION, id: SessionId('child'), createdAt: 0, isSeeded: false, origin: 'subagent', parentSession: SessionId('parent'),
-    })
+    const child = memorySession(SessionId('child'), { createdAt: 0, origin: 'subagent', parentSession: SessionId('parent') })
     child.append('turn/start', { turn: 1 })
     child.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: OWNER }), { surfaceOp: 'append' })
     const looked: string[] = []

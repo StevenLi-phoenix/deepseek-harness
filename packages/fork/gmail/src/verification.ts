@@ -13,6 +13,13 @@ export interface VerificationLookup {
    * the tenant's mail host: Waymo's Clinch Talent site mails from user-<id>@waymo.mail.clinchtalent.com.
    */
   readonly senderHost?: string
+  /**
+   * The local part every sender address within `domain` starts with, whole or followed by a dot, for a tenant that mails from
+   * addresses of its own on a shared mail domain: NOV's Oracle Cloud HCM tenant egay mails its identity code from
+   * egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com, and Legrand's tenant etgw from
+   * etgw.fa.sender.cnstag.1818504615@workflow.mail.us2.cloud.oracle.com.
+   */
+  readonly localPrefix?: string
   readonly domainOf: (host: string) => string | null
   readonly allowsLinkHost: (host: string) => boolean
   /** Host of the caller's live page: a link on it outranks links on other hosts, since Workday mails every tenant from myworkday.com. */
@@ -178,6 +185,10 @@ function receivedAt(message: GmailMessage, lookup: VerificationLookup, report = 
   const sender = senderAddress(headers)
   if (sender === null || (lookup.address !== undefined && sender !== lookup.address)) return null
   if (lookup.senderHost !== undefined && sender.slice(sender.lastIndexOf('@') + 1) !== lookup.senderHost) return null
+  if (lookup.localPrefix !== undefined) {
+    const local = sender.slice(0, sender.lastIndexOf('@'))
+    if (local !== lookup.localPrefix && !local.startsWith(`${lookup.localPrefix}.`)) return null
+  }
   if (lookup.domainOf(sender.slice(sender.lastIndexOf('@') + 1)) !== lookup.domain) return null
   // Gmail files some ATS mail as spam (Draper's Workday account email, 2026-11-28), and a forged From lands there too.
   return message.labelIds?.includes('SPAM') !== true || authenticated(headers, sender, lookup, report) ? time : null
@@ -273,11 +284,55 @@ function noCodeShape(subject: string, body: string): string {
 const VERIFY_PATH = new RegExp(String.raw`(?:^|[/_-])(?:verif(?:y|ication)|activate|confirm|validate|magic[-_]?link|sso|sign[-_]?in`
   + String.raw`|reset(?:[-_]?password)?|password[-_]?reset|forgot[-_]?password)(?:[/.?_&-]|$)`, 'iu')
 
+/** Run lengths of a Proofpoint v3 `**X` marker: A..Z, a..z, 0..9, -, _ stand for 2 through 65 replaced characters. */
+const PROOFPOINT_RUNS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+const PROOFPOINT_V3 = /^\/v3\/__(.+?)__;([A-Za-z0-9_-]*)!/su
+
+/**
+ * NYU's Proofpoint gateway rewrites every link in mail that reaches the job mailbox: Paradox.ai's verification link arrived
+ * as https://urldefense.proofpoint.com/v2/url?u=… (2026-12-03), so the sender check saw only the gateway's host and the
+ * worker got nothing. The original link is carried in the wrapper; it is decoded here and then judged like any other link.
+ * @param url - a parsed link from the message body.
+ * @returns the link the gateway wrapped, the link itself when it is not a Proofpoint wrapper, or null when a wrapper does
+ * not decode.
+ */
+export function unwrapProofpoint(url: URL): URL | null {
+  const host = url.hostname
+  if (host !== 'urldefense.proofpoint.com' && host !== 'urldefense.com') return url
+  if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/v2/')) {
+    const wrapped = url.searchParams.get('u')
+    if (wrapped === null) return null
+    try {
+      return URL.parse(decodeURIComponent((url.pathname.startsWith('/v2/') ? wrapped.replaceAll('-', '%').replaceAll('_', '/') : wrapped)))
+    } catch {
+      return null
+    }
+  }
+  const v3 = PROOFPOINT_V3.exec(url.href.slice(url.origin.length))
+  if (v3 === null) return null
+  const [, inner = '', encoded = ''] = v3
+  const replaced = Buffer.from(encoded, 'base64url').toString('utf8').match(/[\s\S]/gu) ?? []
+  const parts: string[] = []
+  let at = 0
+  let last = 0
+  for (const marker of inner.matchAll(/\*(\*.)?/gu)) {
+    const run = marker[1]
+    const length = run === undefined ? 1 : PROOFPOINT_RUNS.indexOf(run.slice(1)) + 2
+    if ((run !== undefined && length < 2) || at + length > replaced.length) return null
+    parts.push(inner.slice(last, marker.index), replaced.slice(at, at + length).join(''))
+    at += length
+    last = marker.index + marker[0].length
+  }
+  parts.push(inner.slice(last))
+  return URL.parse(parts.join(''))
+}
+
 function linkFrom(subject: string, body: string, lookup: VerificationLookup): string | undefined {
   const matches = [...body.matchAll(URL_TEXT)]
   for (const match of matches) {
     const raw = match[0].replace(/[.,;!]+$/u, '')
-    const url = URL.parse(raw)
+    const parsed = URL.parse(raw)
+    const url = parsed === null ? null : unwrapProofpoint(parsed)
     if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '' || !lookup.allowsLinkHost(url.hostname)) continue
     const before = body.slice(Math.max(0, match.index - 100), match.index)
     const worded = (text: string) => VERIFY.test(text) || RESET.test(text)
@@ -308,6 +363,9 @@ export async function readVerificationCode(
   const { senderHost } = lookup
   if (senderHost !== undefined && (address !== undefined || !HOST.test(senderHost) || lookup.domainOf(senderHost) !== lookup.domain)) {
     throw new GmailError('invalid', 'invalid verification sender host')
+  }
+  if (lookup.localPrefix !== undefined && !/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/u.test(lookup.localPrefix)) {
+    throw new GmailError('invalid', 'invalid verification sender prefix')
   }
   // Gmail documents epoch seconds; querying from one second earlier preserves the inclusive local boundary.
   // Gmail's search leaves spam out unless asked; receivedAt then admits only spam that Gmail authenticated.

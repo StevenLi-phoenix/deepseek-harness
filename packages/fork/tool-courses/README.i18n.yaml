@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/tool-courses/README.md
 /:
-  en: 2243ac2cc606cff5
-  zh: 6c3bedbe160389ed
+  en: eeab840944e447b1
+  zh: 36382c78371f4fc9
 /deepseek-ai-dsh-tool-courses:
   en: e730a3313f409a02
   zh: 2335578f0917a3d2
 /deepseek-ai-dsh-tool-courses/summary:
-  en: 13b5ba2cff49a65e
-  zh: 7ff010ac36a75155
+  en: 1ec961f3119f8f6d
+  zh: 03408d0d0f3cdb58
 /deepseek-ai-dsh-tool-courses/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
 /deepseek-ai-dsh-tool-courses/use-this-package:
-  en: 37cd8432144fe9a3
-  zh: aefc3a388b2131eb
+  en: ee8e0bf8b114cc36
+  zh: d7e21af84e5b7086
 /deepseek-ai-dsh-tool-courses/understand-the-implementation:
-  en: a6cb8e6da23cfd6d
-  zh: e48ea8cb5b2fe56a
+  en: 112083d174fb9848
+  zh: 8f5f0b2aa23f763f
 /deepseek-ai-dsh-tool-courses/further-exploration:
   en: 759457a42d21c25b
   zh: 614841d6a15ad365
@@ -30,8 +30,8 @@
   en: 41c39ec13eaad826
   zh: 10e439ed644a8d55
 /deepseek-ai-dsh-tool-courses/model-experience/course-tools/what-the-model-sees:
-  en: 1403098741677f05
-  zh: f7ad4a2d8b005df4
+  en: 6a4a11026d5eced5
+  zh: b1cb4e1ce0f186e9
 /deepseek-ai-dsh-tool-courses/model-experience/course-tools/token-effect:
   en: 9b6fea54ebf84b5a
   zh: 0cfa524a6c076636
@@ -42,11 +42,11 @@
   en: 401229b6ecfa3d4d
   zh: 663f922cb44517fc
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/what-the-model-sees:
-  en: adc2c30a45a34471
-  zh: 601f06c24eabe047
+  en: 113fdce9863bd880
+  zh: 884703295d8fdf10
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/token-effect:
-  en: a539fb6f43d12ecd
-  zh: 0ca57a16d492292d
+  en: 0c4a60f2e2ddff93
+  zh: 495b892f220ce24c
 /deepseek-ai-dsh-tool-courses/model-experience/course-tool-results/kv-cache-effect:
   en: 2fbf2175168e8244
   zh: 37ee13b733de02cd

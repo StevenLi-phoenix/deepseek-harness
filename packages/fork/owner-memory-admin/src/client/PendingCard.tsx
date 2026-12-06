@@ -3,7 +3,7 @@
  * the owner answers. Answering removes the item at once; the Host's refusal brings it back with the reason.
  */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { PendingView } from '../view.ts'
 import type { MemoryActions, MemoryState } from './memory.ts'
 import { Button, Card, shortSession, Tag, type Translate } from './parts.tsx'
@@ -15,6 +15,8 @@ const ARM_MS = 4000
 type Bulk = 'approve' | 'discard'
 
 function PendingItem({ item, busy, actions, t }: { item: PendingView; busy: boolean; actions: MemoryActions; t: Translate }): ReactNode {
+  const approve = useCallback(() => { void actions.review('approve', [item.id]) }, [actions, item.id])
+  const discard = useCallback(() => { void actions.review('discard', [item.id]) }, [actions, item.id])
   return (
     <li className={css.item} data-pending={item.id} data-tainted={item.tainted ? '' : undefined}>
       <div className={css.itemHead}>
@@ -31,8 +33,8 @@ function PendingItem({ item, busy, actions, t }: { item: PendingView; busy: bool
         <span>{t('pending.expires', { date: item.expiresOn })}</span>
       </div>
       <div className={css.actions}>
-        <Button kind="primary" busy={busy} onClick={() => { void actions.review('approve', [item.id]) }}>{t('pending.approve')}</Button>
-        <Button busy={busy} onClick={() => { void actions.review('discard', [item.id]) }}>{t('pending.discard')}</Button>
+        <Button kind="primary" busy={busy} onClick={approve}>{t('pending.approve')}</Button>
+        <Button busy={busy} onClick={discard}>{t('pending.discard')}</Button>
       </div>
     </li>
   )
@@ -51,14 +53,17 @@ export function PendingCard({ state, actions, t }: { state: MemoryState; actions
     const timer = setTimeout(() => { setArmed(null) }, ARM_MS)
     return () => { clearTimeout(timer) }
   }, [armed, items.length])
-  const bulk = (op: Bulk): void => {
+  const ids = items.map(item => item.id).join('\n')
+  const bulk = useCallback((op: Bulk): void => {
     if (armed !== op) {
       setArmed(op)
       return
     }
     setArmed(null)
-    void actions.review(op, items.map(item => item.id))
-  }
+    void actions.review(op, ids.split('\n'))
+  }, [armed, actions, ids])
+  const approveAll = useCallback(() => { bulk('approve') }, [bulk])
+  const discardAll = useCallback(() => { bulk('discard') }, [bulk])
   return (
     <Card title={t('pending.title')} id="pending" {...items.length === 0 ? {} : { meta: t('pending.count', { count: items.length }) }}>
       {items.length === 0
@@ -72,10 +77,10 @@ export function PendingCard({ state, actions, t }: { state: MemoryState; actions
             {items.length > 1
               ? (
                 <div className={css.actions}>
-                  <Button kind="primary" onClick={() => { bulk('approve') }}>
+                  <Button kind="primary" onClick={approveAll}>
                     {armed === 'approve' ? t('pending.sure', { count: items.length }) : t('pending.approveAll')}
                   </Button>
-                  <Button onClick={() => { bulk('discard') }}>
+                  <Button onClick={discardAll}>
                     {armed === 'discard' ? t('pending.sure', { count: items.length }) : t('pending.discardAll')}
                   </Button>
                 </div>

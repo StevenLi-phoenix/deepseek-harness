@@ -41,7 +41,7 @@ function setup(overrides: Partial<DebugToolBrowser> = {}, javascript = true) {
     networkRequests: async (query, tabId) => { calls.networks.push([query, tabId]); return { ...VIEW, shown: 1 } },
     evaluate: async (code, tabId, allowOrigin) => {
       calls.scripts.push([code, tabId, allowOrigin])
-      return { url: URL, outcome: { kind: 'value', text: '2' } }
+      return { url: URL, outcome: { kind: 'value', text: '2', empty: false } }
     },
     ...overrides,
   }

@@ -159,6 +159,49 @@ interface GoalChanged {
 }
 ```
 
+## Completion checks
+
+A plugin can own the completion of the goals it recognizes. A check returns `undefined` for a goal it does not own; while an owning check reports outstanding work, `complete()` fails with `GOAL_COMPLETION_REFUSED`, and a check that throws counts as outstanding work. `continuation` is the model-facing list a continuation round carries. `refreshCompletion()` lets each owning check with a `refresh` bring its data up to date (a rejection is logged); a verdict with `countsTowardLimit: false` from every open check says the round that just ended made measured progress, and the round driver does not count it toward `maxGoalRounds`.
+
+```ts type-equiv
+/**
+ * What a completion check reports about one current goal. `summary` names the outstanding work, or why nothing is
+ * outstanding, in a few lines; `continuation` is the model-facing list of the outstanding work a continuation round
+ * carries. `countsTowardLimit: false` says the check measured progress in the round that just ended, so that round
+ * does not count toward `maxGoalRounds`; left out, it counts.
+ */
+type GoalCheckVerdict =
+  | { readonly outstanding: false; readonly summary: string }
+  | { readonly outstanding: true; readonly summary: string; readonly continuation: string; readonly countsTowardLimit?: boolean }
+```
+
+```ts type-equiv
+/**
+ * A plugin's code-owned completion criterion for the goals it recognizes. While a check reports outstanding work,
+ * `ctx.goals.complete()` refuses; a continuation driver completes the goal when every applicable check reports
+ * none. `evaluate` runs synchronously inside those operations and returns `undefined` for a goal it does not own;
+ * the optional `refresh` brings the check's data up to date first, before a driver judges a goal at quiescence.
+ */
+interface GoalCompletionCheck {
+  /** Unique registration name, used in logs and in the verdict of a check that throws. */
+  readonly name: string
+  /**
+   * Bring the data `evaluate` reads up to date for the current goal; it returns at once for a goal it does not own.
+   * @param agent - exact live agent owning the goal.
+   * @param goal - the current goal view.
+   * @returns resolves when the data is current; a rejection is logged and the goal is judged on the data as it is.
+   */
+  refresh?(agent: Agent, goal: GoalView): Promise<void>
+  /**
+   * Judge the current goal from the plugin's own data.
+   * @param agent - exact live agent owning the goal.
+   * @param goal - the current goal view.
+   * @returns the verdict, or `undefined` when this check does not own the goal.
+   */
+  evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined
+}
+```
+
 ## Service behavior
 
 [`GoalService`](../../packages/goal/goal/src/index.ts) resolves creation defaults, reads strict replay from the optionally registered `goal` projection, enforces exact-live-agent identity and compare-and-set mutations, and emits contained `goal/changed` notifications. Its first dependent access fails if the projection registry or key is absent. The package [README](../../packages/goal/goal/README.md) defines the callable API and model-visible contract.
@@ -231,10 +274,37 @@ create(agent: Agent, request: CreateGoalRequest): GoalView
 @Remote('resume') resume(agent: Agent, ref: GoalRef): GoalView
 
 /**
- * Mark a current non-complete goal complete and disarm it.
+ * Register a completion check for the goals it recognizes. Call it inside `ctx.effect()` so the check leaves with
+ * the plugin that registered it. A check registered under a name already in use takes its place until disposed,
+ * so a reloaded plugin and its retiring copy never judge a goal twice.
+ * @param check - the check.
+ * @returns the disposer that removes this registration.
+ */
+registerCompletionCheck(check: GoalCompletionCheck): () => void
+
+/**
+ * Judge the current goal with every registered completion check that owns it. A check that throws counts as
+ * outstanding work, so completion fails closed.
+ * @param agent - owning live agent.
+ * @returns the combined verdict, or `undefined` when no goal is current or no check owns it.
+ */
+evaluateCompletion(agent: Agent): GoalCheckVerdict | undefined
+
+/**
+ * Let every registered completion check with a `refresh` bring its data up to date for the current goal. A
+ * rejection is logged and does not stop the others.
+ * @param agent - owning live agent.
+ * @returns resolves when every refresh settled; at once when no goal is current.
+ */
+async refreshCompletion(agent: Agent): Promise<void>
+
+/**
+ * Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while
+ * every owning check reports nothing outstanding.
  * @param agent - owning live agent.
  * @param ref - expected current revision.
  * @returns the completed view.
+ * @throws {@link GoalError} `GOAL_COMPLETION_REFUSED` while a completion check reports outstanding work.
  */
 @Remote('complete') complete(agent: Agent, ref: GoalRef): GoalView
 

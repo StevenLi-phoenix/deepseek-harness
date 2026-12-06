@@ -25,6 +25,9 @@
     },
     {
       "path": "../../storage/storage-domain"
+    },
+    {
+      "path": "../service-kit"
     }
   ]
 }

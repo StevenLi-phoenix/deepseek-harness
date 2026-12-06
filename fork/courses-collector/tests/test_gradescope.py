@@ -135,7 +135,7 @@ class CollectTests(unittest.TestCase):
             'submission_verified': False, 'source_links': [{'url': url, 'kind': 'submission'} for url in links],
             **({'platform_identity': identity} if identity else {}), **fields}}
 
-    def test_link_and_identity_matches_produce_task_changes(self):
+    def test_link_and_identity_matches_are_compared_and_an_unknown_item_is_to_create(self):
         self.add_task('hw1-programming', [PROGRAMMING], due_at='2026-09-27T22:00:00-04:00')
         self.add_task('hw5', identity={'platform': 'Gradescope', 'course_id': str(GS), 'task_id': '32'})
         # The course page link names no assignment, so it is not identity.
@@ -144,12 +144,14 @@ class CollectTests(unittest.TestCase):
         report, row = self.run_gradescope(Gradescope('signed_token=fictional', page))
         self.assertTrue(report['ok'])
         self.assertEqual(len(page.requests), 1)
-        changes = {change['id']: change['fields'] for change in row['task_changes']}
-        self.assertEqual(changes['hw1-programming'],
-                         {'submission_status': {'before': 'unknown', 'after': 'submitted'}})
+        changes = {item['record']['id']: item['fields'] for item in row['items'] if item.get('record')}
+        self.assertEqual(changes['hw1-programming']['submission_status'],
+                         {'before': 'unknown', 'after': 'submitted', 'kind': 'changed'})
         self.assertEqual(changes['hw5']['due_at']['after'], '2026-12-07T23:00:00-05:00')
         self.assertEqual(changes['hw5']['submission_status']['after'], 'not_submitted')
-        self.assertEqual(row['unmatched_tasks'][0]['id'], f'{COURSE.id}-gradescope-33')
+        created = [item for item in row['items'] if item['outcome'] == 'create']
+        self.assertEqual([item['key'] for item in created], [f'{COURSE.id}-gradescope-33'])
+        self.assertEqual(created[0]['evidence']['title'], created[0]['title'])
         self.assertFalse(self.wire.operations('save_material'))
 
     def test_missing_cookie_and_expired_session_are_hard_failures(self):

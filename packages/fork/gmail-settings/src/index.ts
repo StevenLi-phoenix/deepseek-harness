@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { GmailError, type GmailStatus, type Gmail } from '@deepseek-ai/dsh-gmail'
 import { OAUTH_PATH } from '@deepseek-ai/dsh-gmail/oauth'
+import { errorText, jsonFailure, NO_STORE, readJsonAction } from '@deepseek-ai/dsh-service-kit'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
 import { PAGE_HEADERS, privacyPage, signInPage } from './page.ts'
@@ -27,8 +28,6 @@ export const name = 'gmail-settings'
 
 /** Required Host services; the sign-in page also needs `webServer`, which only a served Host has. */
 export const inject = ['connection', 'gmail']
-
-const NO_STORE = { 'cache-control': 'no-store' }
 
 /** The actions, validated at the wire. */
 const actionSchema = z.discriminatedUnion('action', [
@@ -63,11 +62,6 @@ function toView(status: GmailStatus): GmailView {
     confirmTtlHours: status.confirmTtlHours,
     trustedRecipients: status.trustedRecipients,
   }
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /**
@@ -120,16 +114,9 @@ export function apply(ctx: Context): void {
     fetch: async (request) => {
       if (request.method === 'GET') return answer()
       // A cross-site form cannot send JSON, so only a same-origin page script reaches an action.
-      if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) return Response.json({ error: 'send application/json' }, { status: 415 })
-      let parsed: GmailAction
-      try {
-        const result = actionSchema.safeParse(await request.json())
-        if (!result.success) return Response.json({ error: `not an action: ${result.error.issues.map(issue => `${issue.path.join('.')} ${issue.message}`).join('; ')}` }, { status: 400 })
-        parsed = result.data
-      } catch {
-        // SyntaxError: the body is not JSON.
-        return Response.json({ error: 'the body is not JSON' }, { status: 400 })
-      }
+      const read = await readJsonAction<GmailAction>(request, body => actionSchema.parse(body), 'not a Gmail action')
+      if (!read.ok) return read.answer
+      const parsed = read.action
       const origin = request.headers.get('origin') ?? new URL(request.url).origin
       const started = Date.now()
       try {
@@ -139,10 +126,10 @@ export function apply(ctx: Context): void {
       } catch (error: unknown) {
         if (error instanceof GmailError) {
           ctx.logger.info(`gmail-settings: ${parsed.action} refused (${error.failure}): ${error.message}`)
-          return Response.json({ error: error.message }, { status: 400, headers: NO_STORE })
+          return jsonFailure(400, error.message)
         }
         ctx.logger.warn(`gmail-settings: ${parsed.action} failed: ${errorText(error)}`)
-        return Response.json({ error: 'the action failed; the DSH log has the details' }, { status: 500, headers: NO_STORE })
+        return jsonFailure(500, 'the action failed; the DSH log has the details')
       }
     },
   }), `gmail-settings: ${GMAIL_PATH}`)

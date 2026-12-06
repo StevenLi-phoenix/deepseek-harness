@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+"""service-ops：从 server 的容器操作 mini 上允许名单里的服务（status、logs、restart、deploy <完整 SHA>）。
+
+只依赖 python3 标准库。stdout 永远是一个 JSON（service-ops 的回答原样转出），成功退出码 0，否则 1。
+token 由脚本自己从 ~/.dsh/.env 的 SERVICE_OPS_TOKEN 取，不进命令行也不打印。
+
+用法：
+  service-ops <服务> status
+  service-ops <服务> logs
+  service-ops <服务> restart [dry-run]      dry-run 只报告会执行什么，不重启
+  service-ops <服务> deploy <40 位 SHA>
+"""
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("SERVICE_OPS_URL", "https://ams-intake.tailc2559b.ts.net/service-ops").rstrip("/")
+ENV_FILE = os.path.join(os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh"), ".env")
+# A deploy runs the recipe, restarts and waits for health, and may roll back: allow it the time.
+TIMEOUT = {"status": 60, "logs": 60, "restart": 1900, "deploy": 3600}
+
+
+def token():
+    try:
+        with open(ENV_FILE) as fh:
+            for line in fh:
+                if line.startswith("SERVICE_OPS_TOKEN="):
+                    return line.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return ""
+
+
+def out(obj, code):
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+    sys.exit(code)
+
+
+def main(argv):
+    verb = argv[1] if len(argv) >= 2 else ""
+    valid = (len(argv) == 2 and verb in ("status", "logs", "restart")) or (len(argv) == 3 and verb == "deploy") \
+        or (len(argv) == 3 and verb == "restart" and argv[2] == "dry-run")
+    if not valid:
+        out({"ok": False, "outcome": "usage", "message": __doc__.strip()}, 2)
+    name = argv[0]
+    path = f"/v1/services/{name}/{verb}" + (f"/{argv[2]}" if len(argv) == 3 else "")
+    secret = token()
+    if not secret:
+        out({"ok": False, "outcome": "no-token", "message": f"{ENV_FILE} 里没有 SERVICE_OPS_TOKEN；告诉主人"}, 1)
+    request = urllib.request.Request(BASE + path, method="GET" if verb in ("status", "logs") else "POST",
+                                     headers={"authorization": f"Bearer {secret}"})
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT[verb]) as response:
+            body = json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        try:
+            body = json.loads(error.read())
+        except ValueError:
+            body = {"ok": False, "outcome": f"http-{error.code}", "message": str(error)}
+    except (urllib.error.URLError, OSError) as error:
+        body = {"ok": False, "outcome": "unreachable",
+                "message": f"连不上 service-ops（{BASE}）：{error}。restart 和 deploy 的结果也会作为 host.service-ops.* 事件到达"}
+    out(body, 0 if body.get("ok") else 1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

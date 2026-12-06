@@ -1,0 +1,41 @@
+# What the Linux container host changes in the event profile (fork/deploy/RUNBOOK.md, "Linux container host"): Chromium's
+# own sandbox, SearXNG on the compose network, the image's ffmpeg, the container's disks, and no QQ (its recorder stays on
+# the mini). Each row names only the keys it changes; `null` removes a key. linux-overrides.mjs turns this file into the
+# image's deployment layer (each row's composed config with these keys merged in) and merges the same keys into the
+# owner's rows of the same id once per version of this file, keeping the owner's other keys.
+# The agents' shell commands start with the highest out-of-memory score, so when the container runs out of memory the
+# kernel kills an agent's command (a compiler, a test run) before the service or its Chromium (RUNBOOK, "Agent
+# environment").
+- id: bash-sandbox
+  config:
+    oomScoreAdj: 1000
+# No agent is offered headless_browser_cookies, whose result holds the browser's session cookies: the courses sync gets
+# them through courses_run_collector inside the service. The browser recordings (audits, automatic GIFs, typed text kept,
+# 2 GiB ceiling; fork/bundles/headless-browser) are merged here too because the owner's row replaces the bundle's.
+- id: headless-browser
+  config:
+    chromiumSandbox: true
+    cookies: false
+    auditMode: audit
+    autoGif: true
+    recordTypedText: true
+    auditMaxMB: 20480
+- id: web-search-searxng
+  config:
+    baseURL: http://searxng:8080
+- id: voice
+  config:
+    asr:
+      baseUrl: !!js process.env.VOICE_ASR_URL || 'http://127.0.0.1:8099'
+    tts:
+      ffmpegPath: /usr/bin/ffmpeg
+# One volume: the host disk that holds DSH's home. The container's overlay root sits on the same disk, so listing `/` too
+# would show it twice.
+- id: sysmon
+  config:
+    mounts:
+      - { mount: /Users/dsh-runtime, label: 'Server disk (DSH data)' }
+- id: qq
+  disabled: true
+- id: qq-login
+  disabled: true

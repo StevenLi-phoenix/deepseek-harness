@@ -126,4 +126,21 @@ describe('action labels', () => {
     expect(actionLabel('headless_browser_read', { selector: 'main' })).toBe('read')
     expect(actionLabel('headless_browser_click', null)).toBe('click')
   })
+
+  it('notes the typed text when the audit records typed text', async () => {
+    const settings = new BrowserSettings({ humanize: false, humanize_speed: 'fast', humanize_seed: null, audit_mode: 'audit' })
+    const notes: AuditNote[] = []
+    const audit = { note: (note: AuditNote) => { notes.push(note) } } as Pick<AuditLog, 'note'> as AuditLog
+    const type: ToolDefinition = defineTool({
+      name: 'headless_browser_type',
+      description: 'type',
+      parameters: { selector: { type: 'string' }, text: { type: 'string' }, tab: { type: 'string' } },
+      output: { schema: { type: 'object', additionalProperties: true }, render: renderJson },
+      execute: async () => ({ ok: true }),
+    })
+    const browser: AuditBrowser = { tabsState: () => [tab('t1', true)], auditTab: async () => {} }
+    await auditedTool(type, { audit, browser, settings, log: { warn: () => {} }, typed: true })
+      .execute({ selector: '#password', text: 'hunter2' }, { signal: new AbortController().signal } as Parameters<ToolDefinition['execute']>[1])
+    expect(notes.map(note => note.label)).toEqual(['Type "hunter2" into #password'])
+  })
 })

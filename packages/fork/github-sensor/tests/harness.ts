@@ -13,6 +13,8 @@ export const REL = '/repos/octo/repo/releases?per_page=20'
 export const TAGS = '/repos/octo/repo/tags?per_page=20'
 export const COMMITS = '/repos/octo/repo/commits?per_page=20&sha=main'
 export const NOTIFICATIONS = '/notifications?per_page=50'
+export const USER = '/user'
+export const MEMBERSHIPS = '/user/memberships/orgs?state=active&per_page=100'
 
 export const baseConfig: Config = {
   intervalMs: 60_000,
@@ -25,7 +27,11 @@ export const baseConfig: Config = {
   maxTextChars: 2000,
   perPage: 20,
   maxSeenPerStream: 200,
-  webhookOwners: ['octo'],
+  webhookOwners: [],
+  webhookOwnersRefreshMs: 3_600_000,
+  webhookOwnersMinRefreshMs: 60_000,
+  mentions: [],
+  mentionSenders: [],
 }
 
 const contexts: Context[] = []
@@ -33,6 +39,8 @@ const contexts: Context[] = []
 /** Options of {@link harness}. */
 export interface HarnessOptions {
   config?: Partial<Config>
+  /** Config fields removed after merging, for the fields the schema leaves unset. */
+  omit?: (keyof Config)[]
   pool?: MemoryMediaPool
   /** Credential values by reference; a function value throws on resolve. */
   tokens?: Record<string, string | (() => never)>
@@ -74,7 +82,9 @@ export async function harness(gh: FakeGitHub, options: HarnessOptions = {}) {
   const published: BusEventInput[] = []
   ctx.provide('eventBus', { publish: async (event: BusEventInput) => { published.push(event); return 'accepted' } } as never)
   options.beforeSensor?.(ctx)
-  await ctx.plugin(GithubSensor, Object.assign({}, baseConfig, options.config))
+  const config = Object.assign({}, baseConfig, options.config)
+  for (const key of options.omit ?? []) Reflect.deleteProperty(config, key)
+  await ctx.plugin(GithubSensor, config)
   await vi.advanceTimersByTimeAsync(0)
   return { ctx, sensor: ctx.githubSensor, published, pool }
 }

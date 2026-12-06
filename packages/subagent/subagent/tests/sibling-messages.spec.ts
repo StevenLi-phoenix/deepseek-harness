@@ -7,9 +7,9 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, type SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
@@ -60,7 +60,7 @@ afterEach(async () => {
 })
 
 /** Boot persistence, the Agent loop, one spawn provider, and the routed model. */
-async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16) {
+async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16, rootNames: Record<string, string> = {}) {
   const ctx = new Context()
   disposers.push(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
@@ -70,7 +70,7 @@ async function setup(replies: Record<string, Reply[]>, maxActiveSubagents = 16) 
   await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TestSessionQuery)
   await mountWorkingDirectoryFixture(ctx)
-  await ctx.plugin(SubagentRuntime, { maxActiveSubagents })
+  await ctx.plugin(SubagentRuntime, { maxActiveSubagents, rootNames })
   await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
   const adapter = new RoutedAdapter(new Map(Object.entries(replies)))
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -173,18 +173,26 @@ describe('tree-wide messages', () => {
     const { ctx, parent } = await setup({})
     expect(ctx.subagents.rootOf(parent)).toBe(parent)
     expect(() => ctx.subagents.rootOf({ ...parent })).toThrow(expect.objectContaining({ code: 'UNAUTHORIZED' }))
-    const source = ctx.sessions.create(brandString<SessionId>('fork-source'), { meta: { origin: 'subagent', parentSession: parent.id } })
+    const source = await createLiveSession(ctx, { id: brandString<SessionId>('fork-source'), meta: { origin: 'subagent', parentSession: parent.id } })
     source.append('turn/start', { turn: 1 })
     source.append('subagent/descriptor', { version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'one-shot', provider: 'spawn', label: 'source' })
     source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-    const fork = ctx.sessions.fork(source, undefined, brandString<SessionId>('ordinary-fork'))
+    const sourceEvents = source.snapshotEvents()
+    const sourceCut = sourceEvents.at(-1)!.seq
+    const fork = await createLiveSession(ctx, {
+      id: brandString<SessionId>('ordinary-fork'),
+      seed: buildForkSeed(sourceEvents, sourceCut),
+      inheritedEventCount: SessionLogOffset(sourceCut + 1),
+      meta: { isSeeded: true },
+    })
     const caller = { ...parent, id: fork.id, session: fork }
     onTestFinished(ctx.agents.enter(caller))
     expect(ctx.subagents.rootOf(caller)).toBe(caller)
     for (const [id, parentSession] of [
       ['orphan', undefined], ['offline-parent', brandString<SessionId>('absent')], ['cycle', brandString<SessionId>('cycle')],
     ] as const) {
-      const session = ctx.sessions.create(brandString<SessionId>(id), {
+      const session = await createLiveSession(ctx, {
+        id: brandString<SessionId>(id),
         meta: { origin: 'subagent', ...parentSession === undefined ? {} : { parentSession } },
       })
       const child = { ...parent, id: session.id, session }
@@ -417,6 +425,35 @@ describe('agent names', () => {
       ctx.subagents.interrupt(child.childId, { kind: 'ancestor', agent: parent })
       await settled(ctx, child.childId)
     }
+  })
+
+  it('maps a root preset to its configured name and keeps lead for any other', async () => {
+    const { ctx } = await setup({}, 16, { wechat: 'shuangge', 'job-lead': 'lead' })
+    const root = (agentPreset?: string) => ({ session: { header: { agentPreset } } }) as Agent
+    expect([root('wechat'), root('job-lead'), root('ptc'), root(undefined)].map(agent => ctx.subagents.rootNameOf(agent)))
+      .toEqual(['shuangge', 'lead', 'lead', 'lead'])
+  })
+
+  it('names the root by the configured name in addresses, resolution, framing, and reservation', async () => {
+    const { ctx, parent } = await setup({ branch: ['hang'] })
+    vi.spyOn(ctx.subagents, 'rootNameOf').mockReturnValue('shuangge')
+    expect(ctx.subagents.namesOf(parent)).toEqual({ self: 'shuangge' })
+    await expect(startNamed(ctx, parent, 'x', 'shuangge')).rejects.toMatchObject({
+      code: 'INVALID_AGENT_NAME', message: expect.stringContaining('other than "shuangge"') as string,
+    })
+    const branch = await startNamed(ctx, parent, 'branch', 'reviewer')
+    const branchAgent = await running(ctx, branch.childId)
+    expect(ctx.subagents.namesOf(branchAgent)).toEqual({ self: 'reviewer', parent: 'shuangge' })
+    expect(await ctx.subagents.resolveName(branchAgent, 'shuangge', signal)).toBe(parent.id)
+    // `lead` is an ordinary token in this tree: it resolves as a Session id, not as the root.
+    expect(await ctx.subagents.resolveName(branchAgent, 'lead', signal)).toBe('lead')
+    ctx.subagents.interrupt(branch.childId, { kind: 'ancestor', agent: parent })
+    await settled(ctx, branch.childId)
+  })
+
+  it('rejects a root name that is not a valid agent name', () => {
+    expect(() => SubagentRuntime.Config({ rootNames: { wechat: 'Shuang Ge' } })).toThrow()
+    expect(SubagentRuntime.Config({}).rootNames).toEqual({})
   })
 
   it('names nested members by path and resolves names without granting authority', async () => {

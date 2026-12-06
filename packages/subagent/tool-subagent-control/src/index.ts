@@ -12,7 +12,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { ROOT_AGENT_NAME } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-agent-team'
 import { registerListAgents } from './list-agents.ts'
@@ -29,8 +28,7 @@ export interface Config {
   wait?: boolean
   /**
    * Noun phrase naming the role of this tree's root agent, such as `the job application lead`. The root's
-   * identity and every member's view of the root use it beside the reserved address `lead`; unset keeps the
-   * generic wording.
+   * identity and every member's view of the root use it beside the root's name; unset keeps the generic wording.
    */
   rootRole?: string
 }
@@ -39,7 +37,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   interrupt: z.boolean().default(true),
   wait: z.boolean().default(true),
-  rootRole: z.string().description('Noun phrase naming the root agent\'s role, such as "the job application lead". The root\'s identity and each member\'s view of the root show it beside the address `lead`; unset keeps the generic wording.'),
+  rootRole: z.string().description('Noun phrase naming the root agent\'s role, such as "the job application lead". The root\'s identity and each member\'s view of the root show it beside the root\'s name; unset keeps the generic wording.'),
 })
 
 /**
@@ -54,6 +52,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (config.wait !== false) registerWaitAgent(ctx)
   const sendMessage = defineTool({
     name: 'send_message',
+    environment: 'independent',
     description:
       'Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. '
       + 'Returns delivery confirmation.',
@@ -109,7 +108,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             : `You are ${rootRole}, the root agent of your collaboration tree. Your name there is ${JSON.stringify(names.self)}.`
           : `You are a subagent delegated by agent ${JSON.stringify(names.parent)}.\n`
             + `Your name is ${JSON.stringify(names.self)}.\n`
-            + `The root agent of your collaboration tree is ${JSON.stringify(ROOT_AGENT_NAME)}${rootRole === undefined ? '' : `, ${rootRole}`}.`
+            + `The root agent of your collaboration tree is ${JSON.stringify(ctx.subagents.rootNameOf(ctx.subagents.rootOf(agent)))}${rootRole === undefined ? '' : `, ${rootRole}`}.`
         const guidance = ['To message other agents, use send_message({ agent: "<agent-name>", message: "..." }).']
         // Team mode coordinates results through shared tasks, so only plain delegation asks for a report.
         if (names.parent !== undefined && ctx.get('agentTeams')?.isEnabled(agent) !== true) {
@@ -132,6 +131,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (!interrupt) return
   ctx.tools.register(defineTool({
     name: 'interrupt_agent',
+    environment: 'independent',
     description:
       'Ask a subagent to stop its current work. This call returns without waiting for it to stop. '
       + 'You can continue a local subagent\'s conversation later with send_message. '

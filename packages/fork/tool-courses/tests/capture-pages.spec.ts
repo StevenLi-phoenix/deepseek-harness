@@ -368,9 +368,9 @@ describe('courses_capture_pages tool', () => {
   })
 
   it('validates its configuration bounds', () => {
-    expect(ToolCourses.Config({} as ToolCourses.Config)).toEqual({ timeoutMs: 20_000 })
-    expect(() => ToolCourses.Config({ timeoutMs: 999 })).toThrow()
-    expect(() => ToolCourses.Config({ timeoutMs: 120_001 })).toThrow()
+    expect(ToolCourses.Config({} as ToolCourses.Config)).toMatchObject({ timeoutMs: 20_000 })
+    expect(() => ToolCourses.Config({ timeoutMs: 999 } as ToolCourses.Config)).toThrow()
+    expect(() => ToolCourses.Config({ timeoutMs: 120_001 } as ToolCourses.Config)).toThrow()
   })
 })
 

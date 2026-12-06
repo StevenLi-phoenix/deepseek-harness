@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-wechat-settings",
   "description": "WeChat and quiet-hours (勿扰) settings sections: bind the owner's WeChat bot by QR code, see the channel's health, unbind, and control when the owner counts as asleep (browser half; the Host routes are served by @deepseek-ai/dsh-wechat and @deepseek-ai/dsh-presence)",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -21,14 +21,6 @@
     "./client": {
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
-    },
-    "./wechat-view": {
-      "types": "./lib/types/wechat-view.d.ts",
-      "default": "./lib/wechat-view.js"
-    },
-    "./presence-view": {
-      "types": "./lib/types/presence-view.d.ts",
-      "default": "./lib/presence-view.js"
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
@@ -62,14 +54,14 @@
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@deepseek-ai/dsh-settings-kit": "workspace:*"
+    "@deepseek-ai/dsh-settings-kit": "workspace:*",
+    "@deepseek-ai/dsh-wechat": "workspace:*",
+    "@deepseek-ai/dsh-presence": "workspace:*"
   },
   "files": [
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
-    "lib/wechat-view.js",
-    "lib/presence-view.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",

@@ -8,6 +8,10 @@
  * (`schedule_create`, `watch_create`): one that keeps running — a recurring schedule, a watch — also
  * earns one notice to the owner, while a one-shot reminder is only a log line.
  *
+ * One lever is refused in every turn, whoever started it: a shell command that resets the machine's
+ * privacy grants (`tccutil reset`). The reset needs no password, takes Full Disk Access away from
+ * every service on the machine at once, and only the owner at the screen can grant it back.
+ *
  * @module @deepseek-ai/dsh-turn-taint
  */
 
@@ -17,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-event-bus'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { describeOrigin, originZh, turnOrigin } from './origin.ts'
+import { resetsPrivacyGrants } from './privacy-reset.ts'
 import { turnQueue } from './turn-queue.ts'
 
 export type { TurnOrigin, TurnOriginOptions } from './origin.ts'
@@ -33,17 +38,17 @@ export interface Config {
    * Refuse the owner-only tools outside a clean owner turn; off only logs what would have been refused.
    * `TURN_TAINT_ENFORCE=0` in the environment turns it off whatever the configuration says.
    */
-  enforce?: boolean
+  enforce: boolean
   /** Tools that act on other sessions or machines, refused outside a clean owner turn. */
-  ownerOnlyTools?: string[]
+  ownerOnlyTools: string[]
   /** Tools that outlive the turn, allowed everywhere but marked when a turn that is not clean uses them. */
-  auditedTools?: string[]
+  auditedTools: string[]
   /** Tell the owner on WeChat about an audited call that keeps running (a recurring reminder or a watch), one merged notice per turn. */
-  notify?: boolean
+  notify: boolean
 }
 
 /** Schemastery validation for {@link Config}. */
-export const Config: z<Config> = z.object({
+export const Config: z<Partial<Config>, Config> = z.object({
   enforce: z.boolean().default(true),
   ownerOnlyTools: z.array(z.string()).default(['cc_send', 'cc_start']),
   auditedTools: z.array(z.string()).default(['schedule_create', 'watch_create']),
@@ -80,10 +85,10 @@ function isOneShot(name: string, args: unknown): boolean {
  */
 export function apply(ctx: Context, config: Config): void {
   // The environment switch works from `$DSH_HOME/.env` (restart needed), because a profile patch cannot reach a row inside a preset.
-  const enforce = process.env['TURN_TAINT_ENFORCE'] === '0' ? false : config.enforce ?? true
-  const ownerOnly = new Set(config.ownerOnlyTools ?? ['cc_send', 'cc_start'])
-  const audited = new Set(config.auditedTools ?? ['schedule_create', 'watch_create'])
-  const notify = config.notify ?? true
+  const enforce = process.env['TURN_TAINT_ENFORCE'] === '0' ? false : config.enforce
+  const ownerOnly = new Set(config.ownerOnlyTools)
+  const audited = new Set(config.auditedTools)
+  const { notify } = config
   ctx.logger.info('turn-taint: enforce %s (%s), audit notices %s', enforce ? 'on' : 'off (observing: log only)', [...ownerOnly].join(', '), notify ? 'on' : 'off')
   const queue = turnQueue<{ line: string; source: string }>(ctx, { lingerMs: LINGER_MS, label: 'turn-taint: drop queued notices' }, async (sessionId, items) => {
     const notifier = ctx.get('ownerNotifier')
@@ -105,6 +110,17 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('tools/pre-execute', async (exec, next): Promise<PreToolDecision> => {
     const decision = await next()
+    // Refused in every turn and whatever `enforce` says: nothing here can undo it.
+    if (decision.kind === 'allow' && resetsPrivacyGrants(exec.name, exec.arguments)) {
+      ctx.logger.warn('turn-taint: %s refused, the command resets the machine\'s privacy grants (session %s)', exec.name, exec.agent?.session.id ?? 'none')
+      return {
+        kind: 'deny',
+        reason: 'This command resets the machine\'s privacy grants (`tccutil reset`). It was not run: a reset removes Full Disk Access from every service on this machine, and only the owner at the screen can grant it back. '
+          + 'A shell of yours that cannot read an external volume is normal (the grant belongs to the AMS launcher, not to you) and is no sign that a service lost access. '
+          + 'If a service really lost access, record it as needs-owner and name the one switch the owner turns on in System Settings → Privacy & Security → Full Disk Access.',
+        info: { name: exec.name, code: 'PRIVACY_RESET_REFUSED' },
+      }
+    }
     if (decision.kind !== 'allow' || exec.agent === undefined) return decision
     const guarded = ownerOnly.has(exec.name)
     const watched = audited.has(exec.name)

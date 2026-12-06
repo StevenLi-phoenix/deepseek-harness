@@ -11,6 +11,7 @@
 
 import { existsSync } from 'node:fs'
 import { MemoryStore } from '@deepseek-ai/dsh-owner-memory/store'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import {
   GUARD_PROMPT_VERSION, GUARD_SYSTEM_PROMPT, guardUserMessage, parseGuardAnswer, rawId, RawStore, sha256,
   type GuardModel, type ParsedAnswer,
@@ -254,7 +255,7 @@ export class GuardService {
         // The LLM service already retried the route; a failed call refuses the text.
         throw new Error(signal.aborted
           ? `the ${call.purpose} call timed out after ${String(this.deps.settings.screen.timeoutMs)} ms`
-          : messageOf(error))
+          : errorText(error))
       }
       // The raw response is on disk before anything reads it.
       await this.saveScreen(call, answer.model, answer.raw)
@@ -273,7 +274,7 @@ export class GuardService {
         ...call.origin === undefined ? {} : { origin: safeOrigin(call.origin) }, textSha256: sha256(call.user), model, response,
       })
     } catch (error: unknown) {
-      this.deps.logger.warn('content-guard: raw %s response not saved: %s', call.purpose, messageOf(error))
+      this.deps.logger.warn('content-guard: raw %s response not saved: %s', call.purpose, errorText(error))
     }
   }
 
@@ -330,7 +331,7 @@ export class GuardService {
 
   private writeFailed(error: unknown): WriteVerdict {
     const rule = error instanceof ScreenUnparseable ? 'write.unparseable' : 'write.unavailable'
-    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = errorText(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule, message }
     this.deps.logger.warn('content-guard: %s: %s', rule, message)
     return { ok: false, rule, publicReason: WRITE_FAILED }
@@ -358,7 +359,7 @@ export class GuardService {
 
   private screenFailed(rule: string, error: unknown): ScreenVerdict {
     const resolved = error instanceof ScreenUnparseable ? 'screen.unparseable' : rule
-    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = errorText(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule: resolved, message }
     this.deps.logger.warn('content-guard: %s: %s', resolved, message)
     return { ok: false, rule: resolved, publicReason: 'The page text could not be screened, so it is held back; read it again.' }
@@ -389,7 +390,7 @@ export class GuardService {
   }
 
   private failed(rule: string, error: unknown): GuardVerdict {
-    const message = messageOf(error).replace(/\s+/gu, ' ').slice(0, 200)
+    const message = errorText(error).replace(/\s+/gu, ' ').slice(0, 200)
     this.lastError = { at: this.now(), rule, message }
     this.deps.logger.warn('content-guard: %s: %s', rule, message)
     return refuse(rule, ERRORS[rule] ?? 'The check could not run, so the text is held back.')
@@ -468,7 +469,7 @@ export class GuardService {
     } catch (error: unknown) {
       const partial = (error as { raw?: unknown } | null)?.raw
       if (partial !== undefined) await this.save(text, options, 'unknown', partial)
-      return { kind: 'error', rule: 'llm.unavailable', message: signal.aborted ? `the model call timed out after ${String(settings.timeoutMs)} ms` : messageOf(error) }
+      return { kind: 'error', rule: 'llm.unavailable', message: signal.aborted ? `the model call timed out after ${String(settings.timeoutMs)} ms` : errorText(error) }
     }
     // The raw response is on disk before anything reads it.
     await this.save(text, options, answer.model, answer.raw)
@@ -497,7 +498,7 @@ export class GuardService {
       })
     } catch (error: unknown) {
       // Losing a debugging copy does not change the verdict.
-      this.deps.logger.warn('content-guard: raw response not saved: %s', messageOf(error))
+      this.deps.logger.warn('content-guard: raw response not saved: %s', errorText(error))
     }
   }
 
@@ -524,11 +525,6 @@ function lengthOf(text: unknown): number {
 /** The first 12 hex digits of a text's SHA-256, `-` for a value that is not a text; for log lines. */
 function hashOf(text: unknown): string {
   return typeof text === 'string' ? sha256(text).slice(0, 12) : '-'
-}
-
-/** The message of a thrown value, which a dependency may throw as a string. */
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 function safeOrigin(origin: string): string {

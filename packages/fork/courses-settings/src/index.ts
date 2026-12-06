@@ -9,6 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { CoursesStatus, Courses } from '@deepseek-ai/dsh-courses'
+import { NO_STORE, readJsonBody } from '@deepseek-ai/dsh-service-kit'
 import { COURSES_PATH, COURSES_POLL_PATH, type CoursesView } from './view.ts'
 
 export type * from './view.ts'
@@ -63,7 +64,7 @@ function toView(status: CoursesStatus): CoursesView {
 export function apply(ctx: Context): void {
   const connection = ctx.connection
   const courses = (): Courses => ctx.courses
-  const answer = (): Response => Response.json(toView(courses().status()), { headers: { 'cache-control': 'no-store' } })
+  const answer = (): Response => Response.json(toView(courses().status()), { headers: NO_STORE })
   ctx.effect(() => connection.fetch.register({
     path: COURSES_PATH, methods: ['GET'], requestBody: 'buffered', fetch: () => Promise.resolve(answer()),
   }), `courses-settings: ${COURSES_PATH}`)
@@ -73,7 +74,8 @@ export function apply(ctx: Context): void {
     requestBody: 'buffered',
     fetch: async (request) => {
       // A cross-site form cannot send JSON, so only a same-origin page script can start a poll.
-      if (!(request.headers.get('content-type') ?? '').startsWith('application/json')) return Response.json({ error: 'send application/json' }, { status: 415 })
+      const read = await readJsonBody(request)
+      if (!read.ok) return read.answer
       ctx.logger.info('courses-settings: poll requested from Settings')
       await courses().poll('manual')
       return answer()

@@ -16,6 +16,7 @@ import { ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
+import { MAX_OOM_SCORE_ADJ, oomScoreArgv } from './oom-score.ts'
 
 /**
  * Model-friendly environment overrides: disable colors, pagers, and
@@ -51,6 +52,8 @@ export interface Config {
   maxSpillBytes: Volatile<number>
   /** Grace period for kill escalation and inherited pipes; at most `MAX_TIMER_DELAY_MS`. */
   graceMs: Volatile<number>
+  /** Linux `oom_score_adj` each command starts with (0 through 1000); 0 keeps the harness's own value. */
+  oomScoreAdj: Volatile<number>
 }
 
 /** Project a settled collect-mode reader into the final CollectedOutput shape. */
@@ -104,6 +107,7 @@ export class LocalBashExecutor extends ShellExecutor {
     maxOutputBytes: z.number().default(64_000).volatile(),
     maxSpillBytes: z.number().default(DEFAULT_MAX_SPILL_BYTES).volatile(),
     graceMs: z.number().default(DEFAULT_GRACE_MS).volatile(),
+    oomScoreAdj: z.natural().max(MAX_OOM_SCORE_ADJ).default(0).volatile(),
   })
 
   constructor(ctx: Context, readonly config: Config) {
@@ -185,7 +189,16 @@ export class LocalBashExecutor extends ShellExecutor {
   }
 
   async execute(spec: ShellExecSpec): Promise<ShellExecution> {
-    return this.executeArgv(spec, ['bash', '-c', spec.command])
+    return this.executeArgv(spec, this.commandArgv(spec.command))
+  }
+
+  /**
+   * The argv of one public command: `bash -c`, with the configured `oomScoreAdj` on Linux.
+   * @param command - the shell source.
+   * @returns the argv a subclass spawns or confines.
+   */
+  protected commandArgv(command: string): readonly string[] {
+    return oomScoreArgv(['bash', '-c', command], this.config.oomScoreAdj.get())
   }
 
   /**

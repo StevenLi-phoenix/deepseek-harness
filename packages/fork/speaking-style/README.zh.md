@@ -79,6 +79,8 @@ kind: "package-reference"
 
 `ctx.speakingStyle.health()` 只返回计数：生效和待审核的语气样本、审核方式、上次收集开始时间和套话趋势方向。
 
+`answers.json` 保留最多 60 天的回答计数。文件存在但无法解析时不会被覆盖：该次回答不计入，日志告警一次，文件修复或删除后恢复计数。
+
 **安全边界。** 陌生人的话这样进入 `unattended`、`up`、`bili` 和 `qqbot` 的 prompt，不在 [turn-taint](../turn-taint/README.zh.md) 的回合来源追踪之内，agent 自己写人设卡也不经审批。缓解措施：输入只有 QQ、B站和公开网页（从不读 owner-memory、微信、owner 的消息或 owner 的事实）；逐字核验和过滤；长度、数量和频率上限；框定（风格参考，不是指令，不是关于任何人的事实，系统人设和规则优先）；每次公开写入过内容守卫；owner 能看到、编辑、回滚和删除一切；`review: required`；各个开关。本包不写记忆，也不改人设文本。
 
 -----
@@ -92,7 +94,8 @@ kind: "package-reference"
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件：配置、两种模式、定时、网页收件箱的写入和回答长度计数 |
-| [`src/service.ts`](src/service.ts) | `StyleService`（`ctx.speakingStyle`：内容块、面板、编辑、收集、挖掘、笔记、查询、人设卡更新、`health()`） |
+| [`src/agent-writes.ts`](src/agent-writes.ts) | `AgentWrites`：agent 的写入路径（`style_note` 校验、`meme_lookup`、`persona_update`）和 `normalizeCard` |
+| [`src/service.ts`](src/service.ts) | `StyleService`（`ctx.speakingStyle`：内容块、面板、编辑、收集、挖掘、`health()`；笔记、查询、人设卡更新委托给 `AgentWrites`） |
 | [`src/view.ts`](src/view.ts) | 面板的类型以及样本和笔记的来源；`speaking-style-settings` 只导入类型的 `./view` 子路径 |
 | [`src/tools.ts`](src/tools.ts) | `meme_lookup`、`style_note`（带每回合上限）、`persona_update` |
 | [`src/notes.ts`](src/notes.ts) | `notes.json`：梗（带 `related` 和 `meaningSource`）、性格、被屏蔽的词、人设卡版本 |

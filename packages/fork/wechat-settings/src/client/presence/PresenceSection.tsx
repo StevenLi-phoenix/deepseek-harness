@@ -6,12 +6,12 @@
  */
 
 import { startPolling } from '@deepseek-ai/dsh-settings-kit/client'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 // Type-only: pulls the settings shell's SlotMap merge (the 'settings.section' entry).
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
-import { CLOCK_PATTERN, type PresenceAction, type PresenceView } from '../../presence-view.ts'
+import { CLOCK_PATTERN, type PresenceAction, type PresenceView } from '../../view.ts'
 import { SectionFrame } from '../SectionFrame.tsx'
 import { agoText, dateTime, type Translate } from './format.ts'
 import { POLL_INTERVAL_MS, type PresenceState } from './presence.ts'
@@ -173,19 +173,20 @@ export function PresenceSection({ usePresence, refresh, act, t }: PresenceProps)
   const translate = t as Translate
   useEffect(() => startPolling(refresh, POLL_INTERVAL_MS), [refresh])
   const now = Date.now()
+  const cards = useCallback((shown: PresenceView) => (
+    <>
+      <StateCard view={shown} busy={state.busy !== null} act={act} t={translate} />
+      <ButtonsCard view={shown} state={state} act={act} t={translate} />
+      <WindowCard view={shown} busy={state.busy !== null} act={act} t={translate} />
+      <UrgentCard view={shown} t={translate} />
+      <SignalCard view={shown} now={now} t={translate} />
+    </>
+  ), [state, act, translate, now])
 
   return (
     <SectionFrame
       css={css} label={translate('title')} state={state} now={now} t={translate}
-      cards={shown => (
-        <>
-          <StateCard view={shown} busy={state.busy !== null} act={act} t={translate} />
-          <ButtonsCard view={shown} state={state} act={act} t={translate} />
-          <WindowCard view={shown} busy={state.busy !== null} act={act} t={translate} />
-          <UrgentCard view={shown} t={translate} />
-          <SignalCard view={shown} now={now} t={translate} />
-        </>
-      )}
+      cards={cards}
     />
   )
 }

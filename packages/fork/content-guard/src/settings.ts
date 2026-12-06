@@ -6,6 +6,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { NO_STORE } from '@deepseek-ai/dsh-service-kit'
 import type { GuardHealth } from './types.ts'
 
 /** Absolute Host registration path of the route. */
@@ -32,7 +33,7 @@ interface GuardConnection {
  * @returns the JSON response, not cacheable.
  */
 export function overview(health: GuardHealth): Response {
-  return Response.json({ health }, { headers: { 'cache-control': 'no-store' } })
+  return Response.json({ health }, { headers: NO_STORE })
 }
 
 /**

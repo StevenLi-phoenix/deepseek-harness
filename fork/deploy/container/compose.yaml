@@ -1,0 +1,161 @@
+# The fork event service on a Linux container host (fork/deploy/RUNBOOK.md, "Linux container host").
+# Copy this file, seccomp-chromium.json and searxng-settings.yml into one directory on the host (/srv/dsh-event); the
+# systemd unit dsh-event.service runs `docker compose up` there. Every limit is a variable: set it in a .env file beside
+# this one (DSH_MEM_LIMIT=6g) or in the shell. host-events.env beside it holds the `host` event-ingest token (root, 0600);
+# remote-services.env (optional, no secrets) names the services DSH calls on other hosts and the trusted host names
+# (remote-services.env.example). compose.drill.yaml on top of this file runs the same project with no outside network.
+# Names: the project network's DNS (127.0.0.11) forwards to the host's resolver, so with systemd-resolved and Tailscale
+# the containers resolve *.ts.net names the way the host does; a `dns:` entry would bypass that.
+# The defaults fit an 8 GB host with 8 GB of swap that also runs other services: about 5.6 GB of memory for the three
+# services, and up to 3 GiB of swap for dsh-event beyond it.
+name: dsh-event
+
+# Settings every service shares: a non-root user, a read-only root, no capabilities, no privilege gain, init as PID 1,
+# and bounded json-file logs.
+x-confined: &confined
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options:
+      max-size: 50m
+      max-file: "5"
+
+services:
+  dsh-event:
+    <<: *confined
+    # The tag is a full commit SHA, or `main` for the latest image built from main.
+    image: ${DSH_IMAGE:-ghcr.io/stevenli-phoenix/dsh-event}:${DSH_IMAGE_TAG:-main}
+    user: "10001:10001"
+    tmpfs:
+      - /tmp:rw,exec,nosuid,nodev,size=${DSH_TMP_SIZE:-1g},mode=1777
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default profile plus clone, unshare and chroot, so Chromium's own sandbox can start (see the file).
+      - seccomp=./seccomp-chromium.json
+    mem_limit: ${DSH_MEM_LIMIT:-5g}
+    # Memory plus swap: past mem_limit the container swaps (3 GiB by default, of the host's 8 GB swap) before the kernel kills
+    # a process in it.
+    memswap_limit: ${DSH_MEMSWAP_LIMIT:-8g}
+    # The service is the last process the kernel kills in this container: Chromium's renderers (300) and the agents'
+    # commands (1000, bash-sandbox oomScoreAdj) go first. Killing it cuts every running turn.
+    oom_score_adj: -500
+    # V8's heap limit in MiB (entrypoint.sh --max-old-space-size): the live heap measured 1.15-1.7 GB, so the collector
+    # works at 2 GiB instead of letting the heap float to where the container's limit is (fork/deploy/RUNBOOK.md, "Memory").
+    environment:
+      DSH_HEAP_MB: ${DSH_HEAP_MB:-2048}
+    cpus: ${DSH_CPUS:-6}
+    pids_limit: ${DSH_PIDS_LIMIT:-2048}
+    # Chromium's shared memory; it counts against mem_limit.
+    shm_size: ${DSH_SHM_SIZE:-1g}
+    # The only port published on the host.
+    ports:
+      - "127.0.0.1:3081:3081"
+    # The `host` source token of /hooks/events (EVENT_INGEST_TOKEN_HOST), shared with disk-watch and the host's health check;
+    # then the addresses of the services on other hosts and DSH_TRUSTED_HOSTS. These outrank $DSH_HOME/.env.
+    env_file:
+      - path: ./host-events.env
+        required: true
+      - path: ./remote-services.env
+        required: false
+    # The service account's whole home (DSH_HOME is its .dsh): the only state the container writes. The host's live build
+    # (DSH_LIVE_DIR, written only by the host's upgrade unit) is mounted read-only; the entrypoint starts from it when it
+    # was seeded from this image, and from the image's own build otherwise, including when the directory is empty or new.
+    volumes:
+      - dsh-home:/Users/dsh-runtime
+      - ${DSH_LIVE_DIR:-/var/lib/dsh-event/live}:/opt/dsh/live:ro
+    # dsh-event:3081 is the name disk-watch posts to on the compose network. The entrypoint adds one --trusted-host per
+    # name in DSH_TRUSTED_HOSTS (remote-services.env), by default 127.0.0.1:3081 and localhost:3081; add the tailnet
+    # names that reach this host there, as the mini's LaunchDaemon lists them.
+    command: ["--trusted-host", "dsh-event:3081"]
+    healthcheck:
+      test: ["CMD", "node", "/opt/dsh/container/healthcheck.mjs"]
+      interval: 30s
+      timeout: 10s
+      start_period: 3m
+      retries: 3
+    stop_grace_period: 30s
+
+  # The web_search backend: the `web-search-searxng` row's baseURL is http://searxng:8080 on this host. Reachable only on
+  # the compose network; no port on the host.
+  searxng:
+    <<: *confined
+    image: ${SEARXNG_IMAGE:-docker.io/searxng/searxng}:${SEARXNG_IMAGE_TAG:-2026.12.4-e734a72f5}
+    user: "977:977"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${SEARXNG_MEM_LIMIT:-512m}
+    memswap_limit: ${SEARXNG_MEM_LIMIT:-512m}
+    cpus: ${SEARXNG_CPUS:-1}
+    pids_limit: ${SEARXNG_PIDS_LIMIT:-128}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
+    environment:
+      # Docker gives the container no IPv6, so granian binds IPv4.
+      GRANIAN_HOST: 0.0.0.0
+    # The secret key is generated on the first start into the data volume (owner-only) and never leaves it; the image's
+    # own entrypoint then starts granian with the repository's settings.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        key=/var/cache/searxng/secret_key
+        if [ ! -s "$$key" ]; then
+          (umask 077; head -c 48 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' > "$$key.new" && mv "$$key.new" "$$key")
+          echo "searxng: generated the secret key $$key"
+        fi
+        SEARXNG_SECRET=$$(cat "$$key")
+        export SEARXNG_SECRET
+        exec /usr/local/searxng/entrypoint.sh
+    volumes:
+      - ./searxng-settings.yml:/etc/searxng/settings.yml:ro
+      - searxng-data:/var/cache/searxng
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 1m
+      retries: 3
+    stop_grace_period: 30s
+
+  # fork/deploy/disk-watch.mjs from the same image: pushes host.disk.full to /hooks/events when the disk under the DSH
+  # volume (the root filesystem, where docker keeps its data) passes the threshold.
+  disk-watch:
+    <<: *confined
+    image: ${DSH_IMAGE:-ghcr.io/stevenli-phoenix/dsh-event}:${DSH_IMAGE_TAG:-main}
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${DISK_WATCH_MEM_LIMIT:-96m}
+    memswap_limit: ${DISK_WATCH_MEM_LIMIT:-96m}
+    cpus: 0.25
+    pids_limit: 32
+    env_file:
+      - path: ./host-events.env
+        required: true
+    environment:
+      EVENT_INGEST_URL: http://dsh-event:3081/hooks/events
+      DISK_WATCH_MOUNTS: /watch/dsh-home:Server
+      DISK_WATCH_THRESHOLD: ${DISK_WATCH_THRESHOLD:-0.95}
+      DISK_WATCH_INTERVAL_S: ${DISK_WATCH_INTERVAL_S:-300}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - EVENT_INGEST_TOKEN="$$EVENT_INGEST_TOKEN_HOST" exec node /opt/dsh/app/fork/deploy/disk-watch.mjs "$$@"
+      - disk-watch
+    volumes:
+      - dsh-home:/watch/dsh-home:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:fs').statfsSync('/watch/dsh-home')"]
+      interval: 60s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+    stop_grace_period: 10s
+
+volumes:
+  dsh-home:
+  searxng-data:

@@ -1,12 +1,13 @@
 /**
  * The System status settings section: four cards over the Host's latest
- * snapshot (CPU, Memory, Power, and a full-width Storage card with one bar per
- * volume). It polls while mounted, which the settings shell does only while
+ * snapshot (CPU, Memory with the service's memory limit when it has one, Power
+ * or Temperature, and a full-width Storage card with one bar per volume), under
+ * a header with the service's and the host's uptime. It polls while mounted, which the settings shell does only while
  * the section is the open one, and pauses while the page is hidden. A failed
  * refresh keeps the last reading and says so quietly in the status line.
  */
 
-import { Card, startPolling, StatusHeader } from '@deepseek-ai/dsh-settings-kit/client'
+import { Card, startPolling, StatusHeader, type ResourceState } from '@deepseek-ai/dsh-settings-kit/client'
 import { useEffect, type ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -17,16 +18,17 @@ import type {} from '@deepseek-ai/dsh-plugin-config/client'
 // Type-only: registers the sysmon locale namespace this component's `t` reads.
 import type {} from './locales.ts'
 import {
-  INSTALL_MACMON, cpuCard, formatDuration, memoryCard, powerCard, statusLine, storageRows, type Meter, type Translate,
+  INSTALL_MACMON, cpuCard, memoryCard, powerCard, statusLine, storageRows, uptimeLines, type Meter, type Translate,
 } from './cards.ts'
-import { POLL_INTERVAL_MS, type SysmonState } from './sysmon.ts'
+import type { SysmonSnapshot } from '../snapshot.ts'
+import { POLL_INTERVAL_MS } from './sysmon.ts'
 import css from './SystemStatus.module.css'
 
 /** The section's injected face (slot `inject`). */
 export interface SystemStatusInjected {
   hooks: {
     /** The shared system status store. */
-    sysmon: ObservableSnapshot<SysmonState>
+    sysmon: ObservableSnapshot<ResourceState<SysmonSnapshot>>
   }
   /** One refresh; a request in flight is shared. */
   refresh: () => void
@@ -65,15 +67,23 @@ export function SystemStatusSection({ useSysmon, refresh, renderFactorySlot, t }
 
   const translate = t as Translate
   const status = statusLine(state, translate)
-  const { snapshot } = state
+  const snapshot = state.data
   const cpu = snapshot === null ? undefined : cpuCard(snapshot, translate)
   const memory = snapshot === null ? undefined : memoryCard(snapshot, translate)
   const power = snapshot === null ? undefined : powerCard(snapshot, translate)
   const disks = snapshot === null ? [] : storageRows(snapshot, translate)
+  const uptime = snapshot === null ? undefined : uptimeLines(snapshot, translate)
   return (
     <section className={css.section} aria-label={translate('title')} data-stale={state.stale ? '' : undefined}>
       <StatusHeader css={css} line={status}>
-        {snapshot === null ? null : <span className={css.uptime}>{translate('uptime', { duration: formatDuration(snapshot.uptime, translate) })}</span>}
+        {uptime === undefined
+          ? null
+          : (
+            <span className={css.uptime}>
+              <span>{uptime.service}</span>
+              <span>{uptime.host}</span>
+            </span>
+          )}
       </StatusHeader>
       {cpu === undefined || memory === undefined || power === undefined
         ? null
@@ -91,8 +101,20 @@ export function SystemStatusSection({ useSysmon, refresh, renderFactorySlot, t }
               </span>
               <Bar meter={memory.meter} label={translate('memory.title')} />
               <Details lines={memory.details} />
+              {memory.limit === null
+                ? null
+                : (
+                  <div className={css.limit}>
+                    <div className={css.volumeHeader}>
+                      <span className={css.volumeName}>{memory.limit.label}</span>
+                      <span className={css.percent}>{memory.limit.percent}</span>
+                    </div>
+                    <Bar meter={memory.limit.meter} label={memory.limit.label} />
+                    <Details lines={[memory.limit.detail]} />
+                  </div>
+                )}
             </Card>
-            <Card css={css} title={translate('power.title')} {...power.value === null ? {} : { meta: translate('power.system') }}>
+            <Card css={css} title={power.title} {...power.meta === null ? {} : { meta: power.meta }}>
               {power.value === null ? null : <span className={css.value}>{power.value}</span>}
               {power.notice === null
                 ? null
@@ -109,7 +131,7 @@ export function SystemStatusSection({ useSysmon, refresh, renderFactorySlot, t }
               : (
                 <Card css={css} className={`${css.card} ${css.wide}`} title={translate('storage.title')}>
                   {disks.map(row => (
-                    <div key={row.key} className={css.volume} data-mount={row.mount}>
+                    <div key={row.key} className={css.volume} data-mount={row.key}>
                       <div className={css.volumeHeader}>
                         <span className={css.volumeName}>
                           {row.label}

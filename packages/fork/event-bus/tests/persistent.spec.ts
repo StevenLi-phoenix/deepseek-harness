@@ -305,7 +305,7 @@ describe('persistent session subscriptions', () => {
     await bus.setPaused('octo-persist', true)
     await vi.advanceTimersByTimeAsync(120_000)
     expect(runtime.deliveries).toHaveLength(0)
-    expect(bus.pendingCount()).toBe(1)
+    expect(bus.stats().pending).toBe(1)
     await bus.setPaused('octo-persist', false)
     await vi.advanceTimersByTimeAsync(120_000)
     expect(runtime.deliveries).toHaveLength(1)

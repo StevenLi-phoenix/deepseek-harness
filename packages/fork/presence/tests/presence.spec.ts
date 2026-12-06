@@ -10,7 +10,7 @@ import Presence, { type DeferralHolder } from '../src/index.ts'
 import { DEFAULT_URGENT_KINDS } from '../src/urgent.ts'
 import { hours } from '../src/state.ts'
 import type { ConnectionFetchRoute, HostConnectionFetch } from '@deepseek-ai/dsh-client-connection'
-import { PRESENCE_PATH } from '@deepseek-ai/dsh-wechat-settings/presence-view'
+import { PRESENCE_PATH } from '../src/view.ts'
 
 const Config = Presence.Config
 
@@ -391,6 +391,16 @@ describe('settings route', () => {
   })
 })
 
+describe('teardown', () => {
+  it('leaves no timer armed when an update was still queued as the service stopped', async () => {
+    const { ctx, presence } = await mount()
+    const queued = presence.setManual(true)
+    await ctx.fiber.dispose()
+    await queued
+    expect(presence['timer']).toBeUndefined()
+  })
+})
+
 describe('ingest door', () => {
   it('never publishes a presence event on the bus, so no subscription can start a Session or send a note', async () => {
     const { ctx, presence } = await mount()
@@ -415,7 +425,7 @@ describe('ingest door', () => {
 
 describe('focus-watch keys', () => {
   it('reads the keys focus-watch 0.1.0 sends: -hb-<bucket> is a heartbeat, sleep-on-<ts> and sleep-off-<ts> are changes', async () => {
-    const { HEARTBEAT_KEY } = await import('@deepseek-ai/dsh-wechat-settings/presence-view')
+    const { HEARTBEAT_KEY } = await import('../src/view.ts')
     for (const key of ['sleep-on-hb-1011', 'sleep-off-hb-1011', 'heartbeat-5']) expect(HEARTBEAT_KEY.test(key), key).toBe(true)
     for (const key of ['sleep-on-1793700000', 'sleep-off-1793700000', 'sleep-on-hb', 'sleep-on-hb-12x']) expect(HEARTBEAT_KEY.test(key), key).toBe(false)
   })

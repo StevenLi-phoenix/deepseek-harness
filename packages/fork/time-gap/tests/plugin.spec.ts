@@ -279,6 +279,6 @@ describe('the time-gap notice in a real agent loop', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await expect(ctx.plugin(TimeGap, TimeGap.Config({ timeZone: 'Mars/Olympus' }))).rejects.toThrow('time-gap: timeZone "Mars/Olympus" is not a known IANA zone')
+    await expect(ctx.plugin(TimeGap, TimeGap.Config({ timeZone: 'Mars/Olympus' }))).rejects.toThrow('time-gap: timeZone "Mars/Olympus" is not a valid IANA time zone')
   })
 })

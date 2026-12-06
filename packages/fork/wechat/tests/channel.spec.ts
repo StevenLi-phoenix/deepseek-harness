@@ -7,18 +7,19 @@ import Timer from '@deepseek-ai/cordis-plugin-timer'
 import type { SessionCreateRequest, SessionPromptRequest } from '@deepseek-ai/dsh-api-session-controller'
 import OwnerRelay from '@deepseek-ai/dsh-owner-relay'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import * as TimeGap from '@deepseek-ai/dsh-time-gap'
 import WechatChannel, { type ChatConfig, type Config } from '../src/index.ts'
-import { handoverText, QUOTA_FOOTER, WECHAT_RELAY_CHANNEL } from '../src/text.ts'
+import { handoverText, QUOTA_FOOTER, WECHAT_RELAY_CHANNEL } from '../src/owner-replies.ts'
 import { downloadMedia } from '../src/media.ts'
 import type { WechatAccount } from '../src/login.ts'
 import { wechatDomain } from '../src/storage.ts'
-import type { WechatAnswer } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { WechatAnswer } from '../src/view.ts'
 import { FakeIlink, imageMessage, textMessage } from './fake-ilink.ts'
 
 const Config = WechatChannel.Config
@@ -790,7 +791,7 @@ describe('WechatChannel notes in the chat Session', () => {
 
 describe('job-lead conversation routing', () => {
   function caller(id: string, rpcId?: string): Session {
-    const session = Session.create(SessionId(id))
+    const session = memorySession(SessionId(id))
     session.append('turn/start', { turn: 1 })
     session.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'job instructions' }],
@@ -803,12 +804,16 @@ describe('job-lead conversation routing', () => {
     const h = await harness({ jobLeadSessionId: 'job-fixed', config: { chat: { agentMessage: 'notify' } } })
     await h.ownerSays('hi')
     h.sessions.headers.set('job-fixed', { agentPreset: 'job-lead' })
-    await h.finishTurn('job-fixed', 'submitted 2')
+    await h.finishTurn('job-fixed', 'applied to 2 postings\nOWNER: Example Co asks for a work sample by 2026-12-06')
     const prompt = h.sessions.prompts.at(-1)
     expect(prompt).toMatchObject({ sessionId: 'chat-1', mode: 'queue' })
     expect(prompt?.requestId).toMatch(/^untrusted:job:/u)
     const body = prompt?.content[0]
-    expect(body?.type === 'text' ? body.text : '').toContain('<agent_message trust="untrusted">\nsubmitted 2')
+    const text = body?.type === 'text' ? body.text : ''
+    // Only the owner item reaches the main agent now; the progress line waits in the lead's Session for the digest.
+    expect(text).toContain('<agent_message trust="untrusted">\nOWNER: Example Co asks for a work sample by 2026-12-06\n</agent_message>')
+    expect(text).toContain('Tools do not run in this turn: answer in text only')
+    expect(text).toContain('Never pass on a running count.')
     expect(h.ilink.sent).toEqual([])
     expect(h.sessions.injected).toEqual([])
   })
@@ -1444,6 +1449,30 @@ describe('WechatChannel account', () => {
 })
 
 describe('WechatChannel long-poll', () => {
+  it('stops handling the batch without a warning when the channel is stopping as a message fails', async () => {
+    const h = await harness()
+    vi.spyOn(h.channel['window'], 'recordActivity').mockImplementationOnce(() => {
+      h.channel['stopping'] = true
+      return Promise.reject(new Error('storage closed'))
+    })
+    h.ilink.updates([textMessage(OWNER, 'first', 'ctx-first'), textMessage(OWNER, 'second', 'ctx-second')])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.logs.filter(line => line.type === 'warn')).toEqual([])
+    expect(h.sessions.prompts).toEqual([])
+  })
+
+  it('logs a message whose handling failed and goes on with the rest of the batch, without backing off', async () => {
+    const h = await harness()
+    vi.spyOn(h.channel['window'], 'recordActivity').mockRejectedValueOnce(new Error('disk full'))
+    h.ilink.updates([textMessage(OWNER, 'first', 'ctx-first'), textMessage(OWNER, 'second', 'ctx-second')])
+    await vi.advanceTimersByTimeAsync(0)
+    const warnings = h.logs.filter(line => line.type === 'warn').map(line => line.text)
+    expect(warnings).toEqual(['wechat: handling an owner message failed: disk full'])
+    expect(h.sessions.prompts).toHaveLength(1)
+    expect(JSON.stringify(h.sessions.prompts)).toContain('second')
+    expect(h.channel['link'].status().failures).toBe(0)
+  })
+
   it('backs off after failures and recovers', async () => {
     const h = await harness()
     h.ilink.reply('ilink/bot/getupdates', { status: 500 }, new TypeError('fetch failed'))

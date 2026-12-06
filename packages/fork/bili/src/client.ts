@@ -109,15 +109,6 @@ export class BiliTransportError extends Error {
   }
 }
 
-/**
- * Human-readable error text; this client's errors never carry request data.
- * @param error - a thrown value.
- * @returns its message, or the value as text.
- */
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 /** Arguments of one call; bili-svc adds csrf, WBI, and cookies. */
 export interface CallOptions {
   query?: Readonly<Record<string, string | number>>
@@ -384,15 +375,7 @@ export class RemoteBiliClient implements BiliCaller {
    * @throws {BiliRefused} for no token or HTTP 401/403/404/422; {@link BiliTransportError} when the outcome is unknown.
    */
   async replyDm(talker: number, message: string, signal?: AbortSignal): Promise<ReplyAnswer> {
-    const body = { account: this.hooks.account, talker, message }
-    const { status, answer } = await this.request('reply/dm', 'POST', '/v1/reply/dm', body, ACTION_TIMEOUT_MS, signal)
-    this.refusedStatus('reply/dm', status, answer)
-    if (status !== 200) throw new BiliTransportError('reply/dm', `bili-svc answered HTTP ${status}`)
-    const verdict = answer['status']
-    if (verdict !== 'sent' && verdict !== 'held' && verdict !== 'blocked') throw new BiliTransportError('reply/dm', 'bili-svc answered no status')
-    const id = line(answer['id'], 64)
-    this.hooks.debug(`bili: reply/dm answered ${verdict}${id === '' ? '' : ` (${id})`}`)
-    return id === '' ? { status: verdict } : { status: verdict, id }
+    return await this.ownerMessage('reply/dm', talker, message, signal)
   }
 
   /**
@@ -405,14 +388,19 @@ export class RemoteBiliClient implements BiliCaller {
    * @throws {BiliRefused} for no token or HTTP 401/403/404/422; {@link BiliTransportError} when the outcome is unknown.
    */
   async shareOwner(talker: number, message: string, signal?: AbortSignal): Promise<ReplyAnswer> {
+    return await this.ownerMessage('share/owner', talker, message, signal)
+  }
+
+  /** One message to the owner through the Reply Gate (`reply/dm`) or the daily share's door (`share/owner`); the two answer alike. */
+  private async ownerMessage(name: 'reply/dm' | 'share/owner', talker: number, message: string, signal: AbortSignal | undefined): Promise<ReplyAnswer> {
     const body = { account: this.hooks.account, talker, message }
-    const { status, answer } = await this.request('share/owner', 'POST', '/v1/share/owner', body, ACTION_TIMEOUT_MS, signal)
-    this.refusedStatus('share/owner', status, answer)
-    if (status !== 200) throw new BiliTransportError('share/owner', `bili-svc answered HTTP ${status}`)
+    const { status, answer } = await this.request(name, 'POST', `/v1/${name}`, body, ACTION_TIMEOUT_MS, signal)
+    this.refusedStatus(name, status, answer)
+    if (status !== 200) throw new BiliTransportError(name, `bili-svc answered HTTP ${status}`)
     const verdict = answer['status']
-    if (verdict !== 'sent' && verdict !== 'held' && verdict !== 'blocked') throw new BiliTransportError('share/owner', 'bili-svc answered no status')
+    if (verdict !== 'sent' && verdict !== 'held' && verdict !== 'blocked') throw new BiliTransportError(name, 'bili-svc answered no status')
     const id = line(answer['id'], 64)
-    this.hooks.debug(`bili: share/owner answered ${verdict}${id === '' ? '' : ` (${id})`}`)
+    this.hooks.debug(`bili: ${name} answered ${verdict}${id === '' ? '' : ` (${id})`}`)
     return id === '' ? { status: verdict } : { status: verdict, id }
   }
 

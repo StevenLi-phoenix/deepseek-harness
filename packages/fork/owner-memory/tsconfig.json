@@ -39,10 +39,13 @@
       "path": "../turn-taint"
     },
     {
-      "path": "../owner-memory-admin/tsconfig.host.json"
+      "path": "../../client/connection/tsconfig.host.json"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../service-kit"
+    },
+    {
+      "path": "../../util/atomic-write"
     }
   ]
 }

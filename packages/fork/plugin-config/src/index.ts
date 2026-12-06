@@ -13,6 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type z from '@deepseek-ai/schemastery'
 import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-config-editor'
+import { errorText, NO_STORE, readJsonBody } from '@deepseek-ai/dsh-service-kit'
 import { ConfigEditError, applyOps, revisionOf } from './edit.ts'
 import { buildFields, objectFields } from './fields.ts'
 import {
@@ -96,7 +97,7 @@ function parseOps(value: unknown): ConfigOp[] | undefined {
 }
 
 function messageOf(error: unknown): string {
-  const text = error instanceof Error ? error.message : String(error)
+  const text = errorText(error)
   /* v8 ignore next -- split always yields a first element. */
   return (text.split('\n')[0] ?? '').slice(0, 200)
 }
@@ -150,7 +151,7 @@ export function apply(ctx: Context): void {
   }
 
   const answer = async (request: Request): Promise<Response> => {
-    const headers = { 'cache-control': 'no-store' }
+    const headers = NO_STORE
     if (request.method === 'GET') {
       const ids = parseIds(request)
       const exclude = parseExclude(new URL(request.url).searchParams.get('exclude') ?? undefined)
@@ -158,8 +159,13 @@ export function apply(ctx: Context): void {
         ? Response.json({ ok: false, reason: 'bad-request', message: 'entries must name 1 to 16 plugin entry ids; exclude, dotted field paths' }, { status: 400, headers })
         : Response.json(describe(ids, exclude), { headers })
     }
-    const body: unknown = await request.json().catch((_notJson: unknown) => undefined)
-    const fields = typeof body === 'object' && body !== null ? body as { id?: unknown; revision?: unknown; ops?: unknown; exclude?: unknown } : {}
+    const read = await readJsonBody(request)
+    if (!read.ok) {
+      // The client reads a refusal's reason, so the kit's answer is restated in the save result's shape.
+      const { error } = await read.answer.json() as { error: string }
+      return Response.json({ ok: false, reason: 'bad-request', message: error }, { status: read.answer.status, headers })
+    }
+    const fields = typeof read.body === 'object' && read.body !== null ? read.body as { id?: unknown; revision?: unknown; ops?: unknown; exclude?: unknown } : {}
     const ops = parseOps(fields.ops)
     const exclude = parseExclude(fields.exclude)
     if (typeof fields.id !== 'string' || !ENTRY_ID.test(fields.id) || typeof fields.revision !== 'string' || ops === undefined || exclude === undefined) {

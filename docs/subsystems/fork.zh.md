@@ -382,12 +382,6 @@ events(): BusEventRecord[]
 batches(): BatchRecord[]
 
 /**
- * Number of event/subscription pairs waiting for a batch.
- * @returns pending row count.
- */
-pendingCount(): number
-
-/**
  * The persistent Sessions of subscriptions with `session.persistent.enabled`.
  * @returns one row per subscription that has one; empty before the storage domain opens.
  */
@@ -400,14 +394,6 @@ persistentSessions(): PersistentSessionView[]
  * @returns the subscription id, or undefined when the Session is no subscription's current persistent Session.
  */
 persistentSubscriptionOf(sessionId: string): string | undefined
-
-/**
- * {@link ensureProject} with this Host's Workspace registry, once per path and process.
- * @param path - absolute directory.
- * @param name - title of a new project.
- * @returns resolves once the directory exists and is a project; a registry failure is logged, not thrown.
- */
-ensureProject(path: string, name: string): Promise<void>
 
 /**
  * Add a routing rule at run time. It is stored durably and survives restarts.

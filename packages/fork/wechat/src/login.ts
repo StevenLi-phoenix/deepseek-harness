@@ -1,10 +1,11 @@
 /** QR login against iLink, the terminal login command, and the account file the channel reads. */
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createInterface, type Interface } from 'node:readline'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { renderUnicodeCompact } from 'uqr'
 import { z } from 'zod'
 import { ILINK_BASE_URL, IlinkClient, type BotQrcode, type QrStatus } from './api.ts'
@@ -84,14 +85,7 @@ export async function writeAccountFile(path: string, account: WechatAccount): Pr
   const dir = dirname(path)
   await mkdir(dir, { recursive: true, mode: 0o700 })
   await chmod(dir, 0o700)
-  const temp = `${path}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  try {
-    await writeFile(temp, `${JSON.stringify(account, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-    await rename(temp, path)
-  } catch (error: unknown) {
-    await rm(temp, { force: true })
-    throw error
-  }
+  await writeFileAtomic(path, `${JSON.stringify(account, null, 2)}\n`, { mode: 0o600 })
 }
 
 /** Why a login ended without credentials; the Settings page words each one itself. */
@@ -180,11 +174,6 @@ async function delay(ms: number, signal: AbortSignal | undefined): Promise<void>
     signal?.addEventListener('abort', done, { once: true })
   })
   signal?.throwIfAborted()
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Credentials of a confirmed status, or a LoginError when the server left some out. */

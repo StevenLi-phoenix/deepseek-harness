@@ -1,7 +1,8 @@
 /**
  * The audits page: the audits the browser kept, newest first, and a replay of
  * the one picked, segment by segment, beside the actions it noted, as Claude in
- * Chrome's Audits view shows them. Like the take-over page it is plain HTML
+ * Chrome's Audits view shows them. Each audit links the automatic GIFs of its
+ * Session from its time; a GIF no audit matches is listed on its own. Like the take-over page it is plain HTML
  * with an inline script, served by the Host. Every text from an audit (an
  * address, an action label) is set as text, never parsed as markup.
  *
@@ -39,6 +40,8 @@ export const AUDIT_PAGE_HTML = `<!doctype html>
   #actions li { cursor: pointer; color: #c9cede; }
   #actions li:hover { color: #fff; }
   .empty { color: #6f7686; }
+  #gifs { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  #gifs a { color: #9cc0ff; }
 </style>
 </head>
 <body>
@@ -49,6 +52,7 @@ export const AUDIT_PAGE_HTML = `<!doctype html>
 <main>
   <div id="title" class="empty">选择左侧的一段审计</div>
   <div id="segments"></div>
+  <div id="gifs"></div>
   <div id="player"></div>
   <ol id="actions"></ol>
   <div><button id="delete" hidden>删除这段审计</button></div>
@@ -64,6 +68,9 @@ export const AUDIT_PAGE_HTML = `<!doctype html>
   var playerBox = document.getElementById('player')
   var actionsBox = document.getElementById('actions')
   var deleteButton = document.getElementById('delete')
+  var gifsBox = document.getElementById('gifs')
+  // An audit ends after half an hour without an action; a GIF of its Session from then belongs to it.
+  var IDLE_MS = 30 * 60 * 1000
   var current = null
   var player = null
 
@@ -71,32 +78,82 @@ export const AUDIT_PAGE_HTML = `<!doctype html>
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild) }
   function note(node, text) { clear(node); var p = document.createElement('p'); p.className = 'empty'; p.textContent = text; node.appendChild(p) }
 
+  function json(path) { return fetch(BASE + path).then(function (response) { return response.json() }) }
+  function matches(audit, gif) {
+    return gif.owner === audit.owner && gif.startedAt <= audit.lastActivityAt + IDLE_MS && gif.endedAt >= audit.startedAt
+  }
+  function showGifs(gifs) {
+    clear(gifsBox)
+    if (gifs.length === 0) return
+    var label = document.createElement('span')
+    label.textContent = '自动 GIF：'
+    gifsBox.appendChild(label)
+    gifs.forEach(function (gif) {
+      var link = document.createElement('a')
+      link.href = BASE + '/gif?id=' + encodeURIComponent(gif.id)
+      link.target = '_blank'
+      link.rel = 'noopener'
+      link.textContent = when(gif.startedAt) + '（' + gif.frames + ' 帧，' + Math.round(gif.bytes / 1024) + ' KB）'
+      gifsBox.appendChild(link)
+    })
+  }
+
   function refresh() {
-    fetch(BASE + '/list').then(function (response) { return response.json() }).then(function (audits) {
+    Promise.all([json('/list'), json('/gifs')]).then(function (loaded) {
+      var audits = Array.isArray(loaded[0]) ? loaded[0] : []
+      var gifs = Array.isArray(loaded[1]) ? loaded[1] : []
       clear(list)
-      if (!Array.isArray(audits) || audits.length === 0) { note(list, '还没有审计。用 headless_browser_set_config 把 audit_mode 设为 audit 后开始记录。'); return }
+      if (audits.length === 0 && gifs.length === 0) { note(list, '还没有审计。用 headless_browser_set_config 把 audit_mode 设为 audit 后开始记录。'); return }
+      var matched = []
       audits.forEach(function (audit) {
+        var own = gifs.filter(function (gif) { return matches(audit, gif) })
+        matched = matched.concat(own)
         var item = document.createElement('li')
         var head = document.createElement('div')
         head.textContent = when(audit.startedAt)
         var meta = document.createElement('div')
         meta.className = 'meta'
-        meta.textContent = audit.actions + ' 个动作 · ' + audit.journey.join(' → ') + ' · ' + audit.owner
+        meta.textContent = audit.actions + ' 个动作 · ' + audit.journey.join(' → ') + ' · ' + audit.owner + (own.length > 0 ? ' · ' + own.length + ' 个 GIF' : '')
         item.appendChild(head)
         item.appendChild(meta)
-        item.onclick = function () { open(audit.id, item) }
+        item.onclick = function () { open(audit.id, item, own) }
+        list.appendChild(item)
+      })
+      gifs.filter(function (gif) { return matched.indexOf(gif) < 0 }).forEach(function (gif) {
+        var item = document.createElement('li')
+        var head = document.createElement('div')
+        head.textContent = 'GIF · ' + when(gif.startedAt)
+        var meta = document.createElement('div')
+        meta.className = 'meta'
+        meta.textContent = gif.frames + ' 帧 · ' + gif.owner
+        item.appendChild(head)
+        item.appendChild(meta)
+        item.onclick = function () {
+          Array.prototype.forEach.call(list.children, function (node) { node.classList.toggle('on', node === item) })
+          current = null
+          deleteButton.hidden = true
+          title.className = ''
+          title.textContent = when(gif.startedAt) + ' · ' + gif.owner
+          clear(segmentsBox); clear(actionsBox); clear(playerBox)
+          showGifs([gif])
+          var image = document.createElement('img')
+          image.src = BASE + '/gif?id=' + encodeURIComponent(gif.id)
+          image.style.maxWidth = '100%'
+          playerBox.appendChild(image)
+        }
         list.appendChild(item)
       })
     }).catch(function (error) { note(list, '读取审计失败：' + error) })
   }
 
-  function open(id, item) {
+  function open(id, item, gifs) {
     Array.prototype.forEach.call(list.children, function (node) { node.classList.toggle('on', node === item) })
     fetch(BASE + '/session?id=' + encodeURIComponent(id)).then(function (response) { return response.json() }).then(function (payload) {
       current = payload
       title.className = ''
       title.textContent = when(payload.session.startedAt) + ' · ' + payload.session.owner
       deleteButton.hidden = false
+      showGifs(gifs)
       clear(segmentsBox)
       payload.segments.forEach(function (segment, index) {
         var button = document.createElement('button')
@@ -137,7 +194,7 @@ export const AUDIT_PAGE_HTML = `<!doctype html>
       deleteButton.hidden = true
       title.className = 'empty'
       title.textContent = '选择左侧的一段审计'
-      clear(segmentsBox); clear(playerBox); clear(actionsBox)
+      clear(segmentsBox); clear(playerBox); clear(actionsBox); clear(gifsBox)
       refresh()
     }).finally(function () { deleteButton.disabled = false })
   }

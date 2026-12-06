@@ -7,8 +7,9 @@
 
 import { credentialKey, type CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { z as zod } from 'zod'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { GmailApi } from './api.ts'
-import { errorText, GmailError } from './errors.ts'
+import { GmailError } from './errors.ts'
 import { OAuthError, refreshAccess, revoke, type OAuthClient } from './oauth.ts'
 
 /** Credential-store scope of the grant records. */

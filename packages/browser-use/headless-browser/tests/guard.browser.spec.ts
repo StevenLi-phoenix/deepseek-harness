@@ -428,6 +428,27 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     await expect(app.browser.fill({ selector: '#code0' }, 'A1b2C3d4E')).rejects.toThrow('first of 8 one-character boxes')
   }, 120_000)
 
+  it('types a code one digit per box into Oracle Recruiting\'s verification boxes, which set no maxlength', async () => {
+    const app = await boot()
+    await load(app, [
+      '<fieldset><div class="pin-code-input">',
+      ...Array.from({ length: 6 }, (_, index) => `<div class="seg"><input id="pin-code-${String(index + 1)}" type="text" inputmode="numeric" aria-label="Enter verification code digit ${String(index + 1)} of six." style="width:24px;margin:2px"></div>`),
+      '</div></fieldset><script>',
+      'const boxes = Array.from(document.querySelectorAll(".pin-code-input input"));',
+      // As Oracle's pin-form-element: a box keeps the first digit typed and focuses the next;
+      // Backspace in an empty box focuses the one before.
+      'boxes.forEach((b, i) => {',
+      '  b.addEventListener("focus", () => b.select());',
+      '  b.addEventListener("input", () => { const c = b.value.charAt(0); b.value = /[0-9]/.test(c) ? c : ""; if (b.value && boxes[i + 1]) setTimeout(() => boxes[i + 1].focus(), 0) });',
+      '  b.addEventListener("keydown", e => { if (e.key === "Backspace") { e.preventDefault(); const empty = !b.value; b.value = ""; if (empty && boxes[i - 1]) boxes[i - 1].focus() } });',
+      '});',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: '#pin-code-1' }, '714616')
+    const page = await app.browser.page()
+    expect(await page.locator('.pin-code-input input').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value).join(''))).toBe('714616')
+  }, 120_000)
+
   it('types into a field whose input and label sit in a web component\'s shadow root, as SmartRecruiters\' spl-input', async () => {
     const app = await boot()
     await load(app, [

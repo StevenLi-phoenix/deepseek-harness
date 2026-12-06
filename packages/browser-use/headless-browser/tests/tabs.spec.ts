@@ -695,6 +695,24 @@ describe('sweeping idle tabs', () => {
     expect(evicted).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps a held tab however long untouched until every hold is released, and refuses to hold a missing tab', async () => {
+    const { tabs } = sweeper()
+    const keep = await tabs.create(dataPage('watched'), 'ended')
+    await tabs.create(dataPage('other'), 'ended')
+    const first = tabs.hold(keep.id)
+    const second = tabs.hold(keep.id)
+    await tabs.sweepIdle(-1, () => false)
+    expect(tabs.state().map(tab => tab.id)).toContain(keep.id)
+    first()
+    first()
+    await tabs.sweepIdle(-1, () => false)
+    expect(tabs.state().map(tab => tab.id)).toContain(keep.id)
+    second()
+    await tabs.sweepIdle(-1, () => false)
+    expect(tabs.state().map(tab => tab.id)).not.toContain(keep.id)
+    expect(() => tabs.hold('t404')).toThrow('t404')
+  })
+
   it('leaves the tab open when it stops being idle while its replacement page opens', async () => {
     const { context, tabs } = sweeper()
     const only = await lonely(tabs)

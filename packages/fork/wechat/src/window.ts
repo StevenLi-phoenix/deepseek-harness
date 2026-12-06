@@ -6,14 +6,15 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import type { WindowClosed, WindowView } from '@deepseek-ai/dsh-wechat-settings/wechat-view'
+import type { WindowClosed, WindowView } from './view.ts'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import { IlinkApiError, ILINK_SEND_REJECTED, isStaleTokenError, ItemType } from './api.ts'
-import { errorText, redact } from './errors.ts'
+import { redact } from './errors.ts'
 import type { Config } from './index.ts'
 import { STOP_NOTICE_TIMEOUT_MS, type AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
 import type { ActivityRecord, SentKind, wechatDomain, WindowRecord } from './storage.ts'
-import { RESTART_CUT_REPLY } from './text.ts'
+import { RESTART_CUT_REPLY } from './owner-replies.ts'
 
 /** Sent texts kept for reading back quotes, by count and by age. */
 const SENT_KEEP = 200

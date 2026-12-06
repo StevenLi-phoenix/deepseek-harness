@@ -3,13 +3,14 @@
  * watch later, and the watch report. Each action reads first whether it is already done, then makes
  * one call whose outcome bili-svc decides (caps, once-rules, brake, ledger), and is never retried.
  */
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import {
   addWatchLater, bvidOf, coinsGiven, dealFavorite, folders, giveCoin, hasLiked, likeVideo, modifyRelation, navInfo,
   relationTo, removeWatchLater, reportWatch, tripleLike, videoInfo, watchLaterAids,
   type Folder, type VideoDetail,
 } from './api.ts'
 import {
-  BiliApiError, BiliOutcomeError, BiliRefused, BiliRiskError, BiliTransportError, BiliVerifyError, errorText, type BiliCaller,
+  BiliApiError, BiliOutcomeError, BiliRefused, BiliRiskError, BiliTransportError, BiliVerifyError, type BiliCaller,
 } from './client.ts'
 
 /** What a write tool learns. */

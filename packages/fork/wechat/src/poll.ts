@@ -4,10 +4,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
+import { errorText, pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { IlinkClient, isStaleTokenError, type WeixinMessage } from './api.ts'
-import { errorText, redact } from './errors.ts'
+import { redact } from './errors.ts'
 import type { Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
@@ -26,7 +26,7 @@ export interface LongPollDeps {
   readonly signal: AbortSignal
   /** Whether the channel is stopping. */
   stopping(): boolean
-  /** Accept one fetched message; the loop awaits each before the next. */
+  /** Accept one fetched message; the loop awaits each before the next, and logs a failure instead of dropping the rest of the batch. */
   handleMessage(domain: Domain<typeof wechatDomain>, account: WechatAccount, message: WeixinMessage): Promise<void>
 }
 
@@ -84,7 +84,15 @@ export class LongPoll {
         if (updates.malformed > 0) logger.warn(`wechat: dropped ${updates.malformed} malformed message(s)`)
         // At-most-once: the cursor moves before handling, so a crash in between drops messages rather than repeating prompts.
         if (updates.buf !== undefined && updates.buf !== cursor?.buf) await domain.table('cursors').put(account.botId, { buf: updates.buf })
-        for (const message of updates.messages) await this.deps.handleMessage(domain, account, message)
+        for (const message of updates.messages) {
+          // The cursor has moved: one message's failure is logged and the rest of the batch still gets handled.
+          try {
+            await this.deps.handleMessage(domain, account, message)
+          } catch (error: unknown) {
+            if (this.deps.stopping()) return
+            logger.warn(`wechat: handling an owner message failed: ${redact(errorText(error), account)}`)
+          }
+        }
       } catch (error: unknown) {
         // Teardown aborts a getUpdates in flight; that failure ends the loop.
         if (this.deps.stopping()) return

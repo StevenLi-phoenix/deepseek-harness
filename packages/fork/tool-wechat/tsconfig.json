@@ -21,10 +21,16 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../llm/llm"
+    },
+    {
       "path": "../../core/tools"
     },
     {
       "path": "../../core/tool-registry-native"
+    },
+    {
+      "path": "../service-kit"
     }
   ]
 }

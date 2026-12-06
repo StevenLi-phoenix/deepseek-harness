@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-owner-memory-admin",
   "description": "Memory settings section: review, approve, undo, and erase what the agent remembers about the owner (browser half; the Host route is @deepseek-ai/dsh-owner-memory/settings)",
-  "version": "0.2.3-alpha.3",
+  "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
   },
@@ -21,10 +21,6 @@
     "./client": {
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"
-    },
-    "./view": {
-      "types": "./lib/types/view.d.ts",
-      "default": "./lib/view.js"
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
@@ -59,13 +55,13 @@
     "@testing-library/react": "^16.3.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "@deepseek-ai/dsh-settings-kit": "workspace:*"
+    "@deepseek-ai/dsh-settings-kit": "workspace:*",
+    "@deepseek-ai/dsh-owner-memory": "workspace:*"
   },
   "files": [
     "locale/*.json",
     "lib/index.js",
     "lib/client.js",
-    "lib/view.js",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",

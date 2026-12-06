@@ -6,7 +6,7 @@
  * successful save.
  */
 
-import { useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type SubmitEvent, type ReactNode } from 'react'
 import { appPagesOf, parsesAsJson, redirectAccepted, redirectUriOf, type Translate } from './gmail.ts'
 import type { GmailKey } from './locales.ts'
 import { ActionError, Field, type PartProps } from './parts.tsx'
@@ -125,6 +125,7 @@ function ClientForm({ parts, onSaved }: { parts: PartProps; onSaved?: (() => voi
 function ConfiguredClient({ parts, uri, copy }: FaceProps): ReactNode {
   const { view, t } = parts
   const [replacing, setReplacing] = useState(false)
+  const replaced = useCallback(() => { setReplacing(false) }, [])
   return (
     <details className={css.card}>
       <summary className={css.summary}>
@@ -141,7 +142,7 @@ function ConfiguredClient({ parts, uri, copy }: FaceProps): ReactNode {
       {replacing
         ? (
           <>
-            <ClientForm parts={parts} onSaved={() => { setReplacing(false) }} />
+            <ClientForm parts={parts} onSaved={replaced} />
             <div className={css.actions}>
               <button type="button" className={css.secondary} disabled={parts.busy === 'client'} onClick={() => { setReplacing(false) }}>
                 {t('client.replaceCancel')}

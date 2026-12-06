@@ -127,12 +127,20 @@ const JOB_APPLY_AUDIT: readonly SensitiveAction[] = [
   { label: 'delete form entry', pattern: /\bdelete\b|\bpermanently remove\b|删除/iu },
 ]
 
+/** A salary question's whole label, such as `Desired Pay *` or `What is your expected pay range (USD)?`. */
+const PAY_FIELD_NAME = new RegExp([
+  String.raw`^(?:what (?:is|are) your )?(?:desired|expected|minimum|target|requested)`,
+  String.raw` (?:base |hourly |annual |starting )?pay(?: range| rate| expectations?)?(?: \([a-z]{3}\))?`,
+  String.raw`(?: ?[:*?])*(?: \(required\))?$`,
+  String.raw`|^pay (?:expectations?|requirements?)(?: ?[:*?])*$`,
+].join(''), 'iu')
+
 /** Salary questions are not payment controls. Match the whole label before exempting one. */
 function isPayField(target: ElementFacts, name: string): boolean {
   const field = target.role === 'textbox' || target.role === 'spinbutton' || target.role === 'combobox'
     || target.role === null && (target.tag === 'input' || target.tag === 'select' || target.tag === 'textarea')
   if (!field) return false
-  return /^(?:desired|expected|minimum|target) (?:base |hourly |annual )?pay(?: range| rate)?(?: \([a-z]{3}\))?[:*?]*$/iu.test(name)
+  return PAY_FIELD_NAME.test(name)
 }
 
 /** Two-label public suffixes this repository treats as one site. */
@@ -799,7 +807,7 @@ export class ActionGuard {
   #refuse(action: GuardAction, input: Omit<Refusal, 'hint'>): Decision {
     const hint = this.#jobApplyPolicy && input.rule === 'sensitive'
       ? 'Job-apply cannot act on this control. Do not retry with another selector, accessibility id, or point.'
-      : input.coveredBy !== undefined ? COVERED_HINT
+      : input.coveredBy !== undefined ? input.factors?.ariaHidden === 0 ? MODAL_HINT : COVERED_HINT
         : input.rule === 'visibility' && input.factors !== undefined && undrawn(input.factors) ? UNDRAWN_HINT : HINTS[input.rule]
     const refusal: Refusal = { ...input, hint }
     this.#emit({
@@ -825,6 +833,16 @@ export class ActionGuard {
  * What the agent should do when something on top covers the target: a person
  * closes a cookie banner or dialog first, with its own visible button.
  */
+/**
+ * A target that is both covered and hidden from assistive technology sits behind an open modal dialog, which hides the rest
+ * of the page while it is up: Staples' Oracle HCM terms dialog stayed open over the Next button (2026-12-02), and the worker
+ * read the refusal as a guard fault instead of closing the dialog.
+ */
+const MODAL_HINT = 'A dialog is open over the page (coveredBy names text inside it), and the page behind it, this element '
+  + 'included, is hidden until it closes. Finish that dialog first with its own visible button (Accept, Agree, I Agree, Done, '
+  + 'Close or the X), read the page again to see it is gone, then retry this action. Do not reach the covered element another '
+  + 'way (another selector or id for it, or its coordinates).'
+
 const COVERED_HINT = 'Something on top covers this element (coveredBy names it). If that is the box the page draws for this same control (a styled dropdown, picker or upload button over the real one), act on that box, since it is what a person clicks: click it, then type into the search box or pick the option it opens. If it is a cookie banner, consent prompt or dialog the owner would close first, close it with its own visible button (accept, reject or close), then retry this action. Do not reach the covered element itself another way (another selector or id for it, or its coordinates).'
 
 /**

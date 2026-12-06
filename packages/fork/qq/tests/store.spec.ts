@@ -61,6 +61,20 @@ describe('QqStore messages', () => {
     expect(store.insertMessage(message({ text: '撤回前的秘密内容' }), [], 0)).toBeUndefined()
   })
 
+  it('keeps the file of a recalled message while another row still references it', () => {
+    const first = store.insertMessage(message({ messageId: 'm1' }), [{ kind: 'image' }], 0)!
+    const second = store.insertMessage(message({ messageId: 'm2' }), [{ kind: 'image' }], 0)!
+    for (const id of [first, second]) store.setMediaFile(store.mediaOf(id)[0]!.id, { localPath: '/data/media/same.jpg', sha256: 'abc', bytes: 10 })
+    expect(store.recall('g1', 'm1')).toEqual([])
+    expect(store.recall('g1', 'm2')).toEqual(['/data/media/same.jpg'])
+  })
+
+  it('lists each file no row references once', () => {
+    const id = store.insertMessage(message({ messageId: 'm1' }), [{ kind: 'image' }], 0)!
+    store.setMediaFile(store.mediaOf(id)[0]!.id, { localPath: '/m/kept.jpg', sha256: 'a', bytes: 1 })
+    expect(store.unreferenced(['/m/kept.jpg', '/m/gone.jpg', '/m/gone.jpg'])).toEqual(['/m/gone.jpg'])
+  })
+
   it('lists groups with counts', () => {
     store.upsertGroup({ groupId: 'g1', name: '技术群', memberCount: 80 }, 1)
     store.upsertGroup({ groupId: 'g1', name: '技术交流群', memberCount: 81 }, 2)
@@ -82,6 +96,15 @@ describe('QqStore retention and deletion', () => {
     expect(store.search('最近的', { limit: 5 })).toHaveLength(1)
     expect(store.mediaOf(old)).toEqual([])
     expect(store.pruneMessages(5000)).toEqual({ messages: 0, files: [] })
+  })
+
+  it('keeps the file of a pruned message that a newer row still references, and lists a shared file once', () => {
+    const rows = ['a', 'b', 'c'].map((name, index) => store.insertMessage(message({ messageId: name, at: index === 2 ? 9000 : 100 + index }), [{ kind: 'image' }], 0)!)
+    store.setMediaFile(store.mediaOf(rows[0]!)[0]!.id, { localPath: '/m/shared.jpg', sha256: 'a', bytes: 1 })
+    store.setMediaFile(store.mediaOf(rows[1]!)[0]!.id, { localPath: '/m/shared.jpg', sha256: 'a', bytes: 1 })
+    store.setMediaFile(store.mediaOf(rows[2]!)[0]!.id, { localPath: '/m/shared.jpg', sha256: 'a', bytes: 1 })
+    expect(store.pruneMessages(5000)).toEqual({ messages: 2, files: [] })
+    expect(store.pruneMessages(10_000)).toEqual({ messages: 1, files: ['/m/shared.jpg'] })
   })
 })
 

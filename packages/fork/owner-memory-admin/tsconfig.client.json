@@ -33,6 +33,9 @@
       "path": "../plugin-config/tsconfig.client.json"
     },
     {
+      "path": "../owner-memory"
+    },
+    {
       "path": "../settings-kit"
     }
   ]

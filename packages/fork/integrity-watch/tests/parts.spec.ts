@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { type Session, SessionId } from '@deepseek-ai/dsh-session'
+import { memorySession } from './memory-session.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { integrityNotice, scan, type Baseline, type TrustedSchedule } from '../src/compare.ts'
 import { ABSENT, digestOf, scheduleState, type Target } from '../src/scan.ts'
@@ -374,9 +375,8 @@ describe('mountSessionWatch', () => {
     return { ctx, logs }
   }
 
-  const session = (id: string, preset?: string): Session => Session.create(SessionId(id), undefined, {
-    version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 0, isSeeded: false,
-    ...preset === undefined ? {} : { agentPreset: preset },
+  const session = (id: string, preset?: string): Session => memorySession(SessionId(id), {
+    createdAt: 0, ...preset === undefined ? {} : { agentPreset: preset },
   })
   const answer = (text: string) => createAssistantMessage({ content: [{ type: 'text', text }], source: { kind: 'model', provider: 't', model: 't' } as never })
   const turnEnd = (ctx: Context, chat: Session): void => {
@@ -420,7 +420,17 @@ describe('mountSessionWatch', () => {
     expect(logs.some(line => line.startsWith('warn'))).toBe(false)
   })
 
-  it('goes on when the persona hashes cannot be written', async () => {
+  it('waits at teardown for a persona write still in flight', async () => {
+    const root = await tmp()
+    const { ctx } = watched(root)
+    ctx.emit('session/event', session('late', 'unattended'), {
+      type: 'system/message', seq: 0, time: 0, data: { turn: 1, step: 1, message: { role: 'system', content: [{ type: 'text', text: 'You are the cat.' }] } },
+    } as never)
+    await ctx.fiber.dispose()
+    expect(await readJson<Record<string, string>>(join(root, 'persona.json'))).toEqual({ unattended: sha256('You are the cat.').slice(0, 12) })
+  })
+
+  it('logs and goes on when the persona hashes cannot be written', async () => {
     const root = await tmp()
     await writeFile(join(root, 'blocker'), 'x')
     const { ctx, logs } = watched(join(root, 'blocker'))
@@ -428,6 +438,7 @@ describe('mountSessionWatch', () => {
       type: 'system/message', seq: 0, time: 0, data: { turn: 1, step: 1, message: { role: 'system', content: [{ type: 'text', text: 'You are the cat.' }] } },
     } as never)
     await vi.waitFor(() => { expect(logs.some(line => line.includes('system prompt sha256'))).toBe(true) })
+    await vi.waitFor(() => { expect(logs.some(line => line.startsWith('warn integrity-watch: writing the session state failed: %s'))).toBe(true) })
   })
 
   it('adds an answer to the counts a previous run stored', async () => {
@@ -453,7 +464,7 @@ describe('mountSessionWatch', () => {
     expect(logs.filter(line => line.includes('tics session'))).toEqual([])
   })
 
-  it('goes on when the counts cannot be written', async () => {
+  it('logs and goes on when the counts cannot be written', async () => {
     const root = await tmp()
     await writeFile(join(root, 'blocker'), 'x')
     const { ctx, logs } = watched(join(root, 'blocker'))
@@ -462,5 +473,6 @@ describe('mountSessionWatch', () => {
     chat.append('assistant/message', { turn: 1, step: 1, message: answer('今天天气不错') } as never, { surfaceOp: 'append' })
     turnEnd(ctx, chat)
     await vi.waitFor(() => { expect(logs.some(line => line.includes('tics session'))).toBe(true) })
+    await vi.waitFor(() => { expect(logs.some(line => line.startsWith('warn integrity-watch: writing the session state failed: %s'))).toBe(true) })
   })
 })

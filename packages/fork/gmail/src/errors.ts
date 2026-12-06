@@ -22,15 +22,6 @@ export class GmailError extends Error {
 export const READ_ONLY_REFUSAL = 'this account is read-only: the owner allows no drafts, sends, or changes from you'
 
 /**
- * Human-readable error text.
- * @param error - the thrown value.
- * @returns its message, or its string form when it is not an Error.
- */
-export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
-/**
  * A closed union ran out of cases.
  * @param value - the value no case matched.
  * @returns nothing; it always throws.

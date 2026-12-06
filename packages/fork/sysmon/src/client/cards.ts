@@ -5,10 +5,10 @@
  * Activity Monitor and `df -h` count them.
  */
 
-import { statusLine as kitStatusLine, type StatusLine } from '@deepseek-ai/dsh-settings-kit/client'
-import type { SysmonSnapshot } from '../snapshot.ts'
+import { formatDuration, statusLine as kitStatusLine, type ResourceState, type StatusLine } from '@deepseek-ai/dsh-settings-kit/client'
+import type { SysmonSnapshot, TemperatureSensor } from '../snapshot.ts'
 import type { SysmonKey } from './locales.ts'
-import type { SysmonState } from './sysmon.ts'
+
 
 /** The translate seat this module formats with. */
 export type Translate = (key: SysmonKey, params?: Record<string, string | number>) => string
@@ -35,32 +35,53 @@ export interface CpuCard {
   readonly details: readonly string[]
 }
 
+/** The service's control group limit row of the Memory card. */
+export interface MemoryLimitRow {
+  readonly label: string
+  readonly percent: string
+  readonly meter: Meter
+  readonly detail: string
+}
+
 /** The Memory card. */
 export interface MemoryCard {
   readonly value: string
   readonly total: string
   readonly meter: Meter | null
   readonly details: readonly string[]
+  /** Null without a control group limit. */
+  readonly limit: MemoryLimitRow | null
 }
 
-/** Why the Power card has no reading; `missing` comes with the install command. */
+/** Why the Power card has no reading: `missing` (macOS only) comes with the install command; `none` is a host without sensors. */
 export interface PowerNotice {
-  readonly kind: 'missing' | 'failed' | 'unsupported'
+  readonly kind: 'missing' | 'failed' | 'none'
   readonly text: string
 }
 
-/** The Power card. */
+/** The Power card, or the Temperature card on a host with temperature sensors and no power reading. */
 export interface PowerCard {
-  /** Whole-machine watts; null when there is no power reading. */
+  readonly title: string
+  /** What the value measures (whole machine, CPU packages) or the hottest sensor's name; null without a value. */
+  readonly meta: string | null
+  /** Watts, or the hottest temperature on the Temperature card; null when there is neither. */
   readonly value: string | null
   readonly details: readonly string[]
   readonly notice: PowerNotice | null
 }
 
+/** The header's uptimes. */
+export interface UptimeLines {
+  readonly service: string
+  readonly host: string
+}
+
 /** One volume row of the Storage card. */
 export interface StorageRow {
+  /** The first configured mount point of the volume. */
   readonly key: string
   readonly label: string
+  /** Every configured mount point on the volume, joined. */
   readonly mount: string
   /** Share used as text; empty for a skipped mount. */
   readonly percent: string
@@ -69,7 +90,6 @@ export interface StorageRow {
 }
 
 export type { StatusLine } from '@deepseek-ai/dsh-settings-kit/client'
-export { formatDuration } from '@deepseek-ai/dsh-settings-kit/client'
 
 /** The Homebrew command the Power card offers when macmon is missing. */
 export const INSTALL_MACMON = 'brew install macmon'
@@ -169,48 +189,88 @@ export function cpuCard(snapshot: SysmonSnapshot, t: Translate): CpuCard {
 }
 
 /**
- * Memory used against total, with swap. An approximate reading (no macmon)
- * counts cached pages as used, so its bar keeps the normal colour.
+ * How long the service and, separately, the host have been up.
+ * @param snapshot - the Host's answer.
+ * @param t - translate seat.
+ * @returns both lines.
+ */
+export function uptimeLines(snapshot: SysmonSnapshot, t: Translate): UptimeLines {
+  return {
+    service: t('uptime.service', { duration: formatDuration(snapshot.uptime.service, t) }),
+    host: t('uptime.host', { duration: formatDuration(snapshot.uptime.host, t) }),
+  }
+}
+
+/**
+ * Memory used against total, with swap, how an estimate was made, and the
+ * service's control group limit. An estimate may count cached pages as used,
+ * so its bar keeps the normal colour.
  * @param snapshot - the Host's answer.
  * @param t - translate seat.
  * @returns the card.
  */
 export function memoryCard(snapshot: SysmonSnapshot, t: Translate): MemoryCard {
-  const { total, used, swapTotal, swapUsed, approximate } = snapshot.memory
+  const { total, used, swapTotal, swapUsed, estimate, limit } = snapshot.memory
   const ratio = total > 0 ? clamp(used / total) : null
   const details: string[] = []
   if (swapTotal !== null && swapUsed !== null && swapTotal > 0) {
     details.push(t('memory.swap', { used: formatBytes(swapUsed), total: formatBytes(swapTotal) }))
   }
-  if (approximate) details.push(t('memory.approximate'))
+  if (estimate !== null) details.push(t(`memory.estimate.${estimate}`))
+  const limitRatio = limit === null ? 0 : clamp(limit.used / limit.max)
   return {
     value: formatBytes(used),
     total: t('memory.of', { total: formatBytes(total) }),
-    meter: ratio === null ? null : { ratio, level: approximate ? 'normal' : usageLevel(ratio) },
+    meter: ratio === null ? null : { ratio, level: estimate === null ? usageLevel(ratio) : 'normal' },
     details,
+    limit: limit === null
+      ? null
+      : {
+        label: t('memory.limit'),
+        percent: formatPercent(limitRatio),
+        meter: { ratio: limitRatio, level: usageLevel(limitRatio) },
+        detail: t('memory.limitUsed', { used: formatBytes(limit.used), total: formatBytes(limit.max) }),
+      },
   }
 }
 
+function sensorLine(sensors: readonly TemperatureSensor[], t: Translate): string[] {
+  return sensors.length === 0 ? [] : [sensors.map(sensor => t('reading', { name: sensor.name, value: formatCelsius(sensor.celsius, t) })).join(' · ')]
+}
+
 /**
- * Whole-machine power with its parts and die temperatures, or why there is none.
+ * Power with its parts and the temperatures; the hottest temperature with the
+ * others on a host with temperature sensors and no power reading; or why
+ * there is neither. Only macOS names macmon.
  * @param snapshot - the Host's answer.
  * @param t - translate seat.
  * @returns the card.
  */
 export function powerCard(snapshot: SysmonSnapshot, t: Translate): PowerCard {
-  const { power, temperature } = snapshot
-  const temperatureLine = temperature === null
-    ? []
-    : [t('power.temperature', { cpu: formatCelsius(temperature.cpu, t), gpu: formatCelsius(temperature.gpu, t) })]
-  if (snapshot.sources.macmon === 'missing') return { value: null, details: [], notice: { kind: 'missing', text: t('power.missing') } }
-  if (snapshot.sources.macmon === 'failed') return { value: null, details: [], notice: { kind: 'failed', text: t('power.failed') } }
-  if (power === null) return { value: null, details: temperatureLine, notice: { kind: 'unsupported', text: t('power.unsupported') } }
+  const { power, temperature, sources } = snapshot
+  const notice = (kind: PowerNotice['kind'], text: string): PowerCard => ({ title: t('power.title'), meta: null, value: null, details: [], notice: { kind, text } })
+  if (sources.platform === 'macos' && sources.macmon === 'missing') return notice('missing', t('power.missing'))
+  if (sources.platform === 'macos' && sources.macmon === 'failed') return notice('failed', t('power.failed'))
+  if (power !== null) {
+    const parts = power.parts.map(part => t('reading', { name: part.name, value: formatWatts(part.watts, t) }))
+    return {
+      title: t('power.title'),
+      meta: t(power.scope === 'system' ? 'power.system' : 'power.package'),
+      value: formatWatts(power.total, t),
+      details: [...parts.length === 0 ? [] : [parts.join(' · ')], ...sensorLine(temperature, t)],
+      notice: null,
+    }
+  }
+  const hottest = temperature.reduce<TemperatureSensor | undefined>(
+    (top, sensor) => top === undefined || sensor.celsius > top.celsius ? sensor : top,
+    undefined,
+  )
+  if (hottest === undefined) return notice('none', t('sensors.none'))
   return {
-    value: formatWatts(power.system, t),
-    details: [
-      t('power.parts', { cpu: formatWatts(power.cpu, t), gpu: formatWatts(power.gpu, t), ane: formatWatts(power.ane, t) }),
-      ...temperatureLine,
-    ],
+    title: t('temperature.title'),
+    meta: hottest.name,
+    value: formatCelsius(hottest.celsius, t),
+    details: sensorLine(temperature.filter(sensor => sensor !== hottest), t),
     notice: null,
   }
 }
@@ -228,7 +288,7 @@ export function storageRows(snapshot: SysmonSnapshot, t: Translate): StorageRow[
     return {
       key: disk.mount,
       label: disk.label,
-      mount: disk.mount,
+      mount: [disk.mount, ...disk.otherMounts].join(' · '),
       percent: formatPercent(ratio),
       meter: { ratio, level: usageLevel(ratio) },
       details: [
@@ -254,6 +314,6 @@ export function storageRows(snapshot: SysmonSnapshot, t: Translate): StorageRow[
  * @param t - translate seat.
  * @returns when the shown reading was taken, and whether it is current.
  */
-export function statusLine(state: SysmonState, t: Translate): StatusLine {
-  return kitStatusLine(state.snapshot === null ? null : state.snapshot.sampledAt, state.stale, t, { time: clock, waiting: 'loading' })
+export function statusLine(state: ResourceState<SysmonSnapshot>, t: Translate): StatusLine {
+  return kitStatusLine(state.data === null ? null : state.data.sampledAt, state.stale, t, { time: clock, waiting: 'loading' })
 }

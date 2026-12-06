@@ -7,9 +7,24 @@ import type { GoalView } from '@deepseek-ai/dsh-goal'
  * Render the complete goal-round instruction retained in session history.
  * @param goal - exact active goal revision being admitted.
  * @param round - next positive round number.
+ * @param outstanding - the outstanding work an owning completion check reports; a goal no check owns has none.
  * @returns a fresh one-block prompt for `Agent.followup()`.
  */
-export function renderGoalRoundPrompt(goal: GoalView, round: number): ContentBlock[] {
+export function renderGoalRoundPrompt(goal: GoalView, round: number, outstanding?: string): ContentBlock[] {
+  if (outstanding !== undefined) {
+    return [{
+      type: 'text',
+      text: '<goal_round>\n'
+        + `Objective: ${JSON.stringify(goal.objective)}\n`
+        + `Round: ${round}/${goal.maxGoalRounds}\n\n`
+        + 'A completion check decides when this goal is complete, and it still reports this work as outstanding:\n\n'
+        + `${outstanding}\n\n`
+        + 'Continue in this same session. Treat the current workspace, tool results, and durable session state as '
+        + 'authoritative; do not repeat work they show as done. The goal completes when the check reports nothing '
+        + 'outstanding, and marking it complete is refused while the check reports work.\n'
+        + '</goal_round>',
+    }]
+  }
   return [{
     type: 'text',
     text: '<goal_round>\n'

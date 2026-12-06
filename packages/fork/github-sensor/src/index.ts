@@ -4,15 +4,17 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-timer'
 import { credentialRef, type CredentialRef } from '@deepseek-ai/dsh-credentials'
 import type { BusEventInput } from '@deepseek-ai/dsh-event-bus'
+import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { WebhookRuleId } from '@deepseek-ai/dsh-webhook'
 // Type-only: merges the `github` delivery event (`{ name, payload }`) into the webhook runtime's event map.
 import type {} from '@deepseek-ai/dsh-webhook-github'
 import z from '@deepseek-ai/schemastery'
-import { commitEvent, notificationEvent, parseCommits, parseReleases, parseRepository, parseTags, parseThreads, releaseEvent, tagEvent } from './github.ts'
+import { commitEvent, notificationEvent, parseAdminOrgs, parseCommits, parseReleases, parseRepository, parseTags, parseThreads, parseUserLogin, releaseEvent, tagEvent } from './github.ts'
 import { sensorDomain, type StreamCursor, type WatchRecord } from './storage.ts'
 import { REPO_STREAMS, streamId, type RepoStream } from './streams.ts'
-import { deliveryEvents, OwnerGate } from './webhook.ts'
+import { OwnerGate, type OwnerAccounts, type OwnerPolicy } from './owners.ts'
+import { deliveryEvents, mentionEvent } from './webhook.ts'
 
 export type * from './github.ts'
 export type * from './storage.ts'
@@ -109,12 +111,31 @@ export interface Config {
   /** Seen ids remembered per stream. */
   maxSeenPerStream: number
   /**
-   * GitHub accounts or organizations (logins, case-insensitive) whose webhook deliveries are accepted.
-   * One App secret signs every installation's deliveries, so a stranger who installs a public App
-   * would otherwise feed the bus. Required, and must list at least one login, when a webhook runtime
-   * is mounted: the webhook rule refuses to register otherwise. Polling needs no entry.
+   * GitHub logins (case-insensitive) whose webhook deliveries are accepted in addition to the token's
+   * user and the organizations that user administers. Empty by default.
    */
   webhookOwners: string[]
+  /**
+   * Milliseconds after which the token's user and administered organizations are read again, at the next
+   * delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersRefreshMs?: number
+  /**
+   * Least milliseconds between two reads of the token's accounts; a delivery from an owner outside the
+   * known set triggers a read unless one ran more recently, so an organization joined or a role gained
+   * takes effect on the next delivery. Required when a webhook runtime is mounted; polling needs none.
+   */
+  webhookOwnersMinRefreshMs?: number
+  /**
+   * Logins (the App's bot name, without `[bot]`) whose @-mention in a new comment, review, issue, or pull request
+   * becomes a `github.mention` event besides the delivery's own event. Empty by default: no mention events.
+   */
+  mentions: string[]
+  /**
+   * Logins (case-insensitive) whose @-mentions count, in addition to the token's user. A mention by anyone else
+   * stays an ordinary comment event: the event bus would hand it to an agent that acts on the repository.
+   */
+  mentionSenders: string[]
 }
 
 /** Webhook rule of this sensor; one per process. */
@@ -166,10 +187,17 @@ function assertConfig(config: Config): void {
   }
 }
 
-/** Fail loudly when the webhook rule would accept every account's deliveries. */
-function assertWebhookOwners(config: Config): void {
-  if (config.webhookOwners.length > 0) return
-  throw new Error('github-sensor: a webhook runtime is mounted but webhookOwners is empty; list the GitHub accounts whose deliveries to accept in the github-sensor config (fork/bundles/github/cordis.patch.yml), or unmount the webhook runtime')
+/**
+ * Owner policy of the webhook rule, resolved from configuration.
+ * @param config - sensor configuration.
+ * @returns the policy; throws when a timing field the rule needs is missing.
+ */
+function resolveOwnerPolicy(config: Config): OwnerPolicy {
+  const { webhookOwnersRefreshMs: refreshMs, webhookOwnersMinRefreshMs: minRefreshMs } = config
+  if (refreshMs === undefined || minRefreshMs === undefined) {
+    throw new Error('github-sensor: a webhook runtime is mounted but webhookOwnersRefreshMs or webhookOwnersMinRefreshMs is not set; set both in the github-sensor config (fork/bundles/github/cordis.patch.yml), or unmount the webhook runtime')
+  }
+  return { extra: config.webhookOwners, refreshMs, minRefreshMs }
 }
 
 /** First problem of a run-time watch, or undefined when it can be polled. */
@@ -187,11 +215,6 @@ function watchProblem(ref: string, spec: RepoWatch): string | undefined {
 /** The polling fields of a stored watch. */
 function toRepoWatch(record: WatchRecord): RepoWatch {
   return { repo: record.repo, watch: record.watch, ...(record.branch === undefined ? {} : { branch: record.branch }) }
-}
-
-/** Human-readable error text. */
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** Seconds from a header, or undefined when absent or not a positive number. */
@@ -230,6 +253,10 @@ export class GithubSensor extends Service {
     perPage: z.natural().min(1).max(100).default(20),
     maxSeenPerStream: z.natural().min(1).default(200),
     webhookOwners: z.array(z.string()).default([]),
+    webhookOwnersRefreshMs: z.natural().min(1000),
+    webhookOwnersMinRefreshMs: z.natural().min(1000),
+    mentions: z.array(z.string()).default([]),
+    mentionSenders: z.array(z.string()).default([]),
   })
 
   private readonly ready: Promise<Domain<typeof sensorDomain>>
@@ -251,20 +278,27 @@ export class GithubSensor extends Service {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'githubSensor')
     assertConfig(config)
-    // An empty owner list is a load failure when a webhook runtime is already mounted;
+    // Missing timing fields are a load failure when a webhook runtime is already mounted;
     // a runtime that appears later is caught where the rule registers.
-    if (ctx.get('webhookRuntime') !== undefined) assertWebhookOwners(config)
+    if (ctx.get('webhookRuntime') !== undefined) resolveOwnerPolicy(config)
     // Webhooks are optional: with a webhook runtime mounted (and dsh-webhook-github in front of it),
     // deliveries become the same bus events polling produces, seconds after the change.
     ctx.inject(['webhookRuntime'], (scope) => {
-      assertWebhookOwners(config)
-      const gate = new OwnerGate(config.webhookOwners, this.ctx.logger)
+      const gate = new OwnerGate(resolveOwnerPolicy(config), () => this.loadOwnerAccounts(), this.ctx.logger)
       scope.effect(() => scope.webhookRuntime.register({
         id: WEBHOOK_RULE_ID,
         kind: 'github',
         run: async (delivery) => {
-          if (!gate.admit(delivery.event, delivery.deliveryId)) return null
+          if (!await gate.admit(delivery.event, delivery.deliveryId)) return null
           const events = deliveryEvents(delivery.event, delivery.deliveryId, this.config.maxTextChars)
+          const mention = mentionEvent(delivery.event, delivery.deliveryId, this.config.mentions, this.config.maxTextChars)
+          if (mention !== undefined) {
+            const sender = mention.actor?.toLowerCase()
+            const senders = [gate.tokenLogin, ...this.config.mentionSenders].filter(login => login !== undefined)
+            const trusted = new Set(senders.map(login => login.toLowerCase()))
+            if (sender !== undefined && trusted.has(sender)) events.push(mention)
+            else this.ctx.logger.info(`github-sensor: webhook ${delivery.deliveryId}: mention by ${mention.actor ?? '(unknown)'} ignored (not a mention sender)`)
+          }
           const counts = new Map<string, number>()
           for (const event of events) {
             const outcome = await this.ctx.eventBus.publish(event)
@@ -487,7 +521,10 @@ export class GithubSensor extends Service {
   /** Start one tick unless one is running, the domain is not open, or the sensor is stopping. */
   private startTick(): void {
     if (this.current !== undefined || this.domain === undefined || this.stopping) return
-    this.current = this.tick(this.domain).finally(() => {
+    this.current = this.tick(this.domain).catch((error: unknown) => {
+      // A storage failure must neither escape as an unhandled rejection nor stop disposal from closing the domain.
+      this.ctx.logger.warn(`github-sensor: tick failed: ${errorText(error)}`)
+    }).finally(() => {
       this.current = undefined
       if (!this.rerun) return
       this.rerun = false
@@ -647,6 +684,27 @@ export class GithubSensor extends Service {
     this.backoffUntil = until
     this.ctx.logger.warn(`github-sensor: ${stream}: rate limited (HTTP ${response.status}); pausing until ${new Date(until).toISOString()}`)
     return true
+  }
+
+  /**
+   * Read the token's user and the organizations that user administers.
+   * @returns both; rejects when the token is missing, a request fails, or a body is malformed.
+   */
+  private async loadOwnerAccounts(): Promise<OwnerAccounts> {
+    const token = await this.resolveToken(this.tokenRef)
+    if (token === undefined) throw new Error(`${this.config.tokenEnv} is not configured`)
+    const read = async (path: string): Promise<unknown> => {
+      const response = await fetch(`${this.config.apiBase}${path}`, {
+        headers: this.headers(token),
+        signal: AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), this.abort.signal]),
+      })
+      if (!response.ok) throw new Error(`GET ${path.replace(/\?.*/, '')} answered HTTP ${response.status}`)
+      return response.json().catch(() => undefined)
+    }
+    const login = parseUserLogin(await read('/user'))
+    const adminOrgs = parseAdminOrgs(await read('/user/memberships/orgs?state=active&per_page=100'))
+    if (login === undefined || adminOrgs === undefined) throw new Error('GitHub answered with an unexpected body')
+    return { login, adminOrgs }
   }
 
   /** Log a configuration message once per process. */

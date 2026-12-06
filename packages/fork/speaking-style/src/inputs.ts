@@ -6,8 +6,8 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { cleanBiliText, cleanQqText, normalizeLine } from './filter.ts'
 import type { QqSource } from './collect.ts'
 import type { MineInput } from './miner.ts'
@@ -148,10 +148,7 @@ export class WebInbox {
       }
       const oldest = at - this.limits.days * 86_400_000
       const kept = items.filter(item => item.at >= oldest).toSorted((a, b) => b.at - a.at).slice(0, this.limits.items)
-      await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-      const temporary = `${this.file}.${String(process.pid)}.tmp`
-      await writeFile(temporary, `${JSON.stringify(kept)}\n`, { mode: 0o600 })
-      await rename(temporary, this.file)
+      await writeFileAtomic(this.file, `${JSON.stringify(kept)}\n`, { mode: 0o600, dirMode: 0o700 })
     }
     const next = this.chain.then(work, work)
     this.chain = next.catch(() => undefined)

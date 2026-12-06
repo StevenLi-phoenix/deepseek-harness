@@ -1,0 +1,12 @@
+# Starts host-services-control.service when DSH (or `host-services.py request`) writes a request into its volume
+# (fork/deploy/RUNBOOK.md, "Host services").
+[Unit]
+Description=Service operation requests from DSH for the host-services compose project
+After=docker.service
+
+[Path]
+PathExists=/var/lib/docker/volumes/dsh-event_dsh-home/_data/.dsh/host-services/request
+Unit=host-services-control.service
+
+[Install]
+WantedBy=multi-user.target
