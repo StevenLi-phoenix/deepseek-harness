@@ -738,7 +738,8 @@ function SessionTree({
               renderFactorySlot={renderFactorySlot} useContextMenu={useContextMenu}
               useContextMenuOpener={useContextMenuOpener}
               onReveal={node.id === revealSessionId && group.key === revealGroup
-                ? () => {
+                ? (node: SessionNode) => {
+                  revealSession(node)
                   if (scheduleKey !== undefined) setScheduleExpanded(scheduleKey, true)
                   onSessionRevealed(node.id)
                 }
