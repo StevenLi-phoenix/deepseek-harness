@@ -1919,6 +1919,16 @@ describe('typing a code into a row of one-character boxes', () => {
     await session.close()
   })
 
+  it('takes a row of boxes labelled by character, as Workday draws its one-time code', async () => {
+    document.body.innerHTML = `<div id="otp">${Array.from({ length: 6 }, (_, index) => `<div><input type="text" aria-label="Please enter OTP character ${String(index + 1)}"></div>`).join('')}</div>`
+    const { session, page } = await withTab()
+    typing(page)
+    await session.fill({ selector: 'input[aria-label="Please enter OTP character 1"]' }, '204871', 't1')
+    expect([...page.typed]).toEqual(['2', '0', '4', '8', '7', '1'])
+    expect(Array.from(document.querySelectorAll('#otp input'), box => (box as HTMLInputElement).value).join('')).toBe('204871')
+    await session.close()
+  })
+
   it('refuses a code longer than the boxes, and reports boxes that read back otherwise', async () => {
     document.body.innerHTML = ROW
     const { session, page } = await withTab()
