@@ -249,7 +249,9 @@ it.skipIf(process.platform === 'win32').each(companions)(
       ${step.run}
     `], {
       encoding: 'utf8',
-      env: { GITHUB_REPOSITORY: repository, GITHUB_REF_NAME: tag, GITHUB_STEP_SUMMARY: summary, MOCK_RUN_URL: mockUrl },
+      // `bash` reads `~/.bashrc` when its stdin is a socket, as it is under spawnSync's pipes; a HOME inside the test's
+      // own directory keeps the host's startup files (the macOS runner's runs `brew shellenv`) out of the step's stderr.
+      env: { HOME: dir, GITHUB_REPOSITORY: repository, GITHUB_REF_NAME: tag, GITHUB_STEP_SUMMARY: summary, MOCK_RUN_URL: mockUrl },
     })
     const success = run(url)
     expect(success.error).toBeUndefined()

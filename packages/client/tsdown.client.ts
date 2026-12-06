@@ -808,12 +808,20 @@ function providedExternalPlugin(
 ): { plugin: TsdownPlugin; imported: ReadonlyMap<string, ReadonlySet<string>> } {
   const ids = new Set(provided?.map(module => module.id) ?? [])
   const owners = new Map<string, string>()
-  if (provided !== undefined) {
+  // Rolldown reports importers by physical path, while `packageDir` may reach the same file through a symlink (macOS
+  // temporary directories sit behind `/var` -> `/private/var`), so both sides of the comparison use the physical path.
+  const physical = (path: string): string => {
+    const absolute = resolvePath(path)
+    return existsSync(absolute) ? realpathSync(absolute) : absolute
+  }
+  /** Record the physical path of each providing file; at build start, when the `lib/types` half has been written. */
+  const claimOwners = (): void => {
+    owners.clear()
     // Either half of the same file provides: the source the entry names, or its `lib/types` counterpart, which the
     // artifact pass bundles and every importer sees.
-    for (const { id: provide, input, file } of provided) {
-      owners.set(resolvePath(packageDir, file), provide)
-      owners.set(resolvePath(packageDir, input), provide)
+    for (const { id: provide, input, file } of provided ?? []) {
+      owners.set(physical(resolvePath(packageDir, file)), provide)
+      owners.set(physical(resolvePath(packageDir, input)), provide)
     }
   }
   /** Provided ids each module imports, keyed by module id. */
@@ -822,13 +830,13 @@ function providedExternalPlugin(
     imported,
     plugin: {
       name: 'dsh-client-provided-external',
-      buildStart() { imported.clear() },
+      buildStart() { claimOwners(); imported.clear() },
       resolveId: {
         // Answer before any other resolver, so which plugin sees the id first cannot change the rule.
         order: 'pre',
         handler(source: string, importer: string | undefined) {
           if (!ids.has(source)) return null
-          if (importer !== undefined && owners.get(resolvePath(importer)) === source) return null
+          if (importer !== undefined && owners.get(physical(importer)) === source) return null
           if (importer !== undefined) imported.set(importer, new Set(imported.get(importer)).add(source))
           return { id: source, external: true }
         },
