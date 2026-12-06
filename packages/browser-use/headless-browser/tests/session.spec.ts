@@ -1908,6 +1908,17 @@ describe('typing a code into a row of one-character boxes', () => {
     await session.close()
   })
 
+  it('takes a row of boxes that set no maxlength but name their digit, as Oracle Recruiting draws its verification code', async () => {
+    document.body.innerHTML = `<div id="pins">${Array.from({ length: 6 }, (_, index) => `<div><input id="pin-code-${String(index + 1)}" type="text" aria-label="Enter verification code digit ${String(index + 1)} of six."></div>`).join('')}</div>`
+    const { session, page } = await withTab()
+    typing(page)
+    await session.fill({ selector: '#pin-code-1' }, '714616', 't1')
+    expect([...page.typed]).toEqual(['7', '1', '4', '6', '1', '6'])
+    expect(Array.from(document.querySelectorAll('#pins input'), box => (box as HTMLInputElement).value).join('')).toBe('714616')
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
   it('refuses a code longer than the boxes, and reports boxes that read back otherwise', async () => {
     document.body.innerHTML = ROW
     const { session, page } = await withTab()
