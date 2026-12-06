@@ -526,6 +526,11 @@ describe('verification-only mode', () => {
       return { ...RESULT, domain: 'sage.com' }
     })
     expect((await h.invoke({ ...ARGS, sender_domain: 'careers.sage.com' })).value).toMatchObject({ found: true, from_domain: 'sage.com' })
+    // Nothing from the ATS itself on a site that is not an Oracle tenant: the generic employer-domain hint, with no Oracle sender prefix.
+    h.gmail.verificationCode.mockResolvedValue(null)
+    const own = (await h.invoke({ ...ARGS, sender_domain: 'salesforce-sites.com' })).value as { hint: string }
+    expect(own).toMatchObject({ found: false, hint: expect.stringContaining('employer\'s own domain') as string })
+    expect(own.hint).not.toContain('fa.sender')
   })
 
   it('accepts the ATS vendor sender an employer careers site links to, as Qualcomm\'s Eightfold site mails from eightfold.ai', async () => {
