@@ -4144,9 +4144,10 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
  * levels at most) holding more than one input, when every input there is such a
  * box. A box either holds one character (maxlength 1) or names itself a digit of
  * a code: Oracle Recruiting's verification code sets no maxlength, labels each
- * box "Enter verification code digit 2 of six." and gives it the id pin-code-2;
- * clearing such a box with Backspace moves its focus back a box, so it has to be
- * typed as a code. Optionally focuses one box and selects its contents, so the
+ * box "Enter verification code digit 2 of six." and gives it the id pin-code-2,
+ * and Workday labels its boxes "Please enter OTP character 2"; clearing such a
+ * box with Backspace moves its focus back a box, and the whole code written into
+ * the first keeps only its first character, so it has to be typed as a code. Optionally focuses one box and selects its contents, so the
  * keystroke sent next replaces it. Playwright serialises this function.
  * @param element - the field about to be typed into.
  * @param focus - the box to focus, counted from this one; -1 focuses none.
@@ -4155,7 +4156,7 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
 function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
   const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement
     && !node.readOnly && !node.disabled && /^(?:text|tel|number|password|search)$/u.test(node.type)
-    && (node.maxLength === 1 || /\bdigit\b/iu.test(node.getAttribute('aria-label') ?? '')
+    && (node.maxLength === 1 || /\bdigit\b|\bcharacter \d/iu.test(node.getAttribute('aria-label') ?? '')
       || /(?:pin|otp|code)[-_]?(?:code[-_]?)?\d$/iu.test(node.id))
   if (!box(element)) return { count: 0, value: '' }
   let row: HTMLInputElement[] = [element]
