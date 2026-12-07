@@ -16,6 +16,7 @@ import {
   FailedTestCollector,
   mergeCoverageShards,
   parseCoverageShard,
+  parseCoverageFirstShardReserve,
   selectCoverageShardFiles,
   shardWeightOf,
   coverageTestTimeoutOptions,
@@ -843,6 +844,20 @@ describe('coverage file shards', () => {
     const weight = shardWeightOf(inventory, durations, sizeOf)
     expect(selectCoverageShardFiles(inventory, { index: 1, count: 2 }, weight)).toEqual(['f.spec.ts'])
     expect(selectCoverageShardFiles(inventory, { index: 2, count: 2 }, weight)).toEqual(['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts', 'e.spec.ts'])
+  })
+
+  it('starts the first shard with its reserve, so it takes fewer files', () => {
+    // Without a reserve the first shard takes 90+30+20 of the 270; starting at 100 it takes c and d (80).
+    expect(selectCoverageShardFiles(inventory, { index: 1, count: 2 }, sizeOf, 100)).toEqual(['c.spec.ts', 'd.spec.ts'])
+    expect(selectCoverageShardFiles(inventory, { index: 2, count: 2 }, sizeOf, 100)).toEqual(['a.spec.ts', 'b.spec.ts', 'e.spec.ts', 'f.spec.ts'])
+  })
+
+  it.each([[undefined, 0], ['', 0], ['0', 0], ['300000', 300_000]])('parses the first shard reserve %j', (raw, expected) => {
+    expect(parseCoverageFirstShardReserve(raw)).toBe(expected)
+  })
+
+  it.each(['-1', '1.5', 'abc', '99999999999999999999'])('rejects the first shard reserve %j', (raw) => {
+    expect(() => parseCoverageFirstShardReserve(raw)).toThrow(/DSH_COVERAGE_FIRST_SHARD_RESERVE_MS must be a non-negative integer/)
   })
 
   it.each([2, 3])('assigns every file to exactly one of %i shards', (count) => {

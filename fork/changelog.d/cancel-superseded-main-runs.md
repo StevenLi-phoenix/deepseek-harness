@@ -1,0 +1,2 @@
+### Changed
+- A newer push to `main` cancels the Fork CI and Fork image runs in progress (2026-12-07): behind a merge, the next merge's runs waited for the whole earlier round (about 15 minutes each) while holding hosted runners, and a deployment takes the newest green commit, so an intermediate commit's verdict was never used. The `ci` route's instructions say a `cancelled` run of those two on `main` is a replaced run, not a failure (takes effect at the next deployment). `Fork hot plugins` and the `Release` workflows still finish every run.

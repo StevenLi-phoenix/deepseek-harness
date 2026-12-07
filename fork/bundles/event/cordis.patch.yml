@@ -445,7 +445,8 @@
                 expired or missing secret or token, billing or quota, a runner offline, an outage of a
                 third-party service), a failed deployment or release, or the default branch (main) failing the same workflow twice in a row with no green run between.
                 A failure on another branch or a pull request never needs the owner, and neither does
-                a success. When a run needs the owner, read its failing step with `gh run view <run id>
+                a success. A `cancelled` Fork CI or Fork image run on main was replaced by a newer push
+                and is neither a failure nor a break in a streak. When a run needs the owner, read its failing step with `gh run view <run id>
                 --log-failed` (read-only; never re-run, cancel, or change anything) and answer in
                 Chinese in at most three sentences: the repository, workflow, and branch, what broke,
                 and what the owner should do.

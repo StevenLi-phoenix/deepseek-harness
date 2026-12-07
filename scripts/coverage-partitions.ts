@@ -37,6 +37,13 @@ export const COVERAGE_TEST_TIMEOUT_ENV = 'DSH_COVERAGE_TEST_TIMEOUT_MS'
  */
 export const COVERAGE_SHARD_ENV = 'DSH_COVERAGE_SHARD'
 
+/**
+ * Environment variable naming the milliseconds of recorded file time the first shard gives up. The first shard
+ * also runs the uninstrumented heavy suites beside its partitions, which slows every file it runs; every shard
+ * reads the same value, so all of them compute one assignment.
+ */
+export const COVERAGE_FIRST_SHARD_RESERVE_ENV = 'DSH_COVERAGE_FIRST_SHARD_RESERVE_MS'
+
 /** Root-relative directory where a shard run writes its manifest, blobs, and durations. */
 export const COVERAGE_SHARD_DIRECTORY = 'coverage/shard'
 
@@ -70,14 +77,16 @@ export function parseCoverageShard(raw: string | undefined): CoverageShard | und
  * @param files - the instrumented inventory.
  * @param shard - the shard to keep.
  * @param sizeOf - weight of one repository-relative file.
+ * @param firstShardReserve - weight the first shard starts with, for work it runs beside its files.
  * @returns the shard's files in path order.
  */
 export function selectCoverageShardFiles(
   files: readonly string[],
   shard: CoverageShard,
   sizeOf: (file: string) => number,
+  firstShardReserve = 0,
 ): string[] {
-  const loads = Array.from({ length: shard.count }, () => 0)
+  const loads = Array.from({ length: shard.count }, (_, index) => index === 0 ? firstShardReserve : 0)
   const selected: string[] = []
   const ordered = [...files].map(file => ({ file, size: sizeOf(file) }))
     .sort((left, right) => right.size - left.size || (left.file < right.file ? -1 : left.file > right.file ? 1 : 0))
@@ -90,6 +99,20 @@ export function selectCoverageShardFiles(
     if (owner === shard.index - 1) selected.push(file)
   }
   return selected.sort()
+}
+
+/**
+ * Parse the first shard's reserve.
+ * @param raw - the `DSH_COVERAGE_FIRST_SHARD_RESERVE_MS` value.
+ * @returns the reserve in milliseconds; zero when unset or empty.
+ * @throws when the value is not a non-negative integer.
+ */
+export function parseCoverageFirstShardReserve(raw: string | undefined): number {
+  if (raw === undefined || raw === '') return 0
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    throw new Error(`${COVERAGE_FIRST_SHARD_RESERVE_ENV} must be a non-negative integer, got ${JSON.stringify(raw)}.`)
+  }
+  return Number(raw)
 }
 
 /**
@@ -194,6 +217,8 @@ export interface CoveragePartitionCoordinatorOptions {
   projectOf?: ReadonlyMap<string, string>
   /** File shard to run; its manifest, blobs, and durations replace the merge and thresholds. */
   shard?: CoverageShard
+  /** Recorded file time the first shard gives up; every shard of a run passes the same value. */
+  firstShardReserve?: number
 }
 
 /** Parse an optional coverage partition count. */
@@ -589,6 +614,7 @@ export class CoveragePartitionCoordinator {
   private readonly weights: ReadonlyMap<string, number> | undefined
   private projectOf = new Map<string, string>()
   private readonly shard: CoverageShard | undefined
+  private readonly firstShardReserve: number
   private readonly temporaryRoot: string
   private readonly blobsRoot: string
   private readonly blobPrefix: string
@@ -607,6 +633,7 @@ export class CoveragePartitionCoordinator {
     this.weights = options.weights
     this.projectOf = new Map(options.projectOf ?? [])
     this.shard = options.shard
+    this.firstShardReserve = options.firstShardReserve ?? 0
     this.temporaryRoot = join(this.root, 'coverage', '.partitioned')
     // Shard blobs carry the shard index so the report job can merge every
     // shard's blobs from one directory.
@@ -735,7 +762,8 @@ export class CoveragePartitionCoordinator {
       weights = readFileDurations(this.root)
     }
     if (this.shard !== undefined) {
-      files = selectCoverageShardFiles(files, this.shard, shardWeightOf(files, weights, file => statSync(join(this.root, file)).size))
+      const weightOf = shardWeightOf(files, weights, file => statSync(join(this.root, file)).size)
+      files = selectCoverageShardFiles(files, this.shard, weightOf, this.firstShardReserve)
     }
     const buckets = assignWeightedPartitions(files, weights, this.partitions)
     buckets.sort((left, right) => partitionWeight(right, weights) - partitionWeight(left, weights))

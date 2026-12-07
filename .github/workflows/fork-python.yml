@@ -48,7 +48,9 @@ jobs:
           fi
           gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PULL_REQUEST}/files" --jq '.[].filename' > "$RUNNER_TEMP/files.txt"
           echo "$(wc -l < "$RUNNER_TEMP/files.txt") changed file(s)"
-          if grep -E "$pattern" "$RUNNER_TEMP/files.txt" | head -n 20; then
+          matches=$(grep -E "$pattern" "$RUNNER_TEMP/files.txt" | head -n 20 || true)
+          if [ -n "$matches" ]; then
+            echo "$matches"
             echo "python=true" >> "$GITHUB_OUTPUT"
           else
             echo "python=false" >> "$GITHUB_OUTPUT"

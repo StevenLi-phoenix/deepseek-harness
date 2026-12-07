@@ -1,10 +1,12 @@
 /** CLI entry for partitioned Vitest coverage, optionally limited to one `DSH_COVERAGE_SHARD` file shard. */
 import { resolve } from 'node:path'
 import {
+  COVERAGE_FIRST_SHARD_RESERVE_ENV,
   COVERAGE_PARTITIONS_ENV,
   COVERAGE_SHARD_ENV,
   CoveragePartitionCoordinator,
   forwardedCoverageArgs,
+  parseCoverageFirstShardReserve,
   parseCoveragePartitionCount,
   parseCoverageShard,
 } from './coverage-partitions.ts'
@@ -24,6 +26,6 @@ const coordinator = new CoveragePartitionCoordinator({
   partitions,
   pnpmEntrypoint,
   vitestArgs: forwardedCoverageArgs(process.argv.slice(2)),
-  ...shard === undefined ? {} : { shard },
+  ...shard === undefined ? {} : { shard, firstShardReserve: parseCoverageFirstShardReserve(process.env[COVERAGE_FIRST_SHARD_RESERVE_ENV]) },
 })
 process.exitCode = await coordinator.run()

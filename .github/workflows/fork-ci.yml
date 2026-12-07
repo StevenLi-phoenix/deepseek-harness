@@ -3,9 +3,11 @@
 # runners and CI master's push jobs for upstream's self-hosted pools, so those
 # workflows are disabled in this repository's settings (packages/fork/UPSTREAM.md
 # lists them). This file is fork-owned and uses GitHub-hosted runners only.
-# On main, runs never cancel each other: a run in progress finishes, and GitHub
-# keeps only the newest pending push behind it. On a pull request the newest
-# push replaces the run before it. `Fork upstream sync` dispatches a run on a sync
+# A newer push replaces the run before it, on main as on a pull request: a
+# deployment takes the newest green commit of main, so the verdict of a commit
+# another merge has already followed is of no use, while its run held up the
+# newer one behind it and kept the hosted runner pool (20 concurrent jobs) full.
+# `Fork upstream sync` dispatches a run on a sync
 # branch after it pushes there with GITHUB_TOKEN, which starts no pull-request run.
 name: Fork CI
 
@@ -17,7 +19,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -203,6 +205,10 @@ jobs:
     env:
       DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
       DSH_COVERAGE_PARTITIONS: '2'
+      # Shard 1 also runs the uninstrumented heavy suites (about 5.8 minutes) beside its two partitions; its files
+      # took 1.7 times their recorded time and it finished 3 to 6 minutes after the others. It starts the split with
+      # 5 minutes of file time already taken, and every shard reads the same value so all deal the same assignment.
+      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '300000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
       - name: Use runner-owned temporary storage
