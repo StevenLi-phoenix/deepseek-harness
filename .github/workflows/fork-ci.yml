@@ -301,31 +301,40 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  coverage-report:
-    name: coverage report
-    needs: coverage
+  # The verdict job also merges the coverage shards: a separate bookkeeping job waited for a runner on its own
+  # (1.7 minutes with the hosted pool saturated by sibling workflows) after the last gate had finished.
+  all-checks-passed:
+    name: all checks passed
+    if: ${{ !cancelled() }}
+    needs: [static, typecheck, lint, coverage, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Use runner-owned temporary storage
+        if: ${{ needs.coverage.result == 'success' }}
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7.0.1
+        if: ${{ needs.coverage.result == 'success' }}
         with:
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
+        if: ${{ needs.coverage.result == 'success' }}
         run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v5.0.0
+        if: ${{ needs.coverage.result == 'success' }}
         with:
           dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/setup-node@v7.0.0
+        if: ${{ needs.coverage.result == 'success' }}
         with:
           node-version: ${{ env.PRIMARY_NODE_VERSION }}
 
       - name: Configure pnpm store path
+        if: ${{ needs.coverage.result == 'success' }}
         id: pnpm-store
         run: |
           store_root="$HOME/.local/share/pnpm/store"
@@ -334,6 +343,7 @@ jobs:
           echo "path=$store_path" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v6.1.0
+        if: ${{ needs.coverage.result == 'success' }}
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -341,18 +351,30 @@ jobs:
             ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
 
       - name: Install dependencies
+        if: ${{ needs.coverage.result == 'success' }}
         run: pnpm install --frozen-lockfile
 
       - name: Download coverage shard blobs
+        if: ${{ needs.coverage.result == 'success' }}
         uses: actions/download-artifact@v8.0.1
         with:
           pattern: coverage-blobs-*
           path: ${{ runner.temp }}/coverage-shards
 
       - name: Merge coverage shards and check thresholds
+        if: ${{ needs.coverage.result == 'success' }}
         env:
           NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm run test:coverage:merge-shards "$RUNNER_TEMP/coverage-shards"
+
+      - name: Require every gate
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::a gate ended $result"; exit 1; }
+          done
 
   build:
     name: build
@@ -415,19 +437,3 @@ jobs:
           python3 -I fork/deploy/host-services/host-services.py check
           python3 fork/deploy/service-ops/check_service_ops.py
           fork/courses-collector/run-bs-tests.sh
-
-  all-checks-passed:
-    name: all checks passed
-    if: ${{ !cancelled() }}
-    needs: [static, typecheck, lint, coverage-report, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Require every gate
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-        run: |
-          echo "results: $RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || { echo "::error::a gate ended $result"; exit 1; }
-          done
