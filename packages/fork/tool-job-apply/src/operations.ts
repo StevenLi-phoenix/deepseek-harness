@@ -668,17 +668,27 @@ export class IssueItems {
   }
 
   /**
-   * Close an open workflow item, after confirming its current state and workflow label.
+   * Close an open workflow item with its outcome: the outcome is posted as a comment first, and the item is closed only
+   * once that comment landed, because the owner reads outcomes on GitHub and a bare close records nothing.
    * @param session - trusted identity of the calling Session; the item leaves its eligible set.
    * @param number - GitHub issue number.
    * @param reason - closure reason: `completed` or `not planned`.
-   * @param signal - cancellation of the GitHub command.
+   * @param text - the outcome comment, validated to at most 1500 characters.
+   * @param signal - cancellation of the GitHub commands.
    * @returns a one-line confirmation naming the issue and reason.
-   * @throws Error - when the reason is invalid, or the issue is not open with a workflow label.
+   * @throws Error - when the reason or text is invalid, the issue is not open with a workflow label, or the comment did
+   * not post (the issue then stays open).
    */
-  async close(session: string, number: number, reason: string, signal: AbortSignal): Promise<string> {
+  async close(session: string, number: number, reason: string, text: string, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
+    const body = validateText(text, 'text', 1500)
     await this.#listedOpen(session, number, signal)
+    try {
+      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+    } catch (error) {
+      throw new Error(`The outcome comment on #${number} did not post, so #${number} was left open; try the close again. `
+        + `(${error instanceof Error ? error.message : String(error)})`, { cause: error })
+    }
     await this.run('gh', ['issue', 'close', String(number), '-R', REPO, '--reason', reason], signal)
     this.#listed.get(session)?.delete(number)
     return `Closed #${number} as ${reason}.`

@@ -312,6 +312,22 @@ const ASK: OwnerAction = {
 const OPENING = '**Do:** Sign the offer form\n**By:** 2026-12-20 23:59 ET\n**Time:** about 5 min\n**Open:** https://portal.example.com/sign?id=9\n**Source mail:** https://mail.google.com/mail/u/0/#inbox/abc123'
 
 describe('narrow issue calls', () => {
+  it('leaves the issue open and says so when the outcome comment does not post, and refuses an empty outcome', async () => {
+    const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'owner-action' }] }
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'comment') throw new Error('The fixed gh command did not succeed (1); do not assume the action landed.')
+      return args[1] === 'view' ? JSON.stringify(issue) : ''
+    })
+    const issues = new IssueItems(run)
+    const signal = new AbortController().signal
+    await expect(issues.close('job-1', 7, 'completed', 'Email confirmed on the account page.', signal))
+      .rejects.toThrow(/^The outcome comment on #7 did not post, so #7 was left open/u)
+    expect(run.mock.calls.some(([, args]) => args[1] === 'close')).toBe(false)
+    await expect(issues.close('job-1', 7, 'completed', '', signal)).rejects.toThrow()
+    run.mockImplementationOnce(async () => JSON.stringify(issue)).mockImplementationOnce(async () => { throw 'not an Error' })
+    await expect(issues.close('job-1', 7, 'completed', 'Outcome.', signal)).rejects.toThrow(/\(not an Error\)$/u)
+  })
+
   it('closes an open workflow issue by number with no earlier list, as a restarted Session must, and refuses it once closed', async () => {
     const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
     const run = vi.fn(async (_file: string, args: readonly string[]) => {
@@ -320,10 +336,11 @@ describe('narrow issue calls', () => {
     })
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
-    await expect(issues.close('job-2', 7, 'completed', signal)).resolves.toBe('Closed #7 as completed.')
+    await expect(issues.close('job-2', 7, 'completed', 'Applied; confirmation page quoted.', signal)).resolves.toBe('Closed #7 as completed.')
+    expect(run.mock.calls.slice(-2).map(([, args]) => args.slice(0, 2))).toEqual([['issue', 'comment'], ['issue', 'close']])
     expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'close', '7', '-R', 'StevenLi-phoenix/jobapplication', '--reason', 'completed'], signal)
-    await expect(issues.close('job-1', 7, 'completed', signal)).rejects.toThrow(/not open with an approval, question, owner, upload or browser label/u)
-    await expect(issues.close('job-1', 0, 'completed', signal)).rejects.toThrow(/positive/u)
+    await expect(issues.close('job-1', 7, 'completed', 'Outcome recorded.', signal)).rejects.toThrow(/not open with an approval, question, owner, upload or browser label/u)
+    await expect(issues.close('job-1', 0, 'completed', 'Outcome recorded.', signal)).rejects.toThrow(/positive/u)
   })
 
   it('views one issue with its latest comments and lets the same Session comment on an open workflow item', async () => {
@@ -509,7 +526,7 @@ describe('narrow issue calls', () => {
     const signal = new AbortController().signal
     await expect(issues.list('job-1', 'pending', 'open', 25, signal)).rejects.toThrow(/jobtracker/)
     await expect(issues.create('job-1', 'question', 'company-role', 'Question', 'open file:///tmp/private', ASK, signal)).rejects.toThrow()
-    await expect(issues.close('job-1', 123, 'read ~/.dsh/.env', signal)).rejects.toThrow()
+    await expect(issues.close('job-1', 123, 'read ~/.dsh/.env', 'Outcome recorded.', signal)).rejects.toThrow()
     for (const limit of [0, 51, 2.5]) await expect(issues.list('job-1', 'approval', 'open', limit, signal)).rejects.toThrow(/1 through 50/u)
     expect(run).not.toHaveBeenCalled()
   })
@@ -526,7 +543,7 @@ describe('narrow issue calls', () => {
     await issues.list('job-1', 'approval', 'all', 10, signal)
     await issues.list('job-1', 'approval', 'all', 10, signal)
     // The live issue decides: the view answers open, so the close goes through.
-    await expect(issues.close('job-1', 7, 'completed', signal)).resolves.toBe('Closed #7 as completed.')
+    await expect(issues.close('job-1', 7, 'completed', 'Outcome recorded.', signal)).resolves.toBe('Closed #7 as completed.')
   })
 
   it('keeps eligible issues for the 512 most recent Sessions and the 250 most recent issues of each', async () => {
@@ -534,12 +551,12 @@ describe('narrow issue calls', () => {
     const issues = new IssueItems(listing([[open(7)]]))
     for (let session = 0; session <= 512; session += 1) await issues.list(`job-${session}`, 'approval', 'open', 10, signal)
     await issues.list('job-512', 'approval', 'open', 10, signal)
-    await expect(issues.close('job-0', 7, 'completed', signal)).resolves.toBe('Closed #7 as completed.')
-    await expect(issues.close('job-1', 7, 'completed', signal)).resolves.toBe('Closed #7 as completed.')
+    await expect(issues.close('job-0', 7, 'completed', 'Outcome recorded.', signal)).resolves.toBe('Closed #7 as completed.')
+    await expect(issues.close('job-1', 7, 'completed', 'Outcome recorded.', signal)).resolves.toBe('Closed #7 as completed.')
     const page = new IssueItems(listing([Array.from({ length: 251 }, (_, index) => open(index + 1))]))
     await page.list('job-1', 'approval', 'open', 50, signal)
-    await expect(page.close('job-1', 1, 'completed', signal)).resolves.toBe('Closed #1 as completed.')
-    await expect(page.close('job-1', 2, 'not planned', signal)).resolves.toBe('Closed #2 as not planned.')
+    await expect(page.close('job-1', 1, 'completed', 'Outcome recorded.', signal)).resolves.toBe('Closed #1 as completed.')
+    await expect(page.close('job-1', 2, 'not planned', 'Outcome recorded.', signal)).resolves.toBe('Closed #2 as not planned.')
   })
 
   it('does not make a viewed issue eligible unless it is open with a workflow label', async () => {
