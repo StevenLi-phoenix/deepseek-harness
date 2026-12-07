@@ -3925,6 +3925,7 @@ export class HeadlessBrowserSession {
   async #launchContext(): Promise<BrowserContext> {
     const display = this.#config.headless ? undefined : await this.#ensureDisplay()
     const timeZone = this.#config.timezone
+    const zone = timeZone === undefined ? {} : { timeZone }
     // Playwright adds `--no-sandbox` unless `chromiumSandbox` is true.
     const options: Record<string, unknown> = {
       headless: this.#config.headless,
@@ -3937,7 +3938,7 @@ export class HeadlessBrowserSession {
       ...timeZone === undefined ? {} : { timezoneId: timeZone },
       // One identity for the whole context: the launch settings, and later the
       // per-page overrides that keep the client hints in step with it.
-      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...timeZone === undefined ? {} : { timeZone } }) : {},
+      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...zone }) : {},
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
