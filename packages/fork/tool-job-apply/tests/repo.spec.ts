@@ -499,6 +499,38 @@ describe('present', () => {
   })
 })
 
+describe('job_repo read', () => {
+  it('answers a second whole read of an unchanged file from the one it already served, and a changed file afresh', async () => {
+    const ctx = new Context()
+    try {
+      await mountAgentLoopTestDependencies(ctx)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      const { agent } = await ctx.agents.create({
+        sessionId: SessionId('job-served'), agentOptions: { provider: 'mock', model: 'mock' },
+        setup: async (scope) => { await scope.plugin(JobTools, { root, mode: 'apply' }) },
+      })
+      const logs: string[] = []
+      ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
+      const read = async (args: Record<string, unknown>) => (await ctx.tools.execute({
+        agent, signal, calls: [{ type: 'tool-call', id: ToolCallId('job-repo-read'), name: 'job_repo', arguments: JSON.stringify({ operation: 'read', ...args }) }],
+      })).results[0]?.result
+      // Only a file long enough to be clipped by the byte limit is served again; a short one is cheap and always read.
+      const long = `${'x'.repeat(400)}\n`.repeat(400)
+      await writeFile(join(root, 'answers.md'), long)
+      const first = JSON.stringify(await read({ path: 'answers.md' }))
+      expect(first).toContain('Read truncated by the byte limit')
+      expect(JSON.stringify(await read({ path: 'answers.md' }))).toBe(first)
+      await writeFile(join(root, 'answers.md'), `${long}changed\n`)
+      expect(JSON.stringify(await read({ path: 'answers.md' }))).not.toBe(first)
+      // A window the model asked for is always read fresh, and serving again needs the second read to be whole too.
+      expect(await read({ path: 'answers.md', start: 1, limit: 2 })).toMatchObject({ isError: false })
+      expect(logs.filter(line => line.includes('served from this process'))).toHaveLength(1)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('job_repo tool', () => {
   it.each(['apply', 'inbox', 'lead'] as const)('exposes scoped edits in %s without widening runbook access', async (mode) => {
     const ctx = new Context()

@@ -1,0 +1,2 @@
+### Fixed
+- `job_repo` answers a second whole read of a file it already served, while size, modification and change time stay the same (2026-12-07): a worker re-reads `answers.md`, `SKILL.md` and `references/browser.md` whole after every compaction, and of 478 file reads in a day the 106 largest (about 4.6M prompt tokens of a 14.4M total) were one of those three served again with nothing changed. A read the model asked for as a window (start and limit) is always read fresh, and a changed file is read fresh as before.

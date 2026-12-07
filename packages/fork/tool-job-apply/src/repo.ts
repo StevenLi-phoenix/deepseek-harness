@@ -339,6 +339,23 @@ export class JobRepository {
   }
 
   /**
+   * Whether an allowlisted regular file changed since a read, as `size:mtime:ctime` of the exact file the read opens.
+   * @param path Slash-separated path relative to the repository root.
+   * @returns The stamp; reading the same file again without a change gives the same stamp.
+   */
+  async stamp(path: string): Promise<string> {
+    const parts = pathParts(path)
+    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const root = await this.#rootStat()
+    await this.#parents(parts, root)
+    const file = join(this.#root, path)
+    const found = await inspect(file)
+    if (!regularFile(found)) throw new Error('Repository file must be a regular file with no links.')
+    // The inode has a whole-second time resolution: a replacement's creation time differs every read.
+    return `${String(found.size)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`
+  }
+
+  /**
    * Finds the lines of one allowlisted file that contain a literal, case-insensitive query, so a long answers or
    * skill file can be consulted without reading it whole: the job lead re-read answers.md (22k characters) and the
    * skill (26k) after each compaction to look up one entry.
