@@ -36,6 +36,7 @@ import {
   type SessionDeps,
 } from '../src/session.ts'
 import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
+import { suggestionList, type SuggestionPlace } from '../src/select.ts'
 import { findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 import { visibleText } from '../src/visible-text.ts'
 
@@ -261,8 +262,8 @@ class FakePage {
   elementHandle(node: Element): ElementHandle<Element> {
     return {
       evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => this.run(fn, node, arg),
-      evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, node),
-      click: async (): Promise<void> => { this.clicked.push(node) },
+      evaluateHandle: async (fn: OnElement, arg?: unknown): Promise<JSHandle> => this.#coverHandle(fn, node, arg),
+      click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(node) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => {
@@ -303,7 +304,7 @@ class FakePage {
         && only().ownerDocument.defaultView === null
         ? { text: only().textContent, withheld: 0, unseen: false }
         : this.run(fn, only(), arg),
-      evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, only()),
+      evaluateHandle: async (fn: OnElement, arg?: unknown): Promise<JSHandle> => this.#coverHandle(fn, only(), arg),
       click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(only()) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(only(), value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${only().id}:${key}`) },
@@ -363,7 +364,11 @@ class FakePage {
     } as Partial<JSHandle> as JSHandle
   }
 
-  #coverHandle(fn: OnElement, node: Element): JSHandle {
+  #coverHandle(fn: OnElement, node: Element, arg?: unknown): JSHandle {
+    if (fn === suggestionList) {
+      const picked = suggestionList(node, arg as SuggestionPlace)
+      return this.#jsHandle(picked instanceof Element ? picked : null)
+    }
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
     if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
@@ -1608,6 +1613,124 @@ describe('SmartRecruiters experience title typing', () => {
     const { session, page, title, options } = await withTitle()
     suggestOnType(page, title, options, 'Engineer', 'Engineer')
     await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer')).rejects.toThrow(/did not retain the chosen experience title/u)
+    await session.close()
+  })
+
+  /** SmartRecruiters' nesting: the field in an `spl-input`'s shadow root, the listbox in that of the `spl-autocomplete` around it. */
+  async function withAutocomplete() {
+    document.body.innerHTML = '<div id="autocomplete"></div><button>Continue</button>'
+    const outer = element('#autocomplete').attachShadow({ mode: 'open' })
+    outer.innerHTML = '<div id="field"></div><div id="menu-spl-form-element_11" role="listbox"></div>'
+    const inner = outer.getElementById('field')!.attachShadow({ mode: 'open' })
+    inner.innerHTML = '<span id="label">Title</span><div class="c-spl-input-wrapper"><input id="spl-form-element_11" class="c-spl-input" type="text" '
+      + 'aria-autocomplete="both" aria-labelledby="label" aria-invalid="true" aria-controls="menu-spl-form-element_11"></div>'
+    const app = await withTab({}, 'https://careers.example.com/apply')
+    const title = inner.getElementById('spl-form-element_11') as HTMLInputElement
+    const menu = outer.getElementById('menu-spl-form-element_11')!
+    app.session.setAxResolver({ resolve: async () => app.page.elementHandle(title) })
+    /** List these entries (a custom one has the value SmartRecruiters gives the entry that offers the typed text) once text is typed. */
+    const list = (entries: readonly (readonly [string, boolean])[]): void => {
+      menu.replaceChildren(...entries.map(([label, custom]) => {
+        const entry = document.createElement('spl-select-option')
+        entry.setAttribute('value', custom ? '#spl-custom-option' : label)
+        entry.textContent = label
+        vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 300, height: 37 }))
+        return entry
+      }))
+    }
+    // A title typed and not chosen is dropped when the field loses focus; a chosen one stays.
+    let chosen = ''
+    vi.spyOn(app.page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key !== 'Tab') return
+      if (title.value !== chosen) { title.value = ''; title.setAttribute('aria-invalid', 'true') }
+      title.blur()
+    })
+    const original = app.page.clickWith.bind(app.page)
+    vi.spyOn(app.page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      const entry = app.page.clicked.at(-1)
+      if (entry?.localName === 'spl-select-option') { chosen = entry.textContent; title.value = chosen; title.setAttribute('aria-invalid', 'false') }
+    })
+    return { ...app, title, menu, list, refuse: () => { chosen = '' } }
+  }
+
+  it('chooses the entry that offers the typed title, which is what keeps it past the field losing focus', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true], ['Software Engineering Supervisor', false]])
+    })
+    const result = await session.fill({ axId: 'ax1' }, 'Software Engineer Intern')
+    expect(result.selected).toBe('Software Engineer Intern')
+    expect(title.value).toBe('Software Engineer Intern')
+    expect(page.clicked.at(-1)?.getAttribute('value')).toBe('#spl-custom-option')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', 'ax1', 'suggestion')
+    await session.close()
+  })
+
+  it('chooses the site\'s own entry of that title over the entry that offers the typed one', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true], ['Software Engineer', false]])
+    })
+    await session.fill({ axId: 'ax1' }, 'Software Engineer')
+    expect(page.clicked.at(-1)?.getAttribute('value')).toBe('Software Engineer')
+    await session.close()
+  })
+
+  it('types the résumé title when the site lists no entry for the typed one, and chooses the site\'s entry for it', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([['Software Engineering Supervisor', false], ['Engineer Intern', false]])
+    })
+    const result = await session.fill({ axId: 'ax1' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' })
+    expect(result.selected).toBe('Engineer Intern')
+    expect(title.value).toBe('Engineer Intern')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', 'ax1', 'résumé option')
+    await session.close()
+  })
+
+  it('does not report a title when no entry reads like it and none reads like the résumé title either', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([['Software Engineering Supervisor', false]])
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Application Engineer Intern')).rejects.toThrow(/did not retain the experience title/u)
+    await session.close()
+  })
+
+  it('does not report an entry the field rejects after it was clicked', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true]])
+    })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key === 'Tab') { title.value = ''; title.blur() }
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Software Engineer Intern')).rejects.toThrow(/did not retain the chosen experience title/u)
+    await session.close()
+  })
+
+  it('stops when the suggestions change between reading them and choosing one', async () => {
+    const { session, page, title, list, menu } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true]])
+      const entry = menu.firstElementChild!
+      const getAttribute = entry.getAttribute.bind(entry)
+      vi.spyOn(entry, 'getAttribute').mockImplementation((name) => {
+        const value = getAttribute(name)
+        // The page re-renders its list once the model has read it.
+        entry.textContent = 'Something else'
+        return value
+      })
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Software Engineer Intern')).rejects.toThrow(/the title suggestions changed while choosing/u)
+    expect(page.clicked.some(node => node.localName === 'spl-select-option')).toBe(false)
     await session.close()
   })
 

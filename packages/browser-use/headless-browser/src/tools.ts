@@ -1181,7 +1181,7 @@ export function registerBrowserTools(ctx: Context, deps: ToolDeps, register = re
       y: { type: 'number', description: 'Viewport y in CSS pixels; give with x and no selector.' },
       text: { type: 'string', required: true, description: 'Text written into the element; an empty string clears it. "true" or "false" sets a checkbox or radio. Without selector, axId, or x and y, the text goes in at the caret of the field that has the focus.' },
       enter: { type: 'boolean', description: 'Press Enter for a search box that lists its matches only on Enter. Leave it out elsewhere: Enter can submit a form. Verified date segments and experience titles do not use Enter.' },
-      resumeTitle: { type: 'string', description: 'Optional equivalent title from the résumé for the same experience. Used only if a SmartRecruiters title autocomplete has no suggestions and does not retain text on Tab; never guess a title.' },
+      resumeTitle: { type: 'string', description: 'Optional equivalent title from the résumé for the same experience. Used only if a SmartRecruiters title autocomplete lists no entry that reads like the text; never guess a title.' },
       allowOrigin: { type: 'boolean', description: 'Allow a move to another registrable domain; only after the owner agreed.' },
       tab: { type: 'string', description: 'Tab id to type in; the active tab when omitted.' },
     },
