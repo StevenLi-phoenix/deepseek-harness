@@ -175,7 +175,7 @@ describe('headless_browser_credential', () => {
     bench.written.length = 0
     bench.page.url = 'https://evil.example.net/login'
     expect(await bench.call('headless_browser_credential', { action: 'fill', selector: '#password' })).toEqual({
-      error: 'no saved password for evil.example.net; on the site\'s sign-up form use action create, or hand over if the account was made outside this browser',
+      error: 'no saved password for evil.example.net; on the site\'s sign-up form use action create; for an account made outside this browser run the site\'s forgot-password flow and use action create with replace: true on its new-password form',
     })
     expect(bench.written).toEqual([])
   })
