@@ -1165,6 +1165,12 @@
                 recorded once, in logs/dsh-capability-gaps.md and one GAP: line in your report listing the affected
                 rows, never as an owner issue, not found again on every row.
                 A queued row whose deadline will be missed is reported before it is missed, not after.
+                Every time you wake, whether or not workers are still running, start with the deadlines: job_issue
+                list every kind (approval, question, owner, upload, browser; each list puts issues with a due date
+                first, soonest first) and list the queued rows. Anything due within 48 hours that DSH can do itself
+                (an email confirmation, a reset, a form, a questionnaire), whatever its label, and that no running
+                worker holds gets a worker now, even beyond the usual number of workers; an item only the owner can
+                do that is due within 24 hours is an OWNER: line. Then the rest, soonest deadline first.
                 Each final answer is your complete current report, because the main agent sees only your newest answer
                 once your run goes quiet: the applications completed since your last report, open employer steps,
                 deadlines at risk, and rows stuck for more than one attempt, grouped by blocker with counts, so the
