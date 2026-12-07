@@ -153,8 +153,9 @@ function requeuedNotes(notes: string | undefined, requeue: Requeue): string | un
 }
 
 /**
+ * Whether a queued row's attempts hold it for the lead, which then picks the next approach.
  * @param attempts A queued row's attempt count.
- * @returns whether it holds the row for the lead: more than {@link WORKER_ATTEMPTS} attempts.
+ * @returns true past {@link WORKER_ATTEMPTS} attempts.
  */
 export function heldForLead(attempts: number): boolean {
   return attempts > WORKER_ATTEMPTS
