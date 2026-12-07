@@ -35,8 +35,10 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `profileDir` | `$DSH_HOME/data/headless-browser/profile` | Chromium profile 目录；cookie、登录状态和本地存储都在这里 |
-| `headless` | `true` | 不开窗口运行；`false` 需要已登录的桌面会话 |
-| `stealth` | `true` | 每个页面都报告一个 macOS Chrome 身份，让把「无头浏览器」认出来的站点正常返回页面 |
+| `headless` | `true` | 不开窗口运行；`false` 运行带窗口的浏览器，在没有 `DISPLAY` 的 Linux 主机上画进插件用 Xvfb 自己起的虚拟显示器（缺 Xvfb 时启动失败） |
+| `displayWidth`、`displayHeight` | `1920`、`1080` | 这个虚拟显示器的尺寸，也是页面读到的屏幕尺寸 |
+| `timezone` | 主机的时区 | 页面报告的 IANA 时区，例如时钟跑在 UTC 的主机写 `America/New_York` |
+| `stealth` | `true` | 以普通浏览器的方式启动（关掉自动化标志、保留 field trial、设好语言和时区）；macOS 上的无头浏览器还报告这台主机自己的 macOS Chrome 身份 |
 | `chromiumSandbox` | `false` | 让 Chromium 带自身沙箱运行（不加 `--no-sandbox`）；宿主必须允许无特权进程创建 user namespace（例如 seccomp 配置放开了 `clone`、`unshare`、`chroot` 的容器），否则 Chromium 起不来 |
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
@@ -105,11 +107,15 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 ### 读取拒绝无头浏览器的站点
 
-`stealth` 选项默认打开，让浏览器如实描述它本来是什么：一个 macOS arm64 的 Chrome，版本就是本包钉住的构建。不打开时 Playwright 的启动会在 `navigator.userAgentData.brands` 和 `navigator.userAgent` 里报 `HeadlessChrome`，让 `navigator.webdriver` 为 true，并发出与 user-agent 字符串不一致的 client hints。站点只要用其中任何一项做机器人检查，就会在内容起作用之前拒绝这个页面；而这些表面一致之后，同一台机器上的同一个 Chromium 就能拿到这个页面。
+站点的风险检查（Cloudflare Turnstile、hCaptcha、Akamai）拿浏览器去比同类机器上一个人用的浏览器。Playwright 启动的浏览器有三处与它不同：`navigator.webdriver` 为 true；Playwright 默认的 `--disable-field-trial-config` 开关去掉了每个 Chrome 构建都带的 field trial 配置；无头浏览器报 `HeadlessChrome`。第四处是报告的身份与底下的机器对不上：Linux 字体和软件 GPU 上报 macOS 字符串，或者纽约的地址配 UTC 时钟。
 
-它同时改三处。启动改用完整 Chromium 构建而不是 headless shell，并带上 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`。每个页面和每个子框架里都有一份文档起始脚本，替换 `navigator.userAgentData`（含 `getHighEntropyValues`）、`navigator.webdriver`、`navigator.plugins`、`navigator.languages`、`window.chrome`，以及 WebGL 的 vendor 与 renderer 字符串。每个页面还有一次 CDP `Emulation.setUserAgentOverride`，让 `Sec-CH-UA`、完整版本列表、架构、位数和平台版本跟同一个身份对上。新建的标签、站点自己打开的页面，以及从 profile 恢复的页面，都拿到这两半。
+`stealth` 选项默认打开，对每次启动修掉前两处：用完整 Chromium 构建而不是 headless shell，带 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`，去掉 Playwright 的 `--disable-field-trial-config`，并设好上下文的语言和时区（`timezone`，不设就用主机的）。第三处用 `headless: false`：浏览器带窗口运行，在没有 `DISPLAY` 的 Linux 主机上插件自己起一个 Xvfb 虚拟显示器（`displayWidth` x `displayHeight`，也是页面读到的屏幕），随浏览器一起停。带窗口的浏览器如实报告自己，什么都不用遮。
 
-它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留浏览器本来的表面。
+在 macOS 上，无头浏览器还报告这台主机自己的身份，一个 macOS arm64 的 Chrome，版本就是本包钉住的构建：每个页面和子框架里有一份文档起始脚本，替换 `navigator.userAgentData`（含 `getHighEntropyValues`）、`navigator.webdriver`、`navigator.plugins`、`navigator.languages`、`window.chrome`，以及 WebGL 的 vendor 与 renderer 字符串；每个页面还有一次 CDP `Emulation.setUserAgentOverride`，让 `Sec-CH-UA`、完整版本列表、架构、位数和平台版本与之一致。在其他主机上，无头浏览器保留自己的 `HeadlessChrome` 身份，不报另一个系统的身份。
+
+在 Linux 容器主机上从同一个地址实测：Workable 表单上的 Turnstile 只有窗口、field trial 和所在地时区三者都齐时才像人的 Chrome 那样不用点就通过；时钟是 UTC 时要求点一下，点了能过；带 macOS 身份或带 field trial 开关时，点了也失败；Tesla 招聘站对 macOS 身份和无头浏览器回「Access Denied」，对带窗口的浏览器正常返回页面。
+
+它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留 Playwright 原本的启动。
 
 ### 验证码
 
@@ -313,6 +319,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/tabs.ts`](src/tabs.ts) | 已打开标签页的 id、活动标签页、加载和导航状态，以及标签页上限 |
 | [`src/tab-store.ts`](src/tab-store.ts) | 私有标签页元数据、保留规则与启动时的核对 |
 | [`src/stealth.ts`](src/stealth.ts) | 身份：启动设置、文档起始脚本，以及每页的 client hints 覆盖 |
+| [`src/display.ts`](src/display.ts) | 在没有屏幕的 Linux 主机上，带窗口的浏览器画进去的 Xvfb 虚拟显示器 |
 | [`src/takeover.ts`](src/takeover.ts) | 持有者状态，以及 agent 动作被拒绝时的错误 |
 | [`src/input.ts`](src/input.ts) | 线路消息解码、CDP 命令映射、帧编码 |
 | [`src/live-view.ts`](src/live-view.ts) | screencast 分发与查看者记录 |

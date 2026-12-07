@@ -1,35 +1,36 @@
 /**
- * The identity every page of this browser presents: Chrome on macOS on Apple
- * silicon, reported the same way in JavaScript and on the wire.
+ * How this browser presents itself to the pages it opens, so a site's bot check sees the browser a person runs on
+ * this host and nothing that contradicts it.
  *
- * Why this exists. A Chromium that Playwright launches announces itself twice:
- * `navigator.userAgentData.brands` and `navigator.userAgent` say
- * `HeadlessChrome`, `navigator.webdriver` is true, and the product token does
- * not match the `Sec-CH-UA*` request headers. A site whose bot check keys on
- * any of those refuses the page — a refusal that says nothing about the request
- * itself or the address it came from, and that the same Chromium does not get
- * once the surface is aligned.
+ * Why this exists. A Chromium that Playwright launches differs from that browser in three places a risk check reads:
+ * `navigator.webdriver` is true, Playwright's default `--disable-field-trial-config` switch leaves out the field-trial
+ * configuration every Chrome runs with, and a headless browser announces `HeadlessChrome`. Measured on a Linux
+ * container host (README, "Reading sites that refuse a headless browser"): Cloudflare Turnstile on Workable failed
+ * after its checkbox was ticked until that switch was dropped, and passed without a click once the browser also kept
+ * the time zone of where it runs; a reported identity that disagrees with the machine underneath (macOS strings over Linux
+ * fonts and a software GPU) made Turnstile fail and Tesla's site answer "Access Denied" even with everything else
+ * right.
  *
- * What it changes, in both places the surface lives:
+ * What it changes, for every launch:
  *
- * - launch flags and context settings: the full Chromium build rather than the
- *   headless shell, `--disable-blink-features=AutomationControlled`, the
- *   `--lang` switch, the user-agent string, and the locale and time zone;
- * - a document-start script on every page and frame: `navigator.userAgentData`
- *   with `getHighEntropyValues`, `navigator.webdriver`, `navigator.plugins`,
- *   `navigator.languages`, `window.chrome`, and the WebGL vendor and renderer
- *   strings;
- * - a CDP `Emulation.setUserAgentOverride` per page, so the client hints the
- *   browser sends at navigation (`Sec-CH-UA`, the full version list,
- *   architecture, bitness, platform version) match that same identity.
+ * - launch flags and context settings: the full Chromium build rather than the headless shell,
+ *   `--disable-blink-features=AutomationControlled`, the `--lang` switch, Playwright's
+ *   `--disable-field-trial-config` left out, and the locale and time zone.
  *
- * What it does not do, deliberately: no invented font list, no certificate or
- * TLS spoofing, no challenge or CAPTCHA handling, and no change to what the
- * page's own content may contain. A site that still refuses the page is the
- * owner's to take over from the take-over view, which keeps working either way.
+ * Only a headless browser on macOS also reports a macOS Chrome identity, which is that host's own: the user-agent
+ * string, a document-start script on every page and frame (`navigator.userAgentData` with `getHighEntropyValues`,
+ * `navigator.webdriver`, `navigator.plugins`, `navigator.languages`, `window.chrome`, and the WebGL vendor and
+ * renderer strings), and a CDP `Emulation.setUserAgentOverride` per page, so the client hints the browser sends at
+ * navigation (`Sec-CH-UA`, the full version list, architecture, bitness, platform version) match that identity. A
+ * windowed browser reports itself as it is; on another host a headless browser does too, and a site that refuses
+ * headless browsers needs `headless: false`, which on a Linux host without a screen draws into a virtual display
+ * (`src/display.ts`).
  *
- * Scope: this is for reading pages the owner has a right to read with the
- * browser the owner already runs.
+ * What it does not do, deliberately: no invented font list, no identity of another operating system, no certificate
+ * or TLS spoofing, no challenge or CAPTCHA handling, and no change to what the page's own content may contain. A site
+ * that still refuses the page is the owner's to take over from the take-over view, which keeps working either way.
+ *
+ * Scope: this is for reading pages the owner has a right to read with the browser the owner already runs.
  *
  * @module @deepseek-ai/dsh-headless-browser/stealth
  */
@@ -66,6 +67,23 @@ export const STEALTH_LAUNCH_ARGS: readonly string[] = [
  * headless mode is the browser a person runs, not the separate headless shell.
  */
 export const STEALTH_CHANNEL = 'chromium'
+
+/**
+ * Playwright default switches the launch leaves out. `--disable-field-trial-config` runs Chromium without the
+ * field-trial configuration every Chrome build ships with; Turnstile failed every ticked checkbox until it was dropped.
+ */
+export const STEALTH_IGNORED_DEFAULT_ARGS: readonly string[] = ['--disable-field-trial-config']
+
+/**
+ * Whether the reported macOS identity applies: only to a headless browser on macOS, the host whose identity it is. A
+ * windowed browser already reports itself, and on another host the macOS strings would contradict the machine.
+ * @param headless - whether the browser runs headless.
+ * @param platform - the host platform.
+ * @returns true when the launch carries the user-agent string and every page gets the script and the override.
+ */
+export function identityApplies(headless: boolean, platform: NodeJS.Platform): boolean {
+  return headless && platform === 'darwin'
+}
 
 /** One entry of `navigator.userAgentData.brands`. */
 export interface UserAgentBrand {
@@ -111,12 +129,22 @@ export interface StealthLaunch {
   readonly channel: string
   /** Chromium command-line flags. */
   readonly args: string[]
-  /** User-agent string of the context, used before any page override lands. */
-  readonly userAgent: string
+  /** Playwright default switches left out of the command line. */
+  readonly ignoreDefaultArgs: string[]
+  /** User-agent string of the context, used before any page override lands; only when the identity applies. */
+  readonly userAgent?: string
   /** Context locale, which sets `Accept-Language` and `Intl`. */
   readonly locale: string
-  /** Context time zone, which sets `Date` and `Intl`. */
-  readonly timeZone: string
+  /** Context time zone (Playwright's `timezoneId`), which sets `Date` and `Intl`. */
+  readonly timezoneId: string
+}
+
+/** What one launch is, for {@link stealthLaunch}. */
+export interface StealthLaunchOptions {
+  /** Whether the reported identity applies; see {@link identityApplies}. */
+  readonly identity: boolean
+  /** IANA time zone the pages report; the host's own when absent. */
+  readonly timeZone?: string
 }
 
 /** Arguments of one `Emulation.setUserAgentOverride`. */
@@ -145,10 +173,10 @@ export interface UserAgentOverride {
 let identity: StealthIdentity | undefined
 
 /**
- * The identity this deployment presents: one coherent macOS arm64 Chrome of the
- * pinned build. The time zone is read from the host, so a page's clock agrees
- * with the machine's.
- * @returns the identity every page and context is given.
+ * The macOS identity a headless browser on a macOS host presents: one coherent
+ * macOS arm64 Chrome of the pinned build. The time zone is read from the host,
+ * so a page's clock agrees with the machine's.
+ * @returns the identity every page and context is given when {@link identityApplies}.
  */
 export function stealthIdentity(): StealthIdentity {
   identity ??= Object.freeze({
@@ -180,17 +208,19 @@ export function stealthIdentity(): StealthIdentity {
 }
 
 /**
- * The launch settings that reach the identity.
+ * The launch settings of one browser.
+ * @param options - whether the identity applies, and the time zone to report.
  * @param target - identity to launch; defaults to {@link stealthIdentity}.
- * @returns channel, flags, and the context settings that carry the identity.
+ * @returns channel, flags, the default switches left out, and the context settings.
  */
-export function stealthLaunch(target: StealthIdentity = stealthIdentity()): StealthLaunch {
+export function stealthLaunch(options: StealthLaunchOptions, target: StealthIdentity = stealthIdentity()): StealthLaunch {
   return {
     channel: STEALTH_CHANNEL,
     args: [...STEALTH_LAUNCH_ARGS],
-    userAgent: target.userAgent,
+    ignoreDefaultArgs: [...STEALTH_IGNORED_DEFAULT_ARGS],
+    ...options.identity ? { userAgent: target.userAgent } : {},
     locale: target.language,
-    timeZone: target.timeZone,
+    timezoneId: options.timeZone ?? target.timeZone,
   }
 }
 
