@@ -35,8 +35,10 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | Field | Default | Meaning |
 |---|---|---|
 | `profileDir` | `$DSH_HOME/data/headless-browser/profile` | Chromium profile directory; cookies, sign-ins, and local storage live here |
-| `headless` | `true` | Run without a window; `false` needs a logged-in desktop session |
-| `stealth` | `true` | Report a macOS Chrome identity on every page, so a site that refuses a browser announcing itself as headless answers normally |
+| `headless` | `true` | Run without a window; `false` runs the windowed browser, on a Linux host with no `DISPLAY` inside a virtual display the plugin starts with Xvfb (the launch fails when Xvfb is missing) |
+| `displayWidth`, `displayHeight` | `1920`, `1080` | Size of that virtual display, which is also the screen its pages read |
+| `timezone` | the host's | IANA time zone the pages report, such as `America/New_York` for a host whose clock runs in UTC |
+| `stealth` | `true` | Launch as an ordinary browser (automation flag off, field trials on, locale and time zone set); a headless browser on macOS also reports that host's macOS Chrome identity |
 | `chromiumSandbox` | `false` | Run Chromium with its own sandbox (no `--no-sandbox`); the host must let an unprivileged process create user namespaces, such as a container whose seccomp profile allows `clone`, `unshare`, and `chroot`, or Chromium does not start |
 | `sensitiveActions` | `true` | Refuse a target whose name or value matches the sensitive table; `false` lets it run and records the skip as a security event |
 | `screenReads` | `false` | Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a screenshot; a read or screenshot fails when the guard is missing or cannot screen the text |
@@ -105,11 +107,15 @@ An unset variable uses the platform cache (`~/Library/Caches/ms-playwright` on m
 
 ### Reading sites that refuse a headless browser
 
-The `stealth` option, on by default, makes the browser describe the Chromium it actually is: a macOS arm64 Chrome of the version this package pins. Playwright's launch otherwise announces `HeadlessChrome` in `navigator.userAgentData.brands` and `navigator.userAgent`, leaves `navigator.webdriver` true, and sends client hints that disagree with the user-agent string. A site whose bot check keys on any of those refuses the page before its content matters, and the same Chromium on the same machine gets that page once the surface is aligned.
+A site's risk check (Cloudflare Turnstile, hCaptcha, Akamai) compares the browser with the one a person runs on the same kind of machine. Three things about a browser Playwright launches differ from it: `navigator.webdriver` is true, Playwright's default `--disable-field-trial-config` switch leaves out the field-trial configuration every Chrome build runs with, and a headless browser announces `HeadlessChrome`. A reported identity that disagrees with the machine underneath is a fourth: macOS strings over Linux fonts and a software GPU, or a UTC clock on an address in New York.
 
-It changes three things together. The launch uses the full Chromium build rather than the headless shell, with `--disable-blink-features=AutomationControlled` and `--lang=en-US`. A document-start script in every page and frame replaces `navigator.userAgentData` (including `getHighEntropyValues`), `navigator.webdriver`, `navigator.plugins`, `navigator.languages`, `window.chrome`, and the WebGL vendor and renderer strings. A CDP `Emulation.setUserAgentOverride` per page keeps `Sec-CH-UA`, the full version list, architecture, bitness, and platform version in step with the same identity. A new tab, a page the site opens, and a page restored from the profile all get both halves.
+The `stealth` option, on by default, fixes the first two for every launch: the full Chromium build rather than the headless shell, `--disable-blink-features=AutomationControlled`, `--lang=en-US`, Playwright's `--disable-field-trial-config` left out, and the context locale and time zone (`timezone`, or the host's). Set `headless: false` for the third: the browser runs with a window, and on a Linux host with no `DISPLAY` the plugin starts its own Xvfb virtual display for it (`displayWidth` x `displayHeight`, also the screen its pages read) and stops it with the browser. A windowed browser reports itself as it is, so nothing covers it.
 
-It invents no font list, spoofs no certificate, and answers no challenge, and it leaves the page's content alone. A site that still refuses the page is the owner's to take over: the take-over page keeps working, and the challenge itself is where the owner takes it. Use this for reading pages the owner has a right to read. Set `stealth: false` to keep the browser's own surface.
+On macOS a headless browser also reports that host's identity, a macOS arm64 Chrome of the version this package pins: a document-start script in every page and frame replaces `navigator.userAgentData` (including `getHighEntropyValues`), `navigator.webdriver`, `navigator.plugins`, `navigator.languages`, `window.chrome`, and the WebGL vendor and renderer strings, and a CDP `Emulation.setUserAgentOverride` per page keeps `Sec-CH-UA`, the full version list, architecture, bitness, and platform version in step. On any other host a headless browser keeps its own `HeadlessChrome` identity rather than another system's.
+
+Measured on the Linux container host from one address: Turnstile on a Workable form passed without a click, as it does for a person's Chrome, only with the window, the field trials, and the location's time zone together; with a UTC clock it asked for a click and passed; with the macOS identity or with the field-trial switch it failed after the click; and Tesla's careers site answered "Access Denied" to the macOS identity and to a headless browser and served the page to the windowed one.
+
+It invents no font list, spoofs no certificate, and answers no challenge, and it leaves the page's content alone. A site that still refuses the page is the owner's to take over: the take-over page keeps working, and the challenge itself is where the owner takes it. Use this for reading pages the owner has a right to read. Set `stealth: false` to keep Playwright's launch as it is.
 
 ### CAPTCHAs
 
@@ -313,6 +319,7 @@ Two browser specs hold Claude in Chrome parity. `tests/cic-parity.browser.spec.t
 | [`src/tabs.ts`](src/tabs.ts) | Live tab ids, active tab, loading and navigation state, and the tab cap |
 | [`src/tab-store.ts`](src/tab-store.ts) | Private tab metadata, retention, and startup reconciliation |
 | [`src/stealth.ts`](src/stealth.ts) | The identity: launch settings, the document-start script, and the per-page client-hint override |
+| [`src/display.ts`](src/display.ts) | The Xvfb virtual display a windowed browser draws into on a Linux host with no screen |
 | [`src/takeover.ts`](src/takeover.ts) | Holder state and the refusal an agent action gets |
 | [`src/input.ts`](src/input.ts) | Wire decoding, CDP command mapping, frame encoding |
 | [`src/live-view.ts`](src/live-view.ts) | Screencast fan-out and viewer bookkeeping |

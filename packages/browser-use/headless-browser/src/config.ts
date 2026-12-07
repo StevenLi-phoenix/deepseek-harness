@@ -15,6 +15,9 @@ import { AUDIT_MODES, type AuditMode } from './settings.ts'
 /** Minutes a tab can go untouched before an idle sweep may close it. */
 export const DEFAULT_TAB_IDLE_MINUTES = 30
 
+/** Size of the virtual display a windowed browser gets when the composition names none: a common desktop monitor. */
+export const DEFAULT_DISPLAY_SIZE = { width: 1920, height: 1080 } as const
+
 /** Trusted deployment configuration for the scoped application browser. */
 export interface JobApplyConfig {
   /** Exact employer-facing PDF names mapped to trusted paths relative to the job clone. */
@@ -43,12 +46,31 @@ export interface Config {
    * @default $DSH_HOME/data/headless-browser/profile
    */
   profileDir: string
-  /** Run the browser without a visible window. @default true */
+  /**
+   * Run the browser without a window. Off, Chromium runs as the windowed browser a person uses; on a Linux host with
+   * no `DISPLAY` the plugin starts its own Xvfb virtual display for it (`src/display.ts`), and fails the launch when
+   * Xvfb is missing. A site that refuses headless browsers answers a windowed one normally.
+   * @default true
+   */
   headless: boolean
   /**
-   * Report a macOS Chrome identity on every page and every new tab, so a site
-   * that refuses a browser announcing itself as headless answers normally; see
-   * `src/stealth.ts`. Turn it off to keep the browser's own surface.
+   * Width of the virtual display a windowed browser draws into on a Linux host with no display, and of the screen its
+   * pages read. @default 1920
+   */
+  displayWidth?: number
+  /** Height of that virtual display and of the screen its pages read. @default 1080 */
+  displayHeight?: number
+  /**
+   * IANA time zone the pages report, such as `America/New_York`: the zone of where the machine is, for a host whose
+   * system clock runs in UTC. A browser whose zone disagrees with the location of its address is asked to prove
+   * itself more often. Absent, pages report the host's own zone.
+   */
+  timezone?: string
+  /**
+   * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
+   * `--disable-field-trial-config` left out, and the locale and time zone set; a headless browser on macOS also
+   * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
+   * keep Playwright's launch as it is.
    * @default true
    */
   stealth: boolean
@@ -224,6 +246,9 @@ export interface Config {
 export const Config: z<Config> = z.object({
   profileDir: z.string().default(dshPath('data', 'headless-browser', 'profile')),
   headless: z.boolean().default(true),
+  displayWidth: z.natural().min(320).default(DEFAULT_DISPLAY_SIZE.width),
+  displayHeight: z.natural().min(240).default(DEFAULT_DISPLAY_SIZE.height),
+  timezone: z.string(),
   stealth: z.boolean().default(true),
   chromiumSandbox: z.boolean().default(false),
   sensitiveActions: z.boolean().default(true),
