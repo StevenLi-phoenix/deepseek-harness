@@ -5,11 +5,12 @@ const REPO = 'StevenLi-phoenix/jobapplication'
 const LABELS = new Map([
   ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'], ['browser', 'real-browser'],
 ])
-/** Kinds that ask the owner to do or answer something, and so must say what, by when, how long it takes and where to go. */
+/** Kinds that ask the owner to do or answer something, and so open with what, by when, how long it takes and where to go. */
 const OWNER_KINDS: ReadonlySet<string> = new Set(['owner', 'question'])
 const USE_KINDS = 'approval, question, owner, upload or browser'
-/** Where a deadline's ET time and a mail link come from, for the refusals that name a missing field. */
-const FIELD_SOURCE = 'take it from the original mail body or the official page, not from memory'
+/** What an owner or question issue shows for a field the worker did not give and the call does not imply. */
+const TO_ADD = '待补'
+const NOT_STATED = '未写明'
 /** A site, CAPTCHA or tool block the owner cannot clear: a real-browser retry, not an owner task. */
 const BLOCK_PREFIX = /\bblocked\s*[:：]/iu
 const BLOCK_WORDS = new RegExp('\\b(?:h?captcha|recaptcha|turnstile|bot[- ]?(?:detection|wall)|access (?:is )?(?:denied|temporarily restricted)'
@@ -510,57 +511,63 @@ export interface OwnerAction {
 
 const DEADLINE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?: (?:[01]\d|2[0-3]):[0-5]\d)? ET$/u
 
-function ownerLink(value: string, field: string): string {
+/** A link the owner can open, or nothing when the value is not one. */
+function ownerLink(value: string | undefined): string | undefined {
+  if (value === undefined || value.length > 2048 || /[\s\\"'`<>\p{Cc}]/u.test(value)) return undefined
   const parsed = URL.parse(value)
-  if (value.length > 2048 || /[\s\\"'`<>\p{Cc}]/u.test(value) || (parsed?.protocol !== 'https:' && parsed?.protocol !== 'http:') || parsed.username !== '' || parsed.password !== '') {
-    throw new Error(`${field} must be one http(s) link the owner can open, without credentials or spaces.`)
-  }
-  return parsed.href
+  return (parsed?.protocol === 'https:' || parsed?.protocol === 'http:') && parsed.username === '' && parsed.password === '' ? parsed.href : undefined
+}
+
+/** The posting link a ref names, when it is one: the owner's way in when the worker gave no better. */
+function refLink(ref: string): string | undefined {
+  return /^https?:\/\//iu.test(ref) ? ownerLink(ref) : undefined
 }
 
 /**
  * The fixed opening of an owner or question issue: what to do, by when, how long it takes, where to click, and the
- * original mail. Each missing or malformed field is refused by name, with where to get it, so a worker cannot open an
- * issue the owner cannot act on from a phone.
- * @param kind - owner or question.
+ * original mail. The call is never refused for a missing field: what the call implies is filled in (the title for the
+ * action, the posting link for the entry, "未写明" for a deadline the worker did not state), and what it cannot imply is
+ * listed as 待补 so the worker adds it in a comment.
  * @param given - the fields the worker supplied.
- * @returns the opening block, one labelled line per field.
- * @throws Error - naming the first field that is missing or malformed and where to take it from.
+ * @param title - the issue title, which says what is asked when no action is given.
+ * @param ref - the dedup reference, a posting link when it is one.
+ * @returns the five-line block, what was filled in from the call, and the fields still to add.
  */
-function ownerOpening(kind: string, given: OwnerAction): string {
-  const { action, deadline, expectedMinutes, entryUrl, sourceMailUrl } = given
-  if (action === undefined) ownerNeeds(kind, 'action', 'one sentence on what the owner must do or answer')
-  if (deadline === undefined) ownerNeeds(kind, 'deadline', `the deadline as YYYY-MM-DD HH:MM ET (the time may be left out), or the word none when nothing is due; ${FIELD_SOURCE}`)
-  if (expectedMinutes === undefined) ownerNeeds(kind, 'expected_minutes', 'whole minutes the owner\u2019s part takes, from 1 through 480')
-  if (entryUrl === undefined) ownerNeeds(kind, 'entry_url', `the link the owner opens to do it (the application, the portal or the mail's action page); ${FIELD_SOURCE}`)
-  if (sourceMailUrl === undefined) ownerNeeds(kind, 'source_mail_url', `the original mail's Gmail link, or the word none when no mail started this; ${FIELD_SOURCE}`)
-  const due = deadline.trim()
-  if (due !== 'none' && !DEADLINE.test(due)) ownerNeeds(kind, 'a valid deadline', `${JSON.stringify(due)} is neither none nor YYYY-MM-DD HH:MM ET; ${FIELD_SOURCE}`)
-  if (!Number.isSafeInteger(expectedMinutes) || expectedMinutes < 1 || expectedMinutes > 480) ownerNeeds(kind, 'a valid expected_minutes', 'a whole number of minutes from 1 through 480')
-  const mail = sourceMailUrl.trim()
-  const source = mail === 'none' ? 'none' : ownerLink(mail, 'source_mail_url')
-  return [`**Do:** ${validateText(action, 'action', 240)}`, `**By:** ${due}`, `**Time:** about ${expectedMinutes} min`, `**Open:** ${ownerLink(entryUrl, 'entry_url')}`, `**Source mail:** ${source}`].join('\n')
+function ownerOpening(given: OwnerAction, title: string, ref: string): { block: string; filled: string[]; missing: string[] } {
+  const filled: string[] = []
+  const missing: string[] = []
+  const action = given.action === undefined ? undefined : validateText(given.action, 'action', 240)
+  if (action === undefined) filled.push('action from the title')
+  const due = given.deadline?.trim()
+  const deadline = due === 'none' || (due !== undefined && DEADLINE.test(due)) ? due : NOT_STATED
+  if (deadline === NOT_STATED) missing.push('deadline')
+  const asked = given.expectedMinutes
+  const minutes = asked !== undefined && Number.isSafeInteger(asked) && asked >= 1 && asked <= 480 ? asked : undefined
+  if (minutes === undefined) missing.push('expected_minutes')
+  const stated = ownerLink(given.entryUrl)
+  const entry = stated ?? refLink(ref)
+  if (stated === undefined && entry !== undefined) filled.push('entry_url from the posting link')
+  if (entry === undefined) missing.push('entry_url')
+  const mail = given.sourceMailUrl?.trim()
+  const source = mail === 'none' ? 'none' : ownerLink(mail)
+  if (source === undefined) missing.push('source_mail_url')
+  const block = [
+    `**Do:** ${action ?? title}`, `**By:** ${deadline}`, `**Time:** ${minutes === undefined ? TO_ADD : `about ${minutes} min`}`,
+    `**Open:** ${entry ?? TO_ADD}`, `**Source mail:** ${source ?? TO_ADD}`,
+  ].join('\n')
+  return { block, filled, missing }
 }
 
-function ownerNeeds(kind: string, field: string, how: string): never {
-  throw new Error(`A ${kind} issue asks the owner to act, so it needs ${field}: ${how}. Nothing was created.`)
+/** Whether an owner or question issue is really a site, CAPTCHA or tool block, which asks the owner nothing. */
+function readsAsBlock(fields: { readonly title: string; readonly text: string; readonly action?: string | undefined }): boolean {
+  return BLOCK_PREFIX.test(fields.title) || BLOCK_PREFIX.test(fields.text) || BLOCK_WORDS.test(fields.title) || BLOCK_WORDS.test(fields.action ?? '')
 }
 
-/**
- * Refuse content that is a site, CAPTCHA or tool block under a kind that assigns the owner: such a block asks nothing
- * of the owner, so it goes to the real browser's queue.
- * @param kind - the kind the worker chose.
- * @param fields - the title, body and action the worker wrote.
- * @throws Error - naming the kind to use instead.
- */
-function refuseBlock(kind: string, fields: { readonly title: string; readonly text: string; readonly action?: string | undefined }): void {
-  if (kind === 'browser') return
-  const marked = BLOCK_PREFIX.test(fields.title) || BLOCK_PREFIX.test(fields.text)
-  const worded = OWNER_KINDS.has(kind) && (BLOCK_WORDS.test(fields.title) || BLOCK_WORDS.test(fields.action ?? ''))
-  if (marked || worded) {
-    throw new Error(`This reads as a site, CAPTCHA or tool block, which asks the owner nothing, so a ${kind} issue (assigned to the owner) is the wrong kind. `
-      + 'Use kind browser for a block a real browser may clear (it is not assigned to the owner), or report the block in your final answer and the jobtracker note. Nothing was created.')
-  }
+/** `text` cut at a character boundary so that `prefix` and it together stay within `max` UTF-8 bytes. */
+function fit(prefix: string, text: string, max: number): string {
+  const characters = Array.from(text)
+  while (Buffer.byteLength(prefix + characters.join('')) > max) characters.pop()
+  return prefix + characters.join('')
 }
 
 /** Fixed issue commands for one repository; a Session can only close an item from its own open list. */
@@ -719,43 +726,57 @@ export class IssueItems {
   }
 
   /**
-   * Create a workflow issue unless the posting already has an open one of that kind. The open issue it refuses for, or
-   * the one it creates, becomes eligible for a comment or close in this Session.
+   * Create a workflow issue, correcting rather than refusing: an owner or question issue opens with the five fixed lines
+   * (what the call implies is filled in, the rest marked 待补); one that is really a site, CAPTCHA or tool block is filed
+   * as `browser` and not assigned to the owner; and a posting that already has an open issue of that kind (owner and
+   * question count as one) gets the content as a comment on it instead of a second issue. The issue it creates or
+   * comments on becomes eligible for a comment or close in this Session.
    * @param session - trusted identity of the calling Session; its eligible-item set is updated.
    * @param kind - workflow kind: approval, question, owner, upload or browser.
    * @param ref - dedup reference: a lowercase slug of at most 80 characters, or a posting URL; it forms the workflow key with the kind.
    * @param title - issue title, validated to at most 200 characters.
    * @param text - issue body, validated to at most 1500 characters; the workflow key is appended to it.
-   * @param owner - for owner and question: what to do, by when, how long it takes, where to go, and the source mail; they open the body.
+   * @param owner - for owner and question: what to do, by when, how long it takes, where to go, and the source mail.
    * @param signal - cancellation of the GitHub commands.
-   * @returns `closed <number>` when the key already has a closed issue, otherwise `created <number>`.
-   * @throws Error - when an argument is invalid, an owner or question issue lacks a field, the content is a site, CAPTCHA or
-   *   tool block under an owner-assigning kind, an open issue already covers it (the message names its number), or GitHub
-   *   does not return the expected issue URL.
+   * @returns `created <number>`, `created <number> as browser`, `open <number>` when the content went to the open issue as a
+   *   comment, or `closed <number>` when the key only has a closed issue; each correction is explained on the lines after.
+   * @throws Error - when an argument is invalid or GitHub does not return the expected issue URL.
    */
   async create(
     session: string, kind: string, ref: string, title: string, text: string, owner: OwnerAction, signal: AbortSignal,
   ): Promise<string> {
-    const label = labelOf(kind)
-    const marker = issueMarker(kind, ref)
+    labelOf(kind)
     const safeTitle = validateText(title, 'title', 200)
     const safeText = validateText(text, 'text', 1500)
-    refuseBlock(kind, { title: safeTitle, text: safeText, action: owner.action })
-    const opening = OWNER_KINDS.has(kind) ? `${ownerOpening(kind, owner)}\n\n` : ''
+    const notes: string[] = []
+    let filed = kind
+    if (OWNER_KINDS.has(kind) && readsAsBlock({ title: safeTitle, text: safeText, action: owner.action })) {
+      filed = 'browser'
+      notes.push(`It reads as a site, CAPTCHA or tool block, which asks the owner nothing, so it was filed as browser (not assigned to the owner) instead of ${kind}.`)
+    }
+    const label = labelOf(filed)
+    const marker = issueMarker(filed, ref)
     // An owner and a question issue for one posting ask the owner the same way, so either one covers the other.
-    const covering = OWNER_KINDS.has(kind) ? [...OWNER_KINDS] : [kind]
+    const covering = OWNER_KINDS.has(filed) ? [...OWNER_KINDS] : [filed]
     let closed: { number: number; state: string } | undefined
     for (const other of covering) {
-      const existing = await this.#existing(other === kind ? marker : issueMarker(other, ref), labelOf(other), signal)
+      const existing = await this.#existing(other === filed ? marker : issueMarker(other, ref), labelOf(other), signal)
       if (existing === undefined) continue
-      if (existing.state === 'OPEN') {
-        this.#vouch(session, existing, labelOf(other))
-        throw new Error(`Issue #${existing.number} is already open for this posting (${other}). Nothing was created; comment on #${existing.number} instead (job_issue comment with number ${existing.number}).`)
-      }
-      closed ??= existing
+      if (existing.state !== 'OPEN') { closed ??= existing; continue }
+      this.#vouch(session, existing, labelOf(other))
+      const comment = validateText(fit('🤖 Same request again: ', `${safeTitle}: ${safeText}`, 1500), 'text', 1500)
+      await this.run('gh', ['issue', 'comment', String(existing.number), '-R', REPO, `--body=${comment}`], signal)
+      return [`open ${existing.number}`, `#${existing.number} is already open for this posting (${other}), so this was added to it as a comment and no new issue was created.`].join('\n')
     }
     if (closed !== undefined) return `closed ${closed.number}`
-    const assignee = kind === 'browser' ? [] : ['--assignee', '@me']
+    let opening = ''
+    if (OWNER_KINDS.has(filed)) {
+      const { block, filled, missing } = ownerOpening(owner, safeTitle, ref)
+      opening = `${block}\n\n`
+      if (filled.length > 0) notes.push(`Filled in from the call: ${filled.join(', ')}.`)
+      if (missing.length > 0) notes.push(`Marked ${TO_ADD} in the issue: ${missing.join(', ')}. Add a comment on it with them (job_issue comment).`)
+    }
+    const assignee = filed === 'browser' ? [] : ['--assignee', '@me']
     const body = `${opening}${safeText}\n\n${marker}`
     const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${body}`, '--label', label, ...assignee], signal)
     const url = output.trim()
@@ -767,7 +788,7 @@ export class IssueItems {
     makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
     this.#vouch(session, { number, state: 'OPEN' }, label)
-    return `created ${number}`
+    return [`created ${number}${filed === kind ? '' : ` as ${filed}`}`, ...notes].join('\n')
   }
 }
 

@@ -482,13 +482,13 @@ describe('job_issue tool', () => {
     expect(processes.calls).toEqual([])
   })
 
-  it('refuses an owner issue that lacks its fields, and a block filed as an owner issue, before running gh', async () => {
+  it('completes an owner issue that lacks fields, and files a block as a browser issue, instead of refusing', async () => {
+    processes.answer = async ({ args }) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/9\n'
     const { call } = await mount('inbox')
-    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'company-role', title: 'Sign the form', text: 'Details', ...ASK, entry_url: '' }))
-      .toMatchObject(failure(/^A owner issue asks the owner to act, so it needs entry_url: /u))
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details' }))
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9\nFilled in from the call: action from the title, entry_url from the posting link.\nMarked 待补 in the issue: deadline, expected_minutes, source_mail_url.') as string })
     expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
-      .toMatchObject(failure(/kind browser/u))
-    expect(processes.calls).toEqual([])
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9 as browser') as string })
   })
 
   it('requires a calling Session', async () => {
