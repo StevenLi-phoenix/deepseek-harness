@@ -59,16 +59,36 @@ export class TrackerHttpError extends Error {
    * @param status HTTP status of the answer.
    * @param retryAfter The answer's Retry-After header, if any.
    * @param write Whether the request was a write.
+   * @param update Whether the request updated a row by its id.
    */
-  constructor(status: number, retryAfter: string | null, write: boolean) {
-    const wait = retryAfter !== null && /^\d{1,6}$/u.test(retryAfter.trim()) ? `; it says to retry after ${retryAfter.trim()} s` : ''
-    super(status === 429
-      ? `Jobtracker is at its request limit (HTTP 429)${wait}. Every job worker shares that limit, so do not retry in a loop: `
-        + `go on with steps that need no tracker call, then try once more${write ? '; the write did not land.' : '.'}`
-      : `Jobtracker returned an unsuccessful HTTP response (${status})${write ? '; do not assume the write landed.' : '.'}`)
+  constructor(status: number, retryAfter: string | null, write: boolean, update = false) {
+    super(trackerRefusal(status, retryAfter, write, update))
     this.status = status
   }
 }
+
+/**
+ * What a worker reads when jobtracker refuses a request.
+ * @param status HTTP status of the answer.
+ * @param retryAfter The answer's Retry-After header, if any.
+ * @param write Whether the request was a write.
+ * @param update Whether the request updated a row by its id.
+ * @returns the message.
+ */
+function trackerRefusal(status: number, retryAfter: string | null, write: boolean, update: boolean): string {
+  if (status === 429) {
+    const wait = retryAfter !== null && /^\d{1,6}$/u.test(retryAfter.trim()) ? `; it says to retry after ${retryAfter.trim()} s` : ''
+    return `Jobtracker is at its request limit (HTTP 429)${wait}. Every job worker shares that limit, so do not retry in a loop: `
+      + `go on with steps that need no tracker call, then try once more${write ? '; the write did not land.' : '.'}`
+  }
+  // An update names a row that does not exist (an id from another listing, or mistyped): the lead retried one twice.
+  if (status === 404 && update) {
+    return 'Jobtracker has no row with that id (HTTP 404); the write did not land. List with company and role (or ids) to find the'
+      + ' row\u2019s id and update that one; do not append a second row for a posting the tracker already has.'
+  }
+  return `Jobtracker returned an unsuccessful HTTP response (${status})${write ? '; do not assume the write landed.' : '.'}`
+}
+
 const TRACKING_PARAM = /^(?:utm_.*|gh_src|ref|src|source|lever-source|lever-origin|trk|trackingid|refid)$/iu
 
 /** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes. */
@@ -129,7 +149,7 @@ function requeuedNotes(notes: string | undefined, requeue: Requeue): string | un
     throw new Error('The note repeats what the row already records, so this write would leave no trace. Say what is different now (the condition that changed, or the other approach you tried), or report the row in your final answer for the lead to escalate or close.')
   }
   if (requeue.countsAttempt && prior >= WORKER_ATTEMPTS) {
-    throw new Error(`This row already failed ${prior} attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).`)
+    throw new Error(`This row already failed ${prior} attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it). When the posting has an open workflow issue, also comment the outcome there (job_issue find with its kind and the posting URL, then comment).`)
   }
   const attempt = prior + (requeue.countsAttempt ? 1 : 0)
   return notes === undefined || attempt === 0 ? notes : `[attempt ${attempt}] ${notes}`
@@ -429,7 +449,7 @@ async function callTracker(
     })
     if (response.status === 200) return (await trackerResponse(response, limit)).replaceAll(token, '[redacted]')
     await response.body?.cancel()
-    refused = new TrackerHttpError(response.status, response.headers.get('retry-after'), write)
+    refused = new TrackerHttpError(response.status, response.headers.get('retry-after'), write, endpoint === 'update_application')
   } catch (error) {
     // Fetch errors can retain the entire request, including the authorization header, so only our own messages pass.
     signal.throwIfAborted()
@@ -543,7 +563,10 @@ export class IssueItems {
 
   async #listedOpen(session: string, number: number, signal: AbortSignal): Promise<void> {
     const label = this.#listed.get(session)?.get(number)
-    if (label === undefined) throw new Error('List this workflow’s open issues in this Session before changing one.')
+    if (label === undefined) {
+      throw new Error('View this issue (operation view with its number), find it by its posting URL (operation find), or list its kind in'
+        + ' this Session before commenting on or closing it; only an open approval, question, owner or upload issue takes a comment.')
+    }
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
     if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => item.name === label)) throw new Error('Issue is no longer open with that workflow label.')
@@ -567,7 +590,60 @@ export class IssueItems {
   }
 
   /**
-   * Create a workflow issue unless GitHub already reports the same workflow key.
+   * Find the workflow issue a kind and posting already have, without creating one; an open one becomes eligible for a
+   * comment or close in this Session.
+   * @param session - trusted identity of the calling Session; its eligible-item set is updated.
+   * @param kind - workflow kind: approval, question, owner or upload.
+   * @param ref - dedup reference: a lowercase slug or a posting URL, as `create` takes it.
+   * @param signal - cancellation of the GitHub commands.
+   * @returns `open <number>` or `closed <number>`, or `none` when the key has no issue.
+   * @throws Error - when an argument is invalid or GitHub returns an unexpected issue.
+   */
+  async find(session: string, kind: string, ref: string, signal: AbortSignal): Promise<string> {
+    const label = labelOf(kind)
+    const found = await this.#existing(issueMarker(kind, ref), label, signal)
+    if (found === undefined) return 'none'
+    this.#vouch(session, found, label)
+    return `${found.state.toLowerCase()} ${found.number}`
+  }
+
+  /**
+   * The issue GitHub reports for a workflow key, or the one this process created for it while the list catches up.
+   * @param marker - the workflow key's body marker.
+   * @param label - the workflow label.
+   * @param signal - cancellation of the GitHub commands.
+   * @returns the issue's number and state, or undefined when the key has none.
+   */
+  async #existing(marker: string, label: string, signal: AbortSignal): Promise<{ number: number; state: string } | undefined> {
+    // Only base64 characters are inserted into jq source; the decoded value is used solely as a string.
+    const encoded = Buffer.from(marker).toString('base64')
+    const filter = `[.[] | select(.body | split("\\n") | index("${encoded}" | @base64d)) | {number,state}] | sort_by(.state != "OPEN") | .[:1]`
+    const found = await this.run('gh', ['issue', 'list', '-R', REPO, '--label', label, '--state', 'all', '--limit', '2000', '--json', 'number,state,body', '--jq', filter], signal)
+    const [existing] = ISSUE_ID.array().max(1).parse(JSON.parse(found))
+    if (existing !== undefined) return existing
+    // Cover the GitHub list's visibility lag without reading a worktree journal.
+    const recent = this.#recent.get(marker)
+    if (recent === undefined) return undefined
+    const current = await this.run('gh', ['issue', 'view', String(recent), '-R', REPO, '--json', 'number,state'], signal)
+    const issue = ISSUE_ID.parse(JSON.parse(current))
+    if (issue.number !== recent) throw new Error('GitHub returned an unexpected issue number.')
+    return issue
+  }
+
+  /** Make an open issue eligible for a comment or close in one Session. */
+  #vouch(session: string, issue: { readonly number: number; readonly state: string }, label: string): void {
+    if (issue.state !== 'OPEN') return
+    const allowed = this.#listed.get(session) ?? new Map<number, string>()
+    if (!this.#listed.has(session)) makeRoom(this.#listed, 512)
+    this.#listed.set(session, allowed)
+    makeRoom(allowed, 250)
+    allowed.set(issue.number, label)
+  }
+
+  /**
+   * Create a workflow issue unless GitHub already reports the same workflow key. The open issue it returns or creates
+   * becomes eligible for a comment or close in this Session.
+   * @param session - trusted identity of the calling Session; its eligible-item set is updated.
    * @param kind - workflow kind: approval, question, owner or upload.
    * @param ref - dedup reference: a lowercase slug of at most 80 characters, or a posting URL; it forms the workflow key with the kind.
    * @param title - issue title, validated to at most 200 characters.
@@ -576,24 +652,15 @@ export class IssueItems {
    * @returns `open <number>` or `closed <number>` when the key already has an issue, otherwise `created <number>`.
    * @throws Error - when an argument is invalid or GitHub does not return the expected issue URL.
    */
-  async create(kind: string, ref: string, title: string, text: string, signal: AbortSignal): Promise<string> {
+  async create(session: string, kind: string, ref: string, title: string, text: string, signal: AbortSignal): Promise<string> {
     const label = labelOf(kind)
     const marker = issueMarker(kind, ref)
     const safeTitle = validateText(title, 'title', 200)
     const safeBody = validateText(text, 'text', 1500)
-    // Only base64 characters are inserted into jq source; the decoded value is used solely as a string.
-    const encoded = Buffer.from(marker).toString('base64')
-    const filter = `[.[] | select(.body | split("\\n") | index("${encoded}" | @base64d)) | {number,state}] | sort_by(.state != "OPEN") | .[:1]`
-    const found = await this.run('gh', ['issue', 'list', '-R', REPO, '--label', label, '--state', 'all', '--limit', '2000', '--json', 'number,state,body', '--jq', filter], signal)
-    const [existing] = ISSUE_ID.array().max(1).parse(JSON.parse(found))
-    if (existing !== undefined) return `${existing.state.toLowerCase()} ${existing.number}`
-    // Cover the GitHub list's visibility lag without reading a worktree journal.
-    const recent = this.#recent.get(marker)
-    if (recent !== undefined) {
-      const current = await this.run('gh', ['issue', 'view', String(recent), '-R', REPO, '--json', 'number,state'], signal)
-      const issue = ISSUE_ID.parse(JSON.parse(current))
-      if (issue.number !== recent) throw new Error('GitHub returned an unexpected issue number.')
-      return `${issue.state.toLowerCase()} ${issue.number}`
+    const existing = await this.#existing(marker, label, signal)
+    if (existing !== undefined) {
+      this.#vouch(session, existing, label)
+      return `${existing.state.toLowerCase()} ${existing.number}`
     }
     const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${safeBody}\n\n${marker}`, '--label', label, '--assignee', '@me'], signal)
     const url = output.trim()
@@ -604,6 +671,7 @@ export class IssueItems {
     }
     makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
+    this.#vouch(session, { number, state: 'OPEN' }, label)
     return `created ${number}`
   }
 }

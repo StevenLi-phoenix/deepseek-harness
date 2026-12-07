@@ -1,10 +1,11 @@
 /**
- * The job browser's screenshot store: each Session sees only its own images,
- * and the oldest images go once the count or total size passes its limit.
+ * The job browser's screenshot store: each Session sees only its own images, an identifier reads the same with or without
+ * its `.png` suffix, each Session keeps its own sixteen newest images, and the oldest images of any Session go once the
+ * total size passes its limit.
  */
 
 import { describe, expect, it } from 'vitest'
-import { JobSnapshots } from '../src/job-snapshots.ts'
+import { JobSnapshots, MAX_SESSION_SNAPSHOTS, MAX_SNAPSHOT_BYTES } from '../src/job-snapshots.ts'
 
 const MB = 1024 * 1024
 
@@ -20,19 +21,39 @@ describe('the job snapshot store', () => {
     expect(snapshots.get('worker', id)).toBeUndefined()
   })
 
-  it('drops the oldest image past sixteen', () => {
+  it('reads an identifier without its .png suffix or with whitespace around it, as models write it', () => {
     const snapshots = new JobSnapshots()
-    const ids = Array.from({ length: 17 }, (_, n) => snapshots.add('worker', Buffer.from([n])))
-    expect(snapshots.get('worker', ids[0] ?? '')).toBeUndefined()
-    expect(ids.slice(1).every(id => snapshots.get('worker', id) !== undefined)).toBe(true)
+    const image = Buffer.from('png')
+    const id = snapshots.add('worker', image)
+    expect(snapshots.get('worker', id.slice(0, -'.png'.length))).toBe(image)
+    expect(snapshots.get('worker', ` ${id}\n`)).toBe(image)
+    expect(snapshots.get('worker', id.replace('job-snapshot:', ''))).toBeUndefined()
+    expect(snapshots.get('worker', '/tmp/page.png')).toBeUndefined()
   })
 
-  it('drops the oldest images past 32 MB in total', () => {
+  it('keeps each Session\'s sixteen newest images, whatever other Sessions capture', () => {
     const snapshots = new JobSnapshots()
-    const first = snapshots.add('worker', Buffer.alloc(20 * MB))
-    const second = snapshots.add('worker', Buffer.alloc(20 * MB))
-    expect(snapshots.get('worker', first)).toBeUndefined()
-    expect(snapshots.get('worker', second)?.length).toBe(20 * MB)
+    const early = snapshots.add('lead', Buffer.from('lead'))
+    const mine = snapshots.add('worker', Buffer.from('first'))
+    const others = Array.from({ length: 40 }, (_, n) => snapshots.add(`lane-${String(n % 4)}`, Buffer.from([n])))
+    expect(snapshots.get('worker', mine)?.toString()).toBe('first')
+    // Each other lane kept its own newest sixteen of its ten.
+    expect(others.every((id, n) => snapshots.get(`lane-${String(n % 4)}`, id) !== undefined)).toBe(true)
+    const later = Array.from({ length: MAX_SESSION_SNAPSHOTS }, (_, n) => snapshots.add('worker', Buffer.from([n])))
+    expect(snapshots.get('worker', mine)).toBeUndefined()
+    expect(snapshots.get('lead', early)?.toString()).toBe('lead')
+    expect(later.every(id => snapshots.get('worker', id) !== undefined)).toBe(true)
+  })
+
+  it('drops the oldest images of any Session past the total size', () => {
+    const snapshots = new JobSnapshots()
+    const first = snapshots.add('a', Buffer.alloc(30 * MB))
+    const second = snapshots.add('b', Buffer.alloc(30 * MB))
+    expect(MAX_SNAPSHOT_BYTES).toBe(64 * MB)
+    const third = snapshots.add('c', Buffer.alloc(30 * MB))
+    expect(snapshots.get('a', first)).toBeUndefined()
+    expect(snapshots.get('b', second)?.length).toBe(30 * MB)
+    expect(snapshots.get('c', third)?.length).toBe(30 * MB)
   })
 
   it('refuses one image larger than 32 MB', () => {
