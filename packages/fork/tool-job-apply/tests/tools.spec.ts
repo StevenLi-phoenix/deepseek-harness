@@ -322,11 +322,11 @@ describe('jobtracker tool', () => {
     expect(await call('jobtracker', { operation: 'update', id: 'not-a-uuid', note: 'Bad id.' })).toMatchObject(failure(/^Tracker writes require/u))
   })
 
-  it('requires company, role, URL and status when no stored row supplies them', async () => {
+  it('says an update names no row when the tracker has none with its id, and requires the fields an append lacks', async () => {
     const request = tracker()
     const { call } = await mount('inbox')
     expect(await call('jobtracker', { operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042', company: 'Example Corp' }))
-      .toMatchObject(failure('Tracker writes require company, role, URL and status (an update may omit those its stored row has).'))
+      .toMatchObject(failure('No jobtracker row has that id. List with company and role (or ids) to find the row\u2019s id and update that one.'))
     expect(request).toHaveBeenCalledTimes(1)
     expect(await call('jobtracker', { operation: 'append', company: 'Example Corp', role: 'Engineer', status: 'queued' }))
       .toMatchObject(failure(/^Tracker writes require/u))
@@ -421,7 +421,7 @@ describe('jobtracker attempts on a queued row', () => {
     expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account locked again after the reset link expired.' })).toMatchObject({ isError: false })
     const third = await mount('apply')
     expect(await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' }))
-      .toMatchObject(failure('This row already failed 2 attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).'))
+      .toMatchObject(failure('This row already failed 2 attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it). When the posting has an open workflow issue, also comment the outcome there (job_issue find with its kind and the posting URL, then comment).'))
     // A worker that finishes the row is never refused.
     expect(await third.call('jobtracker', { operation: 'update', id, status: 'applied', date_applied: '2026-12-05', note: 'Submitted; confirmation page quoted.' })).toMatchObject({ isError: false })
     expect(t.writes.at(-1)).toMatchObject({ status: 'applied', notes: 'Submitted; confirmation page quoted.' })
@@ -466,14 +466,16 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
     expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8' })
+    expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
+      .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
   })
 
   it('names the fields an incomplete issue operation needs without running gh', async () => {
     const { call } = await mount('lead')
-    for (const args of [{ operation: 'list' }, { operation: 'view' }, { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date' },
+    for (const args of [{ operation: 'list' }, { operation: 'view' }, { operation: 'find', kind: 'owner' }, { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date' },
       { operation: 'comment', number: 7 }, { operation: 'close', number: 7 }]) {
-      expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; create requires kind, ref, title and text/u))
+      expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text/u))
     }
     expect(processes.calls).toEqual([])
   })

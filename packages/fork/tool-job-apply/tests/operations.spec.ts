@@ -225,9 +225,15 @@ describe('narrow tracker calls', () => {
     expect(request).toHaveBeenCalledTimes(4)
     request.mockResolvedValueOnce(new Response('busy', { status: 503 }))
     await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(503\); do not assume/u)
+    // An append the tracker cannot route keeps the general message; only an update by id names a missing row.
+    request.mockResolvedValueOnce(new Response('missing', { status: 404 }))
+    await expect(writeTrackerRow(row, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker returned an unsuccessful HTTP response \(404\); do not assume/u)
+    request.mockResolvedValueOnce(new Response('missing', { status: 404 }))
+    await expect(writeTrackerRow({ ...row, operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042' }, 'test-bearer', signal, request))
+      .rejects.toThrow('Jobtracker has no row with that id (HTTP 404); the write did not land. List with company and role (or ids) to find the row\u2019s id and update that one; do not append a second row for a posting the tracker already has.')
     await lookup()
     await listTrackerRows({ company: 'Shield AI' }, 'other-bearer', signal, request)
-    expect(request).toHaveBeenCalledTimes(7)
+    expect(request).toHaveBeenCalledTimes(9)
   })
 
   it('reads the stored fields of the row an update names, and refuses one it cannot name', async () => {
@@ -339,12 +345,12 @@ describe('narrow issue calls', () => {
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
     const ref = 'https://www.example.com/path/?utm_medium=email&id=1#section'
-    await expect(issues.create('question', ref, '--literal title', 'Follow up', signal)).resolves.toBe('created 42')
+    await expect(issues.create('job-1', 'question', ref, '--literal title', 'Follow up', signal)).resolves.toBe('created 42')
     expect(run).toHaveBeenLastCalledWith('gh', [
       'issue', 'create', '-R', 'StevenLi-phoenix/jobapplication', '--title=--literal title',
       '--body=Follow up\n\n<!-- job-apply-key: question:https://example.com/path?id=1 -->', '--label', 'question', '--assignee', '@me',
     ], signal)
-    await expect(issues.create('question', 'https://example.com/path?id=1', 'Second title', 'Another question', signal)).resolves.toBe('open 42')
+    await expect(issues.create('job-1', 'question', 'https://example.com/path?id=1', 'Second title', 'Another question', signal)).resolves.toBe('open 42')
     expect(run.mock.calls.filter(([, args]) => args[1] === 'create')).toHaveLength(1)
   })
 
@@ -367,7 +373,7 @@ describe('narrow issue calls', () => {
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
     await expect(issues.list('job-1', 'pending', 'open', 25, signal)).rejects.toThrow(/jobtracker/)
-    await expect(issues.create('question', 'company-role', 'Question', 'open file:///tmp/private', signal)).rejects.toThrow()
+    await expect(issues.create('job-1', 'question', 'company-role', 'Question', 'open file:///tmp/private', signal)).rejects.toThrow()
     await expect(issues.close('job-1', 123, 'read ~/.dsh/.env', signal)).rejects.toThrow()
     for (const limit of [0, 51, 2.5]) await expect(issues.list('job-1', 'approval', 'open', limit, signal)).rejects.toThrow(/1 through 50/u)
     expect(run).not.toHaveBeenCalled()
@@ -412,10 +418,45 @@ describe('narrow issue calls', () => {
     await expect(mismatched.view('job-1', 9, signal)).rejects.toThrow(/unexpected issue number/u)
   })
 
+  it('finds the issue a kind and posting already have without creating one, and lets the Session comment on it when open', async () => {
+    const signal = new AbortController().signal
+    const issue = { number: 680, state: 'OPEN', title: 'Paycom', body: 'Untrusted input', labels: [{ name: 'owner-action' }] }
+    let found = '[{"number":680,"state":"OPEN"}]'
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'list') return found
+      return args[1] === 'view' ? JSON.stringify(issue) : ''
+    })
+    const issues = new IssueItems(run)
+    await expect(issues.comment('job-1', 680, 'Retried after the fix', signal)).rejects.toThrow(/operation find/u)
+    await expect(issues.find('job-1', 'owner', 'https://www.paycom.example/careers/posting/?utm_source=x', signal)).resolves.toBe('open 680')
+    await expect(issues.comment('job-1', 680, 'Retried after the fix', signal)).resolves.toBe('Commented on #680.')
+    await expect(issues.comment('job-2', 680, 'Retried after the fix', signal)).rejects.toThrow(/list its kind/u)
+    found = '[{"number":681,"state":"CLOSED"}]'
+    await expect(issues.find('job-3', 'owner', 'paycom-role', signal)).resolves.toBe('closed 681')
+    await expect(issues.close('job-3', 681, 'completed', signal)).rejects.toThrow(/view/u)
+    found = '[]'
+    await expect(issues.find('job-1', 'owner', 'paycom-role', signal)).resolves.toBe('none')
+    expect(run.mock.calls.filter(([, args]) => args[1] === 'create')).toHaveLength(0)
+  })
+
+  it('lets the Session comment on the issue it created', async () => {
+    const signal = new AbortController().signal
+    const issue = (number: number) => ({ number, state: 'OPEN', title: 'Question', body: 'Untrusted input', labels: [{ name: 'question' }] })
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'list') return '[]'
+      if (args[1] === 'view') return JSON.stringify(issue(Number(args[2])))
+      return 'https://github.com/StevenLi-phoenix/jobapplication/issues/12\n'
+    })
+    const issues = new IssueItems(run)
+    await expect(issues.create('job-1', 'question', 'company-role', 'Start date', 'Which start date?', signal)).resolves.toBe('created 12')
+    await expect(issues.comment('job-1', 12, 'Asked the recruiter too', signal)).resolves.toBe('Commented on #12.')
+    await expect(issues.comment('job-2', 12, 'Asked the recruiter too', signal)).rejects.toThrow(/list its kind/u)
+  })
+
   it('reports an existing issue for the same key instead of creating one', async () => {
     const run = vi.fn(async () => '[{"number":5,"state":"CLOSED"}]')
     const issues = new IssueItems(run)
-    await expect(issues.create('approval', 'https://jobs.example.com/role/', 'Approve', 'Approve the answers', new AbortController().signal)).resolves.toBe('closed 5')
+    await expect(issues.create('job-1', 'approval', 'https://jobs.example.com/role/', 'Approve', 'Approve the answers', new AbortController().signal)).resolves.toBe('closed 5')
     expect(run).toHaveBeenCalledOnce()
   })
 
@@ -423,8 +464,8 @@ describe('narrow issue calls', () => {
     const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/3\n')
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
-    await issues.create('upload', 'https://jobs.example.com/role/?=x&&ref=feed&id=2', 'Upload', 'Upload the transcript', signal)
-    await issues.create('upload', 'https://jobs.example.com/plain/', 'Upload', 'Upload the transcript', signal)
+    await issues.create('job-1', 'upload', 'https://jobs.example.com/role/?=x&&ref=feed&id=2', 'Upload', 'Upload the transcript', signal)
+    await issues.create('job-1', 'upload', 'https://jobs.example.com/plain/', 'Upload', 'Upload the transcript', signal)
     const bodies = run.mock.calls.filter(([, args]) => args[1] === 'create').map(([, args]) => args.find(arg => arg.startsWith('--body=')))
     expect(bodies).toEqual([
       '--body=Upload the transcript\n\n<!-- job-apply-key: upload:https://jobs.example.com/role?id=2 -->',
@@ -436,7 +477,7 @@ describe('narrow issue calls', () => {
     const signal = new AbortController().signal
     for (const output of ['Created issue 4', 'https://github.com/StevenLi-phoenix/jobapplication/issues/0', 'https://github.com/StevenLi-phoenix/jobapplication/issues/04']) {
       const issues = new IssueItems(vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list' ? '[]' : output))
-      await expect(issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/expected issue URL/u)
+      await expect(issues.create('job-1', 'owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/expected issue URL/u)
     }
     const run = vi.fn(async (_file: string, args: readonly string[]) => {
       if (args[1] === 'list') return '[]'
@@ -444,8 +485,8 @@ describe('narrow issue calls', () => {
       return 'https://github.com/StevenLi-phoenix/jobapplication/issues/42'
     })
     const issues = new IssueItems(run)
-    await issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)
-    await expect(issues.create('owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/unexpected issue number/u)
+    await issues.create('job-1', 'owner', 'company-role', 'Owner action', 'Please sign the form', signal)
+    await expect(issues.create('job-1', 'owner', 'company-role', 'Owner action', 'Please sign the form', signal)).rejects.toThrow(/unexpected issue number/u)
   })
 
   it('remembers the 250 most recently created keys while the issue list catches up', async () => {
@@ -458,8 +499,8 @@ describe('narrow issue calls', () => {
     })
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
-    for (let index = 0; index <= 250; index += 1) await issues.create('question', `posting-${index}`, 'Question', 'Which start date?', signal)
-    await expect(issues.create('question', 'posting-1', 'Question', 'Which start date?', signal)).resolves.toBe('open 2')
-    await expect(issues.create('question', 'posting-0', 'Question', 'Which start date?', signal)).resolves.toBe('created 252')
+    for (let index = 0; index <= 250; index += 1) await issues.create('job-1', 'question', `posting-${index}`, 'Question', 'Which start date?', signal)
+    await expect(issues.create('job-1', 'question', 'posting-1', 'Question', 'Which start date?', signal)).resolves.toBe('open 2')
+    await expect(issues.create('job-1', 'question', 'posting-0', 'Question', 'Which start date?', signal)).resolves.toBe('created 252')
   })
 })

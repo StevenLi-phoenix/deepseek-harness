@@ -905,7 +905,7 @@ describe('the job-apply browser scope', () => {
       { type: 'image', attachment: image },
     ])
     expect(saved).toEqual([{ data: PNG, mediaType: 'image/png', name: 'job-snapshot.png' }])
-    await expect(call('read_image', { file_path: SNAPSHOT }, 'other')).rejects.toThrow('No retained browser snapshot with that identifier belongs to this Session.')
+    await expect(call('read_image', { file_path: SNAPSHOT }, 'other')).rejects.toThrow('No retained browser snapshot with that identifier belongs to this Session. Pass the path headless_browser_snapshot returned')
   })
 
   it('needs the attachment service to show a snapshot', async () => {

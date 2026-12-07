@@ -309,7 +309,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
   }
   ctx.tools.register(defineTool({
     name: 'read_image',
-    description: 'See an image captured by this Session’s headless_browser_snapshot, using its returned identifier. No file paths are opened.',
+    description: 'See an image captured by this Session’s headless_browser_snapshot, using the path it returned (job-snapshot:<id>.png). This Session\u2019s 16 newest snapshots stay readable. No file paths are opened.',
     parameters: { file_path: { type: 'string', required: true, description: 'The exact snapshot identifier returned to this Session.' } },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
@@ -325,7 +325,10 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
       exec.signal.throwIfAborted()
       const owner = exec.agent?.session.id
       const data = disposed || owner === undefined ? undefined : bridge.browser.jobSnapshot(owner, args.file_path)
-      if (data === undefined) throw new Error('No retained browser snapshot with that identifier belongs to this Session.')
+      if (data === undefined) {
+        throw new Error('No retained browser snapshot with that identifier belongs to this Session. Pass the path headless_browser_snapshot'
+          + ' returned (job-snapshot:<id>.png), or take a new snapshot of the tab and read that one.')
+      }
       const attachments = ctx.get('attachments')
       if (attachments === undefined) throw new Error('Snapshot viewing requires the attachment service.')
       const { attachmentId, mediaType, bytes, width, height } = await attachments.saveImage({ data, mediaType: 'image/png', name: 'job-snapshot.png' })
