@@ -71,7 +71,9 @@ export function registerVerificationTools(ctx: Context, gmail: Gmail, recipient:
       // Counts only: a code or a link never reaches the log.
       ctx.logger.info('tool-gmail: gmail_verification_code %d message(s) in %d min, %d with a code, %d with a link', found.mails.length, minutes,
         found.mails.filter(mail => mail.code !== null).length, found.mails.filter(mail => mail.link !== null).length)
-      const hint = found.mails.length === 0 ? NO_MAIL_HINT : found.mails.length === 1 ? ONE_MAIL_HINT : MANY_MAILS_HINT
+      let hint = MANY_MAILS_HINT
+      if (found.mails.length === 0) hint = NO_MAIL_HINT
+      else if (found.mails.length === 1) hint = ONE_MAIL_HINT
       return { found: found.mails.length, mails: found.mails.map(shownMail), ...found.more ? { more: true } : {}, hint }
     },
     presentCall: () => ({ card: 'generic', title: 'Gmail verification code', kind: 'read' }),
