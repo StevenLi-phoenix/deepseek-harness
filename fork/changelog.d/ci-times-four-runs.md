@@ -1,0 +1,3 @@
+### Changed
+- Fork CI's coverage time table is the median of four runs at two partitions (2026-12-07): in the run that followed the user-systemd change the last coverage shard ended 8.1 minutes in and the first 5.4, because shards 6, 7 and 9 ran their files 1.06 to 1.18 times their recorded time and shards 3, 4 and 10 ran 0.74 to 0.79 times; the median of four assignments levels the per-file noise.
+- Fork CI deals the coverage files to twelve shards instead of eleven (2026-12-07): with the table levelled, the shards still ended between 5.1 and 8.1 minutes in and the merge waited for the last, so one more shard takes about 8% off each.

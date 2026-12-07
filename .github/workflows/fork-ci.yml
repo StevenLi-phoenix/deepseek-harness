@@ -185,7 +185,7 @@ jobs:
           DSH_OXLINT_THREADS: '4'
         run: pnpm run check:ci:lint:contracts-ready
 
-  # Eleven instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
+  # Twelve instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
   # 16-core shards; coverage-report merges them and owns the 100% thresholds. The
   # shards are dealt by recorded test file durations (fork/ci/coverage-times.json);
   # by byte size, the upstream rule, the slowest of nine shards took twice as long
@@ -197,15 +197,15 @@ jobs:
   # a case that only fails when the cores are short. The core left over serves what the specs start (Chromium, PTY
   # shells, pwsh) and the exempt gate on shard 1.
   coverage:
-    name: coverage ${{ matrix.shard }}/11
+    name: coverage ${{ matrix.shard }}/12
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
-      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
+      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/12
       DSH_COVERAGE_PARTITIONS: '2'
       # Shard 1 also runs the uninstrumented heavy suites (245 seconds on one core) beside its two partitions. It starts the
       # split with 165 seconds of file time already taken, and every shard reads the same value so all deal the same assignment.
