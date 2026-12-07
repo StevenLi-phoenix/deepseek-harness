@@ -62,13 +62,14 @@ export function parseCoverageShard(raw: string | undefined): CoverageShard | und
 }
 
 /**
- * Select one shard's files by byte size: files are taken largest first (ties by
+ * Select one shard's files by weight: files are taken heaviest first (ties by
  * repository-relative path) and each goes to the shard with the smallest total
- * size so far (ties to the lower index). Byte size stands in for test cost; the
- * split reads only the checkout, so every shard computes the same assignment.
+ * weight so far (ties to the lower index). Byte size stands in for test cost
+ * unless {@link shardWeightOf} supplies recorded durations; the split reads only
+ * the checkout, so every shard computes the same assignment.
  * @param files - the instrumented inventory.
  * @param shard - the shard to keep.
- * @param sizeOf - byte size of one repository-relative file.
+ * @param sizeOf - weight of one repository-relative file.
  * @returns the shard's files in path order.
  */
 export function selectCoverageShardFiles(
@@ -89,6 +90,33 @@ export function selectCoverageShardFiles(
     if (owner === shard.index - 1) selected.push(file)
   }
   return selected.sort()
+}
+
+/**
+ * Weigh test files for the shard split by their recorded durations, where there are any. A file without a recorded
+ * duration weighs its byte size scaled by the milliseconds per byte of the files that have both, so new files land
+ * between the recorded ones instead of at the bottom. Without recorded durations the byte size alone decides.
+ * @param files - the instrumented inventory.
+ * @param durations - recorded per-file durations in milliseconds, possibly empty or partial.
+ * @param sizeOf - byte size of one repository-relative file.
+ * @returns the weight function for {@link selectCoverageShardFiles}.
+ */
+export function shardWeightOf(
+  files: readonly string[],
+  durations: ReadonlyMap<string, number>,
+  sizeOf: (file: string) => number,
+): (file: string) => number {
+  let recordedMs = 0
+  let recordedBytes = 0
+  for (const file of files) {
+    const duration = durations.get(file)
+    if (duration === undefined) continue
+    recordedMs += duration
+    recordedBytes += sizeOf(file)
+  }
+  if (recordedMs === 0 || recordedBytes === 0) return sizeOf
+  const millisecondsPerByte = recordedMs / recordedBytes
+  return file => durations.get(file) ?? Math.max(1, Math.round(sizeOf(file) * millisecondsPerByte))
 }
 
 /** Manifest a shard run writes beside its blobs, read back by {@link mergeCoverageShards}. */
@@ -707,7 +735,7 @@ export class CoveragePartitionCoordinator {
       weights = readFileDurations(this.root)
     }
     if (this.shard !== undefined) {
-      files = selectCoverageShardFiles(files, this.shard, file => statSync(join(this.root, file)).size)
+      files = selectCoverageShardFiles(files, this.shard, shardWeightOf(files, weights, file => statSync(join(this.root, file)).size))
     }
     const buckets = assignWeightedPartitions(files, weights, this.partitions)
     buckets.sort((left, right) => partitionWeight(right, weights) - partitionWeight(left, weights))

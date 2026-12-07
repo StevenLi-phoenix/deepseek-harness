@@ -86,25 +86,10 @@ jobs:
           DSH_ARCHIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: pnpm run check:ci:static
 
-      # The fork's own script checks: the public repository names no owner, and the deploy scripts, the upstream
-      # sync's finish step and the courses collector keep their offline regression checks green between deploys.
-      - name: Run the fork's script checks
-        run: |
-          node fork/deploy/check-owner-names.mjs
-          python3 fork/deploy/check-github-identity.py
-          fork/deploy/check-deploy-dsh.sh
-          fork/deploy/check-self-upgrade.sh
-          fork/deploy/container/check-upgrade.sh
-          fork/deploy/container/check-health.sh
-          fork/deploy/check-prune-builds.sh
-          fork/deploy/check-upstream-sync.sh
-          fork/deploy/check-journal-gate.sh
-          python3 -I fork/deploy/host-services/host-services.py check
-          python3 fork/deploy/service-ops/check_service_ops.py
-          fork/courses-collector/run-bs-tests.sh
-
-  lint:
-    name: typecheck and lint
+  # typecheck and lint ran one after the other in one job (4 + 5 minutes). Lint reads only the Host contract
+  # declarations (the `lint` script compiles exactly those first), so the two run side by side.
+  typecheck:
+    name: typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -147,25 +132,76 @@ jobs:
       - name: Compile package declarations
         run: pnpm run typecheck
 
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Use runner-owned temporary storage
+        run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Redirect Node compile cache to runner temp
+        run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+
+      - name: Configure pnpm store path
+        id: pnpm-store
+        run: |
+          store_root="$HOME/.local/share/pnpm/store"
+          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
+          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
+          echo "path=$store_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
+
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+
+      - name: Compile Host contract declarations
+        run: pnpm exec tsx scripts/compile-referenced-projects.ts host-contracts
+
+      # All four vCPUs go to Oxlint: the aggregate's default of two leaves the other two idle, because the
+      # duplication gate beside it finishes in two seconds.
       - name: Run lint and duplication
+        env:
+          DSH_OXLINT_THREADS: '4'
         run: pnpm run check:ci:lint:contracts-ready
 
-  # Nine instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
-  # 16-core shards; coverage-report merges them and owns the 100% thresholds.
+  # Eleven instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
+  # 16-core shards; coverage-report merges them and owns the 100% thresholds. The
+  # shards are dealt by recorded test file durations (fork/ci/coverage-times.json);
+  # by byte size, the upstream rule, the slowest of nine shards took twice as long
+  # as the fastest.
   # Two partitions per shard leave two cores for what the specs start (Chromium,
   # PTY shells, pwsh) and for the exempt gate on shard 1. At three partitions a
   # bash PTY missed its 2 s readiness budget, pwsh took 7 s to print a prompt,
   # and assembled-client specs ran past 120 s in about one run in eight.
   coverage:
-    name: coverage ${{ matrix.shard }}/9
+    name: coverage ${{ matrix.shard }}/11
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
-      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/9
+      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
       DSH_COVERAGE_PARTITIONS: '2'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
@@ -246,6 +282,11 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('pnpm-lock.yaml') }}
+
+      # The coordinator reads recorded durations from this file to deal files to shards and partitions; a test
+      # file the table lacks is weighed by its size. `node fork/ci/refresh-coverage-times.mjs` rebuilds the table.
+      - name: Seed recorded test durations
+        run: cp fork/ci/coverage-times.json .coverage-times.json
 
       - name: Run coverage shard
         run: pnpm run check:ci:coverage-shard
@@ -357,10 +398,28 @@ jobs:
       - name: Build artifacts and run the cheap readers
         run: pnpm run check:ci:build
 
+      # The fork's own script checks: the public repository names no owner, and the deploy scripts, the upstream
+      # sync's finish step and the courses collector keep their offline regression checks green between deploys.
+      - name: Run the fork's script checks
+        if: ${{ !cancelled() }}
+        run: |
+          node fork/deploy/check-owner-names.mjs
+          python3 fork/deploy/check-github-identity.py
+          fork/deploy/check-deploy-dsh.sh
+          fork/deploy/check-self-upgrade.sh
+          fork/deploy/container/check-upgrade.sh
+          fork/deploy/container/check-health.sh
+          fork/deploy/check-prune-builds.sh
+          fork/deploy/check-upstream-sync.sh
+          fork/deploy/check-journal-gate.sh
+          python3 -I fork/deploy/host-services/host-services.py check
+          python3 fork/deploy/service-ops/check_service_ops.py
+          fork/courses-collector/run-bs-tests.sh
+
   all-checks-passed:
     name: all checks passed
     if: ${{ !cancelled() }}
-    needs: [static, lint, coverage-report, build]
+    needs: [static, typecheck, lint, coverage-report, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

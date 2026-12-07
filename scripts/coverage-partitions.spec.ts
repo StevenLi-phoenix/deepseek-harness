@@ -17,6 +17,7 @@ import {
   mergeCoverageShards,
   parseCoverageShard,
   selectCoverageShardFiles,
+  shardWeightOf,
   coverageTestTimeoutOptions,
   forwardedCoverageArgs,
   parseCoveragePartitionCount,
@@ -819,6 +820,29 @@ describe('coverage file shards', () => {
     expect(selectCoverageShardFiles(inventory, { index: 2, count: 2 }, sizeOf)).toEqual(['b.spec.ts', 'c.spec.ts', 'e.spec.ts'])
     expect(selectCoverageShardFiles([...inventory].reverse(), { index: 1, count: 2 }, sizeOf))
       .toEqual(selectCoverageShardFiles(inventory, { index: 1, count: 2 }, sizeOf))
+  })
+
+  it('weighs by byte size when no duration is recorded, or none belongs to the inventory', () => {
+    expect(shardWeightOf(inventory, new Map(), sizeOf)).toBe(sizeOf)
+    expect(shardWeightOf(inventory, new Map([['other.spec.ts', 5_000]]), sizeOf)).toBe(sizeOf)
+    expect(shardWeightOf(['empty.spec.ts'], new Map([['empty.spec.ts', 5_000]]), () => 0)('empty.spec.ts')).toBe(0)
+  })
+
+  it('weighs a recorded file by its duration and an unrecorded one by its bytes at the recorded rate', () => {
+    // 900 ms over 150 recorded bytes is 6 ms per byte.
+    const weight = shardWeightOf(inventory, new Map([['a.spec.ts', 600], ['b.spec.ts', 300]]), sizeOf)
+    expect(weight('a.spec.ts')).toBe(600)
+    expect(weight('b.spec.ts')).toBe(300)
+    expect(weight('c.spec.ts')).toBe(300)
+    expect(weight('f.spec.ts')).toBe(120)
+    expect(shardWeightOf(inventory, new Map([['a.spec.ts', 1]]), () => 1)('zero.spec.ts')).toBe(1)
+  })
+
+  it('deals a slow small file ahead of fast large ones once durations are recorded', () => {
+    const durations = new Map([['f.spec.ts', 9_000], ['a.spec.ts', 100], ['b.spec.ts', 100], ['c.spec.ts', 100], ['d.spec.ts', 100], ['e.spec.ts', 100]])
+    const weight = shardWeightOf(inventory, durations, sizeOf)
+    expect(selectCoverageShardFiles(inventory, { index: 1, count: 2 }, weight)).toEqual(['f.spec.ts'])
+    expect(selectCoverageShardFiles(inventory, { index: 2, count: 2 }, weight)).toEqual(['a.spec.ts', 'b.spec.ts', 'c.spec.ts', 'd.spec.ts', 'e.spec.ts'])
   })
 
   it.each([2, 3])('assigns every file to exactly one of %i shards', (count) => {
