@@ -121,6 +121,17 @@ function dialogButton(name: string): HTMLElement {
   return screen.getByRole('button', { name })
 }
 
+/**
+ * Press the dialog's Open button once the browser has settled its listing.
+ *
+ * The button is disabled while a level loads and ignores a click then, so a press that outruns the listing
+ * commits nothing; waiting for it to be enabled is the state the press needs, not a delay.
+ */
+async function pressOpen(): Promise<void> {
+  await waitFor(() => { expect((dialogButton(copy('browser.open')) as HTMLButtonElement).disabled).toBe(false) }, { timeout: 10_000 })
+  fireEvent.click(dialogButton(copy('browser.open')))
+}
+
 it('shows nothing while the Host has not described the Session, and nothing once it cannot', () => {
   const { ensure } = renderOption({ status: 'reading' })
   expect(document.querySelector('[data-environment]')).toBeNull()
@@ -172,9 +183,9 @@ it('commits the confirmed directory to the chosen host and closes the browser', 
   const { select } = renderOption()
   await browse('Build host')
   fireEvent.click(await screen.findByText('alpha'))
-  await waitFor(() => { expect(dialogButton(copy('browser.open'))).toBeTruthy() })
-  fireEvent.click(dialogButton(copy('browser.open')))
-  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+  // Choosing a folder opens its level; Open commits it only once that level has loaded.
+  await pressOpen()
+  await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() }, { timeout: 10_000 })
   expect(select).toHaveBeenCalledWith('build', '/srv/app/alpha')
 })
 
@@ -194,7 +205,7 @@ it('keeps the previous selection when the browser is cancelled', async () => {
 it('pins the reason a refused selection stays where it was', async () => {
   const { select } = renderOption(undefined, { select: async () => ({ ok: false, error: refused('build') }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await pressOpen()
   expect(await screen.findByRole('status')).toBeTruthy()
   expect(screen.getByRole('status').textContent).toBe(fill(en.refusedUse, { host: 'Build host' }))
   expect(select).toHaveBeenCalledOnce()
@@ -203,12 +214,12 @@ it('pins the reason a refused selection stays where it was', async () => {
 it('pins an unreachable host and an unclassified failure of the selection', async () => {
   renderOption(undefined, { select: async () => ({ ok: false, error: unreachable('build') }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await pressOpen()
   await waitFor(() => { expect(screen.getByRole('status').textContent).toBe(fill(en.unreachable, { host: 'Build host' })) })
   cleanup()
   renderOption(undefined, { select: async () => ({ ok: false, error: unclassified() }) })
   await browse('Build host')
-  fireEvent.click(dialogButton(copy('browser.open')))
+  await pressOpen()
   await waitFor(() => {
     expect(screen.getByRole('status').textContent).toBe(fill(en.switchFailed, { host: 'Build host', message: 'unknown host "build"' }))
   })

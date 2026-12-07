@@ -87,11 +87,17 @@ function storedRecord(shareId: string, extra: Record<string, unknown>): Record<s
  * @returns The agent as the `agents` service hands it out.
  */
 function liveAgent(sessionId: string, cancel: (cause: unknown, options?: unknown) => void): Record<string, unknown> {
-  return {
+  const agent: Record<string, unknown> = {
     status: 'running',
     session: { id: sessionId, header: { cwd: '/tmp' } },
-    cancel,
+    // A cancelled turn ends, as a real agent's does: a later revocation signal for the same share finds
+    // the Session idle and stops nothing, so a revocation that reaches the host through two routes cancels once.
+    cancel: (cause: unknown, options?: unknown): void => {
+      agent.status = 'idle'
+      cancel(cause, options)
+    },
   }
+  return agent
 }
 
 async function closedPort(): Promise<number> {
@@ -272,8 +278,9 @@ describe('liveshare owner host', () => {
   it('cancels the running source turn of a share whose deadline passes', async () => {
     const cancel = vi.fn()
     // What a running source Session looks like to the host: a live agent the deadline stops.
+    const running = liveAgent('session-expiring', cancel)
     const { host } = ownerRoutes({
-      agents: { get: () => liveAgent('session-expiring', cancel) },
+      agents: { get: () => running },
     })
     const dispose = await apply(host, {      ownerStateFile: ownerStateFile(`http://127.0.0.1:${String(await closedPort())}`, [
       // The share is one a viewer could already be driving: a stored write share, not the view a record
@@ -309,8 +316,9 @@ describe('liveshare owner host', () => {
     await new Promise<void>((resolve) => { relay.listen(0, '127.0.0.1', resolve) })
     closers.push(async () => { await new Promise<void>((resolve) => { relay.close(() => { resolve() }) }) })
     const port = (relay.address() as AddressInfo).port
+    const running = liveAgent('session-1', cancel)
     const { host } = ownerRoutes({
-      agents: { get: () => liveAgent('session-1', cancel) },
+      agents: { get: () => running },
     })
     const dispose = await apply(host, {
       ownerIdentity: { providerId: 'mock', tenantId: 'tenant-a', subjectId: 'owner', displayName: 'Owner' },
