@@ -439,6 +439,7 @@ describe('jobtracker attempts on a queued row', () => {
 })
 
 describe('job_issue tool', () => {
+  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
   it('runs each issue operation through the fixed gh executable with only the service token', async () => {
@@ -464,8 +465,9 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
-    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?' }))
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8' })
+    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
     expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
@@ -477,6 +479,15 @@ describe('job_issue tool', () => {
       { operation: 'comment', number: 7 }, { operation: 'close', number: 7 }]) {
       expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text/u))
     }
+    expect(processes.calls).toEqual([])
+  })
+
+  it('refuses an owner issue that lacks its fields, and a block filed as an owner issue, before running gh', async () => {
+    const { call } = await mount('inbox')
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'company-role', title: 'Sign the form', text: 'Details', ...ASK, entry_url: '' }))
+      .toMatchObject(failure(/^A owner issue asks the owner to act, so it needs entry_url: /u))
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
+      .toMatchObject(failure(/kind browser/u))
     expect(processes.calls).toEqual([])
   })
 
