@@ -9,7 +9,7 @@ import { GmailError } from './errors.ts'
 import { decodeEntities } from './html.ts'
 import { attachmentPart, attachmentsOf, header, messageView, type MessageView, type ViewOptions } from './message.ts'
 import type { SavedAttachment, SearchOptions, SearchResult, ThreadSummary, ThreadView } from './types.ts'
-import { readVerificationCode, type VerificationProof, type VerificationLookup } from './verification.ts'
+import { readVerificationMail, type VerificationLookup, type VerificationMailbox } from './verification.ts'
 
 /** The configured limits of reading. */
 export interface ReadLimits {
@@ -62,14 +62,14 @@ export class MailReader {
   }
 
   /**
-   * Find a recent verification code within the scoped sender, result and body limits.
+   * Read the mail that reached the lookup's recipient in its window, with the code and the link in each message.
    * @param api - the account API.
-   * @param lookup - the approved sender and receipt bounds.
-   * @returns a reduced code or link result, or null when no code matched.
+   * @param lookup - the recipient and receipt bounds.
+   * @returns the window's messages, newest first.
    */
-  verificationCode(api: GmailApi, lookup: VerificationLookup): Promise<VerificationProof | null> {
+  verificationMail(api: GmailApi, lookup: VerificationLookup): Promise<VerificationMailbox> {
     const { maxSearchResults, maxHtmlChars, maxBodyChars } = this.limits
-    return readVerificationCode(api, lookup, maxSearchResults, maxHtmlChars, maxBodyChars)
+    return readVerificationMail(api, lookup, maxSearchResults, maxHtmlChars, maxBodyChars)
   }
 
   /**

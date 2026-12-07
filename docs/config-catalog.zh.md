@@ -7201,8 +7201,10 @@ export interface Config {
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  /** Owner tools, job-address verification only, triage reads only, reads plus drafts, or those plus surfacing a thread to the owner. */
   mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
+  /** In `verification-only`, the job address whose mail `gmail_verification_code` reads; required there. */
+  recipient?: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-gmail -->
