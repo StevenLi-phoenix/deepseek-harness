@@ -83,6 +83,9 @@ describe('QqObserver reading through the recorder', () => {
   it('lists every group with the recorded ones first and the digest time merged in, and names them', async () => {
     const r = await rig()
     const h = await boot(r)
+    // The recorder reads the account's group list while it opens its connection, which is after the observer
+    // already reports `connected`; a row recorded before that reply would name its group by its number.
+    await until(() => r.logs.some(line => line.text.includes('the account is in 2 group(s)')), 'the group list')
     r.fake.push(groupMessage(GROUP, '10001', 'hello', { time: Math.floor(Date.now() / 1000) }))
     await until(() => r.recorder.recent(GROUP, { sinceMs: 0, limit: 5 }).length === 1, 'the row')
     const overview = await h.observer.groupOverview()

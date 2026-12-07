@@ -474,15 +474,29 @@ describe('math among other Markdown', () => {
     expect(blocks('\uFEFF$$\r\nx\r\n$$ tail\r\n\r\n- a')).toEqual(['paragraph', 'list'])
   })
 
-  it('bounds parsing work for repeated unclosed openers', () => {
-    const openers = ['$x ', '$$x$$$ ', '$$$\n', '- $$\n  x\n\n', '> $$\n> x\n\n', 'text\n$$\nx\n\n', '\\(x ', '\\[\nx\n\n']
-    openers.push('- a\n$$\nx\n\n', '- a\n\\[\nx\n\\[\n')
-    openers.push('$\\frac{$ x ', '$$\\frac{$$ ', '$$\n\\frac{\n$$\n\n', '\\(\\frac{\\) ')
-    for (const opener of openers) {
+  // Work is bounded when it grows with the input: four times the openers takes about four times as long, where a
+  // parse that rescans the rest of the document at each opener takes sixteen times as long. Comparing two sizes
+  // of one opener measured in the same process keeps the bound independent of the runner's speed, which a
+  // fixed wall-clock budget was not (a loaded runner stalled one run past 3 s), and the fastest of several
+  // parses stands for each size so a stall that hits one parse does not decide the ratio.
+  const BOUNDED_OPENERS = [
+    '$x ', '$$x$$$ ', '$$$\n', '- $$\n  x\n\n', '> $$\n> x\n\n', 'text\n$$\nx\n\n', '\\(x ', '\\[\nx\n\n',
+    '- a\n$$\nx\n\n', '- a\n\\[\nx\n\\[\n',
+    '$\\frac{$ x ', '$$\\frac{$$ ', '$$\n\\frac{\n$$\n\n', '\\(\\frac{\\) ',
+  ]
+  const fastestParse = (source: string, rounds: number): number => {
+    let fastest = Infinity
+    for (let round = 0; round < rounds; round++) {
       const startedAt = performance.now()
-      expect(formulas(opener.repeat(6_400))).toEqual([])
-      expect(performance.now() - startedAt).toBeLessThan(3_000)
+      expect(formulas(source)).toEqual([])
+      fastest = Math.min(fastest, performance.now() - startedAt)
     }
-    // The bound is per opener; coverage instrumentation takes the whole loop past the default test timeout.
-  }, 30_000)
+    return fastest
+  }
+  it.each(BOUNDED_OPENERS)('bounds parsing work for repeated unclosed opener %j', (opener) => {
+    formulas(opener.repeat(200))
+    const small = fastestParse(opener.repeat(1_600), 3)
+    const large = fastestParse(opener.repeat(6_400), 3)
+    expect(large / small).toBeLessThan(10)
+  })
 })
