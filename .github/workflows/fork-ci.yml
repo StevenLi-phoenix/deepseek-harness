@@ -190,11 +190,12 @@ jobs:
   # shards are dealt by recorded test file durations (fork/ci/coverage-times.json);
   # by byte size, the upstream rule, the slowest of nine shards took twice as long
   # as the fastest.
-  # Three partitions per shard (vmstat on shard 6, once the user-systemd manager was hidden: two partitions left
-  # 39% of the CPU idle and took 473 s, three left 23% idle and took 333 s). Before that change the specs waited on
-  # systemd scopes and three partitions made a bash PTY miss its 2 s readiness budget, pwsh take 7 s to print a
-  # prompt, and assembled-client specs run past 120 s in about one run in eight; the core left over serves what the
-  # specs start (Chromium, PTY shells, pwsh) and the exempt gate on shard 1.
+  # Two partitions per shard. With the user-systemd manager hidden from the tests, vmstat on shard 6 showed 39% of the
+  # CPU idle under two partitions (473 s) and 23% under three (333 s), but three partitions failed one run in four
+  # (eight runs: a Chromium case past its 120 s budget in job-apply.spec.ts, the Files API upload count in llm-deepseek's
+  # runtime.spec.ts, and the forge panel's `outside-writable-root` blocker landing before the worktree grant), each
+  # a case that only fails when the cores are short. The core left over serves what the specs start (Chromium, PTY
+  # shells, pwsh) and the exempt gate on shard 1.
   coverage:
     name: coverage ${{ matrix.shard }}/11
     runs-on: ubuntu-latest
@@ -205,10 +206,10 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
-      DSH_COVERAGE_PARTITIONS: '3'
-      # Shard 1 also runs the uninstrumented heavy suites (245 seconds on one core) beside its partitions. It starts the
-      # split with 420 seconds of file time already taken (recorded at three partitions, where file times run 1.26 times those at two), and every shard reads the same value so all deal the same assignment.
-      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '420000'
+      DSH_COVERAGE_PARTITIONS: '2'
+      # Shard 1 also runs the uninstrumented heavy suites (245 seconds on one core) beside its two partitions. It starts the
+      # split with 165 seconds of file time already taken, and every shard reads the same value so all deal the same assignment.
+      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '165000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
       # A hosted runner has a user-systemd manager, and every command a test ran through LocalSubprocessRuntime paid
       # about five seconds for its transient scope (controller.host.spec.ts: 317 seconds, 11 with the manager hidden).
