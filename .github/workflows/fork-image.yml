@@ -31,10 +31,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # The build stage holds the workspace's dependencies and build outputs next to the image layers.
+      # The build stage holds the workspace's dependencies and build outputs next to the image layers. Deleting
+      # these directories took 1.7 minutes in the foreground; it now runs beside the checkout's later steps and
+      # the build step waits for it.
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          setsid nohup bash -c 'sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && touch "$1"' _ "$RUNNER_TEMP/disk-freed" > "$RUNNER_TEMP/disk-free.log" 2>&1 &
           df -h /
 
       - name: Image name
@@ -49,6 +51,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Wait for the freed disk
+        run: |
+          for _ in $(seq 1 120); do [ -f "$RUNNER_TEMP/disk-freed" ] && break; sleep 2; done
+          [ -f "$RUNNER_TEMP/disk-freed" ] || { echo "::error::disk cleanup did not finish"; cat "$RUNNER_TEMP/disk-free.log"; exit 1; }
+          df -h /
+
       # `main` moves only for a build of main; a dispatch on another branch gets its SHA tag alone.
       - uses: docker/build-push-action@v7.4.0
         with:
@@ -56,6 +64,10 @@ jobs:
           file: fork/deploy/container/Dockerfile
           build-args: DSH_COMMIT=${{ github.sha }}
           push: true
+          # The runtime stage's apt layer and tools do not depend on the commit; the build stage's layers never
+          # repeat, so only the final image's layers are cached (mode=min).
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
           tags: |
             ${{ steps.image.outputs.name }}:${{ github.sha }}
             ${{ github.ref == 'refs/heads/main' && format('{0}:main', steps.image.outputs.name) || '' }}

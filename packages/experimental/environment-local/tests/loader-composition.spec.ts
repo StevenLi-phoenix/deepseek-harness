@@ -109,11 +109,14 @@ describe('local environment through Loader', () => {
     const pending = hold(owner.environments.handle('local-test'), { node: process.execPath, file }, { signal: new AbortController().signal })
     const rejected = expect(pending).rejects.toThrow()
     let pid = 0
-    await vi.waitFor(async () => { pid = Number(await readFile(file, 'utf8')); expect(pid).toBeGreaterThan(0) })
+    // The awaited state is the exec child reporting its pid: a daemon and a child process start first, which a
+    // loaded runner takes longer than waitFor's one-second default to do.
+    await vi.waitFor(async () => { pid = Number(await readFile(file, 'utf8')); expect(pid).toBeGreaterThan(0) }, { timeout: 30_000 })
     try {
       await owner.fiber.dispose()
       await rejected
-      await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() })
+      // The child ignores SIGTERM, so it ends when the kill grace (two seconds) runs out.
+      await vi.waitFor(() => { expect(() => process.kill(pid, 0)).toThrow() }, { timeout: 15_000 })
     } finally {
       try { process.kill(pid, 'SIGKILL') } catch (error) {
         // ESRCH: normal disposal already ended the child.
