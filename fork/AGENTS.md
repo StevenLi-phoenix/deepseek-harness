@@ -6,7 +6,7 @@ These rules supplement the repo-wide [AGENTS.md](../AGENTS.md) for `packages/for
 
 - Work on `main` and push to `origin` (`StevenLi-phoenix/deepseek-harness`). Upstream syncs follow the ledger's upgrade procedure.
 - Every edit outside `packages/fork/` and `fork/` is an upstream-file edit: add its file and change to the ledger's "Upstream files touched" table in the same commit.
-- Record fork changes in a new fragment file, `fork/changelog.d/<branch name>.md` (a `### <Section>` heading with one-line `- ` entries, dated as in the changelog; [format](ci/changelog.mjs)), never in [CHANGELOG.md](CHANGELOG.md) itself: the changelog's `[Unreleased]` top is the one place every pull request used to edit, and each merge to `main` made every other open pull request conflict there. `node fork/ci/changelog.mjs fold` moves the fragments into the changelog at a release.
+- Record fork changes in a fragment `fork/changelog.d/<branch name>.md` ([format and reason](ci/changelog.mjs)), not in [CHANGELOG.md](CHANGELOG.md).
 - **Name by function, never by person.** Packages, services, storage domains, routes, env names, and keys say what they do (`gmail`, `ctx.gmail`, `GMAIL_CLIENT_ID`), qualified where upstream uses the word (`owner-memory`); never a person's name or initials (this repository is public; `deploy/check-owner-names.mjs` enforces it). The owner-named prefix stays for what is personal or meaningless outside this deployment (the résumé writer, the owner's data tools), outside this repository.
 - Before adding a client, scheduler, budget, notifier, classifier, key, or deploy script, check `packages/fork`, the Web UI's Remote API, AMS, `https://registry.lishuyu.app`, and the GitHub topic `dsh-plugin`. A new one says in its commit why those do not do.
 
