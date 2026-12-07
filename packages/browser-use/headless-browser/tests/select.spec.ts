@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { MAX_LISTED_OPTIONS, matchOption, optionMiss, readSelectOptions, type SelectOption } from '../src/select.ts'
+import { MAX_LISTED_OPTIONS, matchOption, matchSuggestion, optionMiss, readSelectOptions, type SelectOption, type Suggestion } from '../src/select.ts'
 
 const COUNTRIES: readonly SelectOption[] = [
   { label: 'Select…', value: '', disabled: true },
@@ -68,5 +68,24 @@ describe('an option the text does not name', () => {
 
   it('says when no option can be chosen', () => {
     expect(optionMiss('#closed', [{ label: 'Closed', value: '', disabled: true }], 'Open')).toBe('Option "Open" not found in #closed: it has no option that can be chosen.')
+  })
+})
+
+describe('choosing the suggestion that names a typed title', () => {
+  const custom = (label: string): Suggestion => ({ label, custom: true })
+  const own = (label: string): Suggestion => ({ label, custom: false })
+
+  it('takes the entry that offers the typed text when the site lists no title of that name', () => {
+    expect(matchSuggestion([custom('Software Engineer Intern'), own('Software Engineering Supervisor')], '  software engineer   INTERN ')).toBe(0)
+  })
+
+  it('prefers the site\'s own entry over the one that offers the typed text', () => {
+    expect(matchSuggestion([custom('Software Engineer'), own('Software Engineer')], 'Software Engineer')).toBe(1)
+  })
+
+  it('refuses a title several of the site\'s entries read as, or that no entry reads as', () => {
+    expect(matchSuggestion([custom('Engineer'), own('Engineer'), own('engineer')], 'Engineer')).toBeUndefined()
+    expect(matchSuggestion([own('Software Engineer')], 'Engineer')).toBeUndefined()
+    expect(matchSuggestion([], 'Engineer')).toBeUndefined()
   })
 })

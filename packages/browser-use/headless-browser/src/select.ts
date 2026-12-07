@@ -73,6 +73,73 @@ export function readComboboxOptions(input: Element, useLocalList = false): Selec
 }
 
 /**
+ * The suggestions of a web-component autocomplete whose list lives in a shadow root above the input (SmartRecruiters'
+ * `spl-autocomplete`: the input sits in the shadow root of an `spl-input`, the listbox in that of the autocomplete
+ * around it, and each entry is a `spl-select-option` host whose `role=option` is one more shadow root down, so neither
+ * `aria-controls` looked up beside the input nor a `[role=option]` query reaches it). Playwright serialises this
+ * function, so it must not reference anything outside itself: it answers both questions below.
+ * @param input - the combobox input.
+ * @param wanted - nothing to read the list; with one, the suggestion's place in the list and its text, to get its element.
+ * @returns the visible suggestions in order (nothing while the list is closed or says "No suggestions available"), or
+ *   with `wanted` that suggestion's element, or nothing when the list changed since it was read.
+ */
+export function suggestionList(input: Element, wanted?: SuggestionPlace): Suggestion[] | Element | undefined {
+  const id = input.getAttribute('aria-controls')
+  const none = wanted === undefined ? [] : undefined
+  if (id === null || id === '') return none
+  let scope: Node | null = input.getRootNode()
+  let list: Element | null = null
+  while (list === null && (scope instanceof ShadowRoot || scope instanceof Document)) {
+    list = scope.getElementById(id)
+    scope = scope instanceof ShadowRoot ? scope.host.getRootNode() : null
+  }
+  if (list === null || list.getAttribute('role') !== 'listbox') return none
+  const read = (host: Element): string => host.textContent.replace(/\s+/gu, ' ').trim()
+  const hosts = Array.from(list.querySelectorAll('spl-select-option')).filter((host) => {
+    const box = host.getBoundingClientRect()
+    const label = read(host)
+    return box.width > 0 && box.height > 0 && label !== '' && !/^no suggestions available\.?$/iu.test(label)
+  })
+  if (wanted !== undefined) {
+    const host = hosts[wanted.index]
+    return host !== undefined && read(host) === wanted.label ? host : undefined
+  }
+  // SmartRecruiters marks the entry that offers the typed text as it stands with this value.
+  return hosts.map(host => ({ label: read(host), custom: host.getAttribute('value') === '#spl-custom-option' }))
+}
+
+/** Where an entry of the list stands, and what it said there. */
+export interface SuggestionPlace {
+  /** Its place in the list. */
+  readonly index: number
+  /** Its text. */
+  readonly label: string
+}
+
+/** One entry of a web-component autocomplete's list. */
+export interface Suggestion {
+  /** The text a person reads. */
+  readonly label: string
+  /** Whether it offers the text the person typed, as typed, rather than a title the site suggests. */
+  readonly custom: boolean
+}
+
+/**
+ * The suggestion that names a typed title: the site's own entry with exactly that text, else the entry that offers
+ * the typed text itself (SmartRecruiters drops a free-typed title on blur, and clicking that entry is what keeps it).
+ * @param suggestions - the list, in order.
+ * @param title - the title that was typed.
+ * @returns the suggestion's index, or nothing when no entry reads as the title or several site entries do.
+ */
+export function matchSuggestion(suggestions: readonly Suggestion[], title: string): number | undefined {
+  const wanted = normalise(title)
+  const named = suggestions.flatMap((suggestion, index) => normalise(suggestion.label) === wanted ? [{ suggestion, index }] : [])
+  const own = named.filter(entry => !entry.suggestion.custom)
+  if (own.length > 0) return own.length === 1 ? own[0]?.index : undefined
+  return named.length === 1 ? named[0]?.index : undefined
+}
+
+/**
  * Validate options that crossed the page boundary.
  * @param value - whatever `evaluate` returned.
  * @returns the options, when every entry is shaped like one.

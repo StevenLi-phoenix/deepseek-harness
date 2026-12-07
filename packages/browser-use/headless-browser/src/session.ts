@@ -40,7 +40,7 @@ import {
   type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { isComboboxInput, matchOption, optionMiss, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
+import { isComboboxInput, matchOption, matchSuggestion, optionMiss, readComboboxOptions, readOptions, readSelectOptions, suggestionList, type SelectOption, type Suggestion } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots } from './job-snapshots.ts'
@@ -394,6 +394,12 @@ export interface AxTargetResolver {
    * @returns the element, or nothing when the id is unknown or the page moved since the read.
    */
   resolve(page: Page, axId: string): Promise<AxTargetHandle | undefined>
+}
+
+/** The entries a title field's list shows: a web component's suggestions, or the options of a plain listbox. */
+interface TitleChoices {
+  readonly suggestions: readonly Suggestion[]
+  readonly options: readonly SelectOption[]
 }
 
 /** What a locator or an element handle both offer a guarded action. */
@@ -2694,9 +2700,33 @@ export class HeadlessBrowserSession {
       if (!await field.evaluate(titleMatches, option.label)) throw new Error(`${ref} did not retain the chosen experience title`)
       return option.label
     }
+    // SmartRecruiters drops a title that was typed but not chosen when the field loses focus, so the entry that offers
+    // the typed text (or the site's own entry of that text) is clicked, as a person does.
+    const chooseSuggestion = async (suggestions: readonly Suggestion[], title: string): Promise<string | undefined> => {
+      const index = matchSuggestion(suggestions, title)
+      const suggestion = index === undefined ? undefined : suggestions[index]
+      if (index === undefined || suggestion === undefined) return undefined
+      this.#assertFieldPage(page, pageUrl, resolution)
+      const picked = (await field.evaluateHandle(suggestionList, { index, label: suggestion.label })).asElement()
+      if (picked === null) throw new Error(`${ref}: the title suggestions changed while choosing; read the form before trying again`)
+      try {
+        await this.#clickOption(page, resolution, picked, allowOrigin)
+      } finally { await picked.dispose() }
+      await this.#commitField(page, pageUrl, resolution, field)
+      if (!await field.evaluate(titleMatches, suggestion.label)) throw new Error(`${ref} did not retain the chosen experience title`)
+      return suggestion.label
+    }
     try {
       await type(text)
-      const options = await this.#comboboxOptions(page, field, true)
+      const listed = await this.#titleChoices(page, field)
+      if (listed.suggestions.length > 0) {
+        const selected = await chooseSuggestion(listed.suggestions, text)
+        if (selected !== undefined) {
+          this.#log.info('headless-browser: %s experience title committed via %s', ref, 'suggestion')
+          return selected
+        }
+      }
+      const options = listed.options
       if (options.length > 0) {
         const selected = await choose(options, text)
         if (selected !== undefined) this.#log.info('headless-browser: %s experience title committed via %s', ref, 'suggestion')
@@ -2710,7 +2740,9 @@ export class HeadlessBrowserSession {
       const documentedTitle = resumeTitle ?? text
       if (documentedTitle !== text) await this.#deps.checkWrite?.(documentedTitle, pageUrl)
       await type(documentedTitle)
-      const selected = await choose(await this.#comboboxOptions(page, field, true), documentedTitle)
+      const documented = await this.#titleChoices(page, field)
+      const chosen = documented.suggestions.length > 0 ? await chooseSuggestion(documented.suggestions, documentedTitle) : undefined
+      const selected = chosen ?? await choose(documented.options, documentedTitle)
       if (selected !== undefined) {
         this.#log.info('headless-browser: %s experience title committed via %s', ref, 'résumé option')
         return selected
@@ -2809,6 +2841,19 @@ export class HeadlessBrowserSession {
     return option.label
   }
 
+  /** The title field's list as it opens: a web component's suggestions, or the options of a plain listbox, whichever lists first. */
+  async #titleChoices(page: Page, field: Actionable): Promise<TitleChoices> {
+    let suggestions: readonly Suggestion[] = []
+    let options: readonly SelectOption[] = []
+    for (let waited = 0; waited <= COMBOBOX_WAIT_MS && suggestions.length === 0 && options.length === 0; waited += COMBOBOX_POLL_MS) {
+      await page.waitForTimeout(COMBOBOX_POLL_MS)
+      suggestions = await field.evaluate(suggestionList) as Suggestion[]
+      if (suggestions.length === 0) options = readSelectOptions(await field.evaluate(readComboboxOptions, true))
+    }
+    this.#log.info('headless-browser: experience title list shows %d suggestion(s) and %d option(s)', suggestions.length, options.length)
+    return { suggestions, options }
+  }
+
   async #comboboxOptions(page: Page, element: Actionable, useLocalList = false): Promise<readonly SelectOption[]> {
     let options: readonly SelectOption[] = []
     for (let waited = 0; waited <= COMBOBOX_WAIT_MS && options.length === 0; waited += COMBOBOX_POLL_MS) {
@@ -2819,8 +2864,12 @@ export class HeadlessBrowserSession {
   }
 
   async #clickComboboxOption(page: Page, resolution: Resolution, option: SelectOption, allowOrigin: boolean): Promise<void> {
+    await this.#clickOption(page, resolution, resolution.scope.locator(`[id=${JSON.stringify(option.value)}]`), allowOrigin)
+  }
+
+  /** Wait for an option to finish appearing, let the guard judge it like any click, then click it. */
+  async #clickOption(page: Page, resolution: Resolution, locator: Pick<Actionable, 'evaluate' | 'click'>, allowOrigin: boolean): Promise<void> {
     const ref = resolution.ref
-    const locator = resolution.scope.locator(`[id=${JSON.stringify(option.value)}]`)
     // A menu that fades or slides in lists its options before a person can see
     // them (Eightfold's Phone Device Type starts at opacity 0): wait for the
     // option to finish appearing, as a person would, then judge it. One that
