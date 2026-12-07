@@ -5,6 +5,7 @@ const REPO = 'StevenLi-phoenix/jobapplication'
 const LABELS = new Map([
   ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'], ['browser', 'real-browser'],
 ])
+const WORKFLOW_LABELS: ReadonlySet<string> = new Set(LABELS.values())
 /** Kinds that ask the owner to do or answer something, and so open with what, by when, how long it takes and where to go. */
 const OWNER_KINDS: ReadonlySet<string> = new Set(['owner', 'question'])
 const USE_KINDS = 'approval, question, owner, upload or browser'
@@ -101,9 +102,9 @@ function trackerRefusal(status: number, retryAfter: string | null, write: boolea
 
 const TRACKING_PARAM = /^(?:utm_.*|gh_src|ref|src|source|lever-source|lever-origin|trk|trackingid|refid)$/iu
 
-/** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes. */
-const ATTEMPT_MARKER = /^\[attempt (\d{1,3})\]\s*/u
-/** Attempts a worker may record on a row that stays queued; the next one is the lead's decision. */
+/** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes; `held` past the worker attempts. */
+const ATTEMPT_MARKER = /^\[attempt (\d{1,3})(?:, held)?\]\s*/u
+/** Attempts after which a row that stays queued is held for the lead: its next attempt needs a different approach. */
 const WORKER_ATTEMPTS = 2
 
 /**
@@ -142,27 +143,32 @@ interface TrackerArguments {
 }
 
 /**
- * The notes of a write that keeps a queued row queued. Every such write carries the row's attempt count forward; a worker's
- * first write on the row must say what happened, must differ from what the row already records, and is refused once the
- * row has failed {@link WORKER_ATTEMPTS} attempts, so the same blocker cannot go back to the queue unseen.
+ * The notes of a write that keeps a queued row queued. Every such write carries the row's attempt count forward, and a
+ * worker's first write on the row must say what happened. Past {@link WORKER_ATTEMPTS} attempts the write still lands,
+ * marked `held`, so the outcome is recorded and the lead, not the queue, picks the next approach.
  * @param notes The validated notes of the write, or undefined when it leaves them as stored.
  * @param requeue The stored notes and whether this write counts as an attempt.
  * @returns The notes to send, with the attempt marker when the row has attempts.
- * @throws Error - when the attempt has no note, repeats the stored note, or would be a worker's third.
+ * @throws Error - when the attempt has no note.
  */
 function requeuedNotes(notes: string | undefined, requeue: Requeue): string | undefined {
   const prior = attemptsIn(requeue.storedNotes)
   if (requeue.countsAttempt && notes === undefined) {
-    throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked; needs the owner, with the exact step and deadline; or skipped with the reason).')
-  }
-  if (notes !== undefined && squash(notes) === squash((requeue.storedNotes ?? '').replace(ATTEMPT_MARKER, ''))) {
-    throw new Error('The note repeats what the row already records, so this write would leave no trace. Say what is different now (the condition that changed, or the other approach you tried), or report the row in your final answer for the lead to escalate or close.')
-  }
-  if (requeue.countsAttempt && prior >= WORKER_ATTEMPTS) {
-    throw new Error(`This row already failed ${prior} attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it). When the posting has an open workflow issue, also comment the outcome there (job_issue find with its kind and the posting URL, then comment).`)
+    throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked, or skipped with the reason).')
   }
   const attempt = prior + (requeue.countsAttempt ? 1 : 0)
-  return notes === undefined || attempt === 0 ? notes : `[attempt ${attempt}] ${notes}`
+  if (notes === undefined || attempt === 0) return notes
+  const held = heldForLead(attempt) ? ', held' : ''
+  return `[attempt ${attempt}${held}] ${notes}`
+}
+
+/**
+ * Whether a queued row's attempts hold it for the lead, which then picks the next approach.
+ * @param attempts A queued row's attempt count.
+ * @returns true past {@link WORKER_ATTEMPTS} attempts.
+ */
+export function heldForLead(attempts: number): boolean {
+  return attempts > WORKER_ATTEMPTS
 }
 
 function postingUrl(value: string): string {
@@ -570,7 +576,7 @@ function fit(prefix: string, text: string, max: number): string {
   return prefix + characters.join('')
 }
 
-/** Fixed issue commands for one repository; a Session can only close an item from its own open list. */
+/** Fixed issue commands for one repository; a Session comments on or closes any open workflow item. */
 export class IssueItems {
   readonly #listed = new Map<string, Map<number, string>>()
   readonly #recent = new Map<string, number>()
@@ -631,13 +637,13 @@ export class IssueItems {
   }
 
   /**
-   * Post a bounded comment only to a currently open item previously listed in this Session.
+   * Post a bounded comment to a currently open workflow item.
    * @param session - trusted identity of the calling Session.
-   * @param number - GitHub issue number previously listed or viewed in this Session.
+   * @param number - GitHub issue number.
    * @param text - comment body, validated to at most 1500 characters.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue.
-   * @throws Error - when the text is invalid, or the issue was not listed in this Session or is no longer open with its label.
+   * @throws Error - when the text is invalid, or the issue is not open with a workflow label.
    */
   async comment(session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
@@ -646,25 +652,29 @@ export class IssueItems {
     return `Commented on #${number}.`
   }
 
+  /**
+   * Check that an issue is open with a workflow label, reading it from GitHub, so a Session needs no earlier list or view
+   * and a restart loses nothing; an issue this Session listed must still carry the label it was listed under.
+   */
   async #listedOpen(session: string, number: number, signal: AbortSignal): Promise<void> {
-    const label = this.#listed.get(session)?.get(number)
-    if (label === undefined) {
-      throw new Error('View this issue (operation view with its number), find it by its posting URL (operation find), or list its kind in'
-        + ' this Session before commenting on or closing it; only an open approval, question, owner, upload or browser issue takes a comment.')
-    }
+    if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number must be a positive integer.')
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
-    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => item.name === label)) throw new Error('Issue is no longer open with that workflow label.')
+    const label = this.#listed.get(session)?.get(number)
+    const workflow = (name: string) => label === undefined ? WORKFLOW_LABELS.has(name) : name === label
+    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => workflow(item.name))) {
+      throw new Error('That issue is not open with an approval, question, owner, upload or browser label, so it takes no comment or close.')
+    }
   }
 
   /**
-   * Close a previously listed open item, after confirming current state and workflow label.
+   * Close an open workflow item, after confirming its current state and workflow label.
    * @param session - trusted identity of the calling Session; the item leaves its eligible set.
-   * @param number - GitHub issue number previously listed or viewed in this Session.
+   * @param number - GitHub issue number.
    * @param reason - closure reason: `completed` or `not planned`.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue and reason.
-   * @throws Error - when the reason is invalid, or the issue was not listed in this Session or is no longer open with its label.
+   * @throws Error - when the reason is invalid, or the issue is not open with a workflow label.
    */
   async close(session: string, number: number, reason: string, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
