@@ -62,9 +62,9 @@ describe('Gmail verification mail', () => {
       message('receipt', 'Thank you for applying', { beforeMs: 3000, sender: 'jobs@icims.com', body: simplePart('We received your application.') }),
     ])
     expect(await h.run()).toEqual({ more: false, mails: [
-      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10' },
-      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null },
-      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null },
+      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10', links: ['https://koch.avature.net/en_US/careers/Login/password/t10'] },
+      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null, links: [] },
+      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null, links: [] },
     ] })
   })
 
@@ -186,6 +186,64 @@ describe('Gmail verification mail', () => {
 
   it('takes no link that neither its path nor nearby wording marks', async () => {
     expect(await linkOf(one('Account', 'Open https://mail.example.co.uk/welcome?t=3'))).toBeNull()
+  })
+
+  describe('confirmation links in HTML mail', () => {
+    // Shapes seen on 2026-12-07 with made-up hosts paths and tokens: a button whose address is only in the HTML part, a
+    // tracking redirect that carries the destination, and footers full of other links.
+    const TOKEN = 'AbCdEf0123456789GhIjKlMnOpQr'
+    const multipart = (plain: string, html: string): GmailPart => ({ mimeType: 'multipart/alternative', parts: [simplePart(plain), simplePart(html, 'text/html')] })
+    const footer = '<a href="https://www.example-social.test/legal/privacy">Privacy</a> <a href="https://mail.example-social.test/unsubscribe?u=1">Unsubscribe</a>'
+      + ' <a href="https://www.linkedin.com/company/example">LinkedIn</a> <img src="https://static.example-social.test/images/logo.png" alt="Logo">'
+
+    it('takes a confirm button that only the HTML part holds, as a career-profile e-mail confirmation sends it', async () => {
+      const link = `https://www.example-social.test/n/?careers%2Fprofile&aref=${TOKEN}&medium=email`
+      const html = '<p>Hi Ada,</p><p>Confirm your Career Profile email address to finish setting up your profile.</p>'
+        + `<table><tr><td><a href="${link.replaceAll('&', '&amp;')}" style="background:#1877f2">Confirm email address</a></td></tr></table>${footer}`
+      const box = await fixture([message('meta', 'Confirm your Example Career Profile email address', {
+        sender: 'do-not-reply@recruiting.example-social.test',
+        body: multipart('Hi Ada,\nConfirm your Career Profile email address to finish setting up your profile.\n\nThe Careers team', html),
+      })]).run()
+      expect(box.mails[0]).toMatchObject({ code: null, link, links: [link] })
+    })
+
+    it('decodes a tracking redirect and a Proofpoint wrapper around the confirmation link', async () => {
+      const inner = `https://careers.example-ats.test/account/confirm?token=${TOKEN}`
+      const tracked = `https://click.example-mailer.test/l.php?u=${encodeURIComponent(inner)}&h=AT0x`
+      const html = `<p>Please verify your account.</p><a href="${tracked.replaceAll('&', '&amp;')}">Verify account</a>${footer}`
+      expect((await fixture([message('track', 'Your account', { body: simplePart(html, 'text/html') })]).run()).mails[0]?.link).toBe(inner)
+      const wrapped = `https://urldefense.com/v3/__${inner.replace('?', '*')}__;${Buffer.from('?').toString('base64url')}!!A$`
+      const plain = `Activate your account:\n${wrapped}\n\nQuestions? https://careers.example-ats.test/help`
+      expect((await fixture([message('pp', 'Activate your account', { body: simplePart(plain) })]).run()).mails[0]?.links).toEqual([inner])
+    })
+
+    it('ranks every candidate, best first, and leaves out footers, social links and images', async () => {
+      const reset = `https://tenant.example-hcm.test/hcmUI/CandidateExperience/reset-password?token=${TOKEN}`
+      const signIn = 'https://tenant.example-hcm.test/hcmUI/CandidateExperience/en/sites/CX/my-profile/sign-in'
+      const html = `<p>To set a new password, use the button below.</p><a href="${reset}">Reset password</a>`
+        + `<p>Already have one? <a href="${signIn}">Sign in</a></p><p><a href="https://tenant.example-hcm.test/jobs/123">View the job</a></p>${footer}`
+      const box = await fixture([message('oracle', 'Your account', { body: simplePart(html, 'text/html') })]).run()
+      expect(box.mails[0]).toMatchObject({ link: reset, links: [reset, signIn] })
+    })
+
+    it('keeps a redirect it cannot decode, keeps equal candidates in message order, and lists a repeated link once', async () => {
+      const first = `https://careers.example-ats.test/verify/${TOKEN}`
+      const second = `https://careers.example-ats.test/confirm/${TOKEN}`
+      const opaque = 'https://click.example-mailer.test/r?u=https://%zz&s=1'
+      const plain = `Verify here: ${first}\nOr confirm here: ${second}\nOr open https://click.example-mailer.test/r/verify?u=https://%zz`
+      const box = await fixture([message('two', 'Verify your account', { body: multipart(plain, `<a href="${first}">Verify</a> <a href="${opaque}">Open</a>`) })]).run()
+      expect(box.mails[0]?.links).toEqual([first, second, 'https://click.example-mailer.test/r/verify?u=https://%zz'])
+    })
+
+    it('reads an activation link from an ATS page path and an A to Z style one-time code with no link', async () => {
+      const activation = `https://tenant.example-avature.test/en_US/careers/Login/password/${TOKEN}`
+      const avature = await fixture([message('avature', 'Password activation', { body: simplePart(`Dear candidate,\n\nReferences\n1. ${activation}\n2. https://tenant.example-avature.test/en_US/careers/Home`) })]).run()
+      expect(avature.mails[0]).toMatchObject({ link: activation, links: [activation] })
+      const otp = await fixture([message('otp', 'Your one-time passcode', { sender: 'noreply@otp.example-workday.test', body: simplePart('Your one-time passcode is 482913. It expires in 10 minutes.') })]).run()
+      expect(otp.mails[0]).toMatchObject({ code: '482913', link: null, links: [] })
+      const amazon = await fixture([message('amazon', 'Verify your identity', { body: simplePart('<p>Your verification code is</p><h2>773311</h2><p><a href="https://www.example-shop.test/help">Help</a></p>', 'text/html') })]).run()
+      expect(amazon.mails[0]).toMatchObject({ code: '773311', links: [] })
+    })
   })
 
   describe('codes the verification wording does not sit next to', () => {

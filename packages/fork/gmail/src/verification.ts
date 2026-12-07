@@ -1,7 +1,7 @@
 import { AddressProblem, parseMailbox } from './address.ts'
 import type { GmailApi } from './api.ts'
 import { GmailError } from './errors.ts'
-import { bodyText, header, trimQuoted, type GmailMessage, type GmailPart } from './message.ts'
+import { bodyText, header, htmlBodyText, trimQuoted, type GmailMessage, type GmailPart } from './message.ts'
 
 /** Which mail a verification lookup reads: every message that reached the recipient inside the receipt window. */
 export interface VerificationLookup {
@@ -22,8 +22,10 @@ export interface VerificationMail {
   /** Whether Gmail filed it as spam. */
   readonly spam: boolean
   readonly code: string | null
-  /** A verification, activation, sign-in or password reset link, after a Proofpoint wrapper is removed. */
+  /** The link that most reads as a confirmation, verification, activation, sign-in or password reset link, unwrapped. */
   readonly link: string | null
+  /** Every such link the message holds, best first (`link` is the first), at most five. */
+  readonly links: readonly string[]
 }
 
 /** The window's messages, newest first, and whether Gmail held more than one page of them. */
@@ -130,9 +132,6 @@ function codeFrom(subject: string, body: string): string | undefined {
   return bare ?? near(CODES) ?? near(MIXED_CODES) ?? (worded ? wordedToken(body) : undefined)
 }
 
-const VERIFY_PATH = new RegExp(String.raw`(?:^|[/_-])(?:verif(?:y|ication)|activate|confirm|validate|magic[-_]?link|sso|sign[-_]?in`
-  + String.raw`|reset(?:[-_]?password)?|password[-_]?reset|forgot[-_]?password)(?:[/.?_&-]|$)`, 'iu')
-
 /** Run lengths of a Proofpoint v3 `**X` marker: A..Z, a..z, 0..9, -, _ stand for 2 through 65 replaced characters. */
 const PROOFPOINT_RUNS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const PROOFPOINT_V3 = /^\/v3\/__(.+?)__;([A-Za-z0-9_-]*)!/su
@@ -176,18 +175,89 @@ export function unwrapProofpoint(url: URL): URL | null {
   return URL.parse(parts.join(''))
 }
 
-function linkFrom(subject: string, body: string): string | undefined {
-  const matches = [...body.matchAll(URL_TEXT)]
-  for (const match of matches) {
-    const raw = match[0].replace(/[.,;!]+$/u, '')
-    const parsed = URL.parse(raw)
-    const url = parsed === null ? null : unwrapProofpoint(parsed)
-    if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') continue
-    const before = body.slice(Math.max(0, match.index - 100), match.index)
-    const worded = (text: string) => VERIFY.test(text) || RESET.test(text)
-    if (VERIFY_PATH.test(url.pathname) || worded(before) || (matches.length === 1 && worded(subject))) return url.href
+/** Path or query words of a link that confirms, verifies, activates, signs in or resets. */
+const LINK_PATH = new RegExp(String.raw`(?:^|[/_.?&=-])(?:verif|confirm|activat|validat|magic|sso|sign[-_]?in|signin|login|log[-_]?in`
+  + String.raw`|reset|password|passwd|forgot|otp|auth|register|registration|onboard|invite|accept)`, 'iu')
+/** Wording next to a link (its button label, or the sentence before it) that asks to use it for the account. */
+const LINK_WORDS = new RegExp([
+  String.raw`\b(?:confirm(?:ing|ation)?|verif(?:y|ying|ication)|activat(?:e|ing|ion)|validat(?:e|ing|ion)|magic link)\b`,
+  String.raw`\b(?:sign[ -]?in|log[ -]?in|set (?:up )?(?:your |a )?(?:new )?password|create (?:your |a )?password)\b`,
+  String.raw`\b(?:complete (?:your )?(?:registration|sign[ -]?up|account|profile)|get started|accept (?:the |your )?invitation)\b`,
+  RESET.source, VERIFY.source,
+].join('|'), 'iu')
+/** Links that are never the one asked for: unsubscribe, preferences, legal pages, social profiles, images and tracking pixels. */
+const NOT_LINK = new RegExp(String.raw`(?:^|[/_.?&=-])(?:unsubscribe|opt[-_]?out|preferences|privacy|terms|legal|policy|cookie|help`
+  + String.raw`|support|faq|contact|logo|images?|img|static|assets|pixel|beacon|open\.gif)(?:[/_.?&=-]|$)`, 'iu')
+const SOCIAL_HOST = /(?:^|\.)(?:twitter\.com|x\.com|linkedin\.com|instagram\.com|youtube\.com|tiktok\.com|glassdoor\.com)$/iu
+/** A query value long and random enough to be a one-time token. */
+const TOKEN_VALUE = /^[A-Za-z0-9_%.~-]{20,}$/u
+const LINKS_SHOWN = 5
+
+/**
+ * A tracking redirect carries its destination in a query value (`/l.php?u=…`, `?url=…`, `?redirect=…`); judge and return
+ * that destination. Proofpoint wrappers are decoded first.
+ * @param url - a parsed link.
+ * @returns the destination, the link itself when it wraps nothing, or null when a Proofpoint wrapper does not decode.
+ */
+function unwrapLink(url: URL): URL | null {
+  const unwrapped = unwrapProofpoint(url)
+  if (unwrapped === null || unwrapped !== url) return unwrapped
+  for (const value of url.searchParams.values()) {
+    if (!/^https?:\/\//iu.test(value)) continue
+    const inner = URL.parse(value)
+    if (inner !== null) return unwrapProofpoint(inner)
   }
-  return undefined
+  return url
+}
+
+/**
+ * Score a link by how much it reads as the one a confirmation or verification mail asks the reader to open.
+ * @param url - the unwrapped link.
+ * @param near - the text around it in the message: the sentence or button label before it and the words right after.
+ * @param subject - the message subject.
+ * @returns the score, or -1 for a link that is never the one asked for (unsubscribe, legal, social, images).
+ */
+function linkScore(url: URL, near: string, subject: string): number {
+  if (NOT_LINK.test(url.pathname) || SOCIAL_HOST.test(url.hostname)) return -1
+  let score = 0
+  if (LINK_PATH.test(url.pathname) || LINK_PATH.test(url.search)) score += 3
+  if (LINK_WORDS.test(near)) score += 3
+  if ([...url.searchParams.values()].some(value => TOKEN_VALUE.test(value))) score += 1
+  if (LINK_WORDS.test(subject)) score += 1
+  return score
+}
+
+/**
+ * The links of a message that read as confirmation, verification, activation, sign-in or reset links, best first.
+ * @param subject - the message subject.
+ * @param texts - the message's plain text and its HTML as text (each button's address written after its label).
+ * @returns at most {@link LINKS_SHOWN} unwrapped HTTPS links, highest score first, then in message order.
+ */
+function linksFrom(subject: string, texts: readonly string[]): string[] {
+  const found = new Map<string, { score: number; order: number }>()
+  let order = 0
+  for (const text of texts) {
+    const matches = [...text.matchAll(URL_TEXT)]
+    for (const [at, match] of matches.entries()) {
+      order += 1
+      const parsed = URL.parse(match[0].replace(/[.,;!]+$/u, ''))
+      const url = parsed === null ? null : unwrapLink(parsed)
+      if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.port !== '') continue
+      // The words beside a link stop at its neighbours, so one button's label does not vouch for the next link.
+      const previous = matches[at - 1]
+      const end = match.index + match[0].length
+      const before = text.slice(Math.max(previous === undefined ? 0 : previous.index + previous[0].length, match.index - 120), match.index)
+      const near = `${before} ${text.slice(end, Math.min(end + 40, matches[at + 1]?.index ?? text.length))}`
+      const score = linkScore(url, near, subject)
+      const known = found.get(url.href)
+      if (score >= 0 && (known === undefined || known.score < score)) found.set(url.href, { score, order: known?.order ?? order })
+    }
+  }
+  // A link is a candidate when its own path or the words beside it say so, or when it is the message's only link under a
+  // confirmation or reset subject; a worded subject otherwise only ranks it.
+  const sole = found.size === 1 && LINK_WORDS.test(subject)
+  return [...found].filter(([, link]) => link.score >= 3 || sole)
+    .sort(([, a], [, b]) => b.score - a.score || a.order - b.order).slice(0, LINKS_SHOWN).map(([href]) => href)
 }
 
 /**
@@ -216,10 +286,12 @@ export async function readVerificationMail(
     const time = receivedAt(full, lookup)
     if (time === null) return []
     const subject = header(full.payload, 'Subject')
-    const body = trimQuoted(bodyText(inlinePart(full.payload), maxHtmlChars)).text.slice(0, maxBodyChars)
+    const inline = inlinePart(full.payload)
+    const body = trimQuoted(bodyText(inline, maxHtmlChars)).text.slice(0, maxBodyChars)
+    const links = linksFrom(subject, [body, htmlBodyText(inline, maxHtmlChars).slice(0, maxBodyChars)])
     return [{
       from: sender(full), subject: shown(subject), receivedAt: time, spam: full.labelIds?.includes('SPAM') === true,
-      code: codeFrom(subject, body) ?? null, link: linkFrom(subject, body) ?? null,
+      code: codeFrom(subject, body) ?? null, link: links[0] ?? null, links,
     }]
   }))
   lookup.signal.throwIfAborted()

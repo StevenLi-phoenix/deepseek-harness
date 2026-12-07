@@ -15121,7 +15121,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VerificationMail',
-    declaration: 'export interface VerificationMail {\n    readonly from: string;\n    readonly subject: string;\n    readonly receivedAt: number;\n    readonly spam: boolean;\n    readonly code: string | null;\n    readonly link: string | null;\n}',
+    declaration: 'export interface VerificationMail {\n    readonly from: string;\n    readonly subject: string;\n    readonly receivedAt: number;\n    readonly spam: boolean;\n    readonly code: string | null;\n    readonly link: string | null;\n    readonly links: readonly string[];\n}',
   },
   {
     name: 'VerificationMailbox',

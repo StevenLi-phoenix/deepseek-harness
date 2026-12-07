@@ -1,0 +1,2 @@
+### Fixed
+- `gmail_verification_code` finds confirmation links in HTML mail (2026-12-07): it reads the HTML part's button addresses as well as the plain text, decodes tracking redirects as well as Proofpoint, counts confirm, activate, sign-in and set-password wording and paths, and returns every candidate best first (`link`, then `other_links`), so a Meta Career Profile e-mail confirmation no longer answers `link: null`.
