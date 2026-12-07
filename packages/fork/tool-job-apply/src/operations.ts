@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import type { IndexEntry, OwnerIndex } from './owner-index.ts'
 import { validateText, type CommandRunner } from './repo.ts'
 
 const REPO = 'StevenLi-phoenix/jobapplication'
+/** The one repository the job tools read and write issues in. */
+export const JOB_REPO = REPO
 const LABELS = new Map([
   ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'], ['browser', 'real-browser'],
 ])
@@ -539,7 +542,15 @@ function refLink(ref: string): string | undefined {
  * @param ref - the dedup reference, a posting link when it is one.
  * @returns the five-line block, what was filled in from the call, and the fields still to add.
  */
-function ownerOpening(given: OwnerAction, title: string, ref: string): { block: string; filled: string[]; missing: string[] } {
+/** The opening block of an owner or question issue, what was filled in or is missing, and its to-do index entry. */
+interface OwnerOpening {
+  block: string
+  filled: string[]
+  missing: string[]
+  entry: Omit<IndexEntry, 'number'>
+}
+
+function ownerOpening(given: OwnerAction, title: string, ref: string): OwnerOpening {
   const filled: string[] = []
   const missing: string[] = []
   const action = given.action === undefined ? undefined : validateText(given.action, 'action', 240)
@@ -561,7 +572,9 @@ function ownerOpening(given: OwnerAction, title: string, ref: string): { block: 
     `**Do:** ${action ?? title}`, `**By:** ${deadline}`, `**Time:** ${minutes === undefined ? TO_ADD : `about ${minutes} min`}`,
     `**Open:** ${entry ?? TO_ADD}`, `**Source mail:** ${source ?? TO_ADD}`,
   ].join('\n')
-  return { block, filled, missing }
+  const dated = deadline !== NOT_STATED && deadline !== 'none' ? deadline : undefined
+  const mailLink = source === 'none' ? undefined : source
+  return { block, filled, missing, entry: { task: action ?? title, deadline: dated, minutes, entryUrl: entry, sourceMailUrl: mailLink } }
 }
 
 /** Whether an owner or question issue is really a site, CAPTCHA or tool block, which asks the owner nothing. */
@@ -594,7 +607,11 @@ export class IssueItems {
   readonly #listed = new Map<string, Map<number, string>>()
   readonly #recent = new Map<string, number>()
 
-  constructor(private readonly run: CommandRunner) {}
+  /**
+   * @param run - the fixed `gh` runner.
+   * @param index - the owner's to-do index that owner and question issues are added to and ticked in; none skips that step.
+   */
+  constructor(private readonly run: CommandRunner, private readonly index?: OwnerIndex) {}
 
   /**
    * List a bounded page, marking shown open items eligible for a later close.
@@ -725,11 +742,13 @@ export class IssueItems {
     }
     await this.run('gh', ['issue', 'close', String(number), '-R', REPO, '--reason', reason], signal)
     this.#listed.get(session)?.delete(number)
+    const asked = issue.labels.some(item => item.name === 'owner-action' || item.name === 'question')
+    const indexed = asked && this.index !== undefined ? `\n${await this.index.settle(number, text ?? `closed as ${reason}`, signal)}` : ''
     if (text === undefined) {
       return `Closed #${number} as ${reason}. You gave no outcome, so its comment says only that: add the outcome now with `
-        + `job_issue comment on #${number} (what happened, with the employer's confirmation or the evidence).`
+        + `job_issue comment on #${number} (what happened, with the employer's confirmation or the evidence).${indexed}`
     }
-    return `Closed #${number} as ${reason}.`
+    return `Closed #${number} as ${reason}.${indexed}`
   }
 
   /**
@@ -828,8 +847,10 @@ export class IssueItems {
     }
     if (closed !== undefined) return `closed ${closed.number}`
     let opening = ''
+    let indexEntry: Omit<IndexEntry, 'number'> | undefined
     if (OWNER_KINDS.has(filed)) {
-      const { block, filled, missing } = ownerOpening(owner, safeTitle, ref)
+      const { block, filled, missing, entry } = ownerOpening(owner, safeTitle, ref)
+      indexEntry = entry
       opening = `${block}\n\n`
       if (filled.length > 0) notes.push(`Filled in from the call: ${filled.join(', ')}.`)
       if (missing.length > 0) notes.push(`Marked ${TO_ADD} in the issue: ${missing.join(', ')}. Add a comment on it with them (job_issue comment).`)
@@ -846,6 +867,7 @@ export class IssueItems {
     makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
     this.#vouch(session, { number, state: 'OPEN' }, label)
+    if (indexEntry !== undefined && this.index !== undefined) notes.push(await this.index.add({ number, ...indexEntry }, signal))
     return [`created ${number}${filed === kind ? '' : ` as ${filed}`}`, ...notes].join('\n')
   }
 }
