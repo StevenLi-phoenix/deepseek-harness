@@ -1,0 +1,2 @@
+### Changed
+- Fork CI wall clock, measured on a quiet hosted pool (2026-12-07): a pull request that changes only a changelog fragment took 15.3 minutes before the day's changes (run 47779647371) and 9.7 minutes without its slowest runner (11.7 with it, run 47863080790) after them; the last coverage shard ends 7.0 to 7.7 minutes in, `coverage report` takes 2.0 to 2.3 more, and one runner in a run sometimes spends three more minutes on checkout, cache and install, which no setting here controls. Three partitions per shard (about 30% faster) failed one run in four, so two stay.
