@@ -210,6 +210,20 @@ describe('verification-only mode', () => {
     expect(lookup.before - lookup.after).toBe(clamped * 60_000)
   })
 
+  it('narrows the search to words naming the site, refuses words that are not plain, and says when more mail arrived', async () => {
+    const h = await mount()
+    h.gmail.verificationMail.mockResolvedValue({ mails: [mail(null, 'https://a.example/confirm/1', 'no-reply@recruiting.example', 30)], more: true })
+    const value = (await h.invoke({ ...ARGS, words: '  Meta   Careers ' })).value as { hint: string }
+    expect(h.gmail.verificationMail.mock.calls[0]![1]).toMatchObject({ words: 'Meta Careers' })
+    expect(value.hint).toContain('call again with words naming the employer or site')
+    await h.invoke({ ...ARGS, words: '' })
+    expect(h.gmail.verificationMail.mock.calls[1]![1]).not.toHaveProperty('words')
+    for (const words of ['from:evil', 'a b c d e f', 'x'.repeat(81)]) {
+      expect((await h.invoke({ ...ARGS, words })).value).toMatchObject({ found: 0, error: 'invalid_words' })
+    }
+    expect(h.gmail.verificationMail).toHaveBeenCalledTimes(2)
+  })
+
   it('redacts a Gmail failure from the output and the log', async () => {
     const h = await mount()
     h.gmail.verificationMail.mockRejectedValue(new Error('Google error with private mail identifier'))

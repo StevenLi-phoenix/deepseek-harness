@@ -15117,7 +15117,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VerificationLookup',
-    declaration: 'export interface VerificationLookup {\n    readonly recipient?: string;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface VerificationLookup {\n    readonly recipient?: string;\n    readonly words?: string;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'VerificationMail',

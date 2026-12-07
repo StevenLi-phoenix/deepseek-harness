@@ -38,7 +38,7 @@ kind: "package-reference"
 | `mode` | `full` | `full` 注册主人使用的完整工具集；`verification-only` 注册 `gmail_accounts` 和 `gmail_verification_code`；`inbox-only` 只注册 `gmail_search` 和 `gmail_read`；`inbox-draft` 再加上不带附件的 `gmail_draft`，不发送任何邮件；`inbox-triage` 在此基础上再加一个 `gmail_modify`，它只能把会话放回收件箱、加星标或加一个已有的标签 |
 | `recipient` | 无 | `verification-only` 下 `gmail_verification_code` 只读这一个求职地址收到的邮件；该模式必填 |
 
-`verification-only` 用于求职 worker 的 preset，`recipient` 设为雇主写信的求职地址（fork 设为 `cv@lishuyu.app`）；不是单个普通地址时这一行加载失败，否则查信会读整个邮箱。`gmail_accounts` 只返回账号 ID 和邮箱地址。`gmail_verification_code` 接受 `account` 和可选的 `lookback_minutes`（默认 30 分钟，限制在 1 至 1,440 分钟）。只用已知的账号 ID 分类邮件、不下载附件也不修改邮件时，用 `inbox-only`；`inbox-draft` 还能存回复草稿，由主人发送。读 Gmail 收件箱已不再显示的邮件的 worker 用 `inbox-triage`：它还能把需要主人处理的会话放回收件箱并加星标，也能给已分类完的会话加标签，但不能发信、归档、移入废纸篓、标记已读或未读、取消星标、取消标签或下载附件。
+`verification-only` 用于求职 worker 的 preset，`recipient` 设为雇主写信的求职地址（fork 设为 `cv@lishuyu.app`）；不是单个普通地址时这一行加载失败，否则查信会读整个邮箱。`gmail_accounts` 只返回账号 ID 和邮箱地址。`gmail_verification_code` 接受 `account`、可选的 `lookback_minutes`（默认 30 分钟，限制在 1 至 1,440 分钟），以及可选的 `words`：邮件必须包含的一到五个普通词（雇主或网站名），用于窗口里的邮件多于一次能看到的数量时；`words` 里有其他字符时返回 `invalid_words`。只用已知的账号 ID 分类邮件、不下载附件也不修改邮件时，用 `inbox-only`；`inbox-draft` 还能存回复草稿，由主人发送。读 Gmail 收件箱已不再显示的邮件的 worker 用 `inbox-triage`：它还能把需要主人处理的会话放回收件箱并加星标，也能给已分类完的会话加标签，但不能发信、归档、移入废纸篓、标记已读或未读、取消星标、取消标签或下载附件。
 
 -----
 

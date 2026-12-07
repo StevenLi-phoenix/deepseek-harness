@@ -45,6 +45,9 @@ describe('Gmail verification mail', () => {
     const h = fixture([message('a', 'Your verification code: 2222')])
     await h.run()
     expect(h.calls[0]?.searchParams.get('q')).toBe('to:cv@jobs.example.org after:1699998199 in:anywhere -in:sent -in:drafts')
+    const named = fixture([])
+    await named.run({ ...LOOKUP, words: 'Meta  Careers' })
+    expect(named.calls[0]?.searchParams.get('q')).toBe('to:cv@jobs.example.org "Meta" "Careers" after:1699998199 in:anywhere -in:sent -in:drafts')
     expect(h.calls[0]?.searchParams.get('maxResults')).toBe('20')
     expect(h.calls.slice(1).map(url => url.searchParams.get('format'))).toEqual(['full'])
     expect(h.calls.some(url => url.pathname.includes('/threads') || url.pathname.includes('/attachments'))).toBe(false)
@@ -98,6 +101,7 @@ describe('Gmail verification mail', () => {
   it('refuses a recipient that is not one plain address before searching', async () => {
     const h = fixture([])
     await expect(h.run({ ...LOOKUP, recipient: 'cv@jobs.example.org OR from:x' })).rejects.toMatchObject({ failure: 'invalid' })
+    await expect(h.run({ ...LOOKUP, words: 'Meta" OR from:x' })).rejects.toMatchObject({ failure: 'invalid' })
     expect(h.calls).toHaveLength(0)
   })
 
