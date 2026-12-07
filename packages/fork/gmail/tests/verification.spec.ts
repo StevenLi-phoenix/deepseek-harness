@@ -248,6 +248,9 @@ describe('Gmail verification proofs', () => {
     ['its path', 'Password Reset', 'Hello, we received your request. https://mail.example.co.uk/en-US/Site/passwordreset/abc123'],
     ['wording just before it', 'Your account', 'Click the link below to reset your password: https://mail.example.co.uk/welcome?t=7'],
     ['a reset subject when it is the only link', 'Reset Password', 'Open https://mail.example.co.uk/welcome?t=8'],
+    // Avature's reset email for Koch (2026-12-05): its one link sits in a reference list after this wording.
+    ['wording that says resetting', 'Your account', 'we will give instructions for resetting your password.\n\nReferences\n\n\tVisible links\n\t1. https://mail.example.co.uk/en_US/careers/Login/password/t9'],
+    ['Avature\'s "Password activation" subject when it is the only link', 'Password activation', 'Dear candidate, follow the link: https://mail.example.co.uk/en_US/careers/Login/password/t10'],
   ])('takes a password reset link by %s, as Priceline\'s Workday recovery email sends one', async (_case, subject, body) => {
     // 2026-11-28 06:45: the worker reset the password of an existing Workday account and the reader took no link.
     const h = fixture([message('reset', subject, { body: simplePart(`${body}\nOffice: 800 Connecticut Avenue, Norwalk, CT 06854`) })])

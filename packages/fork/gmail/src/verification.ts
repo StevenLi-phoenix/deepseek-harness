@@ -73,8 +73,10 @@ const VERIFY = new RegExp([
   String.raw`\b(?:authenticat(?:e|ion)|one[ -]time|otp|passcode|sign[ -]?in|log[ -]?in)\b`,
   String.raw`验证码|驗證碼|認証コード|인증\s*코드|c[oó]digo de verifi(?:caci[oó]n|cação)|code de v[ée]rification|bestätigungscode`,
 ].join('|'), 'iu')
-// Recovery wording vouches for a link but never for a code: a reset email's office address is not one.
-const RESET = /\b(?:reset(?: your)? password|password reset|forgot(?: your)? password)\b/iu
+// Recovery wording vouches for a link but never for a code: a reset email's office address is not one. Avature's reset email
+// ("Password activation", 2026-12-05 and 12-07 for Koch) says "reset the password" and lists its one link under "instructions
+// for resetting your password", which the reader passed over, so Koch's account stayed locked.
+const RESET = /\b(?:reset(?:ting)?(?: (?:your|the))? password|password (?:reset|activation)|forgot(?: your)? password)\b/iu
 const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+$/u
 const HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/u
 const MINUTE_MS = 60_000
