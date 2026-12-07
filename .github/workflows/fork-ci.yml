@@ -210,6 +210,10 @@ jobs:
       # 5 minutes of file time already taken, and every shard reads the same value so all deal the same assignment.
       DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '300000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+      # A hosted runner has a user-systemd manager, and every command a test ran through LocalSubprocessRuntime paid
+      # about five seconds for its transient scope (controller.host.spec.ts: 317 seconds, 11 with the manager hidden).
+      # Test files outside packages/subprocess/subprocess-local/tests keep no manager; see scripts/test-user-manager-environment.ts.
+      DSH_TEST_HIDE_USER_MANAGER: '1'
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
