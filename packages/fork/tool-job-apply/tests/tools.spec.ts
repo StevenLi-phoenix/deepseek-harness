@@ -439,6 +439,7 @@ describe('jobtracker attempts on a queued row', () => {
 })
 
 describe('job_issue tool', () => {
+  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
   it('runs each issue operation through the fixed gh executable with only the service token', async () => {
@@ -464,8 +465,9 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
-    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?' }))
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8' })
+    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
     expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
@@ -478,6 +480,15 @@ describe('job_issue tool', () => {
       expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text/u))
     }
     expect(processes.calls).toEqual([])
+  })
+
+  it('completes an owner issue that lacks fields, and files a block as a browser issue, instead of refusing', async () => {
+    processes.answer = async ({ args }) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/9\n'
+    const { call } = await mount('inbox')
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details' }))
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9\nFilled in from the call: action from the title, entry_url from the posting link.\nMarked 待补 in the issue: deadline, expected_minutes, source_mail_url.') as string })
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9 as browser') as string })
   })
 
   it('requires a calling Session', async () => {
