@@ -480,8 +480,11 @@ describe('narrow issue calls', () => {
     })
 
     it('does not reopen a closed owner issue or a closed question for the posting', async () => {
-      const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list'
-        ? (args.includes('question') ? '[{"number":8,"state":"CLOSED"}]' : '[]') : '')
+      const closedQuestion = '[{"number":8,"state":"CLOSED"}]'
+      const run = vi.fn(async (_file: string, args: readonly string[]) => {
+        if (args[1] !== 'list') return ''
+        return args.includes('question') ? closedQuestion : '[]'
+      })
       await expect(new IssueItems(run).create('job-1', 'owner', 'company-role', 'Sign', 'Details', ASK, signal)).resolves.toBe('closed 8')
     })
   })
