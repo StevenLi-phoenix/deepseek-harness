@@ -657,36 +657,35 @@ export class IssueItems {
   }
 
   /**
-   * Post a bounded comment to a workflow item, open or closed.
-   * @param session - trusted identity of the calling Session.
+   * Post a bounded comment to any issue of the repository, open or closed, with or without a workflow label: an outcome
+   * belongs on its issue whatever state the issue is in.
+   * @param _session - trusted identity of the calling Session.
    * @param number - GitHub issue number.
    * @param text - comment body, validated to at most 1500 characters.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue.
-   * @throws Error - when the text is invalid, or the issue does not carry a workflow label.
+   * @throws Error - when the text or number is invalid or GitHub returns another issue.
    */
-  async comment(session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
+  async comment(_session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
-    // A closed item still takes its outcome: a close without one asks the worker to add it afterwards.
-    await this.#listedOpen(session, number, signal, true)
+    await this.#current(number, signal)
     await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
     return `Commented on #${number}.`
   }
 
   /**
-   * Check that an issue is open (or, with `closedToo`, in either state) with a workflow label, reading it from GitHub, so a
-   * Session needs no earlier list or view and a restart loses nothing; an issue this Session listed must still carry the
-   * label it was listed under.
+   * Read an issue's current state from GitHub, so a Session needs no earlier list or view and a restart loses nothing.
+   * @param number - GitHub issue number.
+   * @param signal - cancellation of the GitHub command.
+   * @returns the issue.
+   * @throws Error - when the number is invalid or GitHub returns another issue.
    */
-  async #listedOpen(session: string, number: number, signal: AbortSignal, closedToo = false): Promise<void> {
+  async #current(number: number, signal: AbortSignal): Promise<z.infer<typeof ISSUE>> {
     if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number must be a positive integer.')
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
-    const label = this.#listed.get(session)?.get(number)
-    const workflow = (name: string) => label === undefined ? WORKFLOW_LABELS.has(name) : name === label
-    if (issue.number !== number || (issue.state !== 'OPEN' && !closedToo) || !issue.labels.some(item => workflow(item.name))) {
-      throw new Error('That issue is not open with an approval, question, owner, upload or browser label, so it takes no comment or close.')
-    }
+    if (issue.number !== number) throw new Error('GitHub returned an unexpected issue number.')
+    return issue
   }
 
   /**
@@ -698,14 +697,26 @@ export class IssueItems {
    * @param reason - closure reason: `completed` or `not planned`.
    * @param text - the outcome comment, validated to at most 1500 characters; undefined when the worker gave none.
    * @param signal - cancellation of the GitHub commands.
-   * @returns a one-line confirmation naming the issue and reason.
-   * @throws Error - when the reason or text is invalid, the issue is not open with a workflow label, or the comment did
-   * not post (the issue then stays open).
+   * @returns a one-line confirmation naming the issue and reason; for an issue already closed, says so (after adding a given
+   * outcome as a comment).
+   * @throws Error - when the reason or text is invalid, an open issue has no workflow label, or the comment did not post
+   * (the issue then stays open).
    */
   async close(session: string, number: number, reason: string, text: string | undefined, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
     const body = text === undefined ? `🤖 job-apply: closed as ${reason}; the worker gave no outcome note.` : validateText(text, 'text', 1500)
-    await this.#listedOpen(session, number, signal)
+    const issue = await this.#current(number, signal)
+    if (issue.state === 'CLOSED') {
+      // Already closed: nothing to close, but a given outcome still goes on the issue.
+      if (text === undefined) return `#${number} was already closed.`
+      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+      return `#${number} was already closed; the outcome comment was added.`
+    }
+    // An issue this Session listed must still carry the label it was listed under; others need any workflow label.
+    const label = this.#listed.get(session)?.get(number)
+    if (!issue.labels.some(item => label === undefined ? WORKFLOW_LABELS.has(item.name) : item.name === label)) {
+      throw new Error(`#${number} has no approval, question, owner, upload or browser label, so the job tools do not close it; comment on it instead.`)
+    }
     try {
       await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
     } catch (error) {

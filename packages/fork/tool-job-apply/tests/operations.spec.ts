@@ -355,7 +355,7 @@ describe('narrow issue calls', () => {
     await expect(issues.comment('job-1', 9, 'Gone: the posting page answers 404.', signal)).resolves.toBe('Commented on #9.')
   })
 
-  it('closes an open workflow issue by number with no earlier list, as a restarted Session must, and refuses it once closed', async () => {
+  it('closes an open workflow issue by number with no earlier list, as a restarted Session must, and answers already closed once closed', async () => {
     const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
     const run = vi.fn(async (_file: string, args: readonly string[]) => {
       if (args[1] === 'close') issue.state = 'CLOSED'
@@ -366,7 +366,11 @@ describe('narrow issue calls', () => {
     await expect(issues.close('job-2', 7, 'completed', 'Applied; confirmation page quoted.', signal)).resolves.toBe('Closed #7 as completed.')
     expect(run.mock.calls.slice(-2).map(([, args]) => args.slice(0, 2))).toEqual([['issue', 'comment'], ['issue', 'close']])
     expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'close', '7', '-R', 'StevenLi-phoenix/jobapplication', '--reason', 'completed'], signal)
-    await expect(issues.close('job-1', 7, 'completed', 'Outcome recorded.', signal)).rejects.toThrow(/not open with an approval, question, owner, upload or browser label/u)
+    const calls = run.mock.calls.length
+    await expect(issues.close('job-1', 7, 'completed', undefined, signal)).resolves.toBe('#7 was already closed.')
+    expect(run.mock.calls.slice(calls).map(([, args]) => args[1])).toEqual(['view'])
+    await expect(issues.close('job-1', 7, 'completed', 'Late outcome.', signal)).resolves.toBe('#7 was already closed; the outcome comment was added.')
+    expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=Late outcome.'], signal)
     await expect(issues.close('job-1', 0, 'completed', 'Outcome recorded.', signal)).rejects.toThrow(/positive/u)
   })
 
@@ -404,7 +408,7 @@ describe('narrow issue calls', () => {
     expect(run.mock.calls.filter(([, args]) => args[1] === 'create')).toHaveLength(1)
   })
 
-  it('allows a comment while the issue is open with a workflow label, the one it was listed under if listed', async () => {
+  it('comments on any issue, open or closed, with or without a label, and closes an open one only with a workflow label', async () => {
     const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'question' }] }
     const run = vi.fn(async (_file: string, args: readonly string[]) => {
       if (args[1] === 'list') return JSON.stringify([issue])
@@ -416,12 +420,16 @@ describe('narrow issue calls', () => {
     await issues.list('job-1', 'question', 'open', 30, signal)
     await expect(issues.comment('job-1', 7, '--plain text', signal)).resolves.toBe('Commented on #7.')
     expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=--plain text'], signal)
-    // Relabelled to another workflow kind: a Session that listed it as a question no longer comments; another Session may.
-    issue.labels = [{ name: 'owner-action' }]
-    await expect(issues.comment('job-1', 7, 'Follow up again', signal)).rejects.toThrow(/browser label/u)
-    await expect(issues.comment('job-2', 7, 'Follow up again', signal)).resolves.toBe('Commented on #7.')
     issue.labels = [{ name: 'unrelated' }]
-    await expect(issues.comment('job-2', 7, 'Follow up again', signal)).rejects.toThrow(/browser label/u)
+    await expect(issues.comment('job-2', 7, 'Follow up again', signal)).resolves.toBe('Commented on #7.')
+    issue.state = 'CLOSED'
+    await expect(issues.comment('job-2', 7, 'Outcome after the close', signal)).resolves.toBe('Commented on #7.')
+    // Close keeps the label check for an open issue: a Session that listed it as a question closes it only as one.
+    issue.state = 'OPEN'
+    issue.labels = [{ name: 'owner-action' }]
+    await expect(issues.close('job-1', 7, 'completed', 'Done.', signal)).rejects.toThrow(/^#7 has no approval, question, owner, upload or browser label/u)
+    await expect(issues.close('job-2', 7, 'completed', 'Done.', signal)).resolves.toBe('Closed #7 as completed.')
+    await expect(issues.comment('job-2', 0, 'x', signal)).rejects.toThrow(/positive/u)
   })
 
   describe('corrections on create', () => {
@@ -586,18 +594,19 @@ describe('narrow issue calls', () => {
     await expect(page.close('job-1', 2, 'not planned', 'Outcome recorded.', signal)).resolves.toBe('Closed #2 as not planned.')
   })
 
-  it('does not make a viewed issue eligible unless it is open with a workflow label', async () => {
+  it('comments on a viewed issue in any state and refuses to close an open one without a workflow label', async () => {
     const signal = new AbortController().signal
     for (const issue of [{ ...open(9), state: 'CLOSED' }, open(9, [{ name: 'unrelated' }])]) {
       const issues = new IssueItems(vi.fn(async () => JSON.stringify({ ...issue, comments: [{ author: null, body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }] })))
       const viewed = JSON.parse(await issues.view('job-1', 9, signal)) as { comments: Array<{ author: string }> }
       expect(viewed.comments).toEqual([{ author: 'unknown', body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }])
-      // A closed workflow issue still takes a comment; an issue without a workflow label never does.
-      if (issue.state === 'CLOSED') await expect(issues.close('job-1', 9, 'completed', 'Done.', signal)).rejects.toThrow(/browser label/u)
-      else await expect(issues.comment('job-1', 9, 'Following up', signal)).rejects.toThrow(/browser label/u)
+      // Any issue takes a comment; only an open issue without a workflow label refuses a close.
+      await expect(issues.comment('job-1', 9, 'Following up', signal)).resolves.toBe('Commented on #9.')
+      if (issue.state === 'OPEN') await expect(issues.close('job-1', 9, 'completed', 'Done.', signal)).rejects.toThrow(/browser label/u)
     }
     const mismatched = new IssueItems(vi.fn(async () => JSON.stringify({ ...open(10), comments: [] })))
     await expect(mismatched.view('job-1', 9, signal)).rejects.toThrow(/unexpected issue number/u)
+    await expect(mismatched.comment('job-1', 9, 'x', signal)).rejects.toThrow(/unexpected issue number/u)
   })
 
   it('finds the issue a kind and posting already have without creating one, and lets the Session comment on it when open', async () => {
