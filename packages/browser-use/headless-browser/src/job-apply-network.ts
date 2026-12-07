@@ -98,7 +98,8 @@ export class JobNavigationRefused extends Error {
 }
 
 /**
- * Guard a scoped tab without imposing network policy on the owner's other tabs.
+ * Guard a scoped tab without imposing network policy on the owner's other tabs. Nothing runs in the page itself: requests
+ * pause in DevTools, and a WebSocket to a refused host closes the tab.
  * @param page - new tab or popup, not yet exposed to the agent.
  * @param refused - report only the denied host.
  */
@@ -141,15 +142,16 @@ export async function protectJobPage(page: Page, refused: (url: string, closing:
       catch (closed: unknown) { void closed }
     })
   })
-  await page.routeWebSocket('**/*', (socket) => {
-    const url = new URL(socket.url())
-    if (url.protocol === 'wss:') url.protocol = 'https:'
-    // The recruiting exceptions do not permit WebSockets on restricted hosts.
-    if (isDeniedHost(safeHost(url.href)) || deniedJobUrl(url.href)) {
-      refused(url.href, false)
-      void socket.close()
-    } else socket.connectToServer()
+  // WebSockets are watched from DevTools rather than routed: Playwright's WebSocket routing replaces the page's own
+  // `WebSocket` with a script, which bot checks read as automation (Workable's Turnstile failed on every job tab with
+  // it). DevTools cannot hold a handshake, so a socket to a refused host closes the tab, as a refused page does; the
+  // recruiting exceptions do not permit WebSockets on restricted hosts.
+  cdp.on('Network.webSocketCreated', ({ url }) => {
+    const href = url.replace(/^wss:/iu, 'https:')
+    if (isDeniedHost(safeHost(href)) || deniedJobUrl(href)) close(href)
   })
+  // This session only watches: it keeps no response bodies, which Playwright's own session already handles.
+  await cdp.send('Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 })
   await cdp.send('Fetch.enable', { patterns: [{ requestStage: 'Request' }, { requestStage: 'Response' }] })
   assertLanding()
 }
