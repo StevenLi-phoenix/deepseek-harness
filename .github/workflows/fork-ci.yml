@@ -207,8 +207,8 @@ jobs:
       DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
       DSH_COVERAGE_PARTITIONS: '3'
       # Shard 1 also runs the uninstrumented heavy suites (245 seconds on one core) beside its partitions. It starts the
-      # split with 330 seconds of file time already taken, and every shard reads the same value so all deal the same assignment.
-      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '330000'
+      # split with 420 seconds of file time already taken (recorded at three partitions, where file times run 1.26 times those at two), and every shard reads the same value so all deal the same assignment.
+      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '420000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
       # A hosted runner has a user-systemd manager, and every command a test ran through LocalSubprocessRuntime paid
       # about five seconds for its transient scope (controller.host.spec.ts: 317 seconds, 11 with the manager hidden).
