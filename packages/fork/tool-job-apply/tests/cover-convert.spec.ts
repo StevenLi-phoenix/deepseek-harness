@@ -143,7 +143,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await symlink(nonexistent, join(letters, 'Symbolic.docx'))
     for (const name of ['Existing', 'Hard', 'Symbolic']) {
       await writeFile(join(letters, `${name}.md`), 'letter')
-      await expect(convertCoverLetter(root, `cover_letters/${name}.md`, signal)).rejects.toThrow('already exists')
+      await expect(convertCoverLetter(root, `cover_letters/${name}.md`, signal)).resolves.toBe(`cover_letters/${name}-2.docx`)
     }
     await expect(readFile(secret, 'utf8')).resolves.toBe('outside')
     await expect(readFile(join(letters, 'Existing.docx'), 'utf8')).resolves.toBe('existing')
@@ -162,12 +162,12 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await expect(readdir(letters)).resolves.toEqual(['Letter.md'])
   })
 
-  it('allows only one concurrent creation of the same sibling', async () => {
+  it('gives two concurrent conversions of one letter two different siblings', async () => {
     await writeFile(join(letters, 'Letter.md'), '# Apply ##\n\nLetter.')
     const convert = (): Promise<string> => convertCoverLetter(root, 'cover_letters/Letter.md', signal)
-    const outcomes = await Promise.allSettled([convert(), convert()])
-    expect(outcomes.map(outcome => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
-    expect(parts(await readFile(join(letters, 'Letter.docx')))['word/document.xml']).toContain('>Apply</w:t>')
+    const outcomes = await Promise.all([convert(), convert()])
+    expect(outcomes.sort()).toEqual(['cover_letters/Letter-2.docx', 'cover_letters/Letter.docx'])
+    for (const name of ['Letter.docx', 'Letter-2.docx']) expect(parts(await readFile(join(letters, name)))['word/document.xml']).toContain('>Apply</w:t>')
   })
 
   it('does not expose an absolute filesystem path when a source is missing', async () => {

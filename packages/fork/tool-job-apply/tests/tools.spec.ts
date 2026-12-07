@@ -160,12 +160,14 @@ describe('job tool roster', () => {
 })
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('job_cover_convert tool', () => {
-  it('converts a cover letter once and refuses to replace the result', async () => {
+  it('converts a cover letter again under the next numbered name, never replacing a result, up to nine copies', async () => {
     await mkdir(join(root, 'cover_letters'))
     await writeFile(join(root, 'cover_letters', 'Letter.md'), '# Letter\n\nHello.\n')
     const { call } = await mount('apply')
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter.docx' })
-    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/already exists/u))
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter-2.docx' })
+    for (let copy = 3; copy <= 9; copy += 1) await call('job_cover_convert', { path: 'cover_letters/Letter.md' })
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/9 DOCX copies of this letter exist/u))
   })
   it('checks the letter through the content guard first and converts nothing it refuses', async () => {
     await mkdir(join(root, 'cover_letters'))
@@ -409,19 +411,29 @@ describe('jobtracker attempts on a queued row', () => {
     const { tool } = await mount('apply')
     await tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired.' }, { signal } as never)
     expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Reset link expired.')
-    await expect(tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired again.' }, { signal } as never)).rejects.toThrow(/already failed 2 attempts/u)
+    await tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired again.' }, { signal } as never)
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 3, held] Reset link expired again.')
   })
 
-  it('refuses a new attempt without a note, one that repeats the stored note, and a worker\u2019s third', async () => {
+  it('refuses a new attempt without a note, records a repeated note, and records a worker\u2019s third attempt held for the lead', async () => {
     const t = tracker('[attempt 1] Step 4: Account locked.')
     const { call } = await mount('apply')
     expect(await call('jobtracker', { operation: 'update', id })).toMatchObject(failure(/^This row is already queued from an earlier attempt\. Record this attempt’s outcome in note/u))
-    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account  LOCKED.' })).toMatchObject(failure(/^The note repeats what the row already records/u))
     expect(t.writes).toEqual([])
-    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account locked again after the reset link expired.' })).toMatchObject({ isError: false })
+    // A second worker hitting the same blocker records it: the attempt count is the trace.
+    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account  LOCKED.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Step 4: Account  LOCKED.')
     const third = await mount('apply')
-    expect(await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' }))
-      .toMatchObject(failure('This row already failed 2 attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it). When the posting has an open workflow issue, also comment the outcome there (job_issue find with its kind and the posting URL, then comment).'))
+    const held = await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' })
+    expect(held).toMatchObject({ isError: false })
+    expect(JSON.stringify(held)).toContain('Recorded as attempt 3, held for the lead: name the blocker and what you tried in your final answer.')
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 3, held] Step 4: Tried the mobile site; the same lock.')
+    // A held row's count is read back, and the next worker's attempt stays held.
+    t.row['notes'] = '[attempt 3, held] Step 4: Tried the mobile site; the same lock.'
+    forgetTrackerRows()
+    const fourth = await mount('apply')
+    expect(await fourth.call('jobtracker', { operation: 'update', id, note: 'Lead asked for a password reset; the reset mail never came.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 4, held] Lead asked for a password reset; the reset mail never came.')
     // A worker that finishes the row is never refused.
     expect(await third.call('jobtracker', { operation: 'update', id, status: 'applied', date_applied: '2026-12-05', note: 'Submitted; confirmation page quoted.' })).toMatchObject({ isError: false })
     expect(t.writes.at(-1)).toMatchObject({ status: 'applied', notes: 'Submitted; confirmation page quoted.' })
@@ -434,7 +446,7 @@ describe('jobtracker attempts on a queued row', () => {
     expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Lead: retry after the owner resets the account (issue #7).')
     expect(await call('jobtracker', { operation: 'update', id, deadline: '2026-12-09' })).toMatchObject({ isError: false })
     expect(t.writes.at(-1)).not.toHaveProperty('notes')
-    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject(failure(/^The note repeats/u))
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject({ isError: false })
   })
 })
 
