@@ -16,6 +16,14 @@ class CoverConvertError extends Error {
   override readonly name = 'CoverConvertError'
 }
 
+/** The sibling DOCX name is taken by an earlier conversion or another file; the converter moves to the next number. */
+class DocxExists extends CoverConvertError {
+  constructor() { super('The sibling DOCX already exists.') }
+}
+
+/** Numbered DOCX names one letter may take: the plain name and -2 through -9. */
+const MAX_COPIES = 9
+
 function errorCode(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined
 }
@@ -246,7 +254,8 @@ async function writeOutput(parent: ParentDirectory, name: string, content: Buffe
   try {
     target = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | parent.noFollow, 0o600)
   } catch (error) {
-    if (errorCode(error) === 'EEXIST' || errorCode(error) === 'ELOOP') {
+    if (errorCode(error) === 'EEXIST') throw new DocxExists()
+    if (errorCode(error) === 'ELOOP') {
       throw new CoverConvertError('The sibling DOCX already exists or is linked. Choose a new Markdown filename.')
     }
     throw new CoverConvertError('The sibling DOCX could not be created in cover_letters/.')
@@ -280,14 +289,15 @@ async function writeOutput(parent: ParentDirectory, name: string, content: Buffe
  * Converts one regular UTF-8 Markdown file in a deployment-controlled clone on macOS or Linux. The clone's
  * directories must not be moved by another host process during conversion. The result supports simple headings,
  * bullet lines, paragraphs and hard breaks; other Markdown remains literal. PDF is not provided because font
- * embedding and layout require a separate renderer. Existing files are never replaced; a failed write may leave
- * an incomplete output that must not be uploaded.
+ * embedding and layout require a separate renderer. Existing files are never replaced: a letter converted again gets
+ * the next free name (`Letter-2.docx` through `Letter-9.docx`); a failed write may leave an incomplete output that must
+ * not be uploaded.
  * @param root Trusted, normalized absolute clone path from deployment settings, not a tool argument.
  * @param path Repository-relative, slash-separated Markdown path under cover_letters/ (64 KiB source limit).
  * @param signal Cancellation before output creation. An already-started exclusive creation is finished.
  * @param check Asked with the Markdown before anything is written: a reason the letter must not be converted, or
  *   undefined to convert it. The reason is the error's message.
- * @returns The repository-relative path of the new sibling DOCX.
+ * @returns The repository-relative path of the new sibling DOCX, numbered when an earlier conversion took the plain name.
  */
 export async function convertCoverLetter(
   root: string, path: string, signal: AbortSignal, check?: (markdown: string) => Promise<string | undefined>,
@@ -308,9 +318,18 @@ export async function convertCoverLetter(
       const refused = await check?.(markdown)
       if (refused !== undefined) throw new CoverConvertError(refused)
       signal.throwIfAborted()
-      const target = `${name.slice(0, -3)}.docx`
-      await writeOutput(parent, target, docx(markdown), signal)
-      return [...segments, target].join('/')
+      const content = docx(markdown)
+      // A letter converted again, on a retry of its posting, takes the next free numbered name; nothing is replaced.
+      for (let copy = 1; ; copy += 1) {
+        const target = `${name.slice(0, -3)}${copy === 1 ? '' : `-${String(copy)}`}.docx`
+        try {
+          await writeOutput(parent, target, content, signal)
+          return [...segments, target].join('/')
+        } catch (error) {
+          if (!(error instanceof DocxExists)) throw error
+          if (copy === MAX_COPIES) throw new CoverConvertError(`${String(MAX_COPIES)} DOCX copies of this letter exist; save the letter under a new Markdown filename.`)
+        }
+      }
     } finally {
       await parent.handle.close()
     }
