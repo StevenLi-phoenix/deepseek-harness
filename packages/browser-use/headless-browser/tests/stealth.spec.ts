@@ -19,8 +19,10 @@ import { Config } from '../src/config.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
 import {
   applyStealth,
+  identityApplies,
   STEALTH_CHANNEL,
   STEALTH_FULL_VERSION,
+  STEALTH_IGNORED_DEFAULT_ARGS,
   STEALTH_LAUNCH_ARGS,
   stealthIdentity,
   stealthInitScript,
@@ -91,13 +93,22 @@ describe('the stealth identity', () => {
     expect(identity.timeZone).not.toBe('')
   })
 
-  it('launches the full Chromium build with the automation flag off', () => {
-    expect(stealthLaunch()).toEqual({
+  it('launches the full Chromium build with the automation flag off and the field trials on', () => {
+    expect(stealthLaunch({ identity: true })).toEqual({
       channel: STEALTH_CHANNEL,
       args: [...STEALTH_LAUNCH_ARGS],
+      ignoreDefaultArgs: ['--disable-field-trial-config'],
       userAgent: stealthIdentity().userAgent,
       locale: 'en-US',
-      timeZone: stealthIdentity().timeZone,
+      timezoneId: stealthIdentity().timeZone,
+    })
+    // Without the identity the browser keeps its own user agent; a given zone replaces the host's.
+    expect(stealthLaunch({ identity: false, timeZone: 'America/New_York' })).toEqual({
+      channel: STEALTH_CHANNEL,
+      args: [...STEALTH_LAUNCH_ARGS],
+      ignoreDefaultArgs: [...STEALTH_IGNORED_DEFAULT_ARGS],
+      locale: 'en-US',
+      timezoneId: 'America/New_York',
     })
     expect(STEALTH_LAUNCH_ARGS).toContain('--disable-blink-features=AutomationControlled')
     expect(STEALTH_LAUNCH_ARGS).toContain('--lang=en-US')
@@ -106,9 +117,18 @@ describe('the stealth identity', () => {
     expect(STEALTH_CHANNEL).toBe('chromium')
     // The flags are a copy, so a launch mutating its settings cannot change the
     // flags the next launch sends.
-    const launch = stealthLaunch()
+    const launch = stealthLaunch({ identity: true })
     launch.args.push('--inspect')
-    expect(stealthLaunch().args).not.toContain('--inspect')
+    launch.ignoreDefaultArgs.push('--inspect')
+    expect(stealthLaunch({ identity: true }).args).not.toContain('--inspect')
+    expect(STEALTH_IGNORED_DEFAULT_ARGS).not.toContain('--inspect')
+  })
+
+  it('applies the macOS identity only to a headless browser on macOS', () => {
+    expect(identityApplies(true, 'darwin')).toBe(true)
+    expect(identityApplies(false, 'darwin')).toBe(false)
+    expect(identityApplies(true, 'linux')).toBe(false)
+    expect(identityApplies(false, 'linux')).toBe(false)
   })
 
   it('describes the same browser in the client-hint override', () => {
@@ -427,9 +447,9 @@ describe.skipIf(!AVAILABLE)('stealth in a real browser', () => {
     }
   }
 
-  it('reports Chrome, not HeadlessChrome, in JavaScript and in the client hints', async () => {
+  it('reports Chrome, not HeadlessChrome, in JavaScript and in the client hints on a macOS host', async () => {
     const probe = await servedPage()
-    const browser = new HeadlessBrowserSession(browserConfig(temporaryProfile(), true), new Context().logger)
+    const browser = new HeadlessBrowserSession(browserConfig(temporaryProfile(), true), new Context().logger, undefined, { platform: 'darwin' })
     try {
       await browser.open(probe.url)
       const page = await browser.page()
@@ -468,6 +488,25 @@ describe.skipIf(!AVAILABLE)('stealth in a real browser', () => {
       expect(probe.header('sec-ch-ua')).toContain('Google Chrome')
       expect(probe.header('sec-ch-ua')).not.toContain('HeadlessChrome')
       expect(probe.header('user-agent')).toContain('Chrome/153.0.0.0')
+    } finally {
+      await browser.close()
+      await new Promise<void>((resolve) => { probe.server.close(() => { resolve() }) })
+    }
+  }, 120_000)
+
+  it('reports a headless browser off macOS as itself, with the automation flag off', async () => {
+    const probe = await servedPage()
+    const browser = new HeadlessBrowserSession(browserConfig(temporaryProfile(), true), new Context().logger, undefined, { platform: 'linux' })
+    try {
+      await browser.open(probe.url)
+      const page = await browser.page()
+      const surface = JSON.parse(await page.evaluate(`JSON.stringify({
+        brands: navigator.userAgentData.brands.map(brand => brand.brand),
+        webdriver: navigator.webdriver,
+        getterIsNative: /\\[native code\\]/.test(String(Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver').get)),
+      })`)) as { brands: string[]; webdriver: boolean; getterIsNative: boolean }
+      expect(surface).toEqual({ brands: expect.not.arrayContaining(['Google Chrome']) as string[], webdriver: false, getterIsNative: true })
+      expect(probe.header('sec-ch-ua')).not.toContain('Google Chrome')
     } finally {
       await browser.close()
       await new Promise<void>((resolve) => { probe.server.close(() => { resolve() }) })

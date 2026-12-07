@@ -160,12 +160,14 @@ describe('job tool roster', () => {
 })
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('job_cover_convert tool', () => {
-  it('converts a cover letter once and refuses to replace the result', async () => {
+  it('converts a cover letter again under the next numbered name, never replacing a result, up to nine copies', async () => {
     await mkdir(join(root, 'cover_letters'))
     await writeFile(join(root, 'cover_letters', 'Letter.md'), '# Letter\n\nHello.\n')
     const { call } = await mount('apply')
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter.docx' })
-    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/already exists/u))
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject({ isError: false, value: 'cover_letters/Letter-2.docx' })
+    for (let copy = 3; copy <= 9; copy += 1) await call('job_cover_convert', { path: 'cover_letters/Letter.md' })
+    expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/9 DOCX copies of this letter exist/u))
   })
   it('checks the letter through the content guard first and converts nothing it refuses', async () => {
     await mkdir(join(root, 'cover_letters'))
@@ -322,11 +324,11 @@ describe('jobtracker tool', () => {
     expect(await call('jobtracker', { operation: 'update', id: 'not-a-uuid', note: 'Bad id.' })).toMatchObject(failure(/^Tracker writes require/u))
   })
 
-  it('requires company, role, URL and status when no stored row supplies them', async () => {
+  it('says an update names no row when the tracker has none with its id, and requires the fields an append lacks', async () => {
     const request = tracker()
     const { call } = await mount('inbox')
     expect(await call('jobtracker', { operation: 'update', id: 'abcdef00-0000-4000-8000-000000000042', company: 'Example Corp' }))
-      .toMatchObject(failure('Tracker writes require company, role, URL and status (an update may omit those its stored row has).'))
+      .toMatchObject(failure('No jobtracker row has that id. List with company and role (or ids) to find the row\u2019s id and update that one.'))
     expect(request).toHaveBeenCalledTimes(1)
     expect(await call('jobtracker', { operation: 'append', company: 'Example Corp', role: 'Engineer', status: 'queued' }))
       .toMatchObject(failure(/^Tracker writes require/u))
@@ -409,19 +411,29 @@ describe('jobtracker attempts on a queued row', () => {
     const { tool } = await mount('apply')
     await tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired.' }, { signal } as never)
     expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Reset link expired.')
-    await expect(tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired again.' }, { signal } as never)).rejects.toThrow(/already failed 2 attempts/u)
+    await tool('jobtracker').execute({ operation: 'update', id, note: 'Reset link expired again.' }, { signal } as never)
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 3, held] Reset link expired again.')
   })
 
-  it('refuses a new attempt without a note, one that repeats the stored note, and a worker\u2019s third', async () => {
+  it('refuses a new attempt without a note, records a repeated note, and records a worker\u2019s third attempt held for the lead', async () => {
     const t = tracker('[attempt 1] Step 4: Account locked.')
     const { call } = await mount('apply')
     expect(await call('jobtracker', { operation: 'update', id })).toMatchObject(failure(/^This row is already queued from an earlier attempt\. Record this attempt’s outcome in note/u))
-    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account  LOCKED.' })).toMatchObject(failure(/^The note repeats what the row already records/u))
     expect(t.writes).toEqual([])
-    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account locked again after the reset link expired.' })).toMatchObject({ isError: false })
+    // A second worker hitting the same blocker records it: the attempt count is the trace.
+    expect(await call('jobtracker', { operation: 'update', id, step: 4, note: 'Account  LOCKED.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Step 4: Account  LOCKED.')
     const third = await mount('apply')
-    expect(await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' }))
-      .toMatchObject(failure('This row already failed 2 attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).'))
+    const held = await third.call('jobtracker', { operation: 'update', id, step: 4, note: 'Tried the mobile site; the same lock.' })
+    expect(held).toMatchObject({ isError: false })
+    expect(JSON.stringify(held)).toContain('Recorded as attempt 3, held for the lead: name the blocker and what you tried in your final answer.')
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 3, held] Step 4: Tried the mobile site; the same lock.')
+    // A held row's count is read back, and the next worker's attempt stays held.
+    t.row['notes'] = '[attempt 3, held] Step 4: Tried the mobile site; the same lock.'
+    forgetTrackerRows()
+    const fourth = await mount('apply')
+    expect(await fourth.call('jobtracker', { operation: 'update', id, note: 'Lead asked for a password reset; the reset mail never came.' })).toMatchObject({ isError: false })
+    expect(t.writes.at(-1)?.['notes']).toBe('[attempt 4, held] Lead asked for a password reset; the reset mail never came.')
     // A worker that finishes the row is never refused.
     expect(await third.call('jobtracker', { operation: 'update', id, status: 'applied', date_applied: '2026-12-05', note: 'Submitted; confirmation page quoted.' })).toMatchObject({ isError: false })
     expect(t.writes.at(-1)).toMatchObject({ status: 'applied', notes: 'Submitted; confirmation page quoted.' })
@@ -434,11 +446,12 @@ describe('jobtracker attempts on a queued row', () => {
     expect(t.writes.at(-1)?.['notes']).toBe('[attempt 2] Lead: retry after the owner resets the account (issue #7).')
     expect(await call('jobtracker', { operation: 'update', id, deadline: '2026-12-09' })).toMatchObject({ isError: false })
     expect(t.writes.at(-1)).not.toHaveProperty('notes')
-    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject(failure(/^The note repeats/u))
+    expect(await call('jobtracker', { operation: 'update', id, note: 'Lead: retry after the owner resets the account (issue #7).' })).toMatchObject({ isError: false })
   })
 })
 
 describe('job_issue tool', () => {
+  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
   it('runs each issue operation through the fixed gh executable with only the service token', async () => {
@@ -464,18 +477,30 @@ describe('job_issue tool', () => {
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
-    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?' }))
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8' })
+    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
+    expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
+      .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
   })
 
   it('names the fields an incomplete issue operation needs without running gh', async () => {
     const { call } = await mount('lead')
-    for (const args of [{ operation: 'list' }, { operation: 'view' }, { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date' },
+    for (const args of [{ operation: 'list' }, { operation: 'view' }, { operation: 'find', kind: 'owner' }, { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date' },
       { operation: 'comment', number: 7 }, { operation: 'close', number: 7 }]) {
-      expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; create requires kind, ref, title and text/u))
+      expect(await call('job_issue', args)).toMatchObject(failure(/^List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text/u))
     }
     expect(processes.calls).toEqual([])
+  })
+
+  it('completes an owner issue that lacks fields, and files a block as a browser issue, instead of refusing', async () => {
+    processes.answer = async ({ args }) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/9\n'
+    const { call } = await mount('inbox')
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details' }))
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9\nFilled in from the call: action from the title, entry_url from the posting link.\nMarked 待补 in the issue: deadline, expected_minutes, source_mail_url.') as string })
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
+      .toMatchObject({ isError: false, value: expect.stringContaining('created 9 as browser') as string })
   })
 
   it('requires a calling Session', async () => {

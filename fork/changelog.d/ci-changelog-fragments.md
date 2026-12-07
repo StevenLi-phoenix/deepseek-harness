@@ -1,0 +1,2 @@
+### Changed
+- A pull request records its fork change in its own file under `fork/changelog.d/` (2026-12-07): every pull request added its entry at the top of `[Unreleased]`, so each merge to `main` made every other open pull request conflict there and merge `main`, and each merge re-ran a 15-minute round of checks. `node fork/ci/changelog.mjs fold` moves the fragments into `CHANGELOG.md` at a release; Fork CI checks their format. GitHub's merge ignores `merge=union` in `.gitattributes` (a test pull request still showed `CONFLICTING`), so a merge driver could not do it.

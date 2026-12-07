@@ -2858,10 +2858,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one summary per thread.',
       },
       {
-        signature: 'verificationCode(account: string, lookup: VerificationLookup): Promise<VerificationProof | null>',
-        description: 'Read only the newest verification code or link from a browser-authorized sender domain.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'lookup', description: 'the approved sender and receipt bounds.' }],
-        returns: 'a reduced code or link result, or null when no code matched.',
+        signature: 'verificationMail(account: string, lookup: VerificationLookup): Promise<VerificationMailbox>',
+        description: 'Read the mail that reached the lookup\'s recipient in its window, newest first, each with the code and the link it holds.',
+        parameters: [{ name: 'account', description: 'account id.' }, { name: 'lookup', description: 'the recipient and receipt bounds.' }],
+        returns: 'the window\'s messages; failures are redacted to `lookup failed`.',
       },
       {
         signature: 'thread(account: string, threadId: string, keepQuotes: boolean = false): Promise<ThreadView>',
@@ -15162,11 +15162,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'VerificationLookup',
-    declaration: 'export interface VerificationLookup {\n    readonly domain: string;\n    readonly address?: string;\n    readonly senderHost?: string;\n    readonly domainOf: (host: string) => string | null;\n    readonly allowsLinkHost: (host: string) => boolean;\n    readonly liveHost?: string;\n    readonly onSpam?: (authenticated: boolean, verdict: string) => void;\n    readonly forwarders?: ReadonlyMap<string, string>;\n    readonly onNarrow?: (minutes: number) => void;\n    readonly employer?: string;\n    readonly onEmployer?: (named: number, candidates: number) => void;\n    readonly onNoCode?: (shape: string) => void;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface VerificationLookup {\n    readonly recipient?: string;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
   },
   {
-    name: 'VerificationProof',
-    declaration: 'export type VerificationProof = ({\n    readonly code: string;\n    readonly link: null;\n} | {\n    readonly code: null;\n    readonly link: string;\n}) & {\n    readonly domain: string;\n    readonly receivedAt: number;\n    readonly ambiguous: boolean;\n    readonly named?: boolean;\n};',
+    name: 'VerificationMail',
+    declaration: 'export interface VerificationMail {\n    readonly from: string;\n    readonly subject: string;\n    readonly receivedAt: number;\n    readonly spam: boolean;\n    readonly code: string | null;\n    readonly link: string | null;\n    readonly links: readonly string[];\n}',
+  },
+  {
+    name: 'VerificationMailbox',
+    declaration: 'export interface VerificationMailbox {\n    readonly mails: readonly VerificationMail[];\n    readonly more: boolean;\n}',
   },
   {
     name: 'VerifiedWebhookDelivery',

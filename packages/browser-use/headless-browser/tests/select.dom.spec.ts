@@ -9,7 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions } from '../src/select.ts'
+import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, suggestionList } from '../src/select.ts'
 
 /** Border box sizes by element; an element without one has no box. */
 let sizes = new Map<Element, readonly [number, number]>()
@@ -122,5 +122,72 @@ describe('reading the options a combobox controls', () => {
     expect(readComboboxOptions(find('#title'))).toEqual([])
     expect(readComboboxOptions(find('#title'), true)).toEqual([{ label: 'Engineer', value: 'eng', disabled: false }])
     expect(readComboboxOptions(find('#two'), true)).toEqual([])
+  })
+})
+
+describe('reading the suggestions of a web-component autocomplete', () => {
+  /** SmartRecruiters' nesting: the input in an `spl-input`'s shadow root, the listbox in the shadow root of the autocomplete around it. */
+  function autocomplete(entries: string): { readonly input: HTMLInputElement; readonly list: Element } {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const outer = host.attachShadow({ mode: 'open' })
+    outer.innerHTML = `<div id="field"></div><div id="menu" role="listbox">${entries}</div>`
+    const inner = outer.getElementById('field')!.attachShadow({ mode: 'open' })
+    inner.innerHTML = '<input id="title" role="combobox" aria-controls="menu">'
+    return { input: inner.getElementById('title') as HTMLInputElement, list: outer.getElementById('menu')! }
+  }
+
+  /** Give every entry of a list a visible box. */
+  function showAll(list: Element): void {
+    for (const host of Array.from(list.querySelectorAll('spl-select-option'))) sizes.set(host, [300, 37])
+  }
+
+  const ENTRIES = '<spl-select-option value="#spl-custom-option">  Software   Engineer Intern </spl-select-option>'
+    + '<spl-select-option value="Software Engineer">Software Engineer</spl-select-option>'
+    + '<spl-select-option value="blank">  </spl-select-option><spl-select-option value="hidden">Hidden</spl-select-option>'
+    + '<spl-select-option value="none">No suggestions available.</spl-select-option>'
+
+  it('lists the visible entries by their folded text and marks the one that offers the typed text', () => {
+    const { input, list } = autocomplete(ENTRIES)
+    showAll(list)
+    sizes.delete(list.querySelector('[value=hidden]')!)
+    // The empty-state row, the blank entry and the one without a box are not suggestions.
+    expect(suggestionList(input)).toEqual([
+      { label: 'Software Engineer Intern', custom: true },
+      { label: 'Software Engineer', custom: false },
+    ])
+  })
+
+  it('gives the element of a suggestion while the list still reads as it did, and nothing once it changed', () => {
+    const { input, list } = autocomplete(ENTRIES)
+    showAll(list)
+    const [custom, own] = Array.from(list.querySelectorAll('spl-select-option'))
+    expect(suggestionList(input, { index: 1, label: 'Software Engineer' })).toBe(own)
+    expect(suggestionList(input, { index: 0, label: 'Software Engineer Intern' })).toBe(custom)
+    expect(suggestionList(input, { index: 1, label: 'Software Engineer Intern' })).toBeUndefined()
+    expect(suggestionList(input, { index: 9, label: 'Software Engineer' })).toBeUndefined()
+  })
+
+  it('lists nothing while the list is closed, unnamed, not a listbox, or not on the page', () => {
+    const { input, list } = autocomplete(ENTRIES)
+    showAll(list)
+    list.setAttribute('role', 'menu')
+    expect(suggestionList(input)).toEqual([])
+    expect(suggestionList(input, { index: 0, label: 'x' })).toBeUndefined()
+    input.setAttribute('aria-controls', 'elsewhere')
+    expect(suggestionList(input)).toEqual([])
+    input.setAttribute('aria-controls', '')
+    expect(suggestionList(input)).toEqual([])
+    input.removeAttribute('aria-controls')
+    expect(suggestionList(input, { index: 0, label: 'x' })).toBeUndefined()
+    const loose = document.createElement('input')
+    loose.setAttribute('aria-controls', 'menu')
+    expect(suggestionList(loose)).toEqual([])
+  })
+
+  it('finds a list in the document too', () => {
+    document.body.innerHTML = '<input id="plain" aria-controls="menu"><div id="menu" role="listbox"><spl-select-option>Engineer</spl-select-option></div>'
+    show('spl-select-option')
+    expect(suggestionList(find('#plain'))).toEqual([{ label: 'Engineer', custom: false }])
   })
 })

@@ -3,8 +3,19 @@ import { validateText, type CommandRunner } from './repo.ts'
 
 const REPO = 'StevenLi-phoenix/jobapplication'
 const LABELS = new Map([
-  ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'],
+  ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'], ['browser', 'real-browser'],
 ])
+const WORKFLOW_LABELS: ReadonlySet<string> = new Set(LABELS.values())
+/** Kinds that ask the owner to do or answer something, and so open with what, by when, how long it takes and where to go. */
+const OWNER_KINDS: ReadonlySet<string> = new Set(['owner', 'question'])
+const USE_KINDS = 'approval, question, owner, upload or browser'
+/** What an owner or question issue shows for a field the worker did not give and the call does not imply. */
+const TO_ADD = '待补'
+const NOT_STATED = '未写明'
+/** A site, CAPTCHA or tool block the owner cannot clear: a real-browser retry, not an owner task. */
+const BLOCK_PREFIX = /\bblocked\s*[:：]/iu
+const BLOCK_WORDS = new RegExp('\\b(?:h?captcha|recaptcha|turnstile|bot[- ]?(?:detection|wall)|access (?:is )?(?:denied|temporarily restricted)'
+  + '|rate[- ]limit(?:ed)?|headless)\\b', 'iu')
 /** The tracker API's own lifecycle states; an unfinished form is `queued` with a step. */
 export const TRACKER_STATUSES = ['queued', 'applied', 'skipped', 'rejected', 'interviewing', 'offer'] as const
 /** Posting sources the tracker accepts in a row's `source` field. */
@@ -59,21 +70,41 @@ export class TrackerHttpError extends Error {
    * @param status HTTP status of the answer.
    * @param retryAfter The answer's Retry-After header, if any.
    * @param write Whether the request was a write.
+   * @param update Whether the request updated a row by its id.
    */
-  constructor(status: number, retryAfter: string | null, write: boolean) {
-    const wait = retryAfter !== null && /^\d{1,6}$/u.test(retryAfter.trim()) ? `; it says to retry after ${retryAfter.trim()} s` : ''
-    super(status === 429
-      ? `Jobtracker is at its request limit (HTTP 429)${wait}. Every job worker shares that limit, so do not retry in a loop: `
-        + `go on with steps that need no tracker call, then try once more${write ? '; the write did not land.' : '.'}`
-      : `Jobtracker returned an unsuccessful HTTP response (${status})${write ? '; do not assume the write landed.' : '.'}`)
+  constructor(status: number, retryAfter: string | null, write: boolean, update = false) {
+    super(trackerRefusal(status, retryAfter, write, update))
     this.status = status
   }
 }
+
+/**
+ * What a worker reads when jobtracker refuses a request.
+ * @param status HTTP status of the answer.
+ * @param retryAfter The answer's Retry-After header, if any.
+ * @param write Whether the request was a write.
+ * @param update Whether the request updated a row by its id.
+ * @returns the message.
+ */
+function trackerRefusal(status: number, retryAfter: string | null, write: boolean, update: boolean): string {
+  if (status === 429) {
+    const wait = retryAfter !== null && /^\d{1,6}$/u.test(retryAfter.trim()) ? `; it says to retry after ${retryAfter.trim()} s` : ''
+    return `Jobtracker is at its request limit (HTTP 429)${wait}. Every job worker shares that limit, so do not retry in a loop: `
+      + `go on with steps that need no tracker call, then try once more${write ? '; the write did not land.' : '.'}`
+  }
+  // An update names a row that does not exist (an id from another listing, or mistyped): the lead retried one twice.
+  if (status === 404 && update) {
+    return 'Jobtracker has no row with that id (HTTP 404); the write did not land. List with company and role (or ids) to find the'
+      + ' row\u2019s id and update that one; do not append a second row for a posting the tracker already has.'
+  }
+  return `Jobtracker returned an unsuccessful HTTP response (${status})${write ? '; do not assume the write landed.' : '.'}`
+}
+
 const TRACKING_PARAM = /^(?:utm_.*|gh_src|ref|src|source|lever-source|lever-origin|trk|trackingid|refid)$/iu
 
-/** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes. */
-const ATTEMPT_MARKER = /^\[attempt (\d{1,3})\]\s*/u
-/** Attempts a worker may record on a row that stays queued; the next one is the lead's decision. */
+/** The marker a job-apply worker's attempt on a row leaves at the start of the row's notes; `held` past the worker attempts. */
+const ATTEMPT_MARKER = /^\[attempt (\d{1,3})(?:, held)?\]\s*/u
+/** Attempts after which a row that stays queued is held for the lead: its next attempt needs a different approach. */
 const WORKER_ATTEMPTS = 2
 
 /**
@@ -112,27 +143,32 @@ interface TrackerArguments {
 }
 
 /**
- * The notes of a write that keeps a queued row queued. Every such write carries the row's attempt count forward; a worker's
- * first write on the row must say what happened, must differ from what the row already records, and is refused once the
- * row has failed {@link WORKER_ATTEMPTS} attempts, so the same blocker cannot go back to the queue unseen.
+ * The notes of a write that keeps a queued row queued. Every such write carries the row's attempt count forward, and a
+ * worker's first write on the row must say what happened. Past {@link WORKER_ATTEMPTS} attempts the write still lands,
+ * marked `held`, so the outcome is recorded and the lead, not the queue, picks the next approach.
  * @param notes The validated notes of the write, or undefined when it leaves them as stored.
  * @param requeue The stored notes and whether this write counts as an attempt.
  * @returns The notes to send, with the attempt marker when the row has attempts.
- * @throws Error - when the attempt has no note, repeats the stored note, or would be a worker's third.
+ * @throws Error - when the attempt has no note.
  */
 function requeuedNotes(notes: string | undefined, requeue: Requeue): string | undefined {
   const prior = attemptsIn(requeue.storedNotes)
   if (requeue.countsAttempt && notes === undefined) {
-    throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked; needs the owner, with the exact step and deadline; or skipped with the reason).')
-  }
-  if (notes !== undefined && squash(notes) === squash((requeue.storedNotes ?? '').replace(ATTEMPT_MARKER, ''))) {
-    throw new Error('The note repeats what the row already records, so this write would leave no trace. Say what is different now (the condition that changed, or the other approach you tried), or report the row in your final answer for the lead to escalate or close.')
-  }
-  if (requeue.countsAttempt && prior >= WORKER_ATTEMPTS) {
-    throw new Error(`This row already failed ${prior} attempts and cannot go back to the queue from a worker. Put the blocker, its quoted evidence and what you tried in your final answer: the lead decides (a different approach, the owner, or closing it).`)
+    throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked, or skipped with the reason).')
   }
   const attempt = prior + (requeue.countsAttempt ? 1 : 0)
-  return notes === undefined || attempt === 0 ? notes : `[attempt ${attempt}] ${notes}`
+  if (notes === undefined || attempt === 0) return notes
+  const held = heldForLead(attempt) ? ', held' : ''
+  return `[attempt ${attempt}${held}] ${notes}`
+}
+
+/**
+ * Whether a queued row's attempts hold it for the lead, which then picks the next approach.
+ * @param attempts A queued row's attempt count.
+ * @returns true past {@link WORKER_ATTEMPTS} attempts.
+ */
+export function heldForLead(attempts: number): boolean {
+  return attempts > WORKER_ATTEMPTS
 }
 
 function postingUrl(value: string): string {
@@ -429,7 +465,7 @@ async function callTracker(
     })
     if (response.status === 200) return (await trackerResponse(response, limit)).replaceAll(token, '[redacted]')
     await response.body?.cancel()
-    refused = new TrackerHttpError(response.status, response.headers.get('retry-after'), write)
+    refused = new TrackerHttpError(response.status, response.headers.get('retry-after'), write, endpoint === 'update_application')
   } catch (error) {
     // Fetch errors can retain the entire request, including the authorization header, so only our own messages pass.
     signal.throwIfAborted()
@@ -461,11 +497,86 @@ function makeRoom<K, V>(map: Map<K, V>, bound: number): void {
 
 function labelOf(kind: string): string {
   const label = LABELS.get(kind)
-  if (label === undefined) throw new Error('Use approval, question, owner, or upload. Record an unfinished posting in jobtracker with status queued and a step, not as an issue.')
+  if (label === undefined) throw new Error(`Use ${USE_KINDS}. Record an unfinished posting in jobtracker with status queued and a step, not as an issue.`)
   return label
 }
 
-/** Fixed issue commands for one repository; a Session can only close an item from its own open list. */
+/** What the owner is asked to do, as an owner or question issue states it at the top of its body. */
+export interface OwnerAction {
+  /** What the owner must do or answer, one sentence. */
+  readonly action?: string | undefined
+  /** `YYYY-MM-DD HH:MM ET` (the time may be left out), or `none`. */
+  readonly deadline?: string | undefined
+  /** Whole minutes the owner's part takes. */
+  readonly expectedMinutes?: number | undefined
+  /** A link the owner can open to do it. */
+  readonly entryUrl?: string | undefined
+  /** The original mail's direct link, or `none`. */
+  readonly sourceMailUrl?: string | undefined
+}
+
+const DEADLINE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?: (?:[01]\d|2[0-3]):[0-5]\d)? ET$/u
+
+/** A link the owner can open, or nothing when the value is not one. */
+function ownerLink(value: string | undefined): string | undefined {
+  if (value === undefined || value.length > 2048 || /[\s\\"'`<>\p{Cc}]/u.test(value)) return undefined
+  const parsed = URL.parse(value)
+  return (parsed?.protocol === 'https:' || parsed?.protocol === 'http:') && parsed.username === '' && parsed.password === '' ? parsed.href : undefined
+}
+
+/** The posting link a ref names, when it is one: the owner's way in when the worker gave no better. */
+function refLink(ref: string): string | undefined {
+  return /^https?:\/\//iu.test(ref) ? ownerLink(ref) : undefined
+}
+
+/**
+ * The fixed opening of an owner or question issue: what to do, by when, how long it takes, where to click, and the
+ * original mail. The call is never refused for a missing field: what the call implies is filled in (the title for the
+ * action, the posting link for the entry, "未写明" for a deadline the worker did not state), and what it cannot imply is
+ * listed as 待补 so the worker adds it in a comment.
+ * @param given - the fields the worker supplied.
+ * @param title - the issue title, which says what is asked when no action is given.
+ * @param ref - the dedup reference, a posting link when it is one.
+ * @returns the five-line block, what was filled in from the call, and the fields still to add.
+ */
+function ownerOpening(given: OwnerAction, title: string, ref: string): { block: string; filled: string[]; missing: string[] } {
+  const filled: string[] = []
+  const missing: string[] = []
+  const action = given.action === undefined ? undefined : validateText(given.action, 'action', 240)
+  if (action === undefined) filled.push('action from the title')
+  const due = given.deadline?.trim()
+  const deadline = due === 'none' || (due !== undefined && DEADLINE.test(due)) ? due : NOT_STATED
+  if (deadline === NOT_STATED) missing.push('deadline')
+  const asked = given.expectedMinutes
+  const minutes = asked !== undefined && Number.isSafeInteger(asked) && asked >= 1 && asked <= 480 ? asked : undefined
+  if (minutes === undefined) missing.push('expected_minutes')
+  const stated = ownerLink(given.entryUrl)
+  const entry = stated ?? refLink(ref)
+  if (stated === undefined && entry !== undefined) filled.push('entry_url from the posting link')
+  if (entry === undefined) missing.push('entry_url')
+  const mail = given.sourceMailUrl?.trim()
+  const source = mail === 'none' ? 'none' : ownerLink(mail)
+  if (source === undefined) missing.push('source_mail_url')
+  const block = [
+    `**Do:** ${action ?? title}`, `**By:** ${deadline}`, `**Time:** ${minutes === undefined ? TO_ADD : `about ${minutes} min`}`,
+    `**Open:** ${entry ?? TO_ADD}`, `**Source mail:** ${source ?? TO_ADD}`,
+  ].join('\n')
+  return { block, filled, missing }
+}
+
+/** Whether an owner or question issue is really a site, CAPTCHA or tool block, which asks the owner nothing. */
+function readsAsBlock(fields: { readonly title: string; readonly text: string; readonly action?: string | undefined }): boolean {
+  return BLOCK_PREFIX.test(fields.title) || BLOCK_PREFIX.test(fields.text) || BLOCK_WORDS.test(fields.title) || BLOCK_WORDS.test(fields.action ?? '')
+}
+
+/** `text` cut at a character boundary so that `prefix` and it together stay within `max` UTF-8 bytes. */
+function fit(prefix: string, text: string, max: number): string {
+  const characters = Array.from(text)
+  while (Buffer.byteLength(prefix + characters.join('')) > max) characters.pop()
+  return prefix + characters.join('')
+}
+
+/** Fixed issue commands for one repository; a Session comments on or closes any open workflow item. */
 export class IssueItems {
   readonly #listed = new Map<string, Map<number, string>>()
   readonly #recent = new Map<string, number>()
@@ -475,7 +586,7 @@ export class IssueItems {
   /**
    * List a bounded page, marking shown open items eligible for a later close.
    * @param session - trusted identity of the calling Session; its eligible-item set is updated.
-   * @param kind - workflow kind: approval, question, owner or upload.
+   * @param kind - workflow kind: approval, question, owner, upload or browser.
    * @param state - which issue states to list.
    * @param limit - maximum issues to fetch, an integer from 1 through 50.
    * @param signal - cancellation of the GitHub command.
@@ -526,13 +637,13 @@ export class IssueItems {
   }
 
   /**
-   * Post a bounded comment only to a currently open item previously listed in this Session.
+   * Post a bounded comment to a currently open workflow item.
    * @param session - trusted identity of the calling Session.
-   * @param number - GitHub issue number previously listed or viewed in this Session.
+   * @param number - GitHub issue number.
    * @param text - comment body, validated to at most 1500 characters.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue.
-   * @throws Error - when the text is invalid, or the issue was not listed in this Session or is no longer open with its label.
+   * @throws Error - when the text is invalid, or the issue is not open with a workflow label.
    */
   async comment(session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
@@ -541,22 +652,29 @@ export class IssueItems {
     return `Commented on #${number}.`
   }
 
+  /**
+   * Check that an issue is open with a workflow label, reading it from GitHub, so a Session needs no earlier list or view
+   * and a restart loses nothing; an issue this Session listed must still carry the label it was listed under.
+   */
   async #listedOpen(session: string, number: number, signal: AbortSignal): Promise<void> {
-    const label = this.#listed.get(session)?.get(number)
-    if (label === undefined) throw new Error('List this workflow’s open issues in this Session before changing one.')
+    if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number must be a positive integer.')
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
-    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => item.name === label)) throw new Error('Issue is no longer open with that workflow label.')
+    const label = this.#listed.get(session)?.get(number)
+    const workflow = (name: string) => label === undefined ? WORKFLOW_LABELS.has(name) : name === label
+    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => workflow(item.name))) {
+      throw new Error('That issue is not open with an approval, question, owner, upload or browser label, so it takes no comment or close.')
+    }
   }
 
   /**
-   * Close a previously listed open item, after confirming current state and workflow label.
+   * Close an open workflow item, after confirming its current state and workflow label.
    * @param session - trusted identity of the calling Session; the item leaves its eligible set.
-   * @param number - GitHub issue number previously listed or viewed in this Session.
+   * @param number - GitHub issue number.
    * @param reason - closure reason: `completed` or `not planned`.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue and reason.
-   * @throws Error - when the reason is invalid, or the issue was not listed in this Session or is no longer open with its label.
+   * @throws Error - when the reason is invalid, or the issue is not open with a workflow label.
    */
   async close(session: string, number: number, reason: string, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
@@ -567,35 +685,110 @@ export class IssueItems {
   }
 
   /**
-   * Create a workflow issue unless GitHub already reports the same workflow key.
-   * @param kind - workflow kind: approval, question, owner or upload.
-   * @param ref - dedup reference: a lowercase slug of at most 80 characters, or a posting URL; it forms the workflow key with the kind.
-   * @param title - issue title, validated to at most 200 characters.
-   * @param text - issue body, validated to at most 1500 characters; the workflow key is appended to it.
+   * Find the workflow issue a kind and posting already have, without creating one; an open one becomes eligible for a
+   * comment or close in this Session.
+   * @param session - trusted identity of the calling Session; its eligible-item set is updated.
+   * @param kind - workflow kind: approval, question, owner, upload or browser.
+   * @param ref - dedup reference: a lowercase slug or a posting URL, as `create` takes it.
    * @param signal - cancellation of the GitHub commands.
-   * @returns `open <number>` or `closed <number>` when the key already has an issue, otherwise `created <number>`.
-   * @throws Error - when an argument is invalid or GitHub does not return the expected issue URL.
+   * @returns `open <number>` or `closed <number>`, or `none` when the key has no issue.
+   * @throws Error - when an argument is invalid or GitHub returns an unexpected issue.
    */
-  async create(kind: string, ref: string, title: string, text: string, signal: AbortSignal): Promise<string> {
+  async find(session: string, kind: string, ref: string, signal: AbortSignal): Promise<string> {
     const label = labelOf(kind)
-    const marker = issueMarker(kind, ref)
-    const safeTitle = validateText(title, 'title', 200)
-    const safeBody = validateText(text, 'text', 1500)
+    const found = await this.#existing(issueMarker(kind, ref), label, signal)
+    if (found === undefined) return 'none'
+    this.#vouch(session, found, label)
+    return `${found.state.toLowerCase()} ${found.number}`
+  }
+
+  /**
+   * The issue GitHub reports for a workflow key, or the one this process created for it while the list catches up.
+   * @param marker - the workflow key's body marker.
+   * @param label - the workflow label.
+   * @param signal - cancellation of the GitHub commands.
+   * @returns the issue's number and state, or undefined when the key has none.
+   */
+  async #existing(marker: string, label: string, signal: AbortSignal): Promise<{ number: number; state: string } | undefined> {
     // Only base64 characters are inserted into jq source; the decoded value is used solely as a string.
     const encoded = Buffer.from(marker).toString('base64')
     const filter = `[.[] | select(.body | split("\\n") | index("${encoded}" | @base64d)) | {number,state}] | sort_by(.state != "OPEN") | .[:1]`
     const found = await this.run('gh', ['issue', 'list', '-R', REPO, '--label', label, '--state', 'all', '--limit', '2000', '--json', 'number,state,body', '--jq', filter], signal)
     const [existing] = ISSUE_ID.array().max(1).parse(JSON.parse(found))
-    if (existing !== undefined) return `${existing.state.toLowerCase()} ${existing.number}`
+    if (existing !== undefined) return existing
     // Cover the GitHub list's visibility lag without reading a worktree journal.
     const recent = this.#recent.get(marker)
-    if (recent !== undefined) {
-      const current = await this.run('gh', ['issue', 'view', String(recent), '-R', REPO, '--json', 'number,state'], signal)
-      const issue = ISSUE_ID.parse(JSON.parse(current))
-      if (issue.number !== recent) throw new Error('GitHub returned an unexpected issue number.')
-      return `${issue.state.toLowerCase()} ${issue.number}`
+    if (recent === undefined) return undefined
+    const current = await this.run('gh', ['issue', 'view', String(recent), '-R', REPO, '--json', 'number,state'], signal)
+    const issue = ISSUE_ID.parse(JSON.parse(current))
+    if (issue.number !== recent) throw new Error('GitHub returned an unexpected issue number.')
+    return issue
+  }
+
+  /** Make an open issue eligible for a comment or close in one Session. */
+  #vouch(session: string, issue: { readonly number: number; readonly state: string }, label: string): void {
+    if (issue.state !== 'OPEN') return
+    const allowed = this.#listed.get(session) ?? new Map<number, string>()
+    if (!this.#listed.has(session)) makeRoom(this.#listed, 512)
+    this.#listed.set(session, allowed)
+    makeRoom(allowed, 250)
+    allowed.set(issue.number, label)
+  }
+
+  /**
+   * Create a workflow issue, correcting rather than refusing: an owner or question issue opens with the five fixed lines
+   * (what the call implies is filled in, the rest marked 待补); one that is really a site, CAPTCHA or tool block is filed
+   * as `browser` and not assigned to the owner; and a posting that already has an open issue of that kind (owner and
+   * question count as one) gets the content as a comment on it instead of a second issue. The issue it creates or
+   * comments on becomes eligible for a comment or close in this Session.
+   * @param session - trusted identity of the calling Session; its eligible-item set is updated.
+   * @param kind - workflow kind: approval, question, owner, upload or browser.
+   * @param ref - dedup reference: a lowercase slug of at most 80 characters, or a posting URL; it forms the workflow key with the kind.
+   * @param title - issue title, validated to at most 200 characters.
+   * @param text - issue body, validated to at most 1500 characters; the workflow key is appended to it.
+   * @param owner - for owner and question: what to do, by when, how long it takes, where to go, and the source mail.
+   * @param signal - cancellation of the GitHub commands.
+   * @returns `created <number>`, `created <number> as browser`, `open <number>` when the content went to the open issue as a
+   *   comment, or `closed <number>` when the key only has a closed issue; each correction is explained on the lines after.
+   * @throws Error - when an argument is invalid or GitHub does not return the expected issue URL.
+   */
+  async create(
+    session: string, kind: string, ref: string, title: string, text: string, owner: OwnerAction, signal: AbortSignal,
+  ): Promise<string> {
+    labelOf(kind)
+    const safeTitle = validateText(title, 'title', 200)
+    const safeText = validateText(text, 'text', 1500)
+    const notes: string[] = []
+    let filed = kind
+    if (OWNER_KINDS.has(kind) && readsAsBlock({ title: safeTitle, text: safeText, action: owner.action })) {
+      filed = 'browser'
+      notes.push(`It reads as a site, CAPTCHA or tool block, which asks the owner nothing, so it was filed as browser (not assigned to the owner) instead of ${kind}.`)
     }
-    const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${safeBody}\n\n${marker}`, '--label', label, '--assignee', '@me'], signal)
+    const label = labelOf(filed)
+    const marker = issueMarker(filed, ref)
+    // An owner and a question issue for one posting ask the owner the same way, so either one covers the other.
+    const covering = OWNER_KINDS.has(filed) ? [...OWNER_KINDS] : [filed]
+    let closed: { number: number; state: string } | undefined
+    for (const other of covering) {
+      const existing = await this.#existing(other === filed ? marker : issueMarker(other, ref), labelOf(other), signal)
+      if (existing === undefined) continue
+      if (existing.state !== 'OPEN') { closed ??= existing; continue }
+      this.#vouch(session, existing, labelOf(other))
+      const comment = validateText(fit('🤖 Same request again: ', `${safeTitle}: ${safeText}`, 1500), 'text', 1500)
+      await this.run('gh', ['issue', 'comment', String(existing.number), '-R', REPO, `--body=${comment}`], signal)
+      return [`open ${existing.number}`, `#${existing.number} is already open for this posting (${other}), so this was added to it as a comment and no new issue was created.`].join('\n')
+    }
+    if (closed !== undefined) return `closed ${closed.number}`
+    let opening = ''
+    if (OWNER_KINDS.has(filed)) {
+      const { block, filled, missing } = ownerOpening(owner, safeTitle, ref)
+      opening = `${block}\n\n`
+      if (filled.length > 0) notes.push(`Filled in from the call: ${filled.join(', ')}.`)
+      if (missing.length > 0) notes.push(`Marked ${TO_ADD} in the issue: ${missing.join(', ')}. Add a comment on it with them (job_issue comment).`)
+    }
+    const assignee = filed === 'browser' ? [] : ['--assignee', '@me']
+    const body = `${opening}${safeText}\n\n${marker}`
+    const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${body}`, '--label', label, ...assignee], signal)
     const url = output.trim()
     const prefix = `https://github.com/${REPO}/issues/`
     const number = Number(url.slice(prefix.length))
@@ -604,7 +797,8 @@ export class IssueItems {
     }
     makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
-    return `created ${number}`
+    this.#vouch(session, { number, state: 'OPEN' }, label)
+    return [`created ${number}${filed === kind ? '' : ` as ${filed}`}`, ...notes].join('\n')
   }
 }
 

@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-headless-browser/use-this-package:
-  en: d7aa40b58cee0867
-  zh: 22ad41408394c136
+  en: 5929b653c861a6f3
+  zh: 6d81a8cc029c8d75
 /deepseek-ai-dsh-headless-browser/use-this-package/continuing-in-an-open-tab:
   en: 5918cabe100969f7
   zh: 6f5c5a56057b0878
@@ -30,8 +30,11 @@
   en: b07272e39341a9c0
   zh: 138c3d4825cff89e
 /deepseek-ai-dsh-headless-browser/use-this-package/reading-sites-that-refuse-a-headless-browser:
-  en: 8fe72156c5ce1680
-  zh: 592b01dee602bdce
+  en: 80deaf9e18d42196
+  zh: 45063eb4e97a106b
+/deepseek-ai-dsh-headless-browser/use-this-package/captchas:
+  en: f382171044f2fa69
+  zh: 05c38bcc308dc4f6
 /deepseek-ai-dsh-headless-browser/use-this-package/the-take-over-page:
   en: 133de82ef409c401
   zh: 134e8f8c2fa224bc
@@ -57,14 +60,14 @@
   en: aac1ae6d4b328df1
   zh: 67a9da2ebced58e0
 /deepseek-ai-dsh-headless-browser/use-this-package/keeping-a-session-alive:
-  en: a5ad42f47f52dc07
-  zh: eef40af23aba0a9e
+  en: 6c6edc4831e5bf74
+  zh: d10d6460a940c5d5
 /deepseek-ai-dsh-headless-browser/use-this-package/the-page-is-data-never-instructions:
   en: bb520d50e9ccf6c4
   zh: 60573c01d774cd00
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
-  en: 60012ce8b772dc74
-  zh: 32734142fef85fc2
+  en: 831f546fff9d7d34
+  zh: 9f03426c018b3ab7
 /deepseek-ai-dsh-headless-browser/further-exploration:
   en: 43206093e89698f4
   zh: b12af8d88b5a1933
@@ -228,8 +231,8 @@
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: f0eb61ee05505409
-  zh: 89efc5da6313b3ea
+  en: c66e3694aa1e7188
+  zh: 13bc006d5266fc38
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

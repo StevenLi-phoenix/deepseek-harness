@@ -595,12 +595,12 @@ accounts(): AccountView[]
 search(account: string, query: string, options: SearchOptions = {}): Promise<SearchResult>
 
 /**
- * Read only the newest verification code or link from a browser-authorized sender domain.
+ * Read the mail that reached the lookup's recipient in its window, newest first, each with the code and the link it holds.
  * @param account - account id.
- * @param lookup - the approved sender and receipt bounds.
- * @returns a reduced code or link result, or null when no code matched.
+ * @param lookup - the recipient and receipt bounds.
+ * @returns the window's messages; failures are redacted to `lookup failed`.
  */
-verificationCode(account: string, lookup: VerificationLookup): Promise<VerificationProof | null>
+verificationMail(account: string, lookup: VerificationLookup): Promise<VerificationMailbox>
 
 /**
  * Read one thread: its newest messages in full.

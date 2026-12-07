@@ -113,6 +113,15 @@ describe('headless_browser_read_page', () => {
     })
   })
 
+  it('reports a Turnstile check the tree cannot show, with its box', async () => {
+    const bench = setup({
+      elementTree: async () => ({ ...TREE, captcha: [{ provider: 'turnstile', state: 'showing', box: [26, 235, 326, 300], seconds: 3 }] }),
+    })
+    expect(await bench.call('headless_browser_read_page', {})).toMatchObject({
+      captcha: [{ provider: 'turnstile', state: 'showing', box: [26, 235, 326, 300], seconds: 3 }],
+    })
+  })
+
   it('reports a ref that names nothing, a bound the call broke, and a page the user holds', async () => {
     const stale = setup({ elementTree: async () => { throw new StaleRefError('ref_9') } })
     expect(await stale.call('headless_browser_read_page', { ref: 'ref_9' })).toEqual({ error: new StaleRefError('ref_9').message })

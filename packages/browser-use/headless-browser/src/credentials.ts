@@ -283,7 +283,7 @@ export class CredentialVault {
     const [only, ...others] = matches
     if (only !== undefined && others.length === 0) return only
     if (onHost.length === 0) {
-      throw new CredentialError(`no saved password for ${bare}; on the site's sign-up form use action create, or hand over if the account was made outside this browser`)
+      throw new CredentialError(`no saved password for ${bare}; on the site's sign-up form use action create; for an account made outside this browser run the site's forgot-password flow and use action create with replace: true on its new-password form`)
     }
     // Without a login name every account on the host matches, so only a named login can match none.
     if (username !== undefined && named.length === 0) throw new CredentialError(`${bare} has no saved password for ${username}; saved login names: ${onHost.map(entry => entry.username).join(', ')}`)

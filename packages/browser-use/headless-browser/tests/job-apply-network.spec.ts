@@ -19,11 +19,11 @@ interface Paused {
   readonly responseHeaders?: readonly { readonly name: string; readonly value: string }[]
 }
 
-/** One routed WebSocket, recording what the guard did with it. */
-interface Socket {
+
+/** One `Network.webSocketCreated` event. */
+interface Created {
+  readonly requestId: string
   readonly url: string
-  closed: boolean
-  connected: boolean
 }
 
 /** A page and DevTools session that record what the guard asks of them. */
@@ -33,7 +33,7 @@ function fakePage(options: { readonly url?: string; readonly failing?: ReadonlyS
   const refused: [string, boolean][] = []
   let navigated: ((frame: { parentFrame(): object | null; url(): string }) => void) | undefined
   let paused: ((event: Paused) => void) | undefined
-  let socketRoute: ((socket: { url(): string; close(): Promise<void>; connectToServer(): void }) => void) | undefined
+  let socketCreated: ((event: Created) => void) | undefined
   const close = vi.fn(async () => { if (options.closeFails === true) throw new Error('Target page, context or browser has been closed') })
   const cdp = {
     send: async (method: string, params?: unknown) => {
@@ -41,13 +41,15 @@ function fakePage(options: { readonly url?: string; readonly failing?: ReadonlyS
       if (options.failing?.has(method) === true) throw new Error(`${method}: Target closed`)
       return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {}
     },
-    on: (_event: 'Fetch.requestPaused', listener: (event: Paused) => void) => { paused = listener },
+    on: (event: 'Fetch.requestPaused' | 'Network.webSocketCreated', listener: ((event: Paused) => void) & ((event: Created) => void)) => {
+      if (event === 'Fetch.requestPaused') paused = listener
+      else socketCreated = listener
+    },
   }
   const page = {
     url: () => url,
     on: (_event: 'framenavigated', listener: typeof navigated) => { navigated = listener },
     context: () => ({ newCDPSession: async () => cdp }),
-    routeWebSocket: async (_pattern: string, handler: typeof socketRoute) => { socketRoute = handler },
     close,
   }
   return {
@@ -65,11 +67,7 @@ function fakePage(options: { readonly url?: string; readonly failing?: ReadonlyS
       await vi.waitFor(() => { expect(answered()).toBe(true) })
       await new Promise(resolve => setImmediate(resolve))
     },
-    socket: (target: string): Socket => {
-      const socket: Socket = { url: target, closed: false, connected: false }
-      socketRoute?.({ url: () => target, close: async () => { socket.closed = true }, connectToServer: () => { socket.connected = true } })
-      return socket
-    },
+    socket: (target: string): void => { socketCreated?.({ requestId: 'ws', url: target }) },
   }
 }
 
@@ -102,7 +100,7 @@ describe('guarding a job-apply tab', () => {
     const guarding = protectJobPage(fake.page, fake.report)
     fake.land('https://github.com/settings')
     await expect(guarding).rejects.toThrow('navigation_refused: github.com')
-    expect(fake.sent.map(([method]) => method)).toEqual(['Network.setBypassServiceWorker', 'Page.getFrameTree', 'Fetch.enable'])
+    expect(fake.sent.map(([method]) => method)).toEqual(['Network.setBypassServiceWorker', 'Page.getFrameTree', 'Network.enable', 'Fetch.enable'])
   })
 
   it('closes the tab when its main frame navigates somewhere denied, and ignores frames and blank pages', async () => {
@@ -125,7 +123,7 @@ describe('guarding a job-apply tab', () => {
     await fake.pause({ requestId: 'r2', request: { url: 'https://api.github.com/user' }, resourceType: 'XHR', frameId: 'main' })
     await fake.pause({ requestId: 'r3', request: { url: 'https://github.com/embed' }, resourceType: 'Document', frameId: 'child' })
     await fake.pause({ requestId: 'r4', request: { url: 'https://mail.google.com/' }, resourceType: 'Document', frameId: 'main' })
-    expect(fake.sent.slice(3)).toEqual([
+    expect(fake.sent.slice(4)).toEqual([
       ['Fetch.continueRequest', { requestId: 'r1' }],
       ['Fetch.failRequest', { requestId: 'r2', errorReason: 'BlockedByClient' }],
       ['Fetch.failRequest', { requestId: 'r3', errorReason: 'BlockedByClient' }],
@@ -147,7 +145,7 @@ describe('guarding a job-apply tab', () => {
     await fake.pause(response('r4', 399, 'http://['))
     await fake.pause({ ...response('r5', 500, ''), responseHeaders: [] })
     await fake.pause({ requestId: 'r6', request: { url: 'https://jobs.example.com/' }, resourceType: 'Script', frameId: 'main', responseStatusCode: 302 })
-    expect(fake.sent.slice(3).map(([method]) => method)).toEqual([
+    expect(fake.sent.slice(4).map(([method]) => method)).toEqual([
       'Fetch.failRequest', 'Fetch.continueRequest', 'Fetch.continueRequest', 'Fetch.failRequest', 'Fetch.continueRequest', 'Fetch.continueRequest',
     ])
     expect(fake.refused).toEqual([['https://mail.google.com/mail', false], ['', false]])
@@ -164,16 +162,23 @@ describe('guarding a job-apply tab', () => {
     await vi.waitFor(() => { expect(gone.sent.at(-1)).toEqual(['Fetch.failRequest', { requestId: 'r1', errorReason: 'BlockedByClient' }]) })
   })
 
-  it('connects an employer’s secure WebSocket and closes an unencrypted one or one to a denied or career-only host', async () => {
+  it('leaves the page its own WebSocket, and closes the tab for an unencrypted one or one to a denied or career-only host', async () => {
     const fake = fakePage()
     await protectJobPage(fake.page, fake.report)
-    const employer = fake.socket('wss://jobs.example.com/live')
-    const plain = fake.socket('ws://ats.example.com/live')
-    const mail = fake.socket('wss://mail.google.com/sync')
-    const careers = fake.socket('wss://stripe.com/jobs/live')
-    expect([employer, plain, mail, careers].map(socket => [socket.connected, socket.closed])).toEqual([
-      [true, false], [false, true], [false, true], [false, true],
-    ])
-    expect(fake.refused).toEqual([['ws://ats.example.com/live', false], ['https://mail.google.com/sync', false], ['https://stripe.com/jobs/live', false]])
+    // The guard watches from DevTools and keeps no response bodies; nothing is routed through the page.
+    expect(fake.sent).toContainEqual(['Network.enable', { maxTotalBufferSize: 0, maxResourceBufferSize: 0 }])
+    fake.socket('wss://jobs.example.com/live')
+    expect(fake.close).not.toHaveBeenCalled()
+    for (const [target, reported] of [
+      ['ws://ats.example.com/live', 'ws://ats.example.com/live'],
+      ['wss://mail.google.com/sync', 'https://mail.google.com/sync'],
+      ['wss://stripe.com/jobs/live', 'https://stripe.com/jobs/live'],
+    ] as const) {
+      const tab = fakePage()
+      await protectJobPage(tab.page, tab.report)
+      tab.socket(target)
+      expect(tab.refused).toEqual([[reported, true]])
+      expect(tab.close).toHaveBeenCalledOnce()
+    }
   })
 })

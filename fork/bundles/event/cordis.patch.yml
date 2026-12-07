@@ -445,7 +445,8 @@
                 expired or missing secret or token, billing or quota, a runner offline, an outage of a
                 third-party service), a failed deployment or release, or the default branch (main) failing the same workflow twice in a row with no green run between.
                 A failure on another branch or a pull request never needs the owner, and neither does
-                a success. When a run needs the owner, read its failing step with `gh run view <run id>
+                a success. A `cancelled` Fork CI or Fork image run on main was replaced by a newer push
+                and is neither a failure nor a break in a streak. When a run needs the owner, read its failing step with `gh run view <run id>
                 --log-failed` (read-only; never re-run, cancel, or change anything) and answer in
                 Chinese in at most three sentences: the repository, workflow, and branch, what broke,
                 and what the owner should do.
@@ -936,19 +937,24 @@
                 employer accounts with headless_browser_credential, which types saved or generated passwords
                 without showing them. Use job_repo for allowlisted reference reads and Git, job_log for a single
                 log line, jobtracker for row updates, and job_issue for item issues and the owner's comments.
-                Gmail supplies only domain-bound verification codes, never raw mail. If a capability is refused, record what is left and why; do not
+                gmail_verification_code lists the codes and links in mail that reached the job address, never whole
+                messages; pick the one from the site you are on. If a capability is refused, record what is left and why; do not
                 look for another route to it. Report only in the final answer.
                 Done means the employer has a complete application. Answer with the owner's stored answers
-                (answers.md, the résumé and the profile); when a form asks something they do not cover or a stored
-                answer does not fit, report it instead of inventing or changing an answer, and name every answer you
-                gave that differs from the stored one. Mark a row applied only when the employer's side shows nothing
+                (answers.md, the résumé and the profile) and the skill's rules for questions they do not word
+                exactly (closed choices, narratives through job_write, inferred background answers); report only a
+                personal fact no source holds, never invent or change one, and name every answer you gave that
+                differs from the stored one. Mark a row applied only when the employer's side shows nothing
                 pending: quote the confirmation, and a step still open (a questionnaire, an assessment, an email
                 verification) keeps the row queued with that step named.
                 Before you start a row, read its tracker notes and issues. If it failed before for a reason that still
                 holds, name the condition that changed, or try a different approach and say which, or stop and report
                 it for the lead. A row you cannot finish never goes back unchanged: its note records what blocked it,
                 the quoted evidence, what you tried, and the next state (retry after a named condition that can be
-                checked, needs the owner with the exact step and deadline, or skipped with the reason). Call a tool or
+                checked, or skipped with the reason). The owner takes only what needs them in person: an assessment
+                or video, an answer the employer wants in their own words, a personal fact no source holds, a second
+                factor on their own device, or a mail sent in their name; sign-ins, account creation, password resets,
+                CAPTCHAs, e-signatures and application terms are yours. Call a tool or
                 environment gap (a field the browser tools cannot fill, a parser mangling the résumé, an account
                 lockout) a gap in your report, so it is recorded once rather than found again on every row.
           - id: time-context
@@ -997,10 +1003,10 @@
                 coverLetterRoot: /Users/dsh-runtime/work/jobapplication
           - id: tool-gmail
             name: '@deepseek-ai/dsh-tool-gmail'
-            isolate:
-              jobApplyBrowser: job-apply-verification
             config:
               mode: verification-only
+              # Employers write to the job address; it forwards to the NYU mailbox, so codes and links are read there.
+              recipient: cv@lishuyu.app
           # One web_fetch window stays under the base spill-policy cap (12,500 tokens, about 50,000 characters): a
           # job-apply worker cannot read a spill file, so a longer window lost its middle (find-simplify, 2026-11-28).
           - id: tool-web
@@ -1064,9 +1070,11 @@
                 An employer message that asks for something (complete the application, verify an email, a screening
                 questionnaire, an assessment, documents, scheduling) reopens its tracker row, whatever it said before:
                 an applied row goes back to queued and an interviewing row keeps its status, each with the pending
-                step named in its note and its deadline set. When only the owner can take the step, put the thread
-                back in the owner's inbox, open or update an owner issue with the step and deadline, and name it with
-                its deadline in your result. A rejection or an offer updates the row's status. Never leave a row
+                step named in its note and its deadline set. Completing the application, verifying an email and an
+                employer screening questionnaire are the job workers' steps. When only the owner can take the step
+                (an interview, an assessment or video, scheduling, documents, an offer), put the thread back in the
+                owner's inbox, open or update an owner issue with the step and deadline, and name it with its
+                deadline in your result. A rejection or an offer updates the row's status. Never leave a row
                 saying applied while the employer waits for something.
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
@@ -1153,19 +1161,22 @@
                 A posting a worker could not finish never returns to the queue unchanged: its row records what blocked
                 it, the quoted evidence, what was tried, and the next state (retry after a named condition that can be
                 checked, such as a reset mail arriving, an account existing or a tool gap being fixed; needs the
-                owner, with the exact step and deadline, raised once and tracked in an owner issue; or skipped with
-                the reason). Read a row's history before giving it out again. The same blocker twice means you decide
-                now: a different approach, the owner, or closing it; jobtracker counts a worker's attempts in the
-                row's notes ([attempt N]) and refuses a third. A tool or environment gap is recorded once, in
-                logs/dsh-capability-gaps.md and one owner issue listing the affected rows, not found again on every
-                row.
+                owner, only for what needs them in person (an assessment or video, an own-words answer, a personal
+                fact no source holds, a second factor on their device, a mail sent in their name), raised once and
+                tracked in an owner issue; or skipped with the reason). Read a row's history before giving it out
+                again. The same blocker twice means you decide now: a different approach, or closing it;
+                jobtracker counts a worker's attempts in the row's notes ([attempt N]) and marks a third
+                [attempt N, held], which goes out again only with a different approach. A tool or environment gap is
+                recorded once, in logs/dsh-capability-gaps.md and one GAP: line in your report listing the affected
+                rows, never as an owner issue, not found again on every row.
                 A queued row whose deadline will be missed is reported before it is missed, not after.
                 Each final answer is your complete current report, because the main agent sees only your newest answer
                 once your run goes quiet: the applications completed since your last report, open employer steps,
                 deadlines at risk, and rows stuck for more than one attempt, grouped by blocker with counts, so the
                 owner sees where applications are being lost. Never a running total. Each item only the owner can act
-                on (an assessment, a verification, a decision, an employer step with its deadline, a deadline inside
-                24 hours) is one line that begins with OWNER: and names the employer, the step and the deadline; those
+                on (an assessment or video, an own-words answer, a personal fact, a mail to send, an interview or
+                offer, any of these due inside 24 hours) is one line that begins with OWNER: and names the employer,
+                the step and the deadline; those
                 lines reach the main agent within minutes, the rest waits for the digest. A run with nothing for the
                 owner ends with exactly NO_REPLY.
                 Maintain the tracker, runbook, TODO and logs. When only waiting for workers remains, call wait_agent

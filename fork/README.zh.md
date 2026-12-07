@@ -9,6 +9,7 @@
 | 路径 | 内容 |
 |---|---|
 | [`CHANGELOG.md`](CHANGELOG.md) | fork 本地变更（Keep a Changelog） |
+| [`changelog.d/`](changelog.d/) | 每个 pull request 一个碎片文件，用 `node fork/ci/changelog.mjs fold` 汇总进 `CHANGELOG.md` |
 | [`bundles/event/`](bundles/event/) | `@deepseek-ai/dsh-event-bundle`：以 bundle 层形式提供的事件服务骨架（webhook 运行时、owner relay、事件总线与其订阅、ingest、控制台和设置页的行，以及 `notify` 和 `unattended` 两个 preset；路由状态存在存储里，由 agent 的工具管理）。每个功能都是它旁边的独立 bundle，排在它之后挂载：`github`、`headless-browser`、`provider-balance`、`subagent-activity`、`sysmon`、`memory`、`presence`、`wechat`、`cc-admin`、`voice`、`bili`、`qq`、`courses`、`gmail`、`qqbot`、`voice-call`、`integrity`、`guard`、`style`（挂载顺序见 [`bundles/event/README.md`](bundles/event/README.zh.md)） |
 | [`profiles/event/`](profiles/event/) | 事件 profile：`package.json`（Web bundle、骨架，然后按挂载顺序每个功能一个 bundle）与 `cordis.patch.yml`，即主人自己的空 patch 层，Web 设置页写入这里 |
 | [`courses-collector/`](courses-collector/README.zh.md) | 每日课程同步用的 Python Brightspace 采集器（不是 workspace 包，用 `python3 -m courses_collector` 运行） |
@@ -34,7 +35,7 @@ pnpm run verify-config-catalog && pnpm run verify-cordis-catalog && pnpm run ver
 
 `tsconfig.host.json` 不包含 `*.client.spec.*` 测试；它们在 Client 聚合 `tsconfig.client.json` 里做类型检查。
 
-在 GitHub 上，[`.github/workflows/fork-ci.yml`](../.github/workflows/fork-ci.yml) 在每次推送 `main` 和每个 pull request 上用托管 runner 跑 `ci.yml` 的 pull request 门禁：静态门禁、fork 自己的脚本检查（主人姓名、部署脚本的离线检查、课程采集器的测试）、typecheck 与 lint、分九片的覆盖率（每个文件 100%）和构建。每个 job 报告全部失败的门禁。`main` 上正在跑的一轮不会被取消；失败的一轮经 `ci` 路由告诉主人。`sandbox.yml` 在每次推送时跑 Linux 的隔离验证，Seatbelt 验证和 darwin 单元测试每晚跑一次（`gh workflow run Sandbox` 可手动启动）：GitHub 的托管 macOS runner 有时一直分配不到。仓库设置里停用了上游那些在这里跑不了的 workflow（`gh workflow enable <name>` 可重新启用）：`CI master`、`CI`、`CI Windows` 要等上游的 runner，`Issue policy`、`Issue lifecycle` 和几个 `weighted-approval` workflow 需要上游的 App、Project 和审阅者。每一项的原因见[上游台账](../packages/fork/UPSTREAM.md)。
+在 GitHub 上，[`.github/workflows/fork-ci.yml`](../.github/workflows/fork-ci.yml) 在每次推送 `main` 和每个 pull request 上用托管 runner 跑 `ci.yml` 的 pull request 门禁：静态门禁、fork 自己的脚本检查（主人姓名、部署脚本的离线检查、课程采集器的测试）、并行的 typecheck 与 lint、按记录的测试耗时分到十一片的覆盖率（每个文件 100%，[`ci/`](ci/refresh-coverage-times.mjs) 重建耗时表）和构建。每个 job 报告全部失败的门禁。`main` 上有更新的推送时，正在跑的一轮会被取消（部署取 main 上最新的全绿提交）；失败的一轮经 `ci` 路由告诉主人。`sandbox.yml` 在每次推送时跑 Linux 的隔离验证，Seatbelt 验证和 darwin 单元测试每晚跑一次（`gh workflow run Sandbox` 可手动启动）：GitHub 的托管 macOS runner 有时一直分配不到。仓库设置里停用了上游那些在这里跑不了的 workflow（`gh workflow enable <name>` 可重新启用）：`CI master`、`CI`、`CI Windows` 要等上游的 runner，`CI Python` 由 [`fork-python.yml`](../.github/workflows/fork-python.yml) 取代（只在可能破坏 Python 通道的 pull request 上跑），`Issue policy`、`Issue lifecycle` 和几个 `weighted-approval` workflow 需要上游的 App、Project 和审阅者。每一项的原因见[上游台账](../packages/fork/UPSTREAM.md)。
 
 [`.github/workflows/fork-upstream-sync.yml`](../.github/workflows/fork-upstream-sync.yml)（`Fork upstream sync`）在 `upstream-sync/<tag>` 分支发来的 pull request 上完成上游同步：它运行 `deploy/upstream-sync-finish.sh`（安装、构建、重新生成、fork 包的版本号、双语对记录、台账的 “Last sync”），用 `GITHUB_TOKEN` 把结果推回分支，再在分支上启动 `Fork CI`，因为这样的推送不会触发 pull request 上的运行。`deploy/check-upstream-sync.sh` 离线检查这一步。流程以台账的升级流程和 [`upstream-sync`](skills/upstream-sync/SKILL.md) 技能为准。
 

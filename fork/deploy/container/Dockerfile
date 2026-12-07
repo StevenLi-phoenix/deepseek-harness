@@ -84,11 +84,14 @@ RUN corepack enable \
  && tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1 "uv-${uv_arch}-unknown-linux-gnu/uv" "uv-${uv_arch}-unknown-linux-gnu/uvx" \
  && rm /tmp/uv.tar.gz
 COPY --from=build /opt/dsh/app /opt/dsh/app
-# The Chromium build of the playwright-core that headless-browser pins, with its system libraries.
+# The Chromium build of the playwright-core that headless-browser pins, with its system libraries, Xvfb among them: the
+# windowed browser draws into a virtual display the plugin starts (RUNBOOK, "Browser identity"), so the build fails
+# without it.
 RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dirname, join } = require('node:path'); \
       const pkg = createRequire('/opt/dsh/app/node_modules/@deepseek-ai/dsh-headless-browser/package.json'); \
       console.log(join(dirname(pkg.resolve('playwright-core')), 'cli.js'))") \
  && node "$cli" install --with-deps chromium \
+ && command -v Xvfb \
  && rm -rf /var/lib/apt/lists/* \
  && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
 # The service account keeps the mini's name, uid aside, and its home path: the fork bundles name /Users/dsh-runtime/...

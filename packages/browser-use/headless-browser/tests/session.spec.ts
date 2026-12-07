@@ -11,9 +11,11 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import type { BrowserContext, CDPSession, ElementHandle, FileChooser, Frame, JSHandle, Keyboard, Locator, Mouse, Page } from 'playwright-core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +38,7 @@ import {
   type SessionDeps,
 } from '../src/session.ts'
 import { TabLimitError, TabNavigationError } from '../src/tabs.ts'
+import { suggestionList, type SuggestionPlace } from '../src/select.ts'
 import { findFileInputCover, findHiddenTextHolder, findSameNameCover, findSelectStandIn, findToggleStandIn, probeElement, type ElementFacts } from '../src/visibility.ts'
 import { visibleText } from '../src/visible-text.ts'
 
@@ -261,8 +264,8 @@ class FakePage {
   elementHandle(node: Element): ElementHandle<Element> {
     return {
       evaluate: async (fn: OnElement, arg?: unknown): Promise<unknown> => this.run(fn, node, arg),
-      evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, node),
-      click: async (): Promise<void> => { this.clicked.push(node) },
+      evaluateHandle: async (fn: OnElement, arg?: unknown): Promise<JSHandle> => this.#coverHandle(fn, node, arg),
+      click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(node) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(node, value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${node.id}:${key}`) },
       focus: async (): Promise<void> => {
@@ -303,7 +306,7 @@ class FakePage {
         && only().ownerDocument.defaultView === null
         ? { text: only().textContent, withheld: 0, unseen: false }
         : this.run(fn, only(), arg),
-      evaluateHandle: async (fn: OnElement): Promise<JSHandle> => this.#coverHandle(fn, only()),
+      evaluateHandle: async (fn: OnElement, arg?: unknown): Promise<JSHandle> => this.#coverHandle(fn, only(), arg),
       click: async (): Promise<void> => { await this.clickWith(() => { this.clicked.push(only()) }) },
       fill: async (value: string): Promise<void> => { this.filled.set(only(), value) },
       press: async (key: string): Promise<void> => { this.pressed.push(`${only().id}:${key}`) },
@@ -363,7 +366,11 @@ class FakePage {
     } as Partial<JSHandle> as JSHandle
   }
 
-  #coverHandle(fn: OnElement, node: Element): JSHandle {
+  #coverHandle(fn: OnElement, node: Element, arg?: unknown): JSHandle {
+    if (fn === suggestionList) {
+      const picked = suggestionList(node, arg as SuggestionPlace)
+      return this.#jsHandle(picked instanceof Element ? picked : null)
+    }
     if (fn === findToggleStandIn) return this.#jsHandle(this.standIns.get(node) ?? null)
     if (fn === findHiddenTextHolder) return this.#jsHandle(this.holders.get(node) ?? null)
     if (fn === findSelectStandIn) return this.#jsHandle(this.selectStandIns.get(node) ?? null)
@@ -484,9 +491,8 @@ class FakePage {
       locator: (selector: string): Locator => this.locator(() => queryAll(document, selector)),
       mainFrame: (): Frame => this.#main,
       frames: (): Frame[] => (this.detachedFrame
-        ? [this.#main, { evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
+        ? [this.#main, { url: () => 'about:blank', evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
         : [this.#main]),
-      routeWebSocket: async (): Promise<void> => {},
       screenshot: async (): Promise<Buffer> => {
         this.onScreenshot?.()
         return Buffer.from('png')
@@ -531,8 +537,8 @@ class FakeContext {
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } }
         return {}
       },
-      on: (_event: string, listener: (event: unknown) => void): CDPSession => {
-        this.paused.push(listener)
+      on: (event: string, listener: (event: unknown) => void): CDPSession => {
+        if (event === 'Fetch.requestPaused') this.paused.push(listener)
         return cdp
       },
     } as Partial<CDPSession> as CDPSession
@@ -602,6 +608,10 @@ interface HarnessOptions {
   readonly config?: Partial<Config>
   readonly now?: () => number
   readonly isSessionRunning?: (id: string) => boolean
+  readonly platform?: NodeJS.Platform
+  readonly display?: SessionDeps['display']
+  /** Records the process-exit cleanup instead of dropping it. */
+  readonly onExit?: SessionDeps['onExit']
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -630,11 +640,13 @@ function harness(options: HarnessOptions = {}): Harness {
     ...options.checkWrite === undefined ? {} : { checkWrite: options.checkWrite },
     ...options.now === undefined ? {} : { now: options.now },
     ...options.isSessionRunning === undefined ? {} : { isSessionRunning: options.isSessionRunning },
+    ...options.platform === undefined ? {} : { platform: options.platform },
+    ...options.display === undefined ? {} : { display: options.display },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
       // The process-exit hook is its own test's subject; elsewhere it stays off the worker process.
-      onExit: () => () => {},
+      onExit: options.onExit ?? (() => () => {}),
     },
   }
   const config: Config = Object.assign(configFor(dir), options.config)
@@ -870,6 +882,149 @@ describe('launch and shutdown', () => {
       await session.close()
     }
     expect(launched.map(options => options['chromiumSandbox'])).toEqual([false, true])
+  })
+
+  it('launches as an ordinary browser: field trials kept, automation flag off, and the time zone it is given', async () => {
+    const launched: Record<string, unknown>[] = []
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      return new FakeContext().context
+    }
+    for (const config of [{ stealth: true }, { stealth: true, timezone: 'America/New_York' }, { timezone: 'Asia/Tokyo' }]) {
+      const { session } = harness({ launch, config, platform: 'linux' })
+      await session.ensure()
+      await session.close()
+    }
+    const [plain, located, bare] = launched
+    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config'], locale: 'en-US' })
+    expect(plain?.['args']).toContain('--disable-blink-features=AutomationControlled')
+    // A headless browser off macOS keeps its own user agent rather than another system's.
+    expect(plain).not.toHaveProperty('userAgent')
+    expect(located?.['timezoneId']).toBe('America/New_York')
+    expect(bare).toMatchObject({ timezoneId: 'Asia/Tokyo' })
+    expect(bare).not.toHaveProperty('ignoreDefaultArgs')
+  })
+
+  it('reports the macOS identity only from a headless browser on macOS', async () => {
+    const launched: Record<string, unknown>[] = []
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      return new FakeContext().context
+    }
+    for (const [platform, headless] of [['darwin', true], ['darwin', false], ['linux', true]] as const) {
+      const { session } = harness({ launch, platform, config: { stealth: true, headless } })
+      await session.ensure()
+      await session.close()
+    }
+    expect(launched.map(options => typeof options['userAgent'])).toEqual(['string', 'undefined', 'undefined'])
+    // Without a platform the session reads this host's.
+    const host = harness({ launch, config: { stealth: true } })
+    await host.session.ensure()
+    await host.session.close()
+    expect(typeof launched.at(-1)?.['userAgent']).toBe(process.platform === 'darwin' ? 'string' : 'undefined')
+    // The fake context has no init script, so the one identity that applies warns about it.
+    expect(LOG.warn.mock.calls.filter(call => String(call[0]).includes('stealth script'))).toHaveLength(process.platform === 'darwin' ? 2 : 1)
+  })
+
+  it('starts a virtual display for a windowed browser on Linux without a screen, keeps it across relaunches, and stops it on close', async () => {
+    const xvfb: { args: readonly string[]; signals: string[]; exit: (code: number) => void }[] = []
+    const display: SessionDeps['display'] = {
+      env: {},
+      spawn: (_command, args) => {
+        const stdout = new PassThrough()
+        const events = new EventEmitter()
+        const entry = { args, signals: [] as string[], exit: (code: number) => { events.emit('exit', code) } }
+        xvfb.push(entry)
+        setImmediate(() => { stdout.write(`${String(xvfb.length + 6)}\n`) })
+        return {
+          pid: 900 + xvfb.length,
+          stdout,
+          stderr: new PassThrough(),
+          once: (event: 'exit' | 'error', listener: ((code: number | null) => void) | ((error: Error) => void)) => events.once(event, listener),
+          kill: (signal: NodeJS.Signals) => { entry.signals.push(signal); return true },
+        }
+      },
+    }
+    const launched: Record<string, unknown>[] = []
+    const contexts: FakeContext[] = []
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      const context = new FakeContext()
+      contexts.push(context)
+      return context.context
+    }
+    const hooks: (() => void)[] = []
+    const { session } = harness({
+      launch,
+      display,
+      platform: 'linux',
+      config: { headless: false, displayWidth: 1600, displayHeight: 900 },
+      onExit: (run) => { hooks.push(run); return () => {} },
+    })
+    await session.ensure()
+    expect(xvfb[0]?.args).toContain('1600x900x24')
+    expect(launched[0]).toMatchObject({ headless: false, screen: { width: 1600, height: 900 } })
+    expect((launched[0]?.['env'] as Record<string, string>)['DISPLAY']).toBe(':7')
+    // The browser closing on its own launches again on the next call, on the same display.
+    await contexts[0]?.context.close()
+    await session.ensure()
+    expect(xvfb).toHaveLength(1)
+    // A display that died is started again on the next launch.
+    xvfb[0]?.exit(1)
+    await contexts[1]?.context.close()
+    await session.ensure()
+    expect(xvfb).toHaveLength(2)
+    expect((launched.at(-1)?.['env'] as Record<string, string>)['DISPLAY']).toBe(':8')
+    hooks[0]?.()
+    expect(xvfb[1]?.signals).toEqual(['SIGTERM'])
+    await session.close()
+    expect(xvfb[1]?.signals).toEqual(['SIGTERM'])
+  })
+
+  it('uses the default display size and the host screen when one exists', async () => {
+    const spawned: (readonly string[])[] = []
+    const launched: Record<string, unknown>[] = []
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      return new FakeContext().context
+    }
+    const display: SessionDeps['display'] = {
+      env: {},
+      spawn: (_command, args) => {
+        spawned.push(args)
+        const stdout = new PassThrough()
+        setImmediate(() => { stdout.write('3\n') })
+        return { pid: 1, stdout, stderr: new PassThrough(), once: () => undefined, kill: () => true }
+      },
+    }
+    const first = harness({ launch, display, platform: 'linux', config: { headless: false } })
+    await first.session.ensure()
+    await first.session.close()
+    expect(spawned[0]).toContain('1920x1080x24')
+    expect(launched[0]).toMatchObject({ screen: { width: 1920, height: 1080 } })
+    const desktop = harness({ launch, display: { ...display, env: { DISPLAY: ':0' } }, platform: 'linux', config: { headless: false } })
+    await desktop.session.ensure()
+    await desktop.session.close()
+    expect(spawned).toHaveLength(1)
+    expect(launched[1]).not.toHaveProperty('env')
+    expect(launched[1]).not.toHaveProperty('screen')
+  })
+
+  it('refuses a windowed launch on a Linux host with no screen and no Xvfb', async () => {
+    const display: SessionDeps['display'] = {
+      env: {},
+      spawn: () => {
+        const events = new EventEmitter()
+        setImmediate(() => { events.emit('error', new Error('spawn Xvfb ENOENT')) })
+        return { pid: undefined, stdout: new PassThrough(), stderr: new PassThrough(), once: (event: 'exit' | 'error', listener: ((code: number | null) => void) | ((error: Error) => void)) => events.once(event, listener), kill: () => true }
+      },
+    }
+    const { session, contexts } = harness({ display, platform: 'linux', config: { headless: false } })
+    const failure = await session.ensure().catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(BrowserUnavailableError)
+    expect(String(failure)).toContain('headless: false needs a display, and this host has none and could not start Xvfb (Xvfb could not start: spawn Xvfb ENOENT); install Xvfb or set headless: true')
+    expect(contexts).toEqual([])
+    await session.close()
   })
 
   it('closes a session that never launched without starting a browser', async () => {
@@ -1608,6 +1763,124 @@ describe('SmartRecruiters experience title typing', () => {
     const { session, page, title, options } = await withTitle()
     suggestOnType(page, title, options, 'Engineer', 'Engineer')
     await expect(session.fill({ selector: '#spl-form-element_11' }, 'Engineer')).rejects.toThrow(/did not retain the chosen experience title/u)
+    await session.close()
+  })
+
+  /** SmartRecruiters' nesting: the field in an `spl-input`'s shadow root, the listbox in that of the `spl-autocomplete` around it. */
+  async function withAutocomplete() {
+    document.body.innerHTML = '<div id="autocomplete"></div><button>Continue</button>'
+    const outer = element('#autocomplete').attachShadow({ mode: 'open' })
+    outer.innerHTML = '<div id="field"></div><div id="menu-spl-form-element_11" role="listbox"></div>'
+    const inner = outer.getElementById('field')!.attachShadow({ mode: 'open' })
+    inner.innerHTML = '<span id="label">Title</span><div class="c-spl-input-wrapper"><input id="spl-form-element_11" class="c-spl-input" type="text" '
+      + 'aria-autocomplete="both" aria-labelledby="label" aria-invalid="true" aria-controls="menu-spl-form-element_11"></div>'
+    const app = await withTab({}, 'https://careers.example.com/apply')
+    const title = inner.getElementById('spl-form-element_11') as HTMLInputElement
+    const menu = outer.getElementById('menu-spl-form-element_11')!
+    app.session.setAxResolver({ resolve: async () => app.page.elementHandle(title) })
+    /** List these entries (a custom one has the value SmartRecruiters gives the entry that offers the typed text) once text is typed. */
+    const list = (entries: readonly (readonly [string, boolean])[]): void => {
+      menu.replaceChildren(...entries.map(([label, custom]) => {
+        const entry = document.createElement('spl-select-option')
+        entry.setAttribute('value', custom ? '#spl-custom-option' : label)
+        entry.textContent = label
+        vi.spyOn(entry, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 300, height: 37 }))
+        return entry
+      }))
+    }
+    // A title typed and not chosen is dropped when the field loses focus; a chosen one stays.
+    let chosen = ''
+    vi.spyOn(app.page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key !== 'Tab') return
+      if (title.value !== chosen) { title.value = ''; title.setAttribute('aria-invalid', 'true') }
+      title.blur()
+    })
+    const original = app.page.clickWith.bind(app.page)
+    vi.spyOn(app.page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      const entry = app.page.clicked.at(-1)
+      if (entry?.localName === 'spl-select-option') { chosen = entry.textContent; title.value = chosen; title.setAttribute('aria-invalid', 'false') }
+    })
+    return { ...app, title, menu, list, refuse: () => { chosen = '' } }
+  }
+
+  it('chooses the entry that offers the typed title, which is what keeps it past the field losing focus', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true], ['Software Engineering Supervisor', false]])
+    })
+    const result = await session.fill({ axId: 'ax1' }, 'Software Engineer Intern')
+    expect(result.selected).toBe('Software Engineer Intern')
+    expect(title.value).toBe('Software Engineer Intern')
+    expect(page.clicked.at(-1)?.getAttribute('value')).toBe('#spl-custom-option')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', 'ax1', 'suggestion')
+    await session.close()
+  })
+
+  it('chooses the site\'s own entry of that title over the entry that offers the typed one', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true], ['Software Engineer', false]])
+    })
+    await session.fill({ axId: 'ax1' }, 'Software Engineer')
+    expect(page.clicked.at(-1)?.getAttribute('value')).toBe('Software Engineer')
+    await session.close()
+  })
+
+  it('types the résumé title when the site lists no entry for the typed one, and chooses the site\'s entry for it', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([['Software Engineering Supervisor', false], ['Engineer Intern', false]])
+    })
+    const result = await session.fill({ axId: 'ax1' }, 'Application Engineer Intern', 't1', { resumeTitle: 'Engineer Intern' })
+    expect(result.selected).toBe('Engineer Intern')
+    expect(title.value).toBe('Engineer Intern')
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: %s experience title committed via %s', 'ax1', 'résumé option')
+    await session.close()
+  })
+
+  it('does not report a title when no entry reads like it and none reads like the résumé title either', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([['Software Engineering Supervisor', false]])
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Application Engineer Intern')).rejects.toThrow(/did not retain the experience title/u)
+    await session.close()
+  })
+
+  it('does not report an entry the field rejects after it was clicked', async () => {
+    const { session, page, title, list } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true]])
+    })
+    vi.spyOn(page.page.keyboard, 'press').mockImplementation(async (key) => {
+      if (key === 'Tab') { title.value = ''; title.blur() }
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Software Engineer Intern')).rejects.toThrow(/did not retain the chosen experience title/u)
+    await session.close()
+  })
+
+  it('stops when the suggestions change between reading them and choosing one', async () => {
+    const { session, page, title, list, menu } = await withAutocomplete()
+    vi.spyOn(page.page.keyboard, 'type').mockImplementation(async (text) => {
+      title.value = text
+      list([[text, true]])
+      const entry = menu.firstElementChild!
+      const getAttribute = entry.getAttribute.bind(entry)
+      vi.spyOn(entry, 'getAttribute').mockImplementation((name) => {
+        const value = getAttribute(name)
+        // The page re-renders its list once the model has read it.
+        entry.textContent = 'Something else'
+        return value
+      })
+    })
+    await expect(session.fill({ axId: 'ax1' }, 'Software Engineer Intern')).rejects.toThrow(/the title suggestions changed while choosing/u)
+    expect(page.clicked.some(node => node.localName === 'spl-select-option')).toBe(false)
     await session.close()
   })
 

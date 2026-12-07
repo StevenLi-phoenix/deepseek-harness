@@ -18,8 +18,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
+import { CaptchaWatch, type CaptchaView } from './captcha.ts'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
-import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
+import { DEFAULT_DISPLAY_SIZE, DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { AxRefs, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
@@ -39,11 +40,12 @@ import {
   type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { isComboboxInput, matchOption, optionMiss, readComboboxOptions, readOptions, readSelectOptions, type SelectOption } from './select.ts'
+import { isComboboxInput, matchOption, matchSuggestion, optionMiss, readComboboxOptions, readOptions, readSelectOptions, suggestionList, type SelectOption, type Suggestion } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots } from './job-snapshots.ts'
-import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
+import { needsVirtualDisplay, startVirtualDisplay, type DisplayDeps, type VirtualDisplay } from './display.ts'
+import { applyStealth, identityApplies, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
@@ -167,6 +169,10 @@ export interface SessionDeps {
   readonly checkWrite?: PageWriteCheck
   /** The runtime settings, whose humanize setting makes the pointer and keys move as a person's; actions are direct without it. */
   readonly settings?: BrowserSettings
+  /** The host platform, which decides the reported identity and the virtual display; `process.platform` by default. */
+  readonly platform?: NodeJS.Platform
+  /** How a windowed browser's virtual display is started; Xvfb under `process.env` by default. */
+  readonly display?: DisplayDeps
 }
 
 /**
@@ -262,6 +268,8 @@ export interface SnapshotResult {
   readonly url: string
   /** Image pixels per CSS pixel, for a region; a point in the image is region corner plus image point divided by it. */
   readonly scale?: number
+  /** The CAPTCHAs on the page that show, passed, or closed with no pass. */
+  readonly captcha?: readonly CaptchaView[]
 }
 
 /** Largest scale a snapshot draws a region at. */
@@ -354,6 +362,8 @@ export interface ActionOutcome {
   readonly checked?: boolean
   /** The state that checkbox or radio showed before: checked, unchecked, mixed, selected, or not selected. */
   readonly previous?: string
+  /** The CAPTCHAs on the page after a click or a drag that show, passed, or closed with no pass. */
+  readonly captcha?: readonly CaptchaView[]
 }
 
 /** What a key press reports: the page it left, and the files and windows it opened. */
@@ -389,6 +399,12 @@ export interface AxTargetResolver {
    * @returns the element, or nothing when the id is unknown or the page moved since the read.
    */
   resolve(page: Page, axId: string): Promise<AxTargetHandle | undefined>
+}
+
+/** The entries a title field's list shows: a web component's suggestions, or the options of a plain listbox. */
+interface TitleChoices {
+  readonly suggestions: readonly Suggestion[]
+  readonly options: readonly SelectOption[]
 }
 
 /** What a locator or an element handle both offer a guarded action. */
@@ -887,6 +903,8 @@ export class HeadlessBrowserSession {
   #tabs: BrowserTabs<Page> | undefined
   /** Stops watching for pages once the context is gone. */
   #stopStealth: (() => void) | undefined
+  /** The virtual display this session started for a windowed browser; it outlives a relaunch. */
+  #display: VirtualDisplay | undefined
   /** Pages a keepalive opened: never a tab, so never part of the tab cap. */
   readonly #background = new WeakSet<object>()
   readonly #cdps = new WeakMap<Page, CDPSession>()
@@ -900,6 +918,8 @@ export class HeadlessBrowserSession {
   readonly #taught = new WeakSet<Page>()
   /** Where a humanized or point action left each page's cursor, so the next humanized move starts there. */
   readonly #cursor = new WeakMap<Page, ViewportPoint>()
+  /** When each page's CAPTCHAs were first seen showing. */
+  readonly #captchas = new CaptchaWatch()
   readonly #relaunchListeners = new Set<() => void>()
   /** Keeps what the pages download; see `downloads.ts`. */
   readonly #downloads: DownloadStore
@@ -1780,12 +1800,12 @@ export class HeadlessBrowserSession {
         if (scoped !== undefined) {
           this.#assertJobUrl(page.url())
           if (page.isClosed() || page.url() !== url) throw new Error('The tab moved during screenshot capture.')
-          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale }
+          return { path: this.#jobSnapshots.add(scoped.owner, data), url, ...scale, ...await this.#captchaOf(page) }
         }
         await mkdir(this.#config.snapshotDir, { recursive: true })
         const path = join(this.#config.snapshotDir, `page-${new Date().toISOString().replaceAll(':', '-')}.png`)
         await writeFile(path, data)
-        return { path, url, ...scale }
+        return { path, url, ...scale, ...await this.#captchaOf(page) }
       } finally {
         if (covered) await uncoverFrames(page)
       }
@@ -1872,6 +1892,21 @@ export class HeadlessBrowserSession {
   }
 
   /**
+   * Read what the CAPTCHAs on a page are doing, for a result to carry, and log each one.
+   * @param page - the tab's page.
+   * @returns the views under `captcha`, or nothing when no CAPTCHA shows, passed, or closed on the page.
+   */
+  async #captchaOf(page: Page): Promise<{ readonly captcha?: readonly CaptchaView[] }> {
+    const views = await this.#captchas.look(page)
+    if (views.length === 0) return {}
+    for (const view of views) {
+      this.#log.info('headless-browser: %s CAPTCHA %s on %s%s', view.provider, view.state, pageOrigin(page.url()),
+        view.seconds === undefined ? '' : ` for ${String(view.seconds)} s`)
+    }
+    return { captcha: views }
+  }
+
+  /**
    * Read back a screenshot this job-apply Session captured.
    * @param session - trusted calling Session.
    * @param id - snapshot identifier returned by the screenshot call.
@@ -1910,14 +1945,14 @@ export class HeadlessBrowserSession {
    * and upload resolve. With `screenReads` the tree text is screened like a read.
    * @param request - filter, depth, focus ref, and character budget.
    * @param tabId - tab id, or nothing for the active tab.
-   * @returns the tree text, the viewport, and what the tree left out.
+   * @returns the tree text, the viewport, what the tree left out, and the page's CAPTCHAs.
    * @throws StaleRefError - when the request's ref names no element on the page now.
    */
   async elementTree(request: ElementTreeRequest, tabId?: string): Promise<ElementTree> {
     return await this.#guarded('reading the elements', async () => {
       const page = await this.page(tabId)
       this.#assertJobUrl(page.url())
-      const tree = await this.#refs.tree(page, request)
+      const tree = { ...await this.#refs.tree(page, request), ...await this.#captchaOf(page) }
       const screen = this.#deps.screen
       return screen === undefined || tree.text === '' ? tree : { ...tree, text: (await screen(tree.text, tree.url)).text }
     })
@@ -1969,7 +2004,7 @@ export class HeadlessBrowserSession {
         this.#cursor.set(page, at)
         this.#activeGuard().anchor(page.url())
         this.#assertJobUrl(page.url())
-        return { url: page.url(), point, ...await this.#openedSince(mark, popupMark) }
+        return { url: page.url(), point, ...await this.#openedSince(mark, popupMark), ...await this.#captchaOf(page) }
       }
       const resolution = await this.#resolveSettled(page, request)
       const target = await this.#decideVisible('click', resolution, request.allowOrigin === true)
@@ -1996,7 +2031,7 @@ export class HeadlessBrowserSession {
       })
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
-      return { url: page.url(), target, ...await this.#openedSince(mark, popupMark) }
+      return { url: page.url(), target, ...await this.#openedSince(mark, popupMark), ...await this.#captchaOf(page) }
     })
   }
 
@@ -2103,7 +2138,7 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: dragged from (%d, %d) to (%d, %d)', from.x, from.y, to.x, to.y)
       this.#activeGuard().anchor(page.url())
       this.#assertJobUrl(page.url())
-      return { url: page.url(), point }
+      return { url: page.url(), point, ...await this.#captchaOf(page) }
     })
   }
 
@@ -2672,9 +2707,33 @@ export class HeadlessBrowserSession {
       if (!await field.evaluate(titleMatches, option.label)) throw new Error(`${ref} did not retain the chosen experience title`)
       return option.label
     }
+    // SmartRecruiters drops a title that was typed but not chosen when the field loses focus, so the entry that offers
+    // the typed text (or the site's own entry of that text) is clicked, as a person does.
+    const chooseSuggestion = async (suggestions: readonly Suggestion[], title: string): Promise<string | undefined> => {
+      const index = matchSuggestion(suggestions, title)
+      const suggestion = index === undefined ? undefined : suggestions[index]
+      if (index === undefined || suggestion === undefined) return undefined
+      this.#assertFieldPage(page, pageUrl, resolution)
+      const picked = (await field.evaluateHandle(suggestionList, { index, label: suggestion.label })).asElement()
+      if (picked === null) throw new Error(`${ref}: the title suggestions changed while choosing; read the form before trying again`)
+      try {
+        await this.#clickOption(page, resolution, picked, allowOrigin)
+      } finally { await picked.dispose() }
+      await this.#commitField(page, pageUrl, resolution, field)
+      if (!await field.evaluate(titleMatches, suggestion.label)) throw new Error(`${ref} did not retain the chosen experience title`)
+      return suggestion.label
+    }
     try {
       await type(text)
-      const options = await this.#comboboxOptions(page, field, true)
+      const listed = await this.#titleChoices(page, field)
+      if (listed.suggestions.length > 0) {
+        const selected = await chooseSuggestion(listed.suggestions, text)
+        if (selected !== undefined) {
+          this.#log.info('headless-browser: %s experience title committed via %s', ref, 'suggestion')
+          return selected
+        }
+      }
+      const options = listed.options
       if (options.length > 0) {
         const selected = await choose(options, text)
         if (selected !== undefined) this.#log.info('headless-browser: %s experience title committed via %s', ref, 'suggestion')
@@ -2688,7 +2747,9 @@ export class HeadlessBrowserSession {
       const documentedTitle = resumeTitle ?? text
       if (documentedTitle !== text) await this.#deps.checkWrite?.(documentedTitle, pageUrl)
       await type(documentedTitle)
-      const selected = await choose(await this.#comboboxOptions(page, field, true), documentedTitle)
+      const documented = await this.#titleChoices(page, field)
+      const chosen = documented.suggestions.length > 0 ? await chooseSuggestion(documented.suggestions, documentedTitle) : undefined
+      const selected = chosen ?? await choose(documented.options, documentedTitle)
       if (selected !== undefined) {
         this.#log.info('headless-browser: %s experience title committed via %s', ref, 'résumé option')
         return selected
@@ -2787,6 +2848,19 @@ export class HeadlessBrowserSession {
     return option.label
   }
 
+  /** The title field's list as it opens: a web component's suggestions, or the options of a plain listbox, whichever lists first. */
+  async #titleChoices(page: Page, field: Actionable): Promise<TitleChoices> {
+    let suggestions: readonly Suggestion[] = []
+    let options: readonly SelectOption[] = []
+    for (let waited = 0; waited <= COMBOBOX_WAIT_MS && suggestions.length === 0 && options.length === 0; waited += COMBOBOX_POLL_MS) {
+      await page.waitForTimeout(COMBOBOX_POLL_MS)
+      suggestions = await field.evaluate(suggestionList) as Suggestion[]
+      if (suggestions.length === 0) options = readSelectOptions(await field.evaluate(readComboboxOptions, true))
+    }
+    this.#log.info('headless-browser: experience title list shows %d suggestion(s) and %d option(s)', suggestions.length, options.length)
+    return { suggestions, options }
+  }
+
   async #comboboxOptions(page: Page, element: Actionable, useLocalList = false): Promise<readonly SelectOption[]> {
     let options: readonly SelectOption[] = []
     for (let waited = 0; waited <= COMBOBOX_WAIT_MS && options.length === 0; waited += COMBOBOX_POLL_MS) {
@@ -2797,8 +2871,12 @@ export class HeadlessBrowserSession {
   }
 
   async #clickComboboxOption(page: Page, resolution: Resolution, option: SelectOption, allowOrigin: boolean): Promise<void> {
+    await this.#clickOption(page, resolution, resolution.scope.locator(`[id=${JSON.stringify(option.value)}]`), allowOrigin)
+  }
+
+  /** Wait for an option to finish appearing, let the guard judge it like any click, then click it. */
+  async #clickOption(page: Page, resolution: Resolution, locator: Pick<Actionable, 'evaluate' | 'click'>, allowOrigin: boolean): Promise<void> {
     const ref = resolution.ref
-    const locator = resolution.scope.locator(`[id=${JSON.stringify(option.value)}]`)
     // A menu that fades or slides in lists its options before a person can see
     // them (Eightfold's Phone Device Type starts at opacity 0): wait for the
     // option to finish appearing, as a person would, then judge it. One that
@@ -3704,6 +3782,8 @@ export class HeadlessBrowserSession {
         if (pid !== undefined) this.#kill(pid)
       }
     }
+    this.#display?.stop()
+    this.#display = undefined
     await this.#deps.tabStore?.flush()
     await removeBrowserOwner(this.#config.profileDir).catch((error: unknown) => {
       this.#log.warn('headless-browser: forgetting the browser owner failed: %s', firstLine(error))
@@ -3826,9 +3906,8 @@ export class HeadlessBrowserSession {
       this.#tabs = undefined
     })
     this.#log.info('headless-browser: launched session %s with profile %s', this.#sessionId, this.#config.profileDir)
-    if (this.#config.stealth) {
-      const stealth = stealthIdentity()
-      this.#stopStealth = await applyStealth<Page>(context, this.#log, stealth)
+    if (this.#identityApplies()) {
+      this.#stopStealth = await applyStealth<Page>(context, this.#log, stealthIdentity())
     }
     if (this.#deps.tabStore !== undefined) {
       const tabs = this.tabs()
@@ -3844,15 +3923,22 @@ export class HeadlessBrowserSession {
    * @throws BrowserUnavailableError - when Chromium does not start.
    */
   async #launchContext(): Promise<BrowserContext> {
-    // One identity for the whole context: the launch settings, and later the
-    // per-page overrides that keep the client hints in step with it.
-    const stealth = this.#config.stealth ? stealthIdentity() : undefined
+    const display = this.#config.headless ? undefined : await this.#ensureDisplay()
+    const timeZone = this.#config.timezone
+    const zone = timeZone === undefined ? {} : { timeZone }
     // Playwright adds `--no-sandbox` unless `chromiumSandbox` is true.
     const options: Record<string, unknown> = {
       headless: this.#config.headless,
       chromiumSandbox: this.#config.chromiumSandbox === true,
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
-      ...stealth === undefined ? {} : stealthLaunch(stealth),
+      // A page reads the screen it is on: the virtual display's, not one the size of the page.
+      ...display === undefined
+        ? {}
+        : { env: { ...process.env, DISPLAY: display.display }, screen: this.#displaySize() },
+      ...timeZone === undefined ? {} : { timezoneId: timeZone },
+      // One identity for the whole context: the launch settings, and later the
+      // per-page overrides that keep the client hints in step with it.
+      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...zone }) : {},
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
@@ -3863,6 +3949,44 @@ export class HeadlessBrowserSession {
     } catch (error: unknown) {
       throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
     }
+  }
+
+  /**
+   * Whether this launch reports the macOS identity: stealth on, headless, on a macOS host.
+   * @returns true when the context gets the identity's user agent, script, and per-page override.
+   */
+  #identityApplies(): boolean {
+    return this.#config.stealth && identityApplies(this.#config.headless, this.#deps.platform ?? process.platform)
+  }
+
+  /**
+   * The size of the virtual display and of the screen its pages read.
+   * @returns width and height in pixels.
+   */
+  #displaySize(): { width: number; height: number } {
+    return {
+      width: this.#config.displayWidth ?? DEFAULT_DISPLAY_SIZE.width,
+      height: this.#config.displayHeight ?? DEFAULT_DISPLAY_SIZE.height,
+    }
+  }
+
+  /**
+   * The display a windowed browser draws into: none when the host has its own screen, otherwise the virtual
+   * display this session started, started again when it is gone.
+   * @returns the virtual display, or nothing when the host has a screen.
+   * @throws BrowserUnavailableError - when the host has no screen and Xvfb cannot start.
+   */
+  async #ensureDisplay(): Promise<VirtualDisplay | undefined> {
+    const platform = this.#deps.platform ?? this.#deps.display?.platform ?? process.platform
+    const deps: DisplayDeps = { ...this.#deps.display, platform }
+    if (!needsVirtualDisplay(deps)) return undefined
+    if (this.#display?.alive() === true) return this.#display
+    try {
+      this.#display = await startVirtualDisplay(this.#displaySize(), this.#log, deps)
+    } catch (error: unknown) {
+      throw new BrowserUnavailableError(`headless: false needs a display, and this host has none and could not start Xvfb (${firstLine(error)}); install Xvfb or set headless: true`)
+    }
+    return this.#display
   }
 
   /**
@@ -3898,6 +4022,7 @@ export class HeadlessBrowserSession {
   #installExitHook(): void {
     if (this.#detachExit !== undefined) return
     const run = (): void => {
+      this.#display?.stop()
       const pid = this.#browserPid
       if (pid === undefined) return
       this.#kill(pid)

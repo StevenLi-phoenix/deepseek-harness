@@ -35,8 +35,10 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `profileDir` | `$DSH_HOME/data/headless-browser/profile` | Chromium profile 目录；cookie、登录状态和本地存储都在这里 |
-| `headless` | `true` | 不开窗口运行；`false` 需要已登录的桌面会话 |
-| `stealth` | `true` | 每个页面都报告一个 macOS Chrome 身份，让把「无头浏览器」认出来的站点正常返回页面 |
+| `headless` | `true` | 不开窗口运行；`false` 运行带窗口的浏览器，在没有 `DISPLAY` 的 Linux 主机上画进插件用 Xvfb 自己起的虚拟显示器（缺 Xvfb 时启动失败） |
+| `displayWidth`、`displayHeight` | `1920`、`1080` | 这个虚拟显示器的尺寸，也是页面读到的屏幕尺寸 |
+| `timezone` | 主机的时区 | 页面报告的 IANA 时区，例如时钟跑在 UTC 的主机写 `America/New_York` |
+| `stealth` | `true` | 以普通浏览器的方式启动（关掉自动化标志、保留 field trial、设好语言和时区）；macOS 上的无头浏览器还报告这台主机自己的 macOS Chrome 身份 |
 | `chromiumSandbox` | `false` | 让 Chromium 带自身沙箱运行（不加 `--no-sandbox`）；宿主必须允许无特权进程创建 user namespace（例如 seccomp 配置放开了 `clone`、`unshare`、`chroot` 的容器），否则 Chromium 起不来 |
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
@@ -105,11 +107,19 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 ### 读取拒绝无头浏览器的站点
 
-`stealth` 选项默认打开，让浏览器如实描述它本来是什么：一个 macOS arm64 的 Chrome，版本就是本包钉住的构建。不打开时 Playwright 的启动会在 `navigator.userAgentData.brands` 和 `navigator.userAgent` 里报 `HeadlessChrome`，让 `navigator.webdriver` 为 true，并发出与 user-agent 字符串不一致的 client hints。站点只要用其中任何一项做机器人检查，就会在内容起作用之前拒绝这个页面；而这些表面一致之后，同一台机器上的同一个 Chromium 就能拿到这个页面。
+站点的风险检查（Cloudflare Turnstile、hCaptcha、Akamai）拿浏览器去比同类机器上一个人用的浏览器。Playwright 启动的浏览器有三处与它不同：`navigator.webdriver` 为 true；Playwright 默认的 `--disable-field-trial-config` 开关去掉了每个 Chrome 构建都带的 field trial 配置；无头浏览器报 `HeadlessChrome`。第四处是报告的身份与底下的机器对不上：Linux 字体和软件 GPU 上报 macOS 字符串，或者纽约的地址配 UTC 时钟。
 
-它同时改三处。启动改用完整 Chromium 构建而不是 headless shell，并带上 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`。每个页面和每个子框架里都有一份文档起始脚本，替换 `navigator.userAgentData`（含 `getHighEntropyValues`）、`navigator.webdriver`、`navigator.plugins`、`navigator.languages`、`window.chrome`，以及 WebGL 的 vendor 与 renderer 字符串。每个页面还有一次 CDP `Emulation.setUserAgentOverride`，让 `Sec-CH-UA`、完整版本列表、架构、位数和平台版本跟同一个身份对上。新建的标签、站点自己打开的页面，以及从 profile 恢复的页面，都拿到这两半。
+`stealth` 选项默认打开，对每次启动修掉前两处：用完整 Chromium 构建而不是 headless shell，带 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`，去掉 Playwright 的 `--disable-field-trial-config`，并设好上下文的语言和时区（`timezone`，不设就用主机的）。第三处用 `headless: false`：浏览器带窗口运行，在没有 `DISPLAY` 的 Linux 主机上插件自己起一个 Xvfb 虚拟显示器（`displayWidth` x `displayHeight`，也是页面读到的屏幕），随浏览器一起停。带窗口的浏览器如实报告自己，什么都不用遮。
 
-它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留浏览器本来的表面。
+在 macOS 上，无头浏览器还报告这台主机自己的身份，一个 macOS arm64 的 Chrome，版本就是本包钉住的构建：每个页面和子框架里有一份文档起始脚本，替换 `navigator.userAgentData`（含 `getHighEntropyValues`）、`navigator.webdriver`、`navigator.plugins`、`navigator.languages`、`window.chrome`，以及 WebGL 的 vendor 与 renderer 字符串；每个页面还有一次 CDP `Emulation.setUserAgentOverride`，让 `Sec-CH-UA`、完整版本列表、架构、位数和平台版本与之一致。在其他主机上，无头浏览器保留自己的 `HeadlessChrome` 身份，不报另一个系统的身份。
+
+在 Linux 容器主机上从同一个地址实测：Workable 表单上的 Turnstile 只有窗口、field trial 和所在地时区三者都齐时才像人的 Chrome 那样不用点就通过；时钟是 UTC 时要求点一下，点了能过；带 macOS 身份或带 field trial 开关时，点了也失败；Tesla 招聘站对 macOS 身份和无头浏览器回「Access Denied」，对带窗口的浏览器正常返回页面。
+
+它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留 Playwright 原本的启动。
+
+### 验证码
+
+点击、拖拽、截图和元素读取会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。Turnstile 画在封闭的 shadow root 里，所以元素树本身从不列出它；Workable 会在点击 Submit 几秒后显示它的验证，在它的方框内点一下即可作答。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载里截图返回一个标识（`job-snapshot:<uuid>.png`），`read_image` 带不带 `.png` 后缀都能打开；每个会话各自保留最新的 16 张，一个 worker 的截图不会挤掉另一个的。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。
 
 ### 接管页
 
@@ -212,7 +222,7 @@ curl -s -H "Cookie: session=…; theme=dark" https://example.com/inbox
 
 **每次状态变化一条事件。** 每次状态变化都通过插件的事件总线 `headless-browser/keepalive` 恰好发出一条事件，而停在 `needs-human` 的条目最多每小时发一条 `reminder`。想让主人知道的宿主订阅这里；本包自己不发送任何消息。
 
-**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
+**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，写入先落到临时文件再改名覆盖，所以写到一半崩溃也不会把它留成空文件；插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
 
 ```text
 headless_browser_keepalive {"action":"add","url":"https://example.com/inbox","everyMinutes":30,"label":"inbox"}
@@ -309,6 +319,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/tabs.ts`](src/tabs.ts) | 已打开标签页的 id、活动标签页、加载和导航状态，以及标签页上限 |
 | [`src/tab-store.ts`](src/tab-store.ts) | 私有标签页元数据、保留规则与启动时的核对 |
 | [`src/stealth.ts`](src/stealth.ts) | 身份：启动设置、文档起始脚本，以及每页的 client hints 覆盖 |
+| [`src/display.ts`](src/display.ts) | 在没有屏幕的 Linux 主机上，带窗口的浏览器画进去的 Xvfb 虚拟显示器 |
 | [`src/takeover.ts`](src/takeover.ts) | 持有者状态，以及 agent 动作被拒绝时的错误 |
 | [`src/input.ts`](src/input.ts) | 线路消息解码、CDP 命令映射、帧编码 |
 | [`src/live-view.ts`](src/live-view.ts) | screencast 分发与查看者记录 |
@@ -542,7 +553,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 - **读取过滤看呈现方式，筛查看内容** —— 不开 `screenReads` 时，人能看见的文字无论写了什么都会返回，并作为不可信数据包装。筛查覆盖读取的文字和截图；网页标题、无障碍名称、`<option>` 标签，以及点击或输入结果里的名称不筛查。呈现过滤漏掉无障碍名称里的 `aria-label` 等属性文字、被其他元素盖住的文字、对比度很低但不为零的文字，以及定位元素或背景图片上的白底白字。还在淡入的内容要等下一次读取。
 - **复选框和单选框接受 "true" 或 "false"** —— 对原生复选框或单选框、它们的 label，或 ARIA role 为 `checkbox`、`switch`、`radio` 的元素调 `headless_browser_type` 并传 `true` 或 `false`，会先读出它的状态，只在状态不同时经守卫点击它（原生输入框被隐藏时，点人能点到的 label 或页面画出的框），再在最多 750 ms 内重读状态，和 Claude in Chrome 的 `form_input` 一样；结果多出 `checked` 和 `previous`（`checked`、`unchecked`、`mixed`、`selected`、`not selected`）。被禁用的控件、对已选中的单选框传 `false`（应改选同组的另一个）、点击会翻到另一侧的半选框，以及点击后状态没有跟上，都会被拒绝。匹配到多个元素的选择器或其他元素，按原样输入这段文本。
 - **原生下拉框按选项文字选择** —— 对 `<select>` 调 `headless_browser_type` 会选中标签（其次是 value）与文本相同的可用选项（忽略大小写和空白差异），否则选文本唯一开头或唯一包含的那个选项，并在 `selected` 里返回它的标签；文本有歧义或不存在时拒绝，并按 Claude in Chrome 的写法列出它可能指的选项（`Option "Maybe" not found in #auth. Available options: "Yes, I am authorized" (value: "yes"), "No". Type one of them.`）：文本命中多个时只列包含它的选项，否则列出除空 value 占位项以外的全部可用选项，最多 20 个，下一次输入不必先读取。对可搜索下拉框的输入框（`role="combobox"` 或 `aria-autocomplete="list"`），文本按键盘逐键输入，因为直接写入的值打不开 react-select 的列表；它打开的列表（`aria-controls`）里文本指名的那个可见选项经守卫放行后被点击，并在 `selected` 里返回，否则列表保持打开，由模型自己点选。还在淡入或滑入的选项（Eightfold 的菜单从 opacity 0 开始）会在最多 1.5 秒内重新测量，之后再交给守卫判断；始终不显示的选项照样被拒绝。传 `enter: true` 时，输入完文本后会在该字段里按一次回车，用于只在回车后才列出匹配项的搜索框（Workday 的 School or University、Field of Study 选择框）；可搜索下拉框随后照上面的方式读列表并选中，普通输入框则保持列表打开、等模型点选。守卫先放行字段才会输入，所以回车不会落到被拒绝的字段上。
-- **日期和职位控件会核对写入结果** —— `headless_browser_type` 会清除日期数值框，逐个按下数字键，在控件仍有焦点时用 Tab 确认，然后核对保留的数字。Workday 日期下拉框按显示的选项文字选择。SmartRecruiters 职位输入框没有建议时，先尝试用 Tab 确认，再搜索可选的 `resumeTitle`（简历中同一段经历的等价职位名，未传则用原输入），最后才通过已获守卫放行的输入框发送原生 input/change 事件。离开输入框后会核对保留的职位名。这些路径不按回车，也不推进表单。
+- **日期和职位控件会核对写入结果** —— `headless_browser_type` 会清除日期数值框，逐个按下数字键，在控件仍有焦点时用 Tab 确认，然后核对保留的数字。Workday 日期下拉框按显示的选项文字选择。SmartRecruiters 职位输入框会在失焦时丢弃只输入、未选择的文字，所以工具会点击建议列表里提供所输文字的条目（或站点自己的同名职位条目），离开输入框后核对保留的职位名。没有条目与所输文字相符时，再以同样方式处理可选的 `resumeTitle`（简历中同一段经历的等价职位名，未传则用原输入），最后才用 Tab 和已获守卫放行的输入框发送原生 input/change 事件。这些路径不按回车，也不推进表单。
 - **读取拿到的是渲染后的文本** —— `headless_browser_read` 返回页面渲染出来的内容：折叠或隐藏的内容不在其中，selector 命中多个元素时只读第一个，shadow root 里的文本也不属于文档 body。不带 selector 读取时，`frames`（`url`、`width`、`height`）列出每个至少 200 × 100 像素的内嵌 http(s) 页面，最多五个，并在 `[frame <url>]` 一行之后附上每个页面的文本：iCIMS 把整张申请表放在一个同站 iframe 里，单独打开那个 iframe 的地址只会跳回外层页面。页面本身匹配不到的 selector，读取、点击、输入、上传和填已存凭据时会按顺序到这些内嵌页面里找；守卫这时按内嵌页面的地址判断目标，已存凭据也归属于那个页面的 host。作业列表在折线以下的行就在文本里，尽管任何一张视口截图都拍不到它们。
 - **站点的弹窗会变成标签** —— 页面自己打开的窗口（"Continue with Google" 登录、`target=_blank` 链接）会被收为标签并设为当前标签，接管页里也一样，超过标签上限也照收；`headless_browser_click` 等它 250 毫秒，在 `popups`（`tab`、`opener`、`url`）里写明它，它自己关闭后打开它的标签重新成为当前标签。启用上限检查时，下次打开新标签页仍需在 `maxTabs` 上限内腾出位置。每次导航都有 20 秒期限。
 - **ref 跟着文档走** —— 导航或刷新会开一张新的 ref 表，所以之前的 ref 在下一次 `headless_browser_read_page` 或 `headless_browser_find` 之前都不指向任何元素。树只列人能看见的元素；find 也会列出隐藏元素，并标明。每个文档的遍历最多 10000 个元素、400 层嵌套，封闭 shadow root 里的元素不会列出。find 按词排序而不是按含义：除了它认识的控件类别词，没有同义词；它花在细节上的时间到 1.5 秒后，后面的元素只按名称搜索。
