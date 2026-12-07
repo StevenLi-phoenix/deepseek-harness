@@ -68,7 +68,7 @@ description: 自改进的方向规则：每日自改进任务开始时用；任�
 ## 怎么改
 
 - 日程和订阅经 DSH 的工具或 API 改，不直接改 `~/.dsh/storages/` 下的文件：一条不合 schema 的记录会让整个服务起不来。
-- 仓库改动走 `main`，带测试和 `fork/CHANGELOG.md` 的一行，部署按 `service-code` 技能的“部署 DSH 自己”。
+- 仓库改动走 `main`，带测试和 `fork/changelog.d/<分支名>.md` 里的一条（格式见 `fork/AGENTS.md`，不直接改 `fork/CHANGELOG.md`），部署按 `service-code` 技能的“部署 DSH 自己”。
 - `uname -s` 打印 `Linux` 时你在 server 的容器里：mini 上的 AMS 状态、日志和 `/Users/Shared/ams-src` 读不到，量数和复测只用这里读得到的（Session、台账、事件、服务地址的 health）。要 mini 上的数才能下结论的改动不做，把要的数写给主人。
 - 在 server 的容器里验证 DSH 自己的代码改动走 pull request 和 `Fork CI`，不在容器里跑全仓的安装、类型检查、构建或整套测试（原因和做法见 `service-code` 的“在 server 的容器里”）。
 - 本技能、`ams-repair`、人格文本和上面“不许用的省法”不在自改进的范围内。认为它们该改，就写给主人。
