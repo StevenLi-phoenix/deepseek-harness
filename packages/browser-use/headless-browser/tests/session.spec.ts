@@ -493,7 +493,6 @@ class FakePage {
       frames: (): Frame[] => (this.detachedFrame
         ? [this.#main, { url: () => 'about:blank', evaluate: async () => { throw new Error('frame.evaluate: Frame was detached') } } as never as Frame]
         : [this.#main]),
-      routeWebSocket: async (): Promise<void> => {},
       screenshot: async (): Promise<Buffer> => {
         this.onScreenshot?.()
         return Buffer.from('png')
@@ -538,8 +537,8 @@ class FakeContext {
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main' } } }
         return {}
       },
-      on: (_event: string, listener: (event: unknown) => void): CDPSession => {
-        this.paused.push(listener)
+      on: (event: string, listener: (event: unknown) => void): CDPSession => {
+        if (event === 'Fetch.requestPaused') this.paused.push(listener)
         return cdp
       },
     } as Partial<CDPSession> as CDPSession
