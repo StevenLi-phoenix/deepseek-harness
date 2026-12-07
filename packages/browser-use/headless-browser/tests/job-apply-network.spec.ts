@@ -20,6 +20,12 @@ interface Paused {
 }
 
 
+/** One `Network.webSocketCreated` event. */
+interface Created {
+  readonly requestId: string
+  readonly url: string
+}
+
 /** A page and DevTools session that record what the guard asks of them. */
 function fakePage(options: { readonly url?: string; readonly failing?: ReadonlySet<string>; readonly closeFails?: boolean } = {}) {
   let url = options.url ?? 'about:blank'
@@ -27,7 +33,7 @@ function fakePage(options: { readonly url?: string; readonly failing?: ReadonlyS
   const refused: [string, boolean][] = []
   let navigated: ((frame: { parentFrame(): object | null; url(): string }) => void) | undefined
   let paused: ((event: Paused) => void) | undefined
-  let socketCreated: ((event: { readonly requestId: string; readonly url: string }) => void) | undefined
+  let socketCreated: ((event: Created) => void) | undefined
   const close = vi.fn(async () => { if (options.closeFails === true) throw new Error('Target page, context or browser has been closed') })
   const cdp = {
     send: async (method: string, params?: unknown) => {
@@ -35,7 +41,7 @@ function fakePage(options: { readonly url?: string; readonly failing?: ReadonlyS
       if (options.failing?.has(method) === true) throw new Error(`${method}: Target closed`)
       return method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {}
     },
-    on: (event: 'Fetch.requestPaused' | 'Network.webSocketCreated', listener: (event: never) => void) => {
+    on: (event: 'Fetch.requestPaused' | 'Network.webSocketCreated', listener: ((event: Paused) => void) & ((event: Created) => void)) => {
       if (event === 'Fetch.requestPaused') paused = listener
       else socketCreated = listener
     },
