@@ -931,7 +931,8 @@
                 employer accounts with headless_browser_credential, which types saved or generated passwords
                 without showing them. Use job_repo for allowlisted reference reads and Git, job_log for a single
                 log line, jobtracker for row updates, and job_issue for item issues and the owner's comments.
-                Gmail supplies only domain-bound verification codes, never raw mail. If a capability is refused, record what is left and why; do not
+                gmail_verification_code lists the codes and links in mail that reached the job address, never whole
+                messages; pick the one from the site you are on. If a capability is refused, record what is left and why; do not
                 look for another route to it. Report only in the final answer.
                 Done means the employer has a complete application. Answer with the owner's stored answers
                 (answers.md, the résumé and the profile) and the skill's rules for questions they do not word
@@ -996,10 +997,10 @@
                 coverLetterRoot: /Users/dsh-runtime/work/jobapplication
           - id: tool-gmail
             name: '@deepseek-ai/dsh-tool-gmail'
-            isolate:
-              jobApplyBrowser: job-apply-verification
             config:
               mode: verification-only
+              # Employers write to the job address; it forwards to the NYU mailbox, so codes and links are read there.
+              recipient: cv@lishuyu.app
           # One web_fetch window stays under the base spill-policy cap (12,500 tokens, about 50,000 characters): a
           # job-apply worker cannot read a spill file, so a longer window lost its middle (find-simplify, 2026-11-28).
           - id: tool-web
