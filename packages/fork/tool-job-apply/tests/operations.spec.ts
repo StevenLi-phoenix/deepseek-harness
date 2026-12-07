@@ -355,7 +355,10 @@ describe('narrow issue calls', () => {
 
   it('allows a comment while the issue is open with a workflow label, the one it was listed under if listed', async () => {
     const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'question' }] }
-    const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'list' ? JSON.stringify([issue]) : args[1] === 'view' ? JSON.stringify(issue) : '')
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'list') return JSON.stringify([issue])
+      return args[1] === 'view' ? JSON.stringify(issue) : ''
+    })
     const issues = new IssueItems(run)
     const signal = new AbortController().signal
     await expect(issues.comment('job-2', 7, 'Follow up', signal)).resolves.toBe('Commented on #7.')

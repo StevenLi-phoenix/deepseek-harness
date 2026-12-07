@@ -147,7 +147,9 @@ function requeuedNotes(notes: string | undefined, requeue: Requeue): string | un
     throw new Error('This row is already queued from an earlier attempt. Record this attempt\u2019s outcome in note: what blocked it, quoted evidence, what you tried, and the next state (retry after a named condition that can be checked, or skipped with the reason).')
   }
   const attempt = prior + (requeue.countsAttempt ? 1 : 0)
-  return notes === undefined || attempt === 0 ? notes : `[attempt ${attempt}${heldForLead(attempt) ? ', held' : ''}] ${notes}`
+  if (notes === undefined || attempt === 0) return notes
+  const held = heldForLead(attempt) ? ', held' : ''
+  return `[attempt ${attempt}${held}] ${notes}`
 }
 
 /**
