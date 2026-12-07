@@ -6,7 +6,7 @@
  * Chromium's own behavior is covered by `browser.spec.ts`.
  */
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -488,6 +488,8 @@ describe('persistence', () => {
     await expect(blocked.service.add({ url: 'https://example.com/b' })).resolves.toMatchObject({ id: 'k1' })
     await blocked.service.close()
     expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('writing'), expect.anything(), expect.anything())
+    // Writes go through a temporary file renamed over the target, and neither a good nor a failed write leaves one behind.
+    expect(readdirSync(root).filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })
 

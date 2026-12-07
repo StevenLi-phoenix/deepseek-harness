@@ -113,7 +113,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 ### 验证码
 
-点击、拖拽、截图和元素读取会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。Turnstile 画在封闭的 shadow root 里，所以元素树本身从不列出它；Workable 会在点击 Submit 几秒后显示它的验证，在它的方框内点一下即可作答。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。
+点击、拖拽、截图和元素读取会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。Turnstile 画在封闭的 shadow root 里，所以元素树本身从不列出它；Workable 会在点击 Submit 几秒后显示它的验证，在它的方框内点一下即可作答。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载里截图返回一个标识（`job-snapshot:<uuid>.png`），`read_image` 带不带 `.png` 后缀都能打开；每个会话各自保留最新的 16 张，一个 worker 的截图不会挤掉另一个的。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。
 
 ### 接管页
 
@@ -216,7 +216,7 @@ curl -s -H "Cookie: session=…; theme=dark" https://example.com/inbox
 
 **每次状态变化一条事件。** 每次状态变化都通过插件的事件总线 `headless-browser/keepalive` 恰好发出一条事件，而停在 `needs-human` 的条目最多每小时发一条 `reminder`。想让主人知道的宿主订阅这里；本包自己不发送任何消息。
 
-**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
+**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，写入先落到临时文件再改名覆盖，所以写到一半崩溃也不会把它留成空文件；插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
 
 ```text
 headless_browser_keepalive {"action":"add","url":"https://example.com/inbox","everyMinutes":30,"label":"inbox"}

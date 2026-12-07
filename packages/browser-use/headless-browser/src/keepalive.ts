@@ -22,7 +22,8 @@
  * @module @deepseek-ai/dsh-headless-browser/keepalive
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { classifyChallenge, type BlockedStep, type Challenge, type ChallengeFacts } from './challenge.ts'
@@ -748,7 +749,8 @@ export class KeepaliveService implements KeepaliveTools {
 
   /**
    * Write every record to the file, one write at a time so two attempts cannot
-   * interleave half a file.
+   * interleave half a file, through a temporary file renamed over it so a crash
+   * leaves the whole old file or the whole new one.
    * @returns when this write has finished.
    */
   #save(): Promise<void> {
@@ -756,7 +758,15 @@ export class KeepaliveService implements KeepaliveTools {
     this.#saving = this.#saving.then(async () => {
       try {
         await mkdir(dirname(this.#options.path), { recursive: true })
-        await writeFile(this.#options.path, body, 'utf8')
+        // A whole file or the old one: writing in place left keepalive.json empty when the process died mid-write, and
+        // every start since read it as invalid JSON and dropped every keepalive.
+        const temp = `${this.#options.path}.${randomUUID()}.tmp`
+        try {
+          await writeFile(temp, body, 'utf8')
+          await rename(temp, this.#options.path)
+        } finally {
+          await rm(temp, { force: true })
+        }
       } catch (error: unknown) {
         this.#options.log.warn('headless-browser: writing %s failed: %s', this.#options.path, firstLine(error))
       }
