@@ -71,6 +71,17 @@ describe('verification', () => {
     expect(env.logs.join('\n')).not.toContain('private@example.com')
   })
 
+  it('logs the failure class of a lookup that stopped for a reason other than Gmail', async () => {
+    const env = await account()
+    const controller = new AbortController()
+    controller.abort(new TypeError('private caller detail'))
+    const error = await gmailFailure(env.gmail.verificationMail('work', { ...lookup(), signal: controller.signal }))
+    expect(error).toMatchObject({ failure: 'api', message: 'lookup failed' })
+    expect(env.logs).toContainEqual(expect.stringMatching(
+      /^warn gmail: work verification mail failed in [0-9]+ ms: lookup failed \(unexpected\)$/u))
+    expect(env.logs.join('\n')).not.toContain('private caller detail')
+  })
+
   it('logs how many messages it read and how many held a code or a link, never the code', async () => {
     const env = await account()
     env.box.messages.set('m1', {
