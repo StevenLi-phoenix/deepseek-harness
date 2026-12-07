@@ -12,8 +12,13 @@
 # No agent is offered headless_browser_cookies, whose result holds the browser's session cookies: the courses sync gets
 # them through courses_run_collector inside the service. The browser recordings (audits, automatic GIFs, typed text kept,
 # 2 GiB ceiling; fork/bundles/headless-browser) are merged here too because the owner's row replaces the bundle's.
+# The browser runs with a window on a virtual display the plugin starts (Xvfb, in the image) and reports New York time,
+# where this host and its address are: the headless browser with a macOS identity over this Linux machine was refused
+# by Workable's Turnstile and Tesla's site, which answer the windowed one (RUNBOOK, "Browser identity").
 - id: headless-browser
   config:
+    headless: false
+    timezone: America/New_York
     chromiumSandbox: true
     cookies: false
     auditMode: audit

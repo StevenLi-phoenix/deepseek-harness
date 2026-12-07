@@ -20,7 +20,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { CaptchaWatch, type CaptchaView } from './captcha.ts'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
-import { DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
+import { DEFAULT_DISPLAY_SIZE, DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
 import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { AxRefs, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
@@ -44,7 +44,8 @@ import { isComboboxInput, matchOption, matchSuggestion, optionMiss, readCombobox
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots } from './job-snapshots.ts'
-import { applyStealth, stealthIdentity, stealthLaunch } from './stealth.ts'
+import { needsVirtualDisplay, startVirtualDisplay, type DisplayDeps, type VirtualDisplay } from './display.ts'
+import { applyStealth, identityApplies, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
@@ -168,6 +169,10 @@ export interface SessionDeps {
   readonly checkWrite?: PageWriteCheck
   /** The runtime settings, whose humanize setting makes the pointer and keys move as a person's; actions are direct without it. */
   readonly settings?: BrowserSettings
+  /** The host platform, which decides the reported identity and the virtual display; `process.platform` by default. */
+  readonly platform?: NodeJS.Platform
+  /** How a windowed browser's virtual display is started; Xvfb under `process.env` by default. */
+  readonly display?: DisplayDeps
 }
 
 /**
@@ -898,6 +903,8 @@ export class HeadlessBrowserSession {
   #tabs: BrowserTabs<Page> | undefined
   /** Stops watching for pages once the context is gone. */
   #stopStealth: (() => void) | undefined
+  /** The virtual display this session started for a windowed browser; it outlives a relaunch. */
+  #display: VirtualDisplay | undefined
   /** Pages a keepalive opened: never a tab, so never part of the tab cap. */
   readonly #background = new WeakSet<object>()
   readonly #cdps = new WeakMap<Page, CDPSession>()
@@ -3775,6 +3782,8 @@ export class HeadlessBrowserSession {
         if (pid !== undefined) this.#kill(pid)
       }
     }
+    this.#display?.stop()
+    this.#display = undefined
     await this.#deps.tabStore?.flush()
     await removeBrowserOwner(this.#config.profileDir).catch((error: unknown) => {
       this.#log.warn('headless-browser: forgetting the browser owner failed: %s', firstLine(error))
@@ -3897,9 +3906,8 @@ export class HeadlessBrowserSession {
       this.#tabs = undefined
     })
     this.#log.info('headless-browser: launched session %s with profile %s', this.#sessionId, this.#config.profileDir)
-    if (this.#config.stealth) {
-      const stealth = stealthIdentity()
-      this.#stopStealth = await applyStealth<Page>(context, this.#log, stealth)
+    if (this.#identityApplies()) {
+      this.#stopStealth = await applyStealth<Page>(context, this.#log, stealthIdentity())
     }
     if (this.#deps.tabStore !== undefined) {
       const tabs = this.tabs()
@@ -3915,15 +3923,22 @@ export class HeadlessBrowserSession {
    * @throws BrowserUnavailableError - when Chromium does not start.
    */
   async #launchContext(): Promise<BrowserContext> {
-    // One identity for the whole context: the launch settings, and later the
-    // per-page overrides that keep the client hints in step with it.
-    const stealth = this.#config.stealth ? stealthIdentity() : undefined
+    const display = this.#config.headless ? undefined : await this.#ensureDisplay()
+    const timeZone = this.#config.timezone
+    const zone = timeZone === undefined ? {} : { timeZone }
     // Playwright adds `--no-sandbox` unless `chromiumSandbox` is true.
     const options: Record<string, unknown> = {
       headless: this.#config.headless,
       chromiumSandbox: this.#config.chromiumSandbox === true,
       viewport: { width: this.#config.viewportWidth, height: this.#config.viewportHeight },
-      ...stealth === undefined ? {} : stealthLaunch(stealth),
+      // A page reads the screen it is on: the virtual display's, not one the size of the page.
+      ...display === undefined
+        ? {}
+        : { env: { ...process.env, DISPLAY: display.display }, screen: this.#displaySize() },
+      ...timeZone === undefined ? {} : { timezoneId: timeZone },
+      // One identity for the whole context: the launch settings, and later the
+      // per-page overrides that keep the client hints in step with it.
+      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...zone }) : {},
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
@@ -3934,6 +3949,44 @@ export class HeadlessBrowserSession {
     } catch (error: unknown) {
       throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
     }
+  }
+
+  /**
+   * Whether this launch reports the macOS identity: stealth on, headless, on a macOS host.
+   * @returns true when the context gets the identity's user agent, script, and per-page override.
+   */
+  #identityApplies(): boolean {
+    return this.#config.stealth && identityApplies(this.#config.headless, this.#deps.platform ?? process.platform)
+  }
+
+  /**
+   * The size of the virtual display and of the screen its pages read.
+   * @returns width and height in pixels.
+   */
+  #displaySize(): { width: number; height: number } {
+    return {
+      width: this.#config.displayWidth ?? DEFAULT_DISPLAY_SIZE.width,
+      height: this.#config.displayHeight ?? DEFAULT_DISPLAY_SIZE.height,
+    }
+  }
+
+  /**
+   * The display a windowed browser draws into: none when the host has its own screen, otherwise the virtual
+   * display this session started, started again when it is gone.
+   * @returns the virtual display, or nothing when the host has a screen.
+   * @throws BrowserUnavailableError - when the host has no screen and Xvfb cannot start.
+   */
+  async #ensureDisplay(): Promise<VirtualDisplay | undefined> {
+    const platform = this.#deps.platform ?? this.#deps.display?.platform ?? process.platform
+    const deps: DisplayDeps = { ...this.#deps.display, platform }
+    if (!needsVirtualDisplay(deps)) return undefined
+    if (this.#display?.alive() === true) return this.#display
+    try {
+      this.#display = await startVirtualDisplay(this.#displaySize(), this.#log, deps)
+    } catch (error: unknown) {
+      throw new BrowserUnavailableError(`headless: false needs a display, and this host has none and could not start Xvfb (${firstLine(error)}); install Xvfb or set headless: true`)
+    }
+    return this.#display
   }
 
   /**
@@ -3969,6 +4022,7 @@ export class HeadlessBrowserSession {
   #installExitHook(): void {
     if (this.#detachExit !== undefined) return
     const run = (): void => {
+      this.#display?.stop()
       const pid = this.#browserPid
       if (pid === undefined) return
       this.#kill(pid)

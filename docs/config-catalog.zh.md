@@ -2883,7 +2883,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:39`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:42`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2894,12 +2894,31 @@ export interface Config {
    * @default $DSH_HOME/data/headless-browser/profile
    */
   profileDir: string
-  /** Run the browser without a visible window. @default true */
+  /**
+   * Run the browser without a window. Off, Chromium runs as the windowed browser a person uses; on a Linux host with
+   * no `DISPLAY` the plugin starts its own Xvfb virtual display for it (`src/display.ts`), and fails the launch when
+   * Xvfb is missing. A site that refuses headless browsers answers a windowed one normally.
+   * @default true
+   */
   headless: boolean
   /**
-   * Report a macOS Chrome identity on every page and every new tab, so a site
-   * that refuses a browser announcing itself as headless answers normally; see
-   * `src/stealth.ts`. Turn it off to keep the browser's own surface.
+   * Width of the virtual display a windowed browser draws into on a Linux host with no display, and of the screen its
+   * pages read. @default 1920
+   */
+  displayWidth?: number
+  /** Height of that virtual display and of the screen its pages read. @default 1080 */
+  displayHeight?: number
+  /**
+   * IANA time zone the pages report, such as `America/New_York`: the zone of where the machine is, for a host whose
+   * system clock runs in UTC. A browser whose zone disagrees with the location of its address is asked to prove
+   * itself more often. Absent, pages report the host's own zone.
+   */
+  timezone?: string
+  /**
+   * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
+   * `--disable-field-trial-config` left out, and the locale and time zone set; a headless browser on macOS also
+   * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
+   * keep Playwright's launch as it is.
    * @default true
    */
   stealth: boolean
