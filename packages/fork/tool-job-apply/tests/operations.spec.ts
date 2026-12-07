@@ -324,8 +324,35 @@ describe('narrow issue calls', () => {
       .rejects.toThrow(/^The outcome comment on #7 did not post, so #7 was left open/u)
     expect(run.mock.calls.some(([, args]) => args[1] === 'close')).toBe(false)
     await expect(issues.close('job-1', 7, 'completed', '', signal)).rejects.toThrow()
+    await expect(issues.close('job-1', 7, 'completed', undefined, signal)).rejects.toThrow(/did not post, so #7 was left open/u)
     run.mockImplementationOnce(async () => JSON.stringify(issue)).mockImplementationOnce(async () => { throw 'not an Error' })
     await expect(issues.close('job-1', 7, 'completed', 'Outcome.', signal)).rejects.toThrow(/\(not an Error\)$/u)
+  })
+
+  it('lists issues with a deadline first, soonest first, and names each deadline as due', async () => {
+    const issue = (number: number, title: string, body: string) => ({ number, state: 'OPEN', title, body, labels: [{ name: 'owner-action' }] })
+    const page = [
+      issue(1, 'Referrals', 'No deadline here.'),
+      issue(2, 'Meta confirmation (bot, by 2026-12-08 02:27 UTC)', 'Confirm the email.'),
+      issue(3, 'Assessment', '**Do:** Take it\n**By:** 2026-12-07 23:59 ET'),
+      issue(4, 'Essay', 'Write it. 截止 2026-12-31。'),
+    ]
+    const issues = new IssueItems(vi.fn(async () => JSON.stringify(page)))
+    const listed = JSON.parse(await issues.list('job-1', 'owner', 'open', 10, new AbortController().signal)) as Array<{ number: number; due?: string }>
+    expect(listed.map(item => [item.number, item.due ?? null])).toEqual([[3, '2026-12-07 23:59'], [2, '2026-12-08 02:27'], [4, '2026-12-31'], [1, null]])
+  })
+
+  it('closes without an outcome by saying so in the comment, and asks the worker to add one, which a closed issue still takes', async () => {
+    const issue = { number: 9, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'question' }] }
+    const run = vi.fn(async (_file: string, args: readonly string[]) => {
+      if (args[1] === 'close') issue.state = 'CLOSED'
+      return args[1] === 'view' ? JSON.stringify(issue) : ''
+    })
+    const issues = new IssueItems(run)
+    const signal = new AbortController().signal
+    await expect(issues.close('job-1', 9, 'not planned', undefined, signal)).resolves.toMatch(/^Closed #9 as not planned\. You gave no outcome.*job_issue comment on #9/u)
+    expect(run.mock.calls.find(([, args]) => args[1] === 'comment')?.[1]).toContain('--body=🤖 job-apply: closed as not planned; the worker gave no outcome note.')
+    await expect(issues.comment('job-1', 9, 'Gone: the posting page answers 404.', signal)).resolves.toBe('Commented on #9.')
   })
 
   it('closes an open workflow issue by number with no earlier list, as a restarted Session must, and refuses it once closed', async () => {
@@ -565,7 +592,9 @@ describe('narrow issue calls', () => {
       const issues = new IssueItems(vi.fn(async () => JSON.stringify({ ...issue, comments: [{ author: null, body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }] })))
       const viewed = JSON.parse(await issues.view('job-1', 9, signal)) as { comments: Array<{ author: string }> }
       expect(viewed.comments).toEqual([{ author: 'unknown', body: 'From a deleted account', createdAt: '2026-11-27T12:00:00Z' }])
-      await expect(issues.comment('job-1', 9, 'Following up', signal)).rejects.toThrow(/browser label/u)
+      // A closed workflow issue still takes a comment; an issue without a workflow label never does.
+      if (issue.state === 'CLOSED') await expect(issues.close('job-1', 9, 'completed', 'Done.', signal)).rejects.toThrow(/browser label/u)
+      else await expect(issues.comment('job-1', 9, 'Following up', signal)).rejects.toThrow(/browser label/u)
     }
     const mismatched = new IssueItems(vi.fn(async () => JSON.stringify({ ...open(10), comments: [] })))
     await expect(mismatched.view('job-1', 9, signal)).rejects.toThrow(/unexpected issue number/u)

@@ -576,6 +576,19 @@ function fit(prefix: string, text: string, max: number): string {
   return prefix + characters.join('')
 }
 
+/** A deadline a title or body names: a date (with a time when given) after By, Deadline, Due or 截止. */
+const DUE = /(?:\bby\b|\bdeadline\b|\bdue\b|截止)[^0-9\n]{0,24}(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/iu
+
+/**
+ * @param text - an issue's title and body.
+ * @returns its deadline as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` in the zone it was written in, or undefined.
+ */
+function dueOf(text: string): string | undefined {
+  const match = DUE.exec(text)
+  if (match === null) return undefined
+  return match[2] === undefined ? match[1] : `${String(match[1])} ${match[2]}`
+}
+
 /** Fixed issue commands for one repository; a Session comments on or closes any open workflow item. */
 export class IssueItems {
   readonly #listed = new Map<string, Map<number, string>>()
@@ -590,7 +603,8 @@ export class IssueItems {
    * @param state - which issue states to list.
    * @param limit - maximum issues to fetch, an integer from 1 through 50.
    * @param signal - cancellation of the GitHub command.
-   * @returns a JSON array of issues (number, title, state, body cut to 2500 characters, labels).
+   * @returns a JSON array of issues (number, title, state, body cut to 2500 characters, labels, and `due` when the title or
+   * body names a deadline), the ones with a deadline first, soonest first.
    * @throws Error - when the kind is unknown or the limit is out of range.
    */
   async list(session: string, kind: string, state: 'open' | 'closed' | 'all', limit: number, signal: AbortSignal): Promise<string> {
@@ -606,7 +620,13 @@ export class IssueItems {
       makeRoom(allowed, 250)
       allowed.set(issue.number, label)
     }
-    return JSON.stringify(issues.map(issue => ({ ...issue, body: issue.body.slice(0, 2500) })))
+    const shown = issues.map((issue) => {
+      // JSON leaves `due` out when it is undefined.
+      return { ...issue, body: issue.body.slice(0, 2500), due: dueOf(`${issue.title}\n${issue.body}`) }
+    })
+    // A deadline sorts first, soonest first, so a lead that works the list top down meets what is due before the rest.
+    shown.sort((a, b) => (a.due ?? '\uffff').localeCompare(b.due ?? '\uffff'))
+    return JSON.stringify(shown)
   }
 
   /**
@@ -637,51 +657,54 @@ export class IssueItems {
   }
 
   /**
-   * Post a bounded comment to a currently open workflow item.
+   * Post a bounded comment to a workflow item, open or closed.
    * @param session - trusted identity of the calling Session.
    * @param number - GitHub issue number.
    * @param text - comment body, validated to at most 1500 characters.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue.
-   * @throws Error - when the text is invalid, or the issue is not open with a workflow label.
+   * @throws Error - when the text is invalid, or the issue does not carry a workflow label.
    */
   async comment(session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
-    await this.#listedOpen(session, number, signal)
+    // A closed item still takes its outcome: a close without one asks the worker to add it afterwards.
+    await this.#listedOpen(session, number, signal, true)
     await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
     return `Commented on #${number}.`
   }
 
   /**
-   * Check that an issue is open with a workflow label, reading it from GitHub, so a Session needs no earlier list or view
-   * and a restart loses nothing; an issue this Session listed must still carry the label it was listed under.
+   * Check that an issue is open (or, with `closedToo`, in either state) with a workflow label, reading it from GitHub, so a
+   * Session needs no earlier list or view and a restart loses nothing; an issue this Session listed must still carry the
+   * label it was listed under.
    */
-  async #listedOpen(session: string, number: number, signal: AbortSignal): Promise<void> {
+  async #listedOpen(session: string, number: number, signal: AbortSignal, closedToo = false): Promise<void> {
     if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number must be a positive integer.')
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
     const label = this.#listed.get(session)?.get(number)
     const workflow = (name: string) => label === undefined ? WORKFLOW_LABELS.has(name) : name === label
-    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => workflow(item.name))) {
+    if (issue.number !== number || (issue.state !== 'OPEN' && !closedToo) || !issue.labels.some(item => workflow(item.name))) {
       throw new Error('That issue is not open with an approval, question, owner, upload or browser label, so it takes no comment or close.')
     }
   }
 
   /**
    * Close an open workflow item with its outcome: the outcome is posted as a comment first, and the item is closed only
-   * once that comment landed, because the owner reads outcomes on GitHub and a bare close records nothing.
+   * once that comment landed, because the owner reads outcomes on GitHub and a bare close records nothing. Without an
+   * outcome the comment states the reason and that the worker gave none, and the answer asks the worker to add it.
    * @param session - trusted identity of the calling Session; the item leaves its eligible set.
    * @param number - GitHub issue number.
    * @param reason - closure reason: `completed` or `not planned`.
-   * @param text - the outcome comment, validated to at most 1500 characters.
+   * @param text - the outcome comment, validated to at most 1500 characters; undefined when the worker gave none.
    * @param signal - cancellation of the GitHub commands.
    * @returns a one-line confirmation naming the issue and reason.
    * @throws Error - when the reason or text is invalid, the issue is not open with a workflow label, or the comment did
    * not post (the issue then stays open).
    */
-  async close(session: string, number: number, reason: string, text: string, signal: AbortSignal): Promise<string> {
+  async close(session: string, number: number, reason: string, text: string | undefined, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
-    const body = validateText(text, 'text', 1500)
+    const body = text === undefined ? `🤖 job-apply: closed as ${reason}; the worker gave no outcome note.` : validateText(text, 'text', 1500)
     await this.#listedOpen(session, number, signal)
     try {
       await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
@@ -691,6 +714,10 @@ export class IssueItems {
     }
     await this.run('gh', ['issue', 'close', String(number), '-R', REPO, '--reason', reason], signal)
     this.#listed.get(session)?.delete(number)
+    if (text === undefined) {
+      return `Closed #${number} as ${reason}. You gave no outcome, so its comment says only that: add the outcome now with `
+        + `job_issue comment on #${number} (what happened, with the employer's confirmation or the evidence).`
+    }
     return `Closed #${number} as ${reason}.`
   }
 

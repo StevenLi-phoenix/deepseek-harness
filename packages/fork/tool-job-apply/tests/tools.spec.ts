@@ -476,7 +476,7 @@ describe('job_issue tool', () => {
     expect(processes.calls[1]?.args).toEqual(expect.arrayContaining(['--state', 'all', '--limit', '5']))
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
-    expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject(failure(/close requires number, reason and text/u))
+    expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: expect.stringContaining('You gave no outcome') as string })
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed', text: 'Email confirmed.' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
     expect(processes.calls.at(-2)?.args).toEqual(expect.arrayContaining(['comment', '--body=Email confirmed.']))
     expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))

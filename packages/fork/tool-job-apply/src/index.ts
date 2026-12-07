@@ -364,7 +364,7 @@ export function apply(ctx: Context, config: Config): void {
   }))
   ctx.tools.register(defineTool({
     name: 'job_issue',
-    description: 'List up to 50 workflow issues, view one issue with its latest comments (the owner answers there; comments without the 🤖 prefix are the owner\u2019s), find the issue a kind and posting URL already have, create a workflow issue, or comment on or close any open workflow issue by its number; close takes the outcome as text, posts it as a comment, and closes only once that comment landed. When the posting already has an open issue of that kind (owner and question count as one), create adds your text to it as a comment and returns its number. To record an attempt\u2019s outcome on a posting\u2019s issue, find it (or use its number), then comment. Unfinished postings belong in jobtracker.',
+    description: 'List up to 50 workflow issues, view one issue with its latest comments (the owner answers there; comments without the 🤖 prefix are the owner\u2019s), find the issue a kind and posting URL already have, create a workflow issue, or comment on or close any open workflow issue by its number; close takes the outcome as text, posts it as a comment, and closes only once that comment landed (without text the comment says no outcome was given). list puts issues with a deadline (due) first, soonest first. When the posting already has an open issue of that kind (owner and question count as one), create adds your text to it as a comment and returns its number. To record an attempt\u2019s outcome on a posting\u2019s issue, find it (or use its number), then comment. Unfinished postings belong in jobtracker.',
     parameters: {
       operation: { type: 'string', enum: ['list', 'view', 'find', 'create', 'comment', 'close'], required: true },
       kind: { type: 'string', description: 'approval, question, owner, upload or browser; required for list, find and create. owner and question ask the owner to act or answer and are assigned to them; a site, CAPTCHA or tool block asks the owner nothing, so create files it as browser (a real-browser retry, not assigned) even when you say owner or question.' },
@@ -402,10 +402,10 @@ export function apply(ctx: Context, config: Config): void {
       if (args.operation === 'comment' && number !== undefined && text !== undefined) {
         return textOutput('Job issue operation:', await serial(signal, () => issues.comment(session, number, text, signal)))
       }
-      if (args.operation === 'close' && number !== undefined && reason !== undefined && text !== undefined) {
+      if (args.operation === 'close' && number !== undefined && reason !== undefined) {
         return textOutput('Job issue operation:', await serial(signal, () => issues.close(session, number, reason, text, signal)))
       }
-      throw new Error('List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text; comment requires number and text; close requires number, reason and text (the outcome, posted as a comment before the issue closes).')
+      throw new Error('List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text; comment requires number and text; close requires number and reason.')
     },
   }))
   ctx.tools.register(defineTool({
