@@ -137,7 +137,7 @@ jobs:
   lint:
     name: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -180,9 +180,15 @@ jobs:
 
       # All four vCPUs go to Oxlint: the aggregate's default of two leaves the other two idle, because the
       # duplication gate beside it finishes in two seconds.
+      # GOMEMLIMIT bounds tsgolint, the Go type checker under Oxlint. Left alone its heap grew to 13-15 GB on the
+      # 16 GB runner (the swap file, 3 GB, ran out and MemAvailable fell to about 130 MB), and the runner then stopped
+      # answering: the job sat until a person cancelled it or the time limit hit, and the log never uploaded. Five
+      # runs of a 20-job probe (threads 2 and 4 alike) lost 3 of 5 jobs that way with it unset and none of 15 with a
+      # limit of 7 GiB or 9 GiB, whose heap peaked at 8.6-9.1 GB in the same time.
       - name: Run lint and duplication
         env:
           DSH_OXLINT_THREADS: '4'
+          GOMEMLIMIT: 7GiB
         run: pnpm run check:ci:lint:contracts-ready
 
   # Twelve instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
