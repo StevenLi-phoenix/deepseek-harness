@@ -7251,7 +7251,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:20`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:21`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7288,6 +7288,11 @@ interface Config {
   writeEndpoint?: string
   /** Time budget in milliseconds for one `job_write` request. */
   writeTimeoutMs?: number
+  /**
+   * Number of the owner's to-do index issue that owner and question issues are added to and ticked in. Unset, the
+   * "Owner to-do index: issue #N" rule in the clone's answers.md names it; with neither, that step is skipped.
+   */
+  indexIssue?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

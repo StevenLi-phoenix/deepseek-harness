@@ -8,7 +8,8 @@ import z from '@deepseek-ai/schemastery'
 import { readBatchRunbook, writeBatchRunbook } from './batch-runbook.ts'
 import { convertCoverLetter } from './cover-convert.ts'
 import { registerJobSkill } from './job-skill.ts'
-import { attemptsIn, heldForLead, IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
+import { attemptsIn, heldForLead, IssueItems, JOB_REPO, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
+import { OwnerIndex } from './owner-index.ts'
 import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
 import { checkedTailorSettings, tailorResume, type TailorSettings } from './resume-tailor.ts'
 import { checkedWriteSettings, writeText, type WriteSettings } from './write-text.ts'
@@ -51,6 +52,11 @@ interface Config {
   writeEndpoint?: string
   /** Time budget in milliseconds for one `job_write` request. */
   writeTimeoutMs?: number
+  /**
+   * Number of the owner's to-do index issue that owner and question issues are added to and ticked in. Unset, the
+   * "Owner to-do index: issue #N" rule in the clone's answers.md names it; with neither, that step is skipped.
+   */
+  indexIssue?: number
 }
 
 /** The résumé-tailoring defaults: the owner's service and résumé site. */
@@ -76,6 +82,7 @@ export const Config: z<Config> = z.object({
   tailorMaxBytes: z.natural().default(TAILOR_DEFAULTS.maxBytes),
   writeEndpoint: z.string().default(TAILOR_DEFAULTS.writeEndpoint),
   writeTimeoutMs: z.natural().default(TAILOR_DEFAULTS.writeTimeoutMs),
+  indexIssue: z.natural(),
 })
 
 /**
@@ -225,7 +232,13 @@ export function apply(ctx: Context, config: Config): void {
   })
   const run = makeRunner(config.root, commandPath)
   const repo = new JobRepository(config.root, run)
-  const issues = new IssueItems(run)
+  // The index number comes from the config, else from the rule the owner wrote in answers.md, read on each use.
+  const locateIndex = async (): Promise<number | undefined> => {
+    if (config.indexIssue !== undefined && config.indexIssue > 0) return config.indexIssue
+    const found = /Owner to-do index: issue #(\d+)/u.exec(await repo.search('answers.md', 'Owner to-do index: issue #'))
+    return found === null ? undefined : Number(found[1])
+  }
+  const issues = new IssueItems(run, new OwnerIndex(run, JOB_REPO, locateIndex))
   registerJobSkill(ctx, repo, mode)
   // Rows whose attempt each worker Session already counted; that Session's later writes continue the attempt. Without a
   // calling Session every write that keeps a queued row queued counts.
