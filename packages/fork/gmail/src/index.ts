@@ -37,7 +37,7 @@ import { OAUTH_PATH, oauthRedirect } from './sign-in-store.ts'
 import { gmailDomain, type PendingRecord } from './storage.ts'
 import { AccountTokens } from './tokens.ts'
 import { assertWatches, MailWatcher, type MailWatch } from './watch.ts'
-import type { VerificationProof, VerificationLookup } from './verification.ts'
+import type { VerificationLookup, VerificationMailbox } from './verification.ts'
 import type {
   AccountView, ClientInfo, DraftOutcome, GmailStatus, Outgoing, SavedAttachment, SearchOptions, SearchResult, SendOutcome, SendRequest,
   SignInAnswer, SignInRequest, ThreadView,
@@ -59,7 +59,7 @@ export type * from './oauth.ts'
 export { OAuthError } from './oauth.ts'
 export type * from './storage.ts'
 export type * from './types.ts'
-export type { VerificationProof, VerificationLookup } from './verification.ts'
+export type { VerificationLookup, VerificationMail, VerificationMailbox } from './verification.ts'
 export type { MailWatch } from './watch.ts'
 
 /** Fail at load on configuration that cannot work. */
@@ -260,13 +260,17 @@ export class Gmail extends Service {
   }
 
   /**
-   * Read only the newest verification code or link from a browser-authorized sender domain.
+   * Read the mail that reached the lookup's recipient in its window, newest first, each with the code and the link it holds.
    * @param account - account id.
-   * @param lookup - the approved sender and receipt bounds.
-   * @returns a reduced code or link result, or null when no code matched.
+   * @param lookup - the recipient and receipt bounds.
+   * @returns the window's messages; failures are redacted to `lookup failed`.
    */
-  verificationCode(account: string, lookup: VerificationLookup): Promise<VerificationProof | null> {
-    return this.connected.run(account, 'verification code', api => this.reader.verificationCode(api, lookup), undefined, { redactFailure: true })
+  verificationMail(account: string, lookup: VerificationLookup): Promise<VerificationMailbox> {
+    return this.connected.run(account, 'verification mail', api => this.reader.verificationMail(api, lookup), (box) => {
+      const codes = box.mails.filter(mail => mail.code !== null).length
+      const links = box.mails.filter(mail => mail.link !== null).length
+      return `${box.mails.length} message(s), ${codes} with a code, ${links} with a link${box.more ? ', more in the window' : ''}`
+    }, { redactFailure: true })
   }
 
   /**

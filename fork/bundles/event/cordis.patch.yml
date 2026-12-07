@@ -992,10 +992,10 @@
                 coverLetterRoot: /Users/dsh-runtime/work/jobapplication
           - id: tool-gmail
             name: '@deepseek-ai/dsh-tool-gmail'
-            isolate:
-              jobApplyBrowser: job-apply-verification
             config:
               mode: verification-only
+              # Employers write to the job address; it forwards to the NYU mailbox, so codes and links are read there.
+              recipient: cv@lishuyu.app
           # One web_fetch window stays under the base spill-policy cap (12,500 tokens, about 50,000 characters): a
           # job-apply worker cannot read a spill file, so a longer window lost its middle (find-simplify, 2026-11-28).
           - id: tool-web

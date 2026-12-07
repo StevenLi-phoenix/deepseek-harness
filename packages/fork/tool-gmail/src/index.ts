@@ -24,28 +24,47 @@ export const inject = ['tools']
 export interface Config {
   /** IANA zone dates are shown in. */
   timeZone: string
-  /** Owner tools, live-tab verification only, triage reads only, reads plus reply drafts, or those plus surfacing a thread to the owner. */
+  /** Owner tools, job-address verification only, triage reads only, reads plus drafts, or those plus surfacing a thread to the owner. */
   mode?: 'full' | 'verification-only' | 'inbox-only' | 'inbox-draft' | 'inbox-triage'
+  /** In `verification-only`, the job address whose mail `gmail_verification_code` reads; required there. */
+  recipient?: string
 }
 
 /** Configuration schema. */
 export const Config: z<Config> = z.object({
   timeZone: z.string().default('America/New_York').description('IANA zone dates are shown in.'),
   mode: z.union([z.const('full'), z.const('verification-only'), z.const('inbox-only'), z.const('inbox-draft'), z.const('inbox-triage')]).default('full')
-    .description('Expose owner tools, live-tab verification, inbox triage reads, triage reads plus unsent reply drafts, or those plus putting a thread back in the inbox, starring it, or labeling it.'),
+    .description('Expose owner tools, job-address verification, inbox triage reads, triage reads plus unsent reply drafts, or those plus putting a thread back in the inbox, starring it, or labeling it.'),
+  recipient: z.string().description('In verification-only mode, the job address whose mail gmail_verification_code reads; required there.'),
 })
+
+/**
+ * @param recipient - the configured job address.
+ * @returns it trimmed and lowercased.
+ * @throws Error - when it is missing or not one plain address: the lookup would otherwise read the whole mailbox, codes of the
+ * owner's own accounts included.
+ */
+function jobAddress(recipient: string | undefined): string {
+  const address = recipient?.trim().toLowerCase() ?? ''
+  if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/u.test(address)) {
+    throw new Error('tool-gmail: verification-only mode needs recipient, the one job address whose mail it reads')
+  }
+  return address
+}
 
 /**
  * Register the Gmail tools once `ctx.gmail` is mounted.
  * @param ctx - the preset scope's context.
- * @param config - the time zone.
+ * @param config - the time zone, the mode and, in verification-only mode, the job address.
+ * @throws Error - when verification-only mode has no single job address to read.
  */
 export function apply(ctx: Context, config: Config): void {
   assertTimeZone('tool-gmail: timeZone', config.timeZone)
+  const recipient = config.mode === 'verification-only' ? jobAddress(config.recipient) : undefined
   ctx.inject(['gmail'], (scoped) => {
     const gmail: Gmail = scoped.gmail
-    if (config.mode === 'verification-only') {
-      registerVerificationTools(scoped, gmail)
+    if (recipient !== undefined) {
+      registerVerificationTools(scoped, gmail, recipient)
       return
     }
     const triage = config.mode === 'inbox-triage'
