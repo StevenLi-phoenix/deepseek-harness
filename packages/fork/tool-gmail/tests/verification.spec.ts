@@ -12,7 +12,7 @@ const contexts: Context[] = []
 const NOW = 1_700_000_001_000
 const JOB_ADDRESS = 'cv@jobs.example.org'
 const mail = (code: string | null, link: string | null, from: string, secondsAgo: number, spam = false): VerificationMail => ({
-  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link,
+  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link, links: link === null ? [] : [link],
 })
 const ARGS = { account: 'work' }
 const SESSION = openTurn([], [], 'job-session')
@@ -188,6 +188,10 @@ describe('verification-only mode', () => {
     expect(value.mails.map(entry => entry['from'])).toEqual(['tenant@myworkday.com', 'no-reply@us.greenhouse-mail.io'])
     expect(value.mails[0]).not.toHaveProperty('spam')
     expect(value.mails[1]).toMatchObject({ spam: true, code: '1234', link: null })
+    expect(value.mails[0]).not.toHaveProperty('other_links')
+    h.gmail.verificationMail.mockResolvedValue({ mails: [{ ...mails[0]!, links: ['https://a.example/verify/1', 'https://a.example/sign-in'] }], more: false })
+    const two = (await h.invoke(ARGS)).value as { mails: Array<Record<string, unknown>> }
+    expect(two.mails[0]).toMatchObject({ other_links: ['https://a.example/sign-in'] })
     expect(value.more).toBe(true)
     expect(value.hint).toContain('matches the site you are on')
   })

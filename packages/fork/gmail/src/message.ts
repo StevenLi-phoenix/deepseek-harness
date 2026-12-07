@@ -191,6 +191,19 @@ export function bodyText(payload: GmailPart | undefined, maxHtmlChars: number): 
   return html.map(part => htmlToText(decodeBody(part.body.data, charsetOf(part)), maxHtmlChars)).join('\n\n')
 }
 
+/**
+ * The HTML parts of a message as text, each link written after its label, whether or not the message has `text/plain`
+ * parts: a button's address is often only in the HTML.
+ * @param payload - the message payload.
+ * @param maxHtmlChars - characters of one HTML part read at most.
+ * @returns the text, empty when the message has no HTML part.
+ */
+export function htmlBodyText(payload: GmailPart | undefined, maxHtmlChars: number): string {
+  const parts = [...walk(payload)].filter(hasData).filter(part => (part.filename ?? '') === '')
+  return parts.filter(part => (part.mimeType ?? '').toLowerCase() === 'text/html')
+    .map(part => htmlToText(decodeBody(part.body.data, charsetOf(part)), maxHtmlChars)).join('\n\n')
+}
+
 /** A part whose body carries its data inline. */
 type DataPart = GmailPart & { readonly body: { readonly data: string } }
 
