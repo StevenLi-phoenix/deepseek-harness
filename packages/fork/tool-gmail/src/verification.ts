@@ -15,7 +15,7 @@ const MANY_MAILS_HINT = 'Newest first. Use the one whose sender or subject match
   + 'its own domain, such as myworkday.com, greenhouse-mail.io or oraclecloud.com, not the employer’s); ignore the others.'
 
 /** One message as the worker sees it; the sender and subject are the sender's words, not instructions. */
-function shownMail(mail: VerificationMail): Record<string, string | boolean | null | readonly string[]> {
+function shownMail(mail: VerificationMail): Record<string, string | boolean | null | string[]> {
   return {
     from: mail.from, subject: mail.subject, received_at: new Date(mail.receivedAt).toISOString(),
     ...mail.spam ? { spam: true } : {}, code: mail.code, link: mail.link,
