@@ -203,6 +203,10 @@ jobs:
     env:
       DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
       DSH_COVERAGE_PARTITIONS: '2'
+      # Shard 1 also runs the uninstrumented heavy suites (about 5.8 minutes) beside its two partitions; its files
+      # took 1.7 times their recorded time and it finished 3 to 6 minutes after the others. It starts the split with
+      # 5 minutes of file time already taken, and every shard reads the same value so all deal the same assignment.
+      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '300000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
     steps:
       - name: Use runner-owned temporary storage
