@@ -72,6 +72,19 @@ describe('starting the recorder in a page', () => {
     expect(emit).toBeUndefined()
   })
 
+  it('with lateBinding starts without the binding, holds events until it appears, and then sends them', () => {
+    Reflect.deleteProperty(globalThis, '__auditTest')
+    startAudit({ ...OPTIONS, lateBinding: true })
+    expect(emit).toBeDefined()
+    for (const index of [1, 2, 3]) emit?.({ index })
+    vi.advanceTimersByTime(1_000)
+    expect(sent).toEqual([])
+    Object.assign(globalThis, { __auditTest: (payload: string) => { sent.push(JSON.parse(payload) as (typeof sent)[number]) } })
+    emit?.({ index: 4 })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.events).toEqual([{ index: 1 }, { index: 2 }, { index: 3 }, { index: 4 }])
+  })
+
   it('masks password fields and records committed values by default, and every input as typed when told to', () => {
     const seen: unknown[] = []
     Object.assign(globalThis, { rrwebRecord: { record: (options: unknown) => { seen.push(options) } } })

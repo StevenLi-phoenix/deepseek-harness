@@ -69,6 +69,7 @@ import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './p
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
+import { setCdpStealth, type CdpStealthDeps } from './cdp-stealth.ts'
 import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
 import { pollPage, selectorCheckScript, type PageWaitOutcome, type PageWaitRequest } from './wait.ts'
 
@@ -176,6 +177,8 @@ export interface SessionDeps {
   readonly platform?: NodeJS.Platform
   /** How a windowed browser's virtual display is started; Xvfb under `process.env` by default. */
   readonly display?: DisplayDeps
+  /** How the `cdpStealth` switch reads the installed Playwright and the environment; the real ones by default. */
+  readonly cdpStealth?: CdpStealthDeps
 }
 
 /**
@@ -1407,7 +1410,7 @@ export class HeadlessBrowserSession {
     if (this.#audited.has(page)) return
     // Marked before the install, so a failed one is not installed twice over the listener it already added.
     this.#audited.add(page)
-    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page)))
+    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page), this.#config.cdpStealth === true))
   }
 
   /**
@@ -1473,9 +1476,9 @@ export class HeadlessBrowserSession {
     const page = await this.page(tabId)
     if (this.#taught.has(page)) return
     this.#taught.add(page)
-    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING)
+    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING, this.#config.cdpStealth === true)
     channel.onBatch(listener)
-    await channel.install(teachSource())
+    await channel.install(teachSource(this.#config.cdpStealth === true))
   }
 
   /**
@@ -4058,6 +4061,13 @@ export class HeadlessBrowserSession {
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
+    // The patched Playwright reads this switch while it runs, so it is set before the first page exists.
+    try {
+      await setCdpStealth(this.#config.cdpStealth === true, this.#deps.cdpStealth)
+    } catch (error: unknown) {
+      throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
+    }
+    if (this.#config.cdpStealth === true) this.#log.info('headless-browser: cdpStealth is on: Playwright runs without Runtime.enable, so page console and error events are not captured')
     try {
       return this.#deps.launch === undefined
         ? await chromium.launchPersistentContext(this.#config.profileDir, options)

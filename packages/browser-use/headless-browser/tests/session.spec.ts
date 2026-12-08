@@ -610,6 +610,7 @@ interface HarnessOptions {
   readonly isSessionRunning?: (id: string) => boolean
   readonly platform?: NodeJS.Platform
   readonly display?: SessionDeps['display']
+  readonly cdpStealth?: SessionDeps['cdpStealth']
   /** Records the process-exit cleanup instead of dropping it. */
   readonly onExit?: SessionDeps['onExit']
 }
@@ -642,6 +643,8 @@ function harness(options: HarnessOptions = {}): Harness {
     ...options.isSessionRunning === undefined ? {} : { isSessionRunning: options.isSessionRunning },
     ...options.platform === undefined ? {} : { platform: options.platform },
     ...options.display === undefined ? {} : { display: options.display },
+    // Without an injected switch, a test never touches this process's environment or reads the installed bundle.
+    cdpStealth: options.cdpStealth ?? { env: {}, readBundle: async () => 'function rebrowserMode() {}' },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -882,6 +885,22 @@ describe('launch and shutdown', () => {
       await session.close()
     }
     expect(launched.map(options => options['chromiumSandbox'])).toEqual([false, true])
+  })
+
+  it('sets the Runtime-free switch only when cdpStealth is on, and refuses a launch on an unpatched playwright-core', async () => {
+    const env: Record<string, string | undefined> = { REBROWSER_PATCHES_RUNTIME_FIX_MODE: 'stale' }
+    const patched = { env, readBundle: async () => 'function rebrowserMode() {}' }
+    const off = harness({ cdpStealth: patched })
+    await off.session.ensure()
+    await off.session.close()
+    expect(env['REBROWSER_PATCHES_RUNTIME_FIX_MODE']).toBeUndefined()
+    const on = harness({ cdpStealth: patched, config: { cdpStealth: true } })
+    await on.session.ensure()
+    await on.session.close()
+    expect(env['REBROWSER_PATCHES_RUNTIME_FIX_MODE']).toBe('addBinding')
+    const stock = harness({ cdpStealth: { env, readBundle: async () => 'stock' }, config: { cdpStealth: true } })
+    await expect(stock.session.ensure()).rejects.toThrow('the headless browser could not start: cdpStealth is on, but the installed playwright-core is not the patched build')
+    await stock.session.close()
   })
 
   it('launches as an ordinary browser: field trials kept, automation flag off, and the time zone it is given', async () => {

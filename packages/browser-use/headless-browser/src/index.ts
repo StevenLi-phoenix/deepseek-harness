@@ -133,6 +133,7 @@ export function apply(ctx: Context, config: Config): void {
     dir: auditDir,
     log: ctx.logger,
     recordTypedText: typed,
+    lateBinding: config.cdpStealth === true,
     ...retention === undefined ? {} : { retention },
     ...gifs === undefined ? {} : { others: gifs },
   })

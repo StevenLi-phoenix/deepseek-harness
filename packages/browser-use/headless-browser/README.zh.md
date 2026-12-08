@@ -39,6 +39,7 @@ kind: "package-reference"
 | `displayWidth`、`displayHeight` | `1920`、`1080` | 这个虚拟显示器的尺寸，也是页面读到的屏幕尺寸 |
 | `timezone` | 主机的时区 | 页面报告的 IANA 时区，例如时钟跑在 UTC 的主机写 `America/New_York` |
 | `stealth` | `true` | 以普通浏览器的方式启动（关掉自动化标志、保留 field trial、设好语言和时区）；macOS 上的无头浏览器还报告这台主机自己的 macOS Chrome 身份 |
+| `cdpStealth` | `false` | 不发 `Runtime.enable` 驱动浏览器（见「读取拒绝无头浏览器的站点」）；页面的 `console` 与 `pageerror` 事件不再采集；需要仓库里打过补丁的 `playwright-core` |
 | `chromiumSandbox` | `false` | 让 Chromium 带自身沙箱运行（不加 `--no-sandbox`）；宿主必须允许无特权进程创建 user namespace（例如 seccomp 配置放开了 `clone`、`unshare`、`chroot` 的容器），否则 Chromium 起不来 |
 | `sensitiveActions` | `true` | 名称或值命中敏感表的目标直接拒绝；`false` 时放行，并把这次跳过记成安全事件 |
 | `screenReads` | `false` | 读取返回前让网页文字经过 `ctx.contentGuard.screen` 筛查，并在截图里遮住同样的句子；守卫不存在或筛查不了时，读取或截图失败 |
@@ -117,6 +118,8 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 在 Linux 容器主机上从同一个地址实测：Workable 表单上的 Turnstile 只有窗口、field trial 和所在地时区三者都齐时才像人的 Chrome 那样不用点就通过；时钟是 UTC 时要求点一下，点了能过；带 macOS 身份或带 field trial 开关时，点了也失败；Tesla 招聘站对 macOS 身份和无头浏览器回「Access Denied」，对带窗口的浏览器正常返回页面。
 
 它不编造字体列表，不伪造证书，也不应答任何挑战，页面内容一概不碰。仍然拒绝的站点由主人自己接管：接管页照旧工作，挑战本身也正是主人接管的地方。这些用于读取主人有权读取的页面。设 `stealth: false` 就保留 Playwright 原本的启动。
+
+Playwright 还会在每个页面、子框架和 worker 上发 CDP 命令 `Runtime.enable`，页面看得出来：它序列化的控制台参数会被 Runtime agent 读取。有些验证（Lever 的 hCaptcha 校验就是）会拒绝露出这一点的会话，哪怕验证码本身已经过了。`cdpStealth: true` 把它去掉：仓库里的 `playwright-core` 带着 rebrowser-patches 的改动（`patches/playwright-core@<version>.patch`，登记在 `pnpm-workspace.yaml` 的 `patchedDependencies`），打开后 Playwright 只在某次调用需要时才向 Chromium 要执行上下文的 id，取的是页面主世界（`REBROWSER_PATCHES_RUNTIME_FIX_MODE=addBinding`，由 `src/cdp-stealth.ts` 在启动前设好）。evaluate、定位器、点击、填写与输入、子框架、worker、文件输入、路由和 CDP 会话照常工作；审计和示教录制器的 CDP 会话也不碰 Runtime 域，并在每个文档提交后补加它们的 binding。代价：Playwright 收不到 `console` 和 `pageerror` 事件，所以 console 工具读不到页面的输出；`playwright-core` 没有补丁时，这个选项让启动失败。默认关闭，关闭就是原版 Playwright。升级 `playwright-core` 后要先重新对齐补丁（rebrowser-patches 每个 Playwright 版本发一份），这个选项才可信。
 
 ### 验证码
 
@@ -320,6 +323,7 @@ headless_browser_keepalive {"action":"remove","id":"k1"}
 | [`src/tabs.ts`](src/tabs.ts) | 已打开标签页的 id、活动标签页、加载和导航状态，以及标签页上限 |
 | [`src/tab-store.ts`](src/tab-store.ts) | 私有标签页元数据、保留规则与启动时的核对 |
 | [`src/stealth.ts`](src/stealth.ts) | 身份：启动设置、文档起始脚本，以及每页的 client hints 覆盖 |
+| [`src/cdp-stealth.ts`](src/cdp-stealth.ts) | `cdpStealth` 对打过补丁的 `playwright-core` 的开关：不发 `Runtime.enable` |
 | [`src/display.ts`](src/display.ts) | 在没有屏幕的 Linux 主机上，带窗口的浏览器画进去的 Xvfb 虚拟显示器 |
 | [`src/takeover.ts`](src/takeover.ts) | 持有者状态，以及 agent 动作被拒绝时的错误 |
 | [`src/input.ts`](src/input.ts) | 线路消息解码、CDP 命令映射、帧编码 |

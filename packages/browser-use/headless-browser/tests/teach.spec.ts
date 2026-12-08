@@ -134,6 +134,8 @@ describe('the tool call that reproduces an act', () => {
   it('starts the capture with its binding and timing', () => {
     expect(teachSource()).toContain(`"binding":"${TEACH_BINDING}"`)
     expect(teachSource()).toContain('"hoverDwellMs":350')
+    expect(teachSource()).not.toContain('"lateBinding"')
+    expect(teachSource(true)).toContain('"lateBinding":true')
   })
 })
 
