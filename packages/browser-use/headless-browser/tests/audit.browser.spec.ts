@@ -115,7 +115,7 @@ describe.skipIf(!AVAILABLE).each([false, true])('the audit recorder in a real pa
     const opened = await browser.open(`${base}/`)
     await browser.auditTab(opened.tab, audit)
     const page = await browser.page(opened.tab)
-    // The classic probe: a console argument whose `name` is read once more when the Runtime agent serializes it when it serializes the error.
+    // The classic probe: a console argument whose `name` is read once more when the Runtime agent serializes the error.
     const seen = await page.evaluate(async () => {
       let reads = 0
       const error = new Error('probe')
