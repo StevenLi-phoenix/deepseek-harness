@@ -86,7 +86,7 @@ describe.skipIf(!AVAILABLE)('a browser driven without Runtime.enable', () => {
     expect(await page.evaluate(async () => {
       let read = false
       const error = new Error('probe')
-      Object.defineProperty(error, 'stack', { get() { read = true; return '' } })
+      Object.defineProperty(error, 'name', { get() { read = true; return 'Error' } })
       console.debug(error)
       await new Promise((resolve) => { setTimeout(resolve, 100) })
       return read
