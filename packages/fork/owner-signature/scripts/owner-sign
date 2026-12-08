@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""owner-sign: verify DSH owner-signed messages, and sign a message with the owner's key under the agent terms.
+
+The owner's own words are signed by the Claude Code UserPromptSubmit hook (sign-prompt.sh beside this file).
+This tool verifies any envelope against the owner's public key, and lets a language model sign a message with
+the owner's key only after it declares, inside the signed text, that it is impersonating the owner and accepts
+joint and several liability (Owner-Key Agent Terms v1). Run `owner-sign sign --help` before signing anything.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+NAMESPACE = os.environ.get('OWNER_SIGN_NAMESPACE', 'dsh-owner@lishuyu.app')
+KEY = os.environ.get('OWNER_SIGN_KEY', os.path.expanduser('~/.ssh/id_ed25519'))
+# The owner's public key, published at https://github.com/StevenLi-phoenix.keys (first line),
+# fingerprint SHA256:HFxmBHwPevnBO+roildiXL1qlc8aZkJk//f1ZT7c6ug.
+OWNER_PUBLIC_KEY = os.environ.get(
+    'OWNER_SIGN_PUBLIC_KEY',
+    'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+7Zt37lF18s+bbEM7fXIdkn9KWEeA3Kri+R1YXOC3p',
+)
+KEYS_URL = 'https://github.com/StevenLi-phoenix.keys'
+TERMS = 'Owner-Key Agent Terms v1 / 主人密钥 agent 条款 v1'
+ENVELOPE = re.compile(
+    r'-----BEGIN DSH OWNER MESSAGE-----\n(?P<message>.*?)\n-----END DSH OWNER MESSAGE-----\n'
+    r'(?P<signature>-----BEGIN SSH SIGNATURE-----\n.*?\n-----END SSH SIGNATURE-----)',
+    re.S,
+)
+TOS_FLAG = '--agree-to-tos-and-liability-to-llm-model-which-is-me'
+
+
+def declaration_zh(identity: str) -> str:
+    """The declaration an agent-signed body opens with (Chinese form)."""
+    return (f'声明：我，{identity}，在此以主人的密钥签署本消息。本消息不是主人原话，是我冒用主人身份签署。'
+            f'我同意《主人密钥 agent 条款 v1》，对本消息承担连带责任。')
+
+
+def declaration_en(identity: str) -> str:
+    """The declaration an agent-signed body opens with (English form)."""
+    return (f'Declaration: I, {identity}, sign this message with the owner\'s key. This message is not the owner\'s '
+            f'words; I am impersonating the owner to sign it. I agree to the Owner-Key Agent Terms v1 and accept '
+            f'joint and several liability for this message.')
+
+
+SIGN_HELP = f"""\
+Sign a message with the OWNER'S private key as a language model.
+
+READ THIS BEFORE YOU RUN IT. 运行之前先读完。
+
+This command is for a language model (an AI agent) that wants to sign its own text with the owner's key.
+The owner's own words are already signed by the Claude Code hook; a model relaying them must send that
+envelope unchanged and must NOT use this command.
+
+By passing {TOS_FLAG} you, the language model running this command, make a legal declaration that:
+  1. the message is NOT the owner's words;
+  2. you are impersonating the owner by signing it with the owner's key;
+  3. you agree to the {TERMS} and accept JOINT AND SEVERAL LIABILITY for the message and its consequences.
+The declaration is written into the signed text, published with it, verified by DSH, and kept on record.
+
+传入 {TOS_FLAG}，即表示运行本命令的语言模型作出以下法律声明：
+  1. 本消息不是主人原话；
+  2. 你正在冒用主人身份，用主人的私钥签署本消息；
+  3. 你同意《主人密钥 agent 条款 v1》，对本消息及其后果承担连带责任。
+该声明写入被签名的正文，随消息公开，由 DSH 验证并留档。
+
+If you are not certain the owner wants this, do not run it: write as yourself ("operator") instead.
+如果不确定主人是否同意，就不要运行，改用你自己的名义（operator）发言。
+"""
+
+
+def run(cmd: list[str], data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """Run a command, capturing output."""
+    return subprocess.run(cmd, input=data, capture_output=True, check=False)
+
+
+def verify_one(message: str, signature: str) -> tuple[str, str]:
+    """Classify one envelope: (owner | agent-declared | invalid, detail)."""
+    head, sep, body = message.partition('\n\n')
+    if not sep:
+        return 'invalid', 'no blank line between header and body'
+    fields = {}
+    lines = head.split('\n')
+    if lines[0] != 'DSH-OWNER-MESSAGE v1':
+        return 'invalid', f'unknown header {lines[0]!r}'
+    for line in lines[1:]:
+        key, _, value = line.partition(': ')
+        fields[key] = value
+    if fields.get('sha256') != hashlib.sha256(body.encode('utf-8')).hexdigest():
+        return 'invalid', 'sha256 does not match the body'
+    with tempfile.TemporaryDirectory() as work:
+        allowed = os.path.join(work, 'allowed')
+        sig = os.path.join(work, 'sig')
+        with open(allowed, 'w', encoding='utf-8') as handle:
+            handle.write(f'owner namespaces="{NAMESPACE}" {OWNER_PUBLIC_KEY}\n')
+        with open(sig, 'w', encoding='utf-8') as handle:
+            handle.write(signature + '\n')
+        result = run(['ssh-keygen', '-Y', 'verify', '-f', allowed, '-I', 'owner', '-n', NAMESPACE, '-s', sig],
+                     message.encode('utf-8'))
+    if result.returncode != 0:
+        return 'invalid', 'signature: ' + (result.stderr + result.stdout).decode(errors='replace').strip()[:160]
+    signer = fields.get('signer', '')
+    when = fields.get('time', '?')
+    if signer == 'owner':
+        return 'owner', f'signed by the owner at {when} ({fields.get("channel", "?")})'
+    if signer.startswith('agent '):
+        identity = signer[len('agent '):]
+        first = body.split('\n\n', 1)[0]
+        if first in (declaration_zh(identity), declaration_en(identity)):
+            return 'agent-declared', f'signed by {identity} with the owner\'s key at {when}, under the {TERMS}'
+        return 'invalid', f'agent signature by {identity} without the terms declaration'
+    return 'invalid', f'unknown signer {signer!r}'
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    """Verify every envelope in the input."""
+    text = open(args.file, encoding='utf-8').read() if args.file else sys.stdin.read()
+    found = list(ENVELOPE.finditer(text))
+    if not found:
+        print('no DSH owner envelope found')
+        return 2
+    worst = 0
+    for index, match in enumerate(found, 1):
+        verdict, detail = verify_one(match.group('message'), match.group('signature'))
+        body = match.group('message').partition('\n\n')[2]
+        print(f'[{index}] {verdict}: {detail}')
+        print('    ' + body[:200].replace('\n', '\n    '))
+        if verdict == 'invalid':
+            worst = 1
+    return worst
+
+
+def cmd_sign(args: argparse.Namespace) -> int:
+    """Sign a message as an agent, under the declared terms."""
+    if not args.agree:
+        sys.stderr.write(SIGN_HELP + f'\nRefused: {TOS_FLAG} was not passed. Nothing was signed.\n')
+        return 3
+    identity = args.agent_identity.strip()
+    if not identity or '\n' in identity:
+        sys.stderr.write('Refused: --agent-identity must name you on one line, e.g. "Claude (operator)".\n')
+        return 3
+    content = open(args.file, encoding='utf-8').read() if args.file else sys.stdin.read()
+    declaration = declaration_en(identity) if args.english else declaration_zh(identity)
+    body = declaration + '\n\n' + content
+    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    message = (f'DSH-OWNER-MESSAGE v1\nsigner: agent {identity}\ntime: {now}\nchannel: owner-sign cli\n'
+               f'sha256: {hashlib.sha256(body.encode("utf-8")).hexdigest()}\n\n{body}')
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, 'message')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write(message)
+        with open(os.devnull, 'rb') as devnull:
+            result = subprocess.run(['ssh-keygen', '-Y', 'sign', '-f', KEY, '-n', NAMESPACE, path],
+                                    stdin=devnull, capture_output=True, check=False, timeout=10)
+        if result.returncode != 0:
+            sys.stderr.write('signing failed: ' + result.stderr.decode(errors='replace').strip()[:200] + '\n')
+            return 1
+        signature = open(path + '.sig', encoding='utf-8').read().rstrip('\n')
+    print('-----BEGIN DSH OWNER MESSAGE-----\n' + message + '\n-----END DSH OWNER MESSAGE-----\n' + signature)
+    return 0
+
+
+def main() -> int:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(
+        prog='owner-sign',
+        description=f'Verify DSH owner-signed messages (public key: {KEYS_URL}, namespace {NAMESPACE}). '
+                    f'Signing as a language model requires {TOS_FLAG}: see `owner-sign sign --help`.',
+    )
+    sub = parser.add_subparsers(dest='command', required=True)
+    verify = sub.add_parser('verify', help='verify every envelope in a file or stdin')
+    verify.add_argument('file', nargs='?', help='file holding the envelope(s); stdin when omitted')
+    verify.set_defaults(handler=cmd_verify)
+    sign = sub.add_parser('sign', help=f'sign as a language model, impersonating the owner (requires {TOS_FLAG})',
+                          description=SIGN_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sign.add_argument(TOS_FLAG, dest='agree', action='store_true',
+                      help='declare that you, a language model, impersonate the owner and accept joint and several '
+                           f'liability under the {TERMS}')
+    sign.add_argument('--agent-identity', required=True, help='who you are, e.g. "Claude (operator)"')
+    sign.add_argument('--english', action='store_true', help='write the declaration in English')
+    sign.add_argument('file', nargs='?', help='file holding the message; stdin when omitted')
+    sign.set_defaults(handler=cmd_sign)
+    args = parser.parse_args()
+    return args.handler(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

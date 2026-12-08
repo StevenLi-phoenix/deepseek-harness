@@ -1,0 +1,131 @@
+/** Envelope scanning and classification over fixtures signed with throwaway keys. */
+
+import { describe, expect, it } from 'vitest'
+import { scanEnvelopes } from '../src/envelope.ts'
+import { declarationEn, declarationZh } from '../src/terms.ts'
+import { OPTIONS, fixture } from './support.ts'
+
+const BODY = '把 deploy 推迟到明天。\n第二行 with "quotes" and 汉字。'
+const verdictOf = (name: string) => {
+  const verdicts = scanEnvelopes(fixture(name), OPTIONS)
+  expect(verdicts).toHaveLength(1)
+  return verdicts[0]!
+}
+
+describe('owner envelopes', () => {
+  it('classifies a verified owner envelope with its time, channel and exact body', () => {
+    expect(verdictOf('owner.txt')).toEqual({
+      class: 'owner', signer: 'owner', time: '2026-12-08T04:00:03Z', channel: 'claude-code session test-1', body: BODY, offset: 0,
+    })
+  })
+
+  it('reads a sha256-hashed signature the same way', () => {
+    expect(verdictOf('owner-sha256.txt')).toMatchObject({ class: 'owner', body: BODY })
+  })
+
+  it('reads an envelope without a channel header', () => {
+    expect(verdictOf('no-channel.txt')).toMatchObject({ class: 'owner', body: BODY })
+    expect(verdictOf('no-channel.txt')).not.toHaveProperty('channel')
+  })
+})
+
+describe('agent envelopes', () => {
+  it.each([['agent-zh.txt', declarationZh], ['agent-en.txt', declarationEn]])('%s is agent-declared with the declaration removed from the body', (name, declaration) => {
+    const verdict = verdictOf(name)
+    expect(verdict).toMatchObject({ class: 'agent-declared', signer: 'agent Claude (operator)', agent: 'Claude (operator)', body: BODY })
+    expect(fixture(name)).toContain(declaration('Claude (operator)'))
+  })
+
+  it('accepts a declaration with no content after it', () => {
+    expect(verdictOf('agent-declaration-only.txt')).toMatchObject({ class: 'agent-declared', body: '' })
+  })
+
+  it.each(['agent-no-declaration.txt', 'agent-late-declaration.txt', 'agent-other-identity.txt'])('%s is invalid: no declaration for the named identity opens the body', (name) => {
+    expect(verdictOf(name)).toMatchObject({ class: 'invalid', reason: 'agent-declaration', signer: 'agent Claude (operator)', body: '' })
+  })
+
+  it('refuses a declaration whose wording differs by one character', () => {
+    const text = fixture('agent-zh.txt').replace('在此以主人的密钥', '在此以主人的钥匙')
+    expect(scanEnvelopes(text, OPTIONS)[0]).toMatchObject({ class: 'invalid', reason: 'bad-signature' })
+  })
+})
+
+describe('invalid envelopes', () => {
+  it.each([
+    ['other-key.txt', 'signer-not-allowed'],
+    ['other-namespace.txt', 'namespace'],
+    ['bad-sha.txt', 'sha256'],
+    ['bad-time.txt', 'time'],
+    ['time-words.txt', 'time'],
+    ['unknown-signer.txt', 'unknown-signer'],
+    ['missing-time.txt', 'header'],
+    ['duplicate-header.txt', 'header'],
+    ['unreadable-header.txt', 'header'],
+    ['wrong-version.txt', 'header'],
+    ['no-blank-line.txt', 'header'],
+  ])('%s is invalid for %s, with no body and no claim exposed before the signature verifies', (name, reason) => {
+    const verdict = verdictOf(name)
+    expect(verdict).toMatchObject({ class: 'invalid', reason, body: '' })
+    expect(verdict.detail).toBeTruthy()
+    if (reason === 'signer-not-allowed' || reason === 'namespace') expect(verdict.signer).toBeUndefined()
+  })
+
+  it('changing any signed byte breaks the signature', () => {
+    for (const change of [['4:00:03Z', '4:00:04Z'], ['推迟', '提前'], ['signer: owner', 'signer: Owner']] as const) {
+      const text = fixture('owner.txt').replace(change[0], change[1])
+      expect(scanEnvelopes(text, OPTIONS)[0]).toMatchObject({ class: 'invalid', reason: 'bad-signature' })
+    }
+  })
+
+  it('does not accept the owner signer line written by an agent: the key still has to be the owner\'s', () => {
+    expect(verdictOf('other-key.txt').class).toBe('invalid')
+  })
+
+  it('reports a damaged signature armor and a non-SSHSIG blob', () => {
+    const text = fixture('owner.txt')
+    const armorBroken = text.replace(/U1NIU0lH[^\n]*/u, 'not*base64!')
+    expect(scanEnvelopes(armorBroken, OPTIONS)[0]).toMatchObject({ class: 'invalid', reason: 'malformed' })
+    const blobBroken = text.replace('U1NIU0lH', 'U1NIU0lI')
+    expect(scanEnvelopes(blobBroken, OPTIONS)[0]).toMatchObject({ class: 'invalid', reason: 'bad-signature-format' })
+  })
+
+  it('rethrows a failure that is not a signature problem', () => {
+    const options = { ...OPTIONS, allowedBlobs: { has: () => { throw new TypeError('boom') } } as unknown as ReadonlySet<string> }
+    expect(() => scanEnvelopes(fixture('owner.txt'), options)).toThrow('boom')
+  })
+})
+
+describe('finding envelopes in text', () => {
+  it('finds none in ordinary text, even text that quotes the owner', () => {
+    expect(scanEnvelopes('主人说：把 deploy 推迟到明天。', OPTIONS)).toEqual([])
+    expect(scanEnvelopes('', OPTIONS)).toEqual([])
+  })
+
+  it('finds every envelope in order, with its offset, among other text', () => {
+    const prefix = 'forwarded:\n'
+    const first = fixture('owner.txt')
+    const second = fixture('agent-en.txt')
+    const text = `${prefix}${first}\nand then\n${second}trailing`
+    const verdicts = scanEnvelopes(text, OPTIONS)
+    expect(verdicts.map(verdict => verdict.class)).toEqual(['owner', 'agent-declared'])
+    expect(verdicts.map(verdict => verdict.offset)).toEqual([prefix.length, text.indexOf('-----BEGIN DSH OWNER MESSAGE-----', prefix.length + 10)])
+  })
+
+  it('reports an envelope cut short and keeps scanning after it', () => {
+    const noEnd = '-----BEGIN DSH OWNER MESSAGE-----\nDSH-OWNER-MESSAGE v1\nsigner: owner\n'
+    const trailing = '-----BEGIN DSH OWNER MESSAGE----- extra\nx'
+    const noSignature = fixture('owner.txt').split('-----BEGIN SSH SIGNATURE-----')[0]!
+    const noSignatureEnd = fixture('owner.txt').replace('-----END SSH SIGNATURE-----', '')
+    const verdicts = scanEnvelopes(`${trailing}\n${noSignature}\n${fixture('owner.txt')}`, OPTIONS)
+    expect(verdicts.map(verdict => [verdict.class, verdict.reason])).toEqual([['invalid', 'malformed'], ['invalid', 'malformed'], ['owner', undefined]])
+    expect(verdicts[0]!.detail).toContain('follows the BEGIN line')
+    expect(verdicts[1]!.detail).toContain('no SSH SIGNATURE block')
+    expect(scanEnvelopes(noEnd, OPTIONS)[0]!.detail).toContain('no END DSH OWNER MESSAGE line')
+    expect(scanEnvelopes(noSignatureEnd, OPTIONS)[0]!.detail).toContain('no SSH SIGNATURE block')
+  })
+
+  it('reads a repeated envelope once per copy', () => {
+    const quoted = fixture('owner.txt')
+    expect(scanEnvelopes(`${quoted}${quoted}`, OPTIONS)).toHaveLength(2)
+  })
+})

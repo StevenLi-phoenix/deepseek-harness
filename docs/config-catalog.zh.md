@@ -4573,6 +4573,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
+<a id="deepseek-aidsh-owner-signature"></a>
+
+## `@deepseek-ai/dsh-owner-signature`
+
+- `inject`: `tools` · `agents`
+- `source`: [`packages/fork/owner-signature/src/index.ts:52`](../packages/fork/owner-signature/src/index.ts)
+
+```ts config-catalog
+/** Settings; every field is checked when the plugin loads. */
+export interface Config {
+  /** SSH public keys (`ssh-ed25519 <base64>`) whose signatures can make an envelope valid. */
+  allowedSigners: string[]
+  /** SSHSIG namespace a signature must be made for. */
+  namespace: string
+  /** Characters of an envelope's body the tool shows. */
+  previewChars: number
+  /** Envelopes the tool reports from one text; the rest are counted. */
+  maxEnvelopes: number
+  /** Longest text, in characters, the tool checks. */
+  maxTextChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-permission-presets -->
 <a id="deepseek-aidsh-permission-presets"></a>
 

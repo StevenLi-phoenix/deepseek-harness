@@ -126,6 +126,15 @@
     - id: reasoning-loop-guard
       name: '@deepseek-ai/dsh-reasoning-loop-guard'
 
+    # Owner message signatures for every Session: only an envelope signed with the owner's ed25519 SSH key (namespace
+    # `dsh-owner@lishuyu.app`, public key in the plugin's `allowedSigners`, nothing fetched at run time) or a message from the
+    # owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and relayed text are an operator's or a third
+    # party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
+    # declaration of the Owner-Key Agent Terms (packages/fork/owner-signature/TERMS.md) and is then `agent-declared`. Root row:
+    # the `owner_signature_verify` tool reaches every preset, and a standing rule joins each root Session once.
+    - id: owner-signature
+      name: '@deepseek-ai/dsh-owner-signature'
+
     # Notification rules learned from the owner's reactions (ctx.notifyLearning). Each answer the WeChat chat Session
     # sends in a turn the owner did not start (a reminder, a watch, a monitor, a note from the notification desk) is kept
     # with the owner's next turns for 12 hours; at 05:00 New York one model call reads them, and code learns a rule
