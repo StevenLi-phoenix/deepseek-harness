@@ -448,6 +448,7 @@ jobs:
           fork/deploy/container/check-upgrade.sh
           fork/deploy/container/check-health.sh
           fork/deploy/check-prune-builds.sh
+          fork/deploy/check-runtime-patches.sh
           fork/deploy/check-upstream-sync.sh
           fork/deploy/check-journal-gate.sh
           python3 -I fork/deploy/host-services/host-services.py check
