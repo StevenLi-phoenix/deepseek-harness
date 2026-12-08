@@ -22,10 +22,9 @@
   config:
     maxTabs: 8
     tabIdleMinutes: 10
-    # No Runtime.enable on pages (patched playwright-core, PR #57): Lever's post-submit check still refused the session
-    # after the IPC flooding and storage partitioning switches were restored (2026-12-08). Set false to return to
-    # stock Playwright; the page console is not captured while it is on.
-    cdpStealth: true
+    # Off: the image's playwright-core is not the patched build, so cdpStealth on stopped every browser launch
+    # (2026-12-08 10:04 UTC). Turn it on again only after the image ships the patched playwright-core (PR #57).
+    cdpStealth: false
     headless: false
     timezone: America/New_York
     chromiumSandbox: true
