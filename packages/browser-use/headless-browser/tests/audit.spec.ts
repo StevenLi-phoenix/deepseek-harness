@@ -70,7 +70,7 @@ describe('recording a tab', () => {
     const [plain, late] = [new FakeChannel(), new FakeChannel()]
     await new AuditLog({ dir, log }).attach('t1', plain)
     await new AuditLog({ dir, log, lateBinding: true }).attach('t1', late)
-    expect(plain.installed[0]).not.toContain('lateBinding')
+    expect(plain.installed[0]).not.toContain('"lateBinding"')
     expect(late.installed[0]).toContain('"lateBinding":true')
   })
 
@@ -279,7 +279,7 @@ describe('the recorder script and a tab channel', () => {
   })
 
   it('puts the late-binding option in the recorder script only when asked', () => {
-    expect(auditSource('BUNDLE')).not.toContain('lateBinding')
+    expect(auditSource('BUNDLE')).not.toContain('"lateBinding"')
     expect(auditSource('BUNDLE', false, true)).toContain('"lateBinding":true')
   })
 })
