@@ -82,7 +82,7 @@ describe.skipIf(!AVAILABLE)('a browser driven without Runtime.enable', () => {
     await browser.open(`${base}/`)
     const page = await browser.page()
     // The main world is the page's own: its variable, its worker, and the probe the Runtime agent answers.
-    expect(await page.evaluate(() => Reflect.get(window, 'secret'))).toBe(42)
+    expect(await page.evaluate(() => (window as Window & { secret?: number }).secret)).toBe(42)
     expect(await page.evaluate(async () => {
       let reads = 0
       const error = new Error('probe')
@@ -91,7 +91,7 @@ describe.skipIf(!AVAILABLE)('a browser driven without Runtime.enable', () => {
       await new Promise((resolve) => { setTimeout(resolve, 100) })
       return reads > 1
     })).toBe(false)
-    await expect.poll(async () => await page.workers()[0]?.evaluate(() => Reflect.get(self, 'value'))).toBe(7)
+    await expect.poll(async () => await page.workers()[0]?.evaluate(() => (self as Window & { value?: number }).value)).toBe(7)
     // Locators, fill, click, and a script run through the tool path.
     await browser.fill({ selector: '#name' }, 'Ada')
     expect(await page.locator('#name').inputValue()).toBe('Ada')
@@ -101,7 +101,7 @@ describe.skipIf(!AVAILABLE)('a browser driven without Runtime.enable', () => {
     expect(run.outcome).toMatchObject({ kind: 'value', text: '43' })
     // A frame, its own main world, and a click inside it.
     const frame = page.frames().find(candidate => candidate.url().endsWith('/frame'))
-    expect(await frame?.evaluate(() => Reflect.get(window, 'inFrame'))).toBe(1)
+    expect(await frame?.evaluate(() => (window as Window & { inFrame?: number }).inFrame)).toBe(1)
     await page.frameLocator('#f').locator('#fb').click()
     // A file input and a screenshot.
     const file = join(root, 'resume.txt')

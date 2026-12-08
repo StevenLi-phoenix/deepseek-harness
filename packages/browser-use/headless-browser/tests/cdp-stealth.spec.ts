@@ -32,7 +32,7 @@ describe('setCdpStealth', () => {
       expect(process.env[CDP_STEALTH_ENV]).toBe(CDP_STEALTH_MODE)
       await setCdpStealth(true)
     } finally {
-      if (saved === undefined) delete process.env[CDP_STEALTH_ENV]
+      if (saved === undefined) Reflect.deleteProperty(process.env, CDP_STEALTH_ENV)
       else process.env[CDP_STEALTH_ENV] = saved
     }
   })

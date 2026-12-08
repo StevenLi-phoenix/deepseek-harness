@@ -201,7 +201,9 @@ export function startAudit(options: AuditStartOptions): void {
  * @returns the script for the isolated world.
  */
 export function auditSource(bundle: string, recordTypedText = false, lateBinding = false): string {
-  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText, ...lateBinding ? { lateBinding } : {} }
+  const options: AuditStartOptions = {
+    binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText, ...lateBinding ? { lateBinding } : {},
+  }
   return `${bundle}\n;(${startAudit.toString()})(${JSON.stringify(options)});`
 }
 
@@ -338,7 +340,10 @@ export interface AuditLogOptions {
    * and records a field's value when it is committed otherwise; a {@link source} given here decides for itself.
    */
   readonly recordTypedText?: boolean
-  /** Start the shipped recorder before its binding exists ({@link AuditStartOptions.lateBinding}); a {@link source} given here decides for itself. */
+  /**
+   * Start the shipped recorder before its binding exists ({@link AuditStartOptions.lateBinding}); a {@link source} given
+   * here decides for itself.
+   */
   readonly lateBinding?: boolean
   /** The recorder script, read once on the first install; the shipped rrweb bundle and {@link startAudit} by default. */
   readonly source?: () => Promise<string>
@@ -481,7 +486,9 @@ export class AuditLog {
   constructor(options: AuditLogOptions) {
     this.#dir = options.dir
     this.#log = options.log
-    this.#source = options.source ?? (async () => auditSource(await readRecordBundle(), options.recordTypedText === true, options.lateBinding === true))
+    this.#source = options.source ?? (async () => {
+      return auditSource(await readRecordBundle(), options.recordTypedText === true, options.lateBinding === true)
+    })
     this.#maxStreamBytes = options.maxStreamBytes ?? MAX_STREAM_BYTES
     this.#retention = options.retention
     this.#others = options.others

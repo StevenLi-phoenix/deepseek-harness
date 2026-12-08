@@ -54,7 +54,7 @@ async function readInstalledBundle(): Promise<string> {
 export async function setCdpStealth(enabled: boolean, deps: CdpStealthDeps = {}): Promise<void> {
   const env = deps.env ?? process.env
   if (!enabled) {
-    delete env[CDP_STEALTH_ENV]
+    Reflect.deleteProperty(env, CDP_STEALTH_ENV)
     return
   }
   const bundle = await (deps.readBundle ?? readInstalledBundle)()
