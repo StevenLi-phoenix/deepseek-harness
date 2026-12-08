@@ -79,6 +79,45 @@ describe('the host a job-apply log names', () => {
   })
 })
 
+describe('Google Forms in the job browser', () => {
+  it.each([
+    'https://docs.google.com/forms/d/e/1FAIpQLSdAbC-123_x/viewform?usp=sf_link',
+    'https://docs.google.com/forms/d/e/1FAIpQLSdAbC-123_x/formResponse',
+    'https://docs.google.com/forms/u/0/d/e/1FAIpQLSdAbC-123_x/viewform',
+    'https://docs.google.com/forms/d/1FAIpQLSdAbC-123_x/viewform/',
+    'https://docs.google.com/static/forms/client/js/main.js',
+  ])('allows the published form page %s', (url) => { expect(deniedJobUrl(url)).toBe(false) })
+
+  it.each([
+    'https://docs.google.com/',
+    'https://docs.google.com/document/d/abc/edit',
+    'https://docs.google.com/spreadsheets/d/abc/edit',
+    'https://docs.google.com/forms/',
+    'https://docs.google.com/forms/u/0/',
+    'https://docs.google.com/forms/d/abc/edit',
+    'https://docs.google.com/forms/d/e/abc/viewform/extra',
+    'https://docs.google.com/forms/d/e/ab%63/viewform',
+    'https://docs.google.com/forms/d/e/abc/viewform/../../../document/d/x',
+    'https://docs.google.com/static/document/x.js',
+    'https://docs.google.com:8443/forms/d/e/abc/viewform',
+    'http://docs.google.com/forms/d/e/abc/viewform',
+    'https://drive.google.com/forms/d/e/abc/viewform',
+  ])('still refuses %s', (url) => { expect(deniedJobUrl(url)).toBe(true) })
+
+  it('follows a forms.gle short link to its form and refuses a redirect to the document root', async () => {
+    expect(deniedJobUrl('https://forms.gle/p9VNSQwPZmpxAvZ28')).toBe(false)
+    const fake = fakePage()
+    await protectJobPage(fake.page, fake.report)
+    const redirect = (requestId: string, location: string): Paused => ({
+      requestId, request: { url: 'https://forms.gle/p9VNSQwPZmpxAvZ28' }, resourceType: 'Document', frameId: 'main',
+      responseStatusCode: 302, responseHeaders: [{ name: 'Location', value: location }],
+    })
+    await fake.pause(redirect('r1', 'https://docs.google.com/forms/d/e/1FAIpQLSdAbC/viewform?usp=send_form'))
+    await fake.pause(redirect('r2', 'https://docs.google.com/document/d/abc/edit'))
+    expect(fake.sent.slice(4).map(([method]) => method)).toEqual(['Fetch.continueRequest', 'Fetch.failRequest'])
+  })
+})
+
 describe('a mail path behind a malformed escape', () => {
   it('compares the raw path when its escapes do not decode', () => {
     expect(deniedJobUrl('https://www.yahoo.com/mail/%E0%A4%A')).toBe(true)

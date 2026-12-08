@@ -2881,7 +2881,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:42`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:43`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -3012,6 +3012,12 @@ export interface Config {
    * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
    */
   maxTabs?: number
+  /**
+   * Milliseconds one navigation (open, back, forward, reload) may take before it fails; an open that misses it is
+   * tried once more. A slow employer site that loads on a second try needs more; a silent one holds its tab that long.
+   * @default 45000
+   */
+  navigationTimeoutMs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
   /**

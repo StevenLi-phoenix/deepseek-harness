@@ -668,6 +668,10 @@ describe('the job-apply browser scope', () => {
         return { owner, result: await operation() }
       },
       jobSnapshot: (owner: string, id: string) => owner === 'worker' && id === SNAPSHOT ? PNG : undefined,
+      jobSnapshotMiss: (_owner: string, id: string) => {
+        if (id.includes('dropped')) return 'evicted'
+        return id.startsWith('job-snapshot:') ? 'unknown' : 'malformed'
+      },
       open: async (...args: unknown[]) => { opened.push(args); return { url: 'https://jobs.example.test/1', tab: 't1', title: 'Posting' } },
       listTabs: async () => [],
       audited: [] as string[],
@@ -905,7 +909,10 @@ describe('the job-apply browser scope', () => {
       { type: 'image', attachment: image },
     ])
     expect(saved).toEqual([{ data: PNG, mediaType: 'image/png', name: 'job-snapshot.png' }])
-    await expect(call('read_image', { file_path: SNAPSHOT }, 'other')).rejects.toThrow('No retained browser snapshot with that identifier belongs to this Session. Pass the path headless_browser_snapshot returned')
+    await expect(call('read_image', { file_path: SNAPSHOT }, 'other')).rejects.toThrow('No retained browser snapshot with that identifier belongs to this Session. It may predate a browser restart')
+    await expect(call('read_image', { file_path: 'job-snapshot:dropped.png' })).rejects.toThrow('was dropped to make room: a Session keeps only its 16 newest snapshots')
+    await expect(call('read_image', { file_path: 'job-snapshot:dropped.png' })).rejects.toThrow('Take a new snapshot of the tab')
+    await expect(call('read_image', { file_path: '/tmp/page.png' })).rejects.toThrow('not a browser snapshot identifier')
   })
 
   it('needs the attachment service to show a snapshot', async () => {

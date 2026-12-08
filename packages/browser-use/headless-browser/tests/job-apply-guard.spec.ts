@@ -43,6 +43,8 @@ describe.each(['named', 'point'] as const)('job-apply guard for %s actions', (mo
     'Pay $25 application fee', 'Application fee', 'Purchase', 'Place order', 'Confirm your order',
     'Transfer money', 'Send money', 'Delete account', 'Close your account', 'Deactivate my account',
     'Revoke access', 'Unsubscribe', 'Submit & pay the fee', 'Authorize payment', 'Confirm account deletion',
+    'Pay', 'Pay now', 'Pay & Submit', 'Pay with card', 'Make a payment', 'Payment details', 'Pay the fee', 'Checkout', 'Secure checkout',
+    'Proceed to checkout', 'Paying online', 'Pay and submit', '支付',
   ])('refuses %s even when the shared rule would allow it', (name) => {
     const guard = new ActionGuard({ sensitivePolicy: 'job-apply', sensitiveActions: false, allowSensitive: () => true })
     expect(refusalOf(act(guard, mode, 'click', control(name), true))).toMatchObject({ rule: 'sensitive', name })
@@ -56,6 +58,19 @@ describe.each(['named', 'point'] as const)('job-apply guard for %s actions', (mo
       expect(act(guard, mode, action, control(name, { tag: 'input', value })).allowed).toBe(true)
     }
     expect(guard.log.list().every(event => event.kind === 'point')).toBe(true)
+  })
+
+  it('allows salary and compensation questions whose whole label is not a bare pay field', () => {
+    const guard = new ActionGuard({ sensitivePolicy: 'job-apply' })
+    for (const name of [
+      'What is your minimum desired pay range (by hour or salary) requirement per year?*', 'Pay range', 'Desired pay range',
+      'What is your hourly pay rate?', 'Pay rate expectations (USD per hour)', 'Salary expectations', 'Compensation requirements',
+      'Minimum pay by hour or salary', 'Do you need to be paid hourly?',
+    ]) {
+      for (const tag of ['input', 'textarea'] as const) {
+        expect(act(guard, mode, 'type', control(name, { tag })).allowed, name).toBe(true)
+      }
+    }
   })
 
   it('applies blocked labels on the type path as well as the click path', () => {

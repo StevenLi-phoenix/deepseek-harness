@@ -19,6 +19,7 @@ import { registerFormTools } from './form-tools.ts'
 import { registerInputTools } from './input-tools.ts'
 import { ActionGuard } from './guard.ts'
 import { deniedJobUrl, JobNavigationRefused, registrableDomain, safeHost } from './job-apply-network.ts'
+import type { SnapshotMiss } from './job-snapshots.ts'
 import type { HeadlessBrowserSession } from './session.ts'
 import type { TakeoverState } from './takeover.ts'
 import { IMAGE_SCHEMA, registerBrowserTools, registerTool } from './tools.ts'
@@ -81,6 +82,17 @@ function withRefusalHint<T>(result: T): T {
   const { error } = result
   if (typeof error !== 'string' || !error.startsWith('navigation_refused: ') || error.includes(REFUSED_HOST_HINT)) return result
   return { ...result, error: error + REFUSED_HOST_HINT }
+}
+
+/** What read_image answers when it finds no image, by why; every answer ends with the way forward: a new snapshot. */
+const SNAPSHOT_MISS_TEXT: Readonly<Record<SnapshotMiss, string>> = {
+  malformed: 'That is not a browser snapshot identifier. Pass the exact path headless_browser_snapshot returned (job-snapshot:<id>.png),'
+    + ' or take a new snapshot of the tab and read that one.',
+  evicted: 'That snapshot was dropped to make room: a Session keeps only its 16 newest snapshots, and all Sessions share a byte limit.'
+    + ' Take a new snapshot of the tab and read the path it returns right away.',
+  unknown: 'No retained browser snapshot with that identifier belongs to this Session. It may predate a browser restart or belong to'
+    + ' another Session. Pass the path headless_browser_snapshot returned (job-snapshot:<id>.png), or take a new snapshot of the'
+    + ' tab and read that one.',
 }
 
 /**
@@ -309,7 +321,7 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
   }
   ctx.tools.register(defineTool({
     name: 'read_image',
-    description: 'See an image captured by this Session’s headless_browser_snapshot, using the path it returned (job-snapshot:<id>.png). This Session\u2019s 16 newest snapshots stay readable. No file paths are opened.',
+    description: 'See an image captured by this Session’s headless_browser_snapshot, using the path it returned (job-snapshot:<id>.png). This Session\u2019s 16 newest snapshots stay readable (a snapshot dropped earlier needs a new headless_browser_snapshot). No file paths are opened.',
     parameters: { file_path: { type: 'string', required: true, description: 'The exact snapshot identifier returned to this Session.' } },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
@@ -326,8 +338,9 @@ export function mountJobApplyBrowser(ctx: Context, config: Config, restriction: 
       const owner = exec.agent?.session.id
       const data = disposed || owner === undefined ? undefined : bridge.browser.jobSnapshot(owner, args.file_path)
       if (data === undefined) {
-        throw new Error('No retained browser snapshot with that identifier belongs to this Session. Pass the path headless_browser_snapshot'
-          + ' returned (job-snapshot:<id>.png), or take a new snapshot of the tab and read that one.')
+        const miss = disposed || owner === undefined ? 'unknown' : bridge.browser.jobSnapshotMiss(owner, args.file_path)
+        ctx.logger.warn('headless-browser: read_image found no snapshot (%s) for a Session', miss)
+        throw new Error(SNAPSHOT_MISS_TEXT[miss])
       }
       const attachments = ctx.get('attachments')
       if (attachments === undefined) throw new Error('Snapshot viewing requires the attachment service.')
