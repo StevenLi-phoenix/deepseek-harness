@@ -25,7 +25,7 @@ patchedDependencies:
   mdast-util-gfm-autolink-literal@2.0.1: 7fa6fc7927128a45c3f148d31faf388806895e2de39c14a144200edbc1e7aaa0
   micromark-extension-gfm-autolink-literal@2.1.0: 906ae7c0cd1f69e7ee308a41bc0542e0085276ac7517e56e96f0ccaf5a89327d
   node-pty@1.2.0-beta.15: 9d30053266d0f39d3debe894c675867f6782da6bcadbc94a693b3cfb9eff8ed0
-  playwright-core@1.63.0-alpha-2026-08-31: d6b29f1af7f714bb048f4a32b02bf745fb0adb1cff999a02c75a60de98533668
+  playwright-core@1.63.0-alpha-2026-08-31: 568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4
 
 importers:
 
@@ -2806,7 +2806,7 @@ importers:
         version: 2.2.2
       playwright-core:
         specifier: 1.63.0-alpha-2026-08-31
-        version: 1.63.0-alpha-2026-08-31(patch_hash=d6b29f1af7f714bb048f4a32b02bf745fb0adb1cff999a02c75a60de98533668)
+        version: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
       rrweb-player:
         specifier: 2.2.2
         version: 2.2.2
@@ -37207,7 +37207,7 @@ snapshots:
   '@playwright/mcp@0.0.80':
     dependencies:
       playwright: 1.63.0-alpha-2026-08-31
-      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=d6b29f1af7f714bb048f4a32b02bf745fb0adb1cff999a02c75a60de98533668)
+      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
 
   '@preact/signals-core@1.14.4': {}
 
@@ -41817,7 +41817,7 @@ snapshots:
 
   playwright-core@1.61.1: {}
 
-  playwright-core@1.63.0-alpha-2026-08-31(patch_hash=d6b29f1af7f714bb048f4a32b02bf745fb0adb1cff999a02c75a60de98533668): {}
+  playwright-core@1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4): {}
 
   playwright@1.61.1:
     dependencies:
@@ -41827,7 +41827,7 @@ snapshots:
 
   playwright@1.63.0-alpha-2026-08-31:
     dependencies:
-      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=d6b29f1af7f714bb048f4a32b02bf745fb0adb1cff999a02c75a60de98533668)
+      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
 
   plist@3.1.0:
     dependencies:

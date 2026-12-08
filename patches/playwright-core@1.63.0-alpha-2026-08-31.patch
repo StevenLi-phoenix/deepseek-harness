@@ -1,5 +1,5 @@
 diff --git a/lib/coreBundle.js b/lib/coreBundle.js
-index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2a91e66ea 100644
+index a1f4354d8d199771fcb13fc544b318a823952ba9..07eebf525297f8c065c8f7c7ce7ce13a811f271c 100644
 --- a/lib/coreBundle.js
 +++ b/lib/coreBundle.js
 @@ -19448,6 +19448,29 @@ var init_utilityScriptSource = __esm({
@@ -142,7 +142,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          this._childFrames = /* @__PURE__ */ new Set();
          this._name = "";
          this._inflightRequests = /* @__PURE__ */ new Set();
-@@ -23644,14 +23710,61 @@ var init_frames = __esm({
+@@ -23644,14 +23710,63 @@ var init_frames = __esm({
        async frameElement(progress2) {
          return await progress2.race(this._page.delegate.getFrameElement(this));
        }
@@ -206,11 +206,13 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
 +          });
 +          this._rebrowserAcquiring.set(world, acquiring);
 +        }
-+        return this._rebrowserAcquiring.get(world).then(() => this.context(world, true));
++        // A navigation that committed while the id was being looked up dropped the context again, and no Runtime event will
++        // announce the next one: ask again instead of waiting for it.
++        return this._rebrowserAcquiring.get(world).then(() => this._contextData.get(world).context ? this.context(world, true) : this.context(world));
        }
        mainContext() {
          return this.context("main");
-@@ -23806,6 +23919,32 @@ var init_frames = __esm({
+@@ -23806,6 +23921,32 @@ var init_frames = __esm({
            const waitUntil = options.waitUntil === void 0 ? "load" : options.waitUntil;
            progress2.log(`setting frame content, waiting until "${waitUntil}"`);
            const context = await progress2.race(this.utilityContext());
@@ -243,7 +245,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
            const tagPromise = new ManualPromise();
            this._page.frameManager._consoleMessageTags.set(tag, () => {
              this._onClearLifecycle();
-@@ -34867,7 +35006,7 @@ var init_chromiumSwitches = __esm({
+@@ -34867,7 +35008,7 @@ var init_chromiumSwitches = __esm({
  });
  
  // packages/playwright-core/src/server/chromium/crConnection.ts
@@ -252,7 +254,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
  var init_crConnection = __esm({
    "packages/playwright-core/src/server/chromium/crConnection.ts"() {
      "use strict";
-@@ -34930,6 +35069,8 @@ var init_crConnection = __esm({
+@@ -34930,6 +35071,8 @@ var init_crConnection = __esm({
          return new CDPSession(this.rootSession, sessionId);
        }
      };
@@ -261,7 +263,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
      CRSession = class _CRSession extends SdkObject {
        constructor(connection, parentSession, sessionId, eventListener) {
          super(connection, "cr-session");
-@@ -35005,6 +35146,136 @@ var init_crConnection = __esm({
+@@ -35005,6 +35148,136 @@ var init_crConnection = __esm({
          }
          this._callbacks.clear();
        }
@@ -398,7 +400,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
      };
      CDPSession = class _CDPSession extends SdkObject {
        constructor(parentSession, sessionId) {
-@@ -37246,7 +37517,7 @@ var init_crPage = __esm({
+@@ -37246,7 +37519,7 @@ var init_crPage = __esm({
          this._coverage = new CRCoverage(client);
          this._browserContext = browserContext;
          this._page = new Page(this, browserContext);
@@ -407,7 +409,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          this._networkManager = new CRNetworkManager(this._page, null);
          this.updateOffline();
          this.updateExtraHTTPHeaders();
-@@ -37591,7 +37862,8 @@ var init_crPage = __esm({
+@@ -37591,7 +37864,8 @@ var init_crPage = __esm({
            }),
            this._client.send("Log.enable", {}),
            lifecycleEventsEnabled = this._client.send("Page.setLifecycleEventsEnabled", { enabled: true }),
@@ -417,7 +419,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
            this._client.send("Page.addScriptToEvaluateOnNewDocument", {
              source: "",
              worldName: this._crPage.utilityWorldName
-@@ -37794,6 +38066,8 @@ var init_crPage = __esm({
+@@ -37794,6 +38068,8 @@ var init_crPage = __esm({
          }
          const url3 = event.targetInfo.url;
          const worker = new Worker(this._page, url3);
@@ -426,7 +428,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          this._page.addWorker(event.sessionId, worker);
          this._workerSessions.set(event.sessionId, session2);
          session2.once("Runtime.executionContextCreated", async (event2) => {
-@@ -37803,7 +38077,9 @@ var init_crPage = __esm({
+@@ -37803,7 +38079,9 @@ var init_crPage = __esm({
            session2.on("Inspector.workerScriptLoaded", () => worker.workerScriptLoaded());
          else
            worker.workerScriptLoaded();
@@ -437,7 +439,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          this._crPage._networkManager.addSession(session2, this._page.frameManager.frame(event.targetInfo.parentFrameId ?? this._targetId) ?? void 0).catch(() => {
          });
          session2._sendMayFail("Runtime.runIfWaitingForDebugger");
-@@ -37858,7 +38134,18 @@ var init_crPage = __esm({
+@@ -37858,7 +38136,18 @@ var init_crPage = __esm({
        async _onBindingCalled(event) {
          const pageOrError = await this._crPage._page.waitForInitializedOrError();
          if (!(pageOrError instanceof Error)) {
@@ -457,7 +459,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
            if (context)
              await this._page.onBindingCalled(event.payload, context);
          }
-@@ -38165,6 +38452,8 @@ var init_crServiceWorker = __esm({
+@@ -38165,6 +38454,8 @@ var init_crServiceWorker = __esm({
        constructor(browserContext, session2, url3) {
          super(browserContext, url3);
          this._session = session2;
@@ -466,7 +468,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          this.browserContext = browserContext;
          if (!process.env.PLAYWRIGHT_DISABLE_SERVICE_WORKER_NETWORK)
            this._networkManager = new CRNetworkManager(null, this);
-@@ -38197,8 +38486,9 @@ var init_crServiceWorker = __esm({
+@@ -38197,8 +38488,9 @@ var init_crServiceWorker = __esm({
            const message = new ConsoleMessage(null, this, event.type, void 0, args, stackTraceToLocation(event.stackTrace), event.timestamp);
            this.browserContext.emit(BrowserContext.Events.Console, message);
          });
@@ -478,7 +480,7 @@ index a1f4354d8d199771fcb13fc544b318a823952ba9..1c333eabcb2978e5f7133d5e4cd1f2b2
          session2.send("Runtime.runIfWaitingForDebugger").catch((e) => {
          });
          session2.on("Inspector.targetReloadedAfterCrash", () => {
-@@ -42845,7 +43135,11 @@ var init_crDevTools = __esm({
+@@ -42845,7 +43137,11 @@ var init_crDevTools = __esm({
            }).catch((e) => null);
          });
          Promise.all([
