@@ -219,7 +219,7 @@ export function probeElement(element: Element): ElementFacts {
   const isSet = (value: string | undefined): boolean => value !== undefined && value !== '' && value !== 'none'
   const formsFixedBlock = (style: CSSStyleDeclaration): boolean =>
     isSet(style.transform) || isSet(style.perspective) || isSet(style.filter)
-    || /\b(?:paint|layout|strict|content)\b/u.test(style.contain ?? '')
+    || /\b(?:paint|layout|strict|content)\b/u.test(style.contain)
     || /\b(?:transform|perspective|filter)\b/u.test(style.willChange)
   for (const node of chain) {
     const style = view.getComputedStyle(node)
