@@ -202,7 +202,11 @@ export function startAudit(options: AuditStartOptions): void {
  */
 export function auditSource(bundle: string, recordTypedText = false, lateBinding = false): string {
   const options: AuditStartOptions = {
-    binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText, ...lateBinding ? { lateBinding } : {},
+    binding: AUDIT_BINDING,
+    flushMs: AUDIT_FLUSH.ms,
+    flushEvents: AUDIT_FLUSH.events,
+    recordTypedText,
+    ...lateBinding ? { lateBinding } : {},
   }
   return `${bundle}\n;(${startAudit.toString()})(${JSON.stringify(options)});`
 }
