@@ -97,7 +97,7 @@ describe('the stealth identity', () => {
     expect(stealthLaunch({ identity: true })).toEqual({
       channel: STEALTH_CHANNEL,
       args: [...STEALTH_LAUNCH_ARGS],
-      ignoreDefaultArgs: ['--disable-field-trial-config'],
+      ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection'],
       userAgent: stealthIdentity().userAgent,
       locale: 'en-US',
       timezoneId: stealthIdentity().timeZone,
@@ -112,6 +112,10 @@ describe('the stealth identity', () => {
     })
     expect(STEALTH_LAUNCH_ARGS).toContain('--disable-blink-features=AutomationControlled')
     expect(STEALTH_LAUNCH_ARGS).toContain('--lang=en-US')
+    // A person's Chrome keeps third-party storage partitioning; the replacement feature list leaves it on.
+    const features = STEALTH_LAUNCH_ARGS.find(arg => arg.startsWith('--disable-features='))
+    expect(features).toBeDefined()
+    expect(features).not.toContain('ThirdPartyStoragePartitioning')
     // The sandbox is the chromiumSandbox setting's, so the identity never turns it off.
     expect(STEALTH_LAUNCH_ARGS).not.toContain('--no-sandbox')
     expect(STEALTH_CHANNEL).toBe('chromium')

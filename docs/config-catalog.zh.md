@@ -2916,7 +2916,8 @@ export interface Config {
   timezone?: string
   /**
    * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
-   * `--disable-field-trial-config` left out, and the locale and time zone set; a headless browser on macOS also
+   * `--disable-field-trial-config` and `--disable-ipc-flooding-protection` left out, third-party storage partitioning
+   * kept, and the locale and time zone set; a headless browser on macOS also
    * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
    * keep Playwright's launch as it is.
    * @default true

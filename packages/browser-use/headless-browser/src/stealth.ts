@@ -60,6 +60,12 @@ const STEALTH_USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Appl
 export const STEALTH_LAUNCH_ARGS: readonly string[] = [
   '--disable-blink-features=AutomationControlled',
   '--lang=en-US',
+  // Playwright's own `--disable-features` list without ThirdPartyStoragePartitioning, which a person's Chrome keeps
+  // on; Chromium takes the last `--disable-features`, so this one replaces Playwright's. With it, the bot-detector
+  // page (bot-detector.rebrowser.net) stopped reporting storagePartitioning (measured in the container, 2026-12-08).
+  '--disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,'
+    + 'GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,BlockOriginHeaderModificationOnRedirect,'
+    + 'Translate,AutoDeElevate,OptimizationHints,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion',
 ]
 
 /**
@@ -71,8 +77,10 @@ export const STEALTH_CHANNEL = 'chromium'
 /**
  * Playwright default switches the launch leaves out. `--disable-field-trial-config` runs Chromium without the
  * field-trial configuration every Chrome build ships with; Turnstile failed every ticked checkbox until it was dropped.
+ * `--disable-ipc-flooding-protection` turns off a protection a person's Chrome keeps, which the bot-detector page
+ * reports as ipcFloodingProtection (measured in the container, 2026-12-08).
  */
-export const STEALTH_IGNORED_DEFAULT_ARGS: readonly string[] = ['--disable-field-trial-config']
+export const STEALTH_IGNORED_DEFAULT_ARGS: readonly string[] = ['--disable-field-trial-config', '--disable-ipc-flooding-protection']
 
 /**
  * Whether the reported macOS identity applies: only to a headless browser on macOS, the host whose identity it is. A
