@@ -2922,6 +2922,16 @@ export interface Config {
    */
   stealth: boolean
   /**
+   * Drive the browser without `Runtime.enable`, which a page (and a captcha vendor's verification) can detect as a CDP
+   * client attached to it. The repo's patched `playwright-core` (rebrowser-patches, `addBinding` mode) fetches execution
+   * contexts on demand instead, so evaluate, locators, frames, workers, uploads, routing, and CDP sessions work as
+   * before, and the audit and teach recorders leave the Runtime domain off too. The cost: Playwright hears no
+   * `console` or `pageerror` events, so the console tool shows nothing from the page. Off, the browser launches as
+   * stock Playwright does; on needs the patched build and fails the launch without it. See `src/cdp-stealth.ts`.
+   * @default false
+   */
+  cdpStealth?: boolean
+  /**
    * Run Chromium with its own sandbox: the launch passes Playwright's `chromiumSandbox: true`, so `--no-sandbox` is
    * not on the command line. The host must let an unprivileged process create user namespaces (a Linux container
    * needs a seccomp profile that allows `clone`, `unshare`, and `chroot`); otherwise Chromium does not start. Off,
