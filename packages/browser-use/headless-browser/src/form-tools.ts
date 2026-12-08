@@ -334,10 +334,12 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
         const host = credentialHost(await deps.browser.fieldUrl(parsed.request, args.tab))
         const record = await credentials.find(host, args.username, args.label)
         const value = field === 'password' ? record.password : record.username
-        const outcome = await deps.browser.fillSecret(parsed.request, value, field, record.host, args.tab)
+        // The host the lookup was made for: the record's own, or with a label another host of its site, and the write
+        // refuses a field that has left it since.
+        const outcome = await deps.browser.fillSecret(parsed.request, value, field, host, args.tab)
         const wrote = [outcome.target?.ref ?? describeTarget(parsed.request)]
         if (field === 'password' && args.confirmSelector !== undefined) {
-          await deps.browser.fillSecret({ selector: args.confirmSelector }, value, 'password', record.host, args.tab)
+          await deps.browser.fillSecret({ selector: args.confirmSelector }, value, 'password', host, args.tab)
           wrote.push(args.confirmSelector)
         }
         if (field === 'password') await credentials.touch(record.id)

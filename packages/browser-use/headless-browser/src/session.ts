@@ -3165,7 +3165,7 @@ export class HeadlessBrowserSession {
    * @param request - the selector or accessibility id of the field; a point is refused.
    * @param secret - the value to write.
    * @param field - `password` requires a password input; `username` any editable field.
-   * @param host - the host the credential belongs to.
+   * @param host - the host the credential was looked up for: its own, or another host of its site it was found on by label.
    * @param tabId - tab id, or nothing for the active tab.
    * @returns the page URL and the element written.
    * @throws SecretFieldError - when the target is a point, the page left the host, or a password target is not a password input.

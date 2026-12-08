@@ -169,6 +169,18 @@ describe('headless_browser_credential', () => {
     expect(saved.lastUsedAt).toBeDefined()
   })
 
+  it('writes a labelled account saved on a careers host into the sign-in host of the same site', async () => {
+    // iCIMS: created on careers-skanska.icims.com, signed in at login.icims.com.
+    const bench = setup()
+    bench.page.url = 'https://careers-skanska.icims.com/jobs/10788/login'
+    await bench.call('headless_browser_credential', { action: 'create', selector: '#password', username: 'cv@example.com', label: 'Skanska' })
+    bench.written.length = 0
+    bench.page.url = 'https://login.icims.com/u/login/password'
+    await bench.call('headless_browser_credential', { action: 'fill', selector: '#password', label: 'Skanska', confirmSelector: '#again' })
+    const saved = await bench.vault.find('careers-skanska.icims.com')
+    expect(bench.written.map(write => [write.host, write.secret === saved.password])).toEqual([['login.icims.com', true], ['login.icims.com', true]])
+  })
+
   it('reports no saved account on another host instead of writing anything', async () => {
     const bench = setup()
     await bench.call('headless_browser_credential', { action: 'create', selector: '#password', username: 'cv@example.com' })

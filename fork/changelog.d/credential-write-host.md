@@ -1,0 +1,2 @@
+### Fixed
+- A labelled `headless_browser_credential` fill writes the account it found on another host of the same site (2026-12-08): the lookup already resolved iCIMS's `careers-skanska.icims.com` account on `login.icims.com`, but the write still required the field to be on the account's saved host and refused ("a saved credential is only written on its own host"). The write now checks the host the lookup was made for, so a page that navigates away between lookup and fill is still refused.
