@@ -81,6 +81,7 @@ async function boot(cdpStealth: boolean): Promise<App> {
     contentType: 'text/html',
     body: route.request().url().endsWith('tiles.html') ? TILES : WRAPPER,
   }))
+  await context.route('https://plain.example/**', route => route.fulfill({ contentType: 'text/html', body: '<title>plain</title><body>plain' }))
   await context.route('https://*.widget.example/**', route => route.fulfill({ contentType: 'text/html', body: '<title>widget</title><body>widget' }))
   const app: App = {
     browser,
@@ -129,7 +130,7 @@ describe.skipIf(!AVAILABLE).each([false, true])('a CAPTCHA with a frame inside i
 
   it('evaluates in a frame of another site the moment it is attached, before its own session is', async () => {
     const app = await boot(cdpStealth)
-    await app.browser.open('https://careers.example/login')
+    await app.browser.open('https://plain.example/')
     const page = await app.browser.page()
     const answers: Promise<string>[] = []
     page.on('frameattached', (frame) => {
