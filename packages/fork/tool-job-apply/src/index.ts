@@ -171,7 +171,8 @@ const INBOX = new Set([
   'headless_browser_read_page', 'headless_browser_find', 'headless_browser_click', 'headless_browser_scroll', 'headless_browser_wait',
   'headless_browser_close',
 ])
-const LEAD = new Set([...COMMON, ...DELEGATION])
+// The lead verifies the owner envelopes the operator relays (owner-signature, listed in the job-lead preset).
+const LEAD = new Set([...COMMON, ...DELEGATION, 'owner_signature_verify'])
 
 function makeRunner(root: string, commandPath: string): CommandRunner {
   return async (file, args, signal) => {

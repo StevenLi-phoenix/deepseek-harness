@@ -141,6 +141,22 @@ describe('job tool roster', () => {
     expect(shell).not.toHaveBeenCalled()
   })
 
+  it('lets the lead verify relayed owner envelopes, and only the lead', async () => {
+    const ran = vi.fn(async () => 'ran')
+    for (const mode of ['lead', 'apply', 'inbox'] as const) {
+      const { call } = await mount(async (scope) => {
+        await scope.plugin(JobTools, { root, mode })
+        scope.tools.register(defineTool({
+          name: 'owner_signature_verify', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
+        }))
+      })
+      const result = await call('owner_signature_verify', {})
+      if (mode === 'lead') expect(result).not.toMatchObject({ isError: true })
+      else expect(result).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
+    }
+    expect(ran).toHaveBeenCalledTimes(1)
+  })
+
   it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
