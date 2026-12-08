@@ -31,6 +31,7 @@ RUN pnpm run release:pack --family vendor --out /dist/vendor \
 RUN fork/deploy/install-app.sh /dist /opt/dsh/app \
  && fork/deploy/install-fork-files.sh /src /opt/dsh/app \
  && fork/deploy/check-setup-profile.sh /opt/dsh/app \
+ && node fork/deploy/apply-runtime-patches.mjs --check /opt/dsh/app \
  && fork/deploy/container/check-migrate-home.sh
 # The deployment layer of this host (fork/deploy/container/linux-overrides.mjs): the shipped composition's rows that
 # linux-overrides.yml changes, with its keys merged in; then the same composition with the layer must carry every value.
