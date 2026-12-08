@@ -247,7 +247,7 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
       confirmSelector: { type: 'string', description: 'The "confirm password" field, which receives the same password (create, and fill with field password).' },
       field: { type: 'string', enum: ['password', 'username'], description: 'fill only: which half of the account to write; password when omitted.' },
       username: { type: 'string', description: 'create: the login name (usually the e-mail address) of the new account; fill: which account, when the host has several.' },
-      label: { type: 'string', description: 'create: a short label for the owner, such as the company name; on a sign-in host several employers share (UKG\'s signin-us.ultipro.com) it keeps one account per employer. fill: which account, when one username has several on the host.' },
+      label: { type: 'string', description: 'create: a short label for the owner, such as the company name; on a sign-in host several employers share (UKG\'s signin-us.ultipro.com) it keeps one account per employer. fill: which account, when one username has several on the host; it also finds the account saved on another host of the same site (an employer\'s careers host, signed in on the ATS\'s shared login host).' },
       length: { type: 'integer', description: `create only: password length, ${String(MIN_PASSWORD_LENGTH)} through ${String(MAX_PASSWORD_LENGTH)}; ${String(DEFAULT_PASSWORD_LENGTH)} when omitted. Use the site's stated maximum when it has one.` },
       symbols: { type: 'boolean', description: 'create only: include symbols; false when the site accepts only letters and digits.' },
       replace: { type: 'boolean', description: 'create only: replace the saved password of this host and username — only on the site\'s own reset or new-password form.' },
@@ -334,10 +334,12 @@ export function registerFormTools(ctx: Context, deps: FormToolDeps, register = r
         const host = credentialHost(await deps.browser.fieldUrl(parsed.request, args.tab))
         const record = await credentials.find(host, args.username, args.label)
         const value = field === 'password' ? record.password : record.username
-        const outcome = await deps.browser.fillSecret(parsed.request, value, field, record.host, args.tab)
+        // The host the lookup was made for: the record's own, or with a label another host of its site, and the write
+        // refuses a field that has left it since.
+        const outcome = await deps.browser.fillSecret(parsed.request, value, field, host, args.tab)
         const wrote = [outcome.target?.ref ?? describeTarget(parsed.request)]
         if (field === 'password' && args.confirmSelector !== undefined) {
-          await deps.browser.fillSecret({ selector: args.confirmSelector }, value, 'password', record.host, args.tab)
+          await deps.browser.fillSecret({ selector: args.confirmSelector }, value, 'password', host, args.tab)
           wrote.push(args.confirmSelector)
         }
         if (field === 'password') await credentials.touch(record.id)

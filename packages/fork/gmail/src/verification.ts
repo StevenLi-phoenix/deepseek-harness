@@ -7,6 +7,8 @@ import { bodyText, header, htmlBodyText, trimQuoted, type GmailMessage, type Gma
 export interface VerificationLookup {
   /** Only mail addressed to this address (Gmail's `to:`); every message in the window when undefined. */
   readonly recipient?: string
+  /** Words every message must contain (Gmail's full-text search), such as the employer's or site's name; none when undefined. */
+  readonly words?: string
   readonly after: number
   readonly before: number
   readonly signal: AbortSignal
@@ -47,6 +49,8 @@ const VERIFY = new RegExp([
 const RESET = /\b(?:reset(?:ting)?(?: (?:your|the))? password|password (?:reset|activation)|forgot(?: your)? password)\b/iu
 const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/iu
 const SHOWN_CHARS = 200
+/** One to five words of letters, digits, dots, ampersands, apostrophes and hyphens, spaces between, at most 80 characters. */
+const WORDS = /^(?=.{1,80}$)[\p{L}\p{N}.&'-]+(?: +[\p{L}\p{N}.&'-]+){0,4}$/u
 
 /** Header text as one short line without control characters. */
 function shown(value: string): string {
@@ -276,10 +280,14 @@ export async function readVerificationMail(
 ): Promise<VerificationMailbox> {
   const { recipient } = lookup
   if (recipient !== undefined && !ADDRESS.test(recipient)) throw new GmailError('invalid', 'invalid verification recipient')
+  const { words } = lookup
+  if (words !== undefined && !WORDS.test(words)) throw new GmailError('invalid', 'invalid verification words')
   // Gmail documents epoch seconds; querying from one second earlier keeps the inclusive local boundary. in:anywhere adds
   // spam and trash, where Gmail files some ATS mail.
   const to = recipient === undefined ? '' : `to:${recipient} `
-  const page = await api.listMessages(`${to}after:${Math.floor(lookup.after / 1000) - 1} in:anywhere -in:sent -in:drafts`, limit, lookup.signal)
+  // Each word is quoted, so a word is never read as a Gmail operator.
+  const needed = words === undefined ? '' : words.trim().split(/\s+/u).map(word => `"${word}" `).join('')
+  const page = await api.listMessages(`${to}${needed}after:${Math.floor(lookup.after / 1000) - 1} in:anywhere -in:sent -in:drafts`, limit, lookup.signal)
   const ids = [...new Set((page.messages ?? []).map(({ id }) => id))].slice(0, limit)
   const mails = await Promise.all(ids.map(async (id): Promise<VerificationMail[]> => {
     const full = await api.verificationMessage(id, lookup.signal)

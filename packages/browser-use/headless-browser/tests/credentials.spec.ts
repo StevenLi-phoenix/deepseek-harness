@@ -106,6 +106,18 @@ describe('CredentialVault', () => {
     await expect(vault.find('acme.wd5.myworkdayjobs.com', 'third@example.com')).rejects.toThrow(/saved login names/u)
   })
 
+  it('finds a labelled account saved on another host of the same site, and only by its label', async () => {
+    // iCIMS: the account is made on careers-skanska.icims.com and signs in at login.icims.com.
+    const { vault } = vaultAt()
+    const skanska = await vault.create({ host: 'careers-skanska.icims.com', username: 'cv+skanska@example.com', label: 'Skanska' })
+    await vault.create({ host: 'careers-uhs.icims.com', username: 'cv@example.com', label: 'UHS' })
+    expect((await vault.find('https://login.icims.com/u/login', undefined, 'skanska')).id).toBe(skanska.id)
+    await expect(vault.find('login.icims.com')).rejects.toThrow(/no saved password for login\.icims\.com; an account saved on another host/u)
+    await expect(vault.find('login.icims.com', undefined, 'Kiewit')).rejects.toThrow(/no saved password for login\.icims\.com/u)
+    await expect(vault.find('login.example.org', undefined, 'Skanska')).rejects.toThrow(/no saved password for login\.example\.org/u)
+    await expect(vault.find('localhost', undefined, 'Skanska')).rejects.toThrow(/no saved password for localhost/u)
+  })
+
   it('keeps one account per employer label on a sign-in host employers share, and finds it by label', async () => {
     // UKG: every employer's applicants sign in at signin-us.ultipro.com with their own password per organisation.
     const { vault } = vaultAt()

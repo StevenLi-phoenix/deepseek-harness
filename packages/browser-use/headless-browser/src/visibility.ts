@@ -210,8 +210,31 @@ export function probeElement(element: Element): ElementFacts {
   let clipTop = Number.NEGATIVE_INFINITY
   let clipRight = Number.POSITIVE_INFINITY
   let clipBottom = Number.POSITIVE_INFINITY
+  // Overflow clips an absolutely positioned box only on its containing block and that block's own clipping ancestors,
+  // and a fixed box only below a transformed (or filtered, contained) ancestor: iCIMS draws its country dropdown at
+  // position:absolute inside a field row whose overflow:hidden would otherwise cut every option to nothing (Skanska's
+  // AddressCountry scored viewport=0, clipping=0 while the list was open on screen).
+  let escapes: 'none' | 'absolute' | 'fixed' = 'none'
+  // jsdom reports properties it does not implement as undefined.
+  const isSet = (value: string | undefined): boolean => value !== undefined && value !== '' && value !== 'none'
+  const formsFixedBlock = (style: CSSStyleDeclaration): boolean =>
+    isSet(style.transform) || isSet(style.perspective) || isSet(style.filter)
+    || /\b(?:paint|layout|strict|content)\b/u.test(style.contain)
+    || /\b(?:transform|perspective|filter)\b/u.test(style.willChange)
   for (const node of chain) {
     const style = view.getComputedStyle(node)
+    const position = style.position
+    // Whether this node lies on the chain of containing blocks the element is laid out against.
+    const contains = node === element
+      || escapes === 'none'
+      || (escapes === 'absolute' && ((position !== '' && position !== 'static') || formsFixedBlock(style)))
+      || (escapes === 'fixed' && formsFixedBlock(style))
+    // The node's own position decides what its ancestors may clip, so it applies after its own overflow is weighed.
+    if (contains) {
+      if (position === 'fixed') escapes = 'fixed'
+      else if (position === 'absolute') escapes = 'absolute'
+      else escapes = 'none'
+    }
     if (style.display === 'none') hiddenByDisplay = true
     if (node.getAttribute('aria-hidden') === 'true') ariaHidden = true
     const nodeOpacity = Number.parseFloat(style.opacity)
@@ -225,7 +248,7 @@ export function probeElement(element: Element): ElementFacts {
     // the target to nothing (SuccessFactors draws its sign-in dialog inside
     // `<div class="modal">` at display:inline with overflow:auto).
     const clipsNothing = style.display === 'inline' || style.display === 'contents'
-    if ((!clipsX && !clipsY) || clipsNothing || node === element || node === doc.documentElement || node === doc.body) continue
+    if ((!clipsX && !clipsY) || clipsNothing || !contains || node === element || node === doc.documentElement || node === doc.body) continue
     const box = node.getBoundingClientRect()
     if (clipsX) {
       clipLeft = Math.max(clipLeft, box.left + node.clientLeft)

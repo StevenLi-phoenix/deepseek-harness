@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Owner message signatures",
+    "description": "Only a message signed with the owner's key counts as the owner's own words; an agent that signs with it must declare so."
+  }
+}

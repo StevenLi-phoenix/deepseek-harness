@@ -56,6 +56,7 @@ done
 /usr/bin/grep -q "^- id: content-guard$" "$WORK/fresh.yml" || fail "composition lacks content-guard"
 /usr/bin/grep -q "^- id: content-guard-settings$" "$WORK/fresh.yml" || fail "composition lacks the content-guard settings route"
 /usr/bin/grep -q "^- id: time-gap$" "$WORK/fresh.yml" || fail "composition lacks time-gap"
+/usr/bin/grep -q "^- id: owner-signature$" "$WORK/fresh.yml" || fail "composition lacks owner-signature"
 /usr/bin/grep -q "^- id: courses$" "$WORK/fresh.yml" || fail "composition lacks courses"
 /usr/bin/grep -q "^- id: courses-settings$" "$WORK/fresh.yml" || fail "composition lacks courses-settings"
 /usr/bin/grep -q "^- id: gmail$" "$WORK/fresh.yml" || fail "composition lacks gmail"

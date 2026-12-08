@@ -9,7 +9,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isComboboxInput, matchOption, readComboboxOptions, readOptions, readSelectOptions, suggestionList } from '../src/select.ts'
+import {
+  findPickerSearch, isComboboxInput, isPickerOpen, isPickerTrigger, matchOption, readComboboxOptions, readOptions, readPickerChoice,
+  readPickerOptions, readSelectOptions, suggestionList,
+} from '../src/select.ts'
 
 /** Border box sizes by element; an element without one has no box. */
 let sizes = new Map<Element, readonly [number, number]>()
@@ -189,5 +192,81 @@ describe('reading the suggestions of a web-component autocomplete', () => {
     document.body.innerHTML = '<input id="plain" aria-controls="menu"><div id="menu" role="listbox"><spl-select-option>Engineer</spl-select-option></div>'
     show('spl-select-option')
     expect(suggestionList(find('#plain'))).toEqual([{ label: 'Engineer', custom: false }])
+  })
+})
+
+describe('a button or combobox that opens a list', () => {
+  it('names a listbox button, a popup button and a combobox that is no input or select or editable box', () => {
+    document.body.innerHTML = '<button id="list" aria-haspopup="listbox"></button><button id="popup" aria-haspopup="true"></button>'
+      + '<div id="combo" role="combobox"></div><button id="menu" aria-haspopup="menu"></button><button id="plain"></button>'
+      + '<input id="input" role="combobox"><textarea id="area" role="combobox"></textarea><select id="select" aria-haspopup="listbox"></select>'
+      + '<div id="editable" contenteditable="true" role="combobox"></div><div contenteditable=""><span id="inner" role="combobox"></span></div>'
+    expect(['list', 'popup', 'combo', 'menu', 'plain', 'input', 'area', 'select', 'editable', 'inner']
+      .map(id => isPickerTrigger(find(`#${id}`)))).toEqual([true, true, true, false, false, false, false, false, false, false])
+  })
+
+  it('tells an open list from a closed one by aria-expanded', () => {
+    document.body.innerHTML = '<button id="open" aria-expanded="true"></button><button id="shut" aria-expanded="false"></button><button id="none"></button>'
+    expect(['open', 'shut', 'none'].map(id => isPickerOpen(find(`#${id}`)))).toEqual([true, false, false])
+  })
+
+  it('lists the visible options and menu items in order, tagged for a click, and skips the hidden, the empty and the other', () => {
+    document.body.innerHTML = '<div role="option">  Job   Search </div><div role="menuitem" aria-disabled="true">Referral</div>'
+      + '<div role="menuitemradio">Indeed</div><div data-automation-id="promptOption">Campus</div><div role="option" id="hidden">Hidden</div>'
+      + '<div role="option" id="empty"> </div><p>Not an option</p>'
+    show('[role=option], [role=menuitem], [role=menuitemradio], [data-automation-id=promptOption]')
+    sizes.delete(find('#hidden'))
+    expect(readPickerOptions()).toEqual([
+      { label: 'Job Search', value: '0', disabled: false },
+      { label: 'Referral', value: '1', disabled: true },
+      { label: 'Indeed', value: '2', disabled: false },
+      { label: 'Campus', value: '3', disabled: false },
+    ])
+    expect(find('[role=menuitemradio]').getAttribute('data-dsh-option')).toBe('2')
+    expect(find('#hidden').hasAttribute('data-dsh-option')).toBe(false)
+  })
+
+  it('finds the focused text box, else a drawn search box, and refuses a read-only, hidden or other input', () => {
+    document.body.innerHTML = '<input id="typed" type="text"><input id="query" type="search"><input data-automation-id="searchBox" id="box">'
+      + '<input id="locked" type="text" readonly><input id="check" type="checkbox">'
+    expect(findPickerSearch()).toBeNull()
+    show('#query, #box, #locked, #check')
+    expect(findPickerSearch()?.id).toBe('query')
+    sizes.delete(find('#query'))
+    expect(findPickerSearch()?.id).toBe('box')
+    show('#typed')
+    ;(find('#typed') as HTMLInputElement).focus()
+    expect(findPickerSearch()?.id).toBe('typed')
+    ;(find('#locked') as HTMLInputElement).focus()
+    expect(findPickerSearch()?.id).toBe('box')
+    sizes.delete(find('#box'))
+    expect(findPickerSearch()).toBeNull()
+  })
+
+  it('reads a choice as selected, deeper or unconfirmed', () => {
+    document.body.innerHTML = '<div id="field" data-automation-id="multiSelectContainer"><button id="trigger">Select One</button>'
+      + '<span id="pill" style="display: none">Company Career Site</span><ul role="listbox"><li>Company Career Site</li></ul>'
+      + '<!-- Company Career Site --><script>Company Career Site</script><b hidden>Company Career Site</b></div>'
+      + '<div id="popup"><div role="option" aria-selected="true">Company Career Site</div><div role="option">Indeed</div></div>'
+    const trigger = find('#trigger')
+    show('[role=option]')
+    expect(readPickerChoice(trigger, 'company career site')).toBe('selected')
+    find('[role=option]').removeAttribute('aria-selected')
+    find('[role=option]').setAttribute('aria-checked', 'true')
+    expect(readPickerChoice(trigger, 'Company Career Site')).toBe('selected')
+    find('[role=option]').removeAttribute('aria-checked')
+    expect(readPickerChoice(trigger, 'Company Career Site')).toBe('deeper')
+    expect(readPickerChoice(trigger, 'Gone')).toBe('deeper')
+    find('#popup').remove()
+    // Text the popup, a hidden element or a script keeps in the field is no sign of a choice.
+    expect(readPickerChoice(trigger, 'Company Career Site')).toBe('unconfirmed')
+    find('#pill').removeAttribute('style')
+    expect(readPickerChoice(trigger, 'Company Career Site')).toBe('selected')
+  })
+
+  it('reads the trigger\'s own parent, or the trigger alone, when no container names the field', () => {
+    document.body.innerHTML = '<div><button id="trigger">Mobile</button></div>'
+    expect(readPickerChoice(find('#trigger'), 'mobile')).toBe('selected')
+    expect(readPickerChoice(document.createElement('button'), 'mobile')).toBe('unconfirmed')
   })
 })

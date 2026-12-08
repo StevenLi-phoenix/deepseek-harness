@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import type { IndexEntry, OwnerIndex } from './owner-index.ts'
 import { validateText, type CommandRunner } from './repo.ts'
 
 const REPO = 'StevenLi-phoenix/jobapplication'
+/** The one repository the job tools read and write issues in. */
+export const JOB_REPO = REPO
 const LABELS = new Map([
   ['approval', 'needs-approval'], ['question', 'question'], ['owner', 'owner-action'], ['upload', 'upload'], ['browser', 'real-browser'],
 ])
@@ -539,7 +542,15 @@ function refLink(ref: string): string | undefined {
  * @param ref - the dedup reference, a posting link when it is one.
  * @returns the five-line block, what was filled in from the call, and the fields still to add.
  */
-function ownerOpening(given: OwnerAction, title: string, ref: string): { block: string; filled: string[]; missing: string[] } {
+/** The opening block of an owner or question issue, what was filled in or is missing, and its to-do index entry. */
+interface OwnerOpening {
+  block: string
+  filled: string[]
+  missing: string[]
+  entry: Omit<IndexEntry, 'number'>
+}
+
+function ownerOpening(given: OwnerAction, title: string, ref: string): OwnerOpening {
   const filled: string[] = []
   const missing: string[] = []
   const action = given.action === undefined ? undefined : validateText(given.action, 'action', 240)
@@ -561,7 +572,9 @@ function ownerOpening(given: OwnerAction, title: string, ref: string): { block: 
     `**Do:** ${action ?? title}`, `**By:** ${deadline}`, `**Time:** ${minutes === undefined ? TO_ADD : `about ${minutes} min`}`,
     `**Open:** ${entry ?? TO_ADD}`, `**Source mail:** ${source ?? TO_ADD}`,
   ].join('\n')
-  return { block, filled, missing }
+  const dated = deadline !== NOT_STATED && deadline !== 'none' ? deadline : undefined
+  const mailLink = source === 'none' ? undefined : source
+  return { block, filled, missing, entry: { task: action ?? title, deadline: dated, minutes, entryUrl: entry, sourceMailUrl: mailLink } }
 }
 
 /** Whether an owner or question issue is really a site, CAPTCHA or tool block, which asks the owner nothing. */
@@ -576,12 +589,29 @@ function fit(prefix: string, text: string, max: number): string {
   return prefix + characters.join('')
 }
 
+/** A deadline a title or body names: a date (with a time when given) after By, Deadline, Due or 截止. */
+const DUE = /(?:\bby\b|\bdeadline\b|\bdue\b|截止)[^0-9\n]{0,24}(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/iu
+
+/**
+ * @param text - an issue's title and body.
+ * @returns its deadline as `YYYY-MM-DD` or `YYYY-MM-DD HH:MM` in the zone it was written in, or undefined.
+ */
+function dueOf(text: string): string | undefined {
+  const match = DUE.exec(text)
+  if (match === null) return undefined
+  return match[2] === undefined ? match[1] : `${String(match[1])} ${match[2]}`
+}
+
 /** Fixed issue commands for one repository; a Session comments on or closes any open workflow item. */
 export class IssueItems {
   readonly #listed = new Map<string, Map<number, string>>()
   readonly #recent = new Map<string, number>()
 
-  constructor(private readonly run: CommandRunner) {}
+  /**
+   * @param run - the fixed `gh` runner.
+   * @param index - the owner's to-do index that owner and question issues are added to and ticked in; none skips that step.
+   */
+  constructor(private readonly run: CommandRunner, private readonly index?: OwnerIndex) {}
 
   /**
    * List a bounded page, marking shown open items eligible for a later close.
@@ -590,7 +620,8 @@ export class IssueItems {
    * @param state - which issue states to list.
    * @param limit - maximum issues to fetch, an integer from 1 through 50.
    * @param signal - cancellation of the GitHub command.
-   * @returns a JSON array of issues (number, title, state, body cut to 2500 characters, labels).
+   * @returns a JSON array of issues (number, title, state, body cut to 2500 characters, labels, and `due` when the title or
+   * body names a deadline), the ones with a deadline first, soonest first.
    * @throws Error - when the kind is unknown or the limit is out of range.
    */
   async list(session: string, kind: string, state: 'open' | 'closed' | 'all', limit: number, signal: AbortSignal): Promise<string> {
@@ -606,7 +637,13 @@ export class IssueItems {
       makeRoom(allowed, 250)
       allowed.set(issue.number, label)
     }
-    return JSON.stringify(issues.map(issue => ({ ...issue, body: issue.body.slice(0, 2500) })))
+    const shown = issues.map((issue) => {
+      // JSON leaves `due` out when it is undefined.
+      return { ...issue, body: issue.body.slice(0, 2500), due: dueOf(`${issue.title}\n${issue.body}`) }
+    })
+    // A deadline sorts first, soonest first, so a lead that works the list top down meets what is due before the rest.
+    shown.sort((a, b) => (a.due ?? '\uffff').localeCompare(b.due ?? '\uffff'))
+    return JSON.stringify(shown)
   }
 
   /**
@@ -637,51 +674,81 @@ export class IssueItems {
   }
 
   /**
-   * Post a bounded comment to a currently open workflow item.
-   * @param session - trusted identity of the calling Session.
+   * Post a bounded comment to any issue of the repository, open or closed, with or without a workflow label: an outcome
+   * belongs on its issue whatever state the issue is in.
+   * @param _session - trusted identity of the calling Session.
    * @param number - GitHub issue number.
    * @param text - comment body, validated to at most 1500 characters.
    * @param signal - cancellation of the GitHub command.
    * @returns a one-line confirmation naming the issue.
-   * @throws Error - when the text is invalid, or the issue is not open with a workflow label.
+   * @throws Error - when the text or number is invalid or GitHub returns another issue.
    */
-  async comment(session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
+  async comment(_session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
-    await this.#listedOpen(session, number, signal)
+    await this.#current(number, signal)
     await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
     return `Commented on #${number}.`
   }
 
   /**
-   * Check that an issue is open with a workflow label, reading it from GitHub, so a Session needs no earlier list or view
-   * and a restart loses nothing; an issue this Session listed must still carry the label it was listed under.
+   * Read an issue's current state from GitHub, so a Session needs no earlier list or view and a restart loses nothing.
+   * @param number - GitHub issue number.
+   * @param signal - cancellation of the GitHub command.
+   * @returns the issue.
+   * @throws Error - when the number is invalid or GitHub returns another issue.
    */
-  async #listedOpen(session: string, number: number, signal: AbortSignal): Promise<void> {
+  async #current(number: number, signal: AbortSignal): Promise<z.infer<typeof ISSUE>> {
     if (!Number.isSafeInteger(number) || number < 1) throw new Error('Issue number must be a positive integer.')
     const current = await this.run('gh', ['issue', 'view', String(number), '-R', REPO, '--json', 'number,title,state,body,labels'], signal)
     const issue = ISSUE.parse(JSON.parse(current))
-    const label = this.#listed.get(session)?.get(number)
-    const workflow = (name: string) => label === undefined ? WORKFLOW_LABELS.has(name) : name === label
-    if (issue.number !== number || issue.state !== 'OPEN' || !issue.labels.some(item => workflow(item.name))) {
-      throw new Error('That issue is not open with an approval, question, owner, upload or browser label, so it takes no comment or close.')
-    }
+    if (issue.number !== number) throw new Error('GitHub returned an unexpected issue number.')
+    return issue
   }
 
   /**
-   * Close an open workflow item, after confirming its current state and workflow label.
+   * Close an open workflow item with its outcome: the outcome is posted as a comment first, and the item is closed only
+   * once that comment landed, because the owner reads outcomes on GitHub and a bare close records nothing. Without an
+   * outcome the comment states the reason and that the worker gave none, and the answer asks the worker to add it.
    * @param session - trusted identity of the calling Session; the item leaves its eligible set.
    * @param number - GitHub issue number.
    * @param reason - closure reason: `completed` or `not planned`.
-   * @param signal - cancellation of the GitHub command.
-   * @returns a one-line confirmation naming the issue and reason.
-   * @throws Error - when the reason is invalid, or the issue is not open with a workflow label.
+   * @param text - the outcome comment, validated to at most 1500 characters; undefined when the worker gave none.
+   * @param signal - cancellation of the GitHub commands.
+   * @returns a one-line confirmation naming the issue and reason; for an issue already closed, says so (after adding a given
+   * outcome as a comment).
+   * @throws Error - when the reason or text is invalid, an open issue has no workflow label, or the comment did not post
+   * (the issue then stays open).
    */
-  async close(session: string, number: number, reason: string, signal: AbortSignal): Promise<string> {
+  async close(session: string, number: number, reason: string, text: string | undefined, signal: AbortSignal): Promise<string> {
     if (reason !== 'completed' && reason !== 'not planned') throw new Error('Closure reason must be completed or not planned.')
-    await this.#listedOpen(session, number, signal)
+    const body = text === undefined ? `🤖 job-apply: closed as ${reason}; the worker gave no outcome note.` : validateText(text, 'text', 1500)
+    const issue = await this.#current(number, signal)
+    if (issue.state === 'CLOSED') {
+      // Already closed: nothing to close, but a given outcome still goes on the issue.
+      if (text === undefined) return `#${number} was already closed.`
+      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+      return `#${number} was already closed; the outcome comment was added.`
+    }
+    // An issue this Session listed must still carry the label it was listed under; others need any workflow label.
+    const label = this.#listed.get(session)?.get(number)
+    if (!issue.labels.some(item => label === undefined ? WORKFLOW_LABELS.has(item.name) : item.name === label)) {
+      throw new Error(`#${number} has no approval, question, owner, upload or browser label, so the job tools do not close it; comment on it instead.`)
+    }
+    try {
+      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+    } catch (error) {
+      throw new Error(`The outcome comment on #${number} did not post, so #${number} was left open; try the close again. `
+        + `(${error instanceof Error ? error.message : String(error)})`, { cause: error })
+    }
     await this.run('gh', ['issue', 'close', String(number), '-R', REPO, '--reason', reason], signal)
     this.#listed.get(session)?.delete(number)
-    return `Closed #${number} as ${reason}.`
+    const asked = issue.labels.some(item => item.name === 'owner-action' || item.name === 'question')
+    const indexed = asked && this.index !== undefined ? `\n${await this.index.settle(number, text ?? `closed as ${reason}`, signal)}` : ''
+    if (text === undefined) {
+      return `Closed #${number} as ${reason}. You gave no outcome, so its comment says only that: add the outcome now with `
+        + `job_issue comment on #${number} (what happened, with the employer's confirmation or the evidence).${indexed}`
+    }
+    return `Closed #${number} as ${reason}.${indexed}`
   }
 
   /**
@@ -780,8 +847,10 @@ export class IssueItems {
     }
     if (closed !== undefined) return `closed ${closed.number}`
     let opening = ''
+    let indexEntry: Omit<IndexEntry, 'number'> | undefined
     if (OWNER_KINDS.has(filed)) {
-      const { block, filled, missing } = ownerOpening(owner, safeTitle, ref)
+      const { block, filled, missing, entry } = ownerOpening(owner, safeTitle, ref)
+      indexEntry = entry
       opening = `${block}\n\n`
       if (filled.length > 0) notes.push(`Filled in from the call: ${filled.join(', ')}.`)
       if (missing.length > 0) notes.push(`Marked ${TO_ADD} in the issue: ${missing.join(', ')}. Add a comment on it with them (job_issue comment).`)
@@ -798,6 +867,7 @@ export class IssueItems {
     makeRoom(this.#recent, 250)
     this.#recent.set(marker, number)
     this.#vouch(session, { number, state: 'OPEN' }, label)
+    if (indexEntry !== undefined && this.index !== undefined) notes.push(await this.index.add({ number, ...indexEntry }, signal))
     return [`created ${number}${filed === kind ? '' : ` as ${filed}`}`, ...notes].join('\n')
   }
 }

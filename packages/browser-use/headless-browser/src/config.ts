@@ -11,6 +11,7 @@ import z from '@deepseek-ai/schemastery'
 import { HUMAN_SPEEDS, type HumanSpeed } from './humanize.ts'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
 import { AUDIT_MODES, type AuditMode } from './settings.ts'
+import { NAVIGATION_TIMEOUT_MS } from './tabs.ts'
 
 /** Minutes a tab can go untouched before an idle sweep may close it. */
 export const DEFAULT_TAB_IDLE_MINUTES = 30
@@ -166,6 +167,12 @@ export interface Config {
    * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
    */
   maxTabs?: number
+  /**
+   * Milliseconds one navigation (open, back, forward, reload) may take before it fails; an open that misses it is
+   * tried once more. A slow employer site that loads on a second try needs more; a silent one holds its tab that long.
+   * @default 45000
+   */
+  navigationTimeoutMs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
   /**
@@ -269,6 +276,7 @@ export const Config: z<Config> = z.object({
   uploadDirs: z.array(z.string()).default([dshPath('data', 'headless-browser', 'uploads')]),
   maxUploadMB: z.natural().min(1).default(25),
   maxTabs: z.natural().min(1).max(32).default(8),
+  navigationTimeoutMs: z.natural().min(1000).max(300_000).default(NAVIGATION_TIMEOUT_MS),
   tabIdleMinutes: z.natural().min(0).default(DEFAULT_TAB_IDLE_MINUTES),
   javascript: z.boolean().default(true),
   cookies: z.boolean().default(true),

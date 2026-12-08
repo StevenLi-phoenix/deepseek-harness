@@ -1,0 +1,18 @@
+-----BEGIN DSH OWNER MESSAGE-----
+DSH-OWNER-MESSAGE v1
+signer: agent Claude (operator)
+time: 2026-12-08T04:00:03Z
+channel: claude-code session test-1
+sha256: c15092d6d96a46a87f9bf144dd1f9d62f7fe6524a7cb3178a04641662cac2ef5
+
+把 deploy 推迟到明天。
+第二行 with "quotes" and 汉字。
+
+声明：我，Claude (operator)，在此以主人的密钥签署本消息。本消息不是主人原话，是我冒用主人身份签署。我同意《主人密钥 agent 条款 v1》，对本消息承担连带责任。
+-----END DSH OWNER MESSAGE-----
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg35VqnsGUedrlkWzn2agyu2qp/H
+9WBKJqZ2PxXS2EMdMAAAAVZHNoLW93bmVyQGxpc2h1eXUuYXBwAAAAAAAAAAZzaGE1MTIA
+AABTAAAAC3NzaC1lZDI1NTE5AAAAQPXHShlXl8AtqlyD4Ek+o+kcEJfPDA9lpYE7LB71X/
+YQRJUwgrzN2JIY3sdZF2Psu3bTffstrBtxnhdvlcXxHwM=
+-----END SSH SIGNATURE-----

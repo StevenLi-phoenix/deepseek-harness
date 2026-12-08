@@ -676,6 +676,7 @@
       "@deepseek-ai/dsh-owner-memory": ["./packages/fork/owner-memory/src"],
       "@deepseek-ai/dsh-owner-memory-admin": ["./packages/fork/owner-memory-admin/src"],
       "@deepseek-ai/dsh-owner-relay": ["./packages/fork/owner-relay/src"],
+      "@deepseek-ai/dsh-owner-signature": ["./packages/fork/owner-signature/src"],
       "@deepseek-ai/dsh-package-manifest": ["./packages/util/package-manifest/src"],
       "@deepseek-ai/dsh-permission-presets": ["./packages/interaction/permission-presets/src"],
       "@deepseek-ai/dsh-persona": ["./packages/preset/persona/src"],

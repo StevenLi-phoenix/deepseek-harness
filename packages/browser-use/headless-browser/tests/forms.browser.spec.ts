@@ -152,6 +152,40 @@ const FADE = `<!doctype html><title>Contact</title><body>
   }
 </script>`
 
+
+// Workday's Yes/No question (the real radio hidden over a painted box, the question in a label above the group) and its
+// layered "How Did You Hear About Us?" multiselect (a button that opens a popup with a search box that lists on Enter).
+const CHOICES = `<!doctype html><title>My Information</title><body>
+<div><label id="radio-label4">Have you previously been employed at Example Institute?*</label>
+<div><span style="position:relative;display:inline-block;width:24px;height:24px"><input type="radio" id="former-yes" name="former" value="true" style="position:absolute;inset:0;width:24px;height:24px;margin:0;opacity:0"><span style="display:block;width:24px;height:24px;border:1px solid #333"></span></span><label for="former-yes">Yes</label>
+<span style="position:relative;display:inline-block;width:24px;height:24px"><input type="radio" id="former-no" name="former" value="false" style="position:absolute;inset:0;width:24px;height:24px;margin:0;opacity:0"><span style="display:block;width:24px;height:24px;border:1px solid #333"></span></span><label for="former-no">No</label></div></div>
+<div id="source-field" data-automation-id="multiSelectContainer"><p>How Did You Hear About Us?*</p>
+<button id="source" type="button" aria-haspopup="listbox" aria-expanded="false" style="width:240px;height:28px">Select One</button></div>
+<div id="popup" hidden><input id="search" data-automation-id="searchBox" placeholder="Search" style="width:240px;height:28px"><div id="options"></div></div>
+<script>
+  const sources = { 'Company Career Site': [], 'Job Search Website': ['Indeed', 'Glassdoor'], 'Google Jobs': [] }
+  const popup = document.getElementById('popup'); const options = document.getElementById('options'); const search = document.getElementById('search')
+  const trigger = document.getElementById('source')
+  const show = (labels) => {
+    options.replaceChildren()
+    for (const [i, label] of labels.entries()) {
+      const option = document.createElement('div'); option.role = 'option'; option.textContent = label; option.id = 'o' + i
+      option.style.cssText = 'width:240px;height:24px'
+      option.addEventListener('click', () => {
+        if (sources[label] && sources[label].length > 0) { show(sources[label]); return }
+        popup.hidden = true; trigger.setAttribute('aria-expanded', 'false')
+        document.getElementById('source-field').insertAdjacentHTML('beforeend', '<span data-automation-id="selectedItem">' + label + '</span>')
+      })
+      options.append(option)
+    }
+  }
+  trigger.addEventListener('click', () => { popup.hidden = false; trigger.setAttribute('aria-expanded', 'true'); search.focus() })
+  search.addEventListener('input', () => { options.replaceChildren() })
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') show(Object.entries(sources).flatMap(([label, children]) => [label, ...children]).filter(label => label.toLowerCase().includes(search.value.toLowerCase())))
+  })
+</script>`
+
 interface App {
   readonly base: string
   readonly browser: HeadlessBrowserSession
@@ -167,6 +201,10 @@ async function boot(options: { readonly sensitiveActions?: boolean } = {}): Prom
   const files = join(root, 'uploads')
   const server: Server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    if (request.url === '/choices') {
+      response.end(CHOICES)
+      return
+    }
     response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL
       : request.url === '/story' ? STORY : request.url === '/hollow' ? HOLLOW : FORM)
   })
@@ -351,6 +389,30 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     expect(opened.target?.score).toBeGreaterThan(0.2)
     await app.browser.click({ selector: "#device-menu [role=option]:has-text('Mobile')" })
     expect(await page.locator('#phoneValue').inputValue()).toBe('Mobile')
+  }, 120_000)
+
+  it('answers a Workday Yes/No question by its question and answer, and refuses the question alone', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/choices`)
+    const page = await app.browser.page()
+    const set = await app.browser.fill({ selector: 'field=Have you previously been employed at Example Institute? No' }, 'true')
+    expect(set.checked).toBe(true)
+    expect(await page.locator('#former-no').isChecked()).toBe(true)
+    expect(await page.locator('#former-yes').isChecked()).toBe(false)
+    const yes = await app.browser.fill({ selector: 'field=previously been employed at Example Institute? Yes' }, 'true')
+    expect(yes.checked).toBe(true)
+    expect(await page.locator('#former-yes').isChecked()).toBe(true)
+  }, 120_000)
+
+  it('opens a Workday source picker, searches it and chooses the option, one level at a time', async () => {
+    const app = await boot()
+    await app.browser.open(`${app.base}/choices`)
+    const page = await app.browser.page()
+    await expect(app.browser.fill({ selector: '#source' }, 'Radio')).rejects.toThrow(/not found in #source.*Company Career Site/u)
+    await expect(app.browser.fill({ selector: '#source' }, 'Job Search')).rejects.toThrow(/opens a deeper list.*"Indeed", "Glassdoor"/u)
+    const picked = await app.browser.fill({ selector: '#source' }, 'Indeed')
+    expect(picked.selected).toBe('Indeed')
+    expect(await page.locator('[data-automation-id=selectedItem]').textContent()).toBe('Indeed')
   }, 120_000)
 
   it('waits for a fading-in option list before choosing, and still refuses an option that never shows', async () => {

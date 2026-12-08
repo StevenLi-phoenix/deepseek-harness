@@ -137,7 +137,7 @@ jobs:
   lint:
     name: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -180,36 +180,47 @@ jobs:
 
       # All four vCPUs go to Oxlint: the aggregate's default of two leaves the other two idle, because the
       # duplication gate beside it finishes in two seconds.
+      # GOMEMLIMIT bounds tsgolint, the Go type checker under Oxlint. Left alone its heap grew to 13-15 GB on the
+      # 16 GB runner (the swap file, 3 GB, ran out and MemAvailable fell to about 130 MB), and the runner then stopped
+      # answering: the job sat until a person cancelled it or the time limit hit, and the log never uploaded. Five
+      # runs of a 20-job probe (threads 2 and 4 alike) lost 3 of 5 jobs that way with it unset and none of 15 with a
+      # limit of 7 GiB or 9 GiB, whose heap peaked at 8.6-9.1 GB in the same time.
       - name: Run lint and duplication
         env:
           DSH_OXLINT_THREADS: '4'
+          GOMEMLIMIT: 7GiB
         run: pnpm run check:ci:lint:contracts-ready
 
-  # Eleven instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
+  # Twelve instrumented shards on 4-vCPU hosted runners stand in for ci.yml's two
   # 16-core shards; coverage-report merges them and owns the 100% thresholds. The
   # shards are dealt by recorded test file durations (fork/ci/coverage-times.json);
   # by byte size, the upstream rule, the slowest of nine shards took twice as long
   # as the fastest.
-  # Two partitions per shard leave two cores for what the specs start (Chromium,
-  # PTY shells, pwsh) and for the exempt gate on shard 1. At three partitions a
-  # bash PTY missed its 2 s readiness budget, pwsh took 7 s to print a prompt,
-  # and assembled-client specs ran past 120 s in about one run in eight.
+  # Two partitions per shard. With the user-systemd manager hidden from the tests, vmstat on shard 6 showed 39% of the
+  # CPU idle under two partitions (473 s) and 23% under three (333 s), but three partitions failed one run in four
+  # (eight runs: a Chromium case past its 120 s budget in job-apply.spec.ts, the Files API upload count in llm-deepseek's
+  # runtime.spec.ts, and the forge panel's `outside-writable-root` blocker landing before the worktree grant), each
+  # a case that only fails when the cores are short. The core left over serves what the specs start (Chromium, PTY
+  # shells, pwsh) and the exempt gate on shard 1.
   coverage:
-    name: coverage ${{ matrix.shard }}/11
+    name: coverage ${{ matrix.shard }}/12
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
-      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/11
+      DSH_COVERAGE_SHARD: ${{ matrix.shard }}/12
       DSH_COVERAGE_PARTITIONS: '2'
-      # Shard 1 also runs the uninstrumented heavy suites (about 5.8 minutes) beside its two partitions; its files
-      # took 1.7 times their recorded time and it finished 3 to 6 minutes after the others. It starts the split with
-      # 5 minutes of file time already taken, and every shard reads the same value so all deal the same assignment.
-      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '300000'
+      # Shard 1 also runs the uninstrumented heavy suites (245 seconds on one core) beside its two partitions. It starts the
+      # split with 165 seconds of file time already taken, and every shard reads the same value so all deal the same assignment.
+      DSH_COVERAGE_FIRST_SHARD_RESERVE_MS: '165000'
       DSH_COVERAGE_TEST_TIMEOUT_MS: '90000'
+      # A hosted runner has a user-systemd manager, and every command a test ran through LocalSubprocessRuntime paid
+      # about five seconds for its transient scope (controller.host.spec.ts: 317 seconds, 11 with the manager hidden).
+      # Test files outside packages/subprocess/subprocess-local/tests keep no manager; see scripts/test-user-manager-environment.ts.
+      DSH_TEST_HIDE_USER_MANAGER: '1'
     steps:
       - name: Use runner-owned temporary storage
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
@@ -307,40 +318,35 @@ jobs:
           include-hidden-files: true
           retention-days: 7
 
-  # The verdict job also merges the coverage shards: a separate bookkeeping job waited for a runner on its own
-  # (1.7 minutes with the hosted pool saturated by sibling workflows) after the last gate had finished.
-  all-checks-passed:
-    name: all checks passed
-    if: ${{ !cancelled() }}
-    needs: [static, typecheck, lint, coverage, build]
+  # The coverage merge is its own job so it starts when the last shard ends: inside the verdict job it also waited for
+  # `static`, the slowest of the other gates (8.4 minutes against 7.5 for the last shard), and the run ended 2.2 minutes
+  # after that. It runs on its own runner as soon as the shards have uploaded.
+  coverage-report:
+    name: coverage report
+    if: ${{ !cancelled() && needs.coverage.result == 'success' }}
+    needs: [coverage]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Use runner-owned temporary storage
-        if: ${{ needs.coverage.result == 'success' }}
         run: echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v7.0.1
-        if: ${{ needs.coverage.result == 'success' }}
         with:
           persist-credentials: false
 
       - name: Redirect Node compile cache to runner temp
-        if: ${{ needs.coverage.result == 'success' }}
         run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v5.0.0
-        if: ${{ needs.coverage.result == 'success' }}
         with:
           dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
 
       - uses: actions/setup-node@v7.0.0
-        if: ${{ needs.coverage.result == 'success' }}
         with:
           node-version: ${{ env.PRIMARY_NODE_VERSION }}
 
       - name: Configure pnpm store path
-        if: ${{ needs.coverage.result == 'success' }}
         id: pnpm-store
         run: |
           store_root="$HOME/.local/share/pnpm/store"
@@ -349,7 +355,6 @@ jobs:
           echo "path=$store_path" >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@v6.1.0
-        if: ${{ needs.coverage.result == 'success' }}
         with:
           path: ${{ steps.pnpm-store.outputs.path }}
           key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
@@ -357,22 +362,27 @@ jobs:
             ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
 
       - name: Install dependencies
-        if: ${{ needs.coverage.result == 'success' }}
         run: pnpm install --frozen-lockfile
 
       - name: Download coverage shard blobs
-        if: ${{ needs.coverage.result == 'success' }}
         uses: actions/download-artifact@v8.0.1
         with:
           pattern: coverage-blobs-*
           path: ${{ runner.temp }}/coverage-shards
 
       - name: Merge coverage shards and check thresholds
-        if: ${{ needs.coverage.result == 'success' }}
         env:
           NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm run test:coverage:merge-shards "$RUNNER_TEMP/coverage-shards"
 
+  # The verdict only reads the results of the other jobs, so it needs no checkout or install.
+  all-checks-passed:
+    name: all checks passed
+    if: ${{ !cancelled() }}
+    needs: [static, typecheck, lint, coverage, coverage-report, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: Require every gate
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}

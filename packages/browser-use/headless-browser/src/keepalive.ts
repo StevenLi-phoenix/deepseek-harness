@@ -37,6 +37,14 @@ export const MIN_EVERY_MINUTES = 5
 export const MAX_EVERY_MINUTES = 1_440
 /** Retry delays after consecutive failures, in minutes; the last one is the cap. */
 export const RETRY_BACKOFF_MINUTES: readonly number[] = [5, 15, 60]
+/**
+ * Delay after a check the browser never started for, in ms. A launch failure clears on its own within
+ * seconds (2026-12-02 19:31Z: the dying browser still owned the profile, both keepalives failed, and the
+ * 5-minute page backoff parked them over a launcher that was fine again within the minute), so the next
+ * check looks again instead of waiting the page backoff out. Consecutive failures still count, which
+ * keeps the 5m/15m/1h schedule once a browser does start and the page itself fails.
+ */
+export const LAUNCH_RETRY_MS = 60_000
 /** Consecutive interactive challenges after which a person has to sign in. */
 export const DEFAULT_ESCALATE_AFTER = 3
 /** Shortest gap between two notices for one keepalive that stays `needs-human`. */
@@ -105,6 +113,8 @@ export interface KeepaliveStatus {
   readonly lastUrl?: string
   /** The interactive step that stopped the last attempt, when one did. */
   readonly blockedStep?: BlockedStep
+  /** Delay the last failure scheduled, in ms (`LAUNCH_RETRY_MS` when the browser itself would not start). */
+  readonly retryAfterMs?: number
 }
 
 /** One keepalive as the service keeps it, including bookkeeping the status omits. */
@@ -130,6 +140,8 @@ interface KeepaliveRecord {
   firstFailureAt?: string
   /** When the last `needs-human` notice went out, which caps notices at one an hour. */
   lastNoticeAt?: string
+  /** Delay the last failure scheduled, in ms: a browser that would not start retries at {@link LAUNCH_RETRY_MS}. */
+  retryAfterMs?: number
 }
 
 /** One transition or notice, as a host that watches the plugin sees it. */
@@ -300,6 +312,8 @@ export class KeepaliveService implements KeepaliveTools {
   #saving: Promise<void> = Promise.resolve()
   #sequence = 0
   #active = 0
+  /** Whether this service's page source has handed it a page: a launch failure clears this. */
+  #launched = false
   #disposed = false
 
   /**
@@ -547,6 +561,7 @@ export class KeepaliveService implements KeepaliveTools {
    */
   async #attempt(record: KeepaliveRecord): Promise<void> {
     if (this.#disposed) return
+    const launchedBefore = this.#launched
     await this.#slot()
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- dispose can run while the slot is awaited
     if (this.#disposed) {
@@ -561,6 +576,7 @@ export class KeepaliveService implements KeepaliveTools {
     try {
       const probe = await this.#pages.acquire()
       page = probe
+      this.#launched = true
       const httpStatus = await probe.goto(record.url, { waitUntil: 'load', timeout: KEEPALIVE_TIMEOUT_MS })
       const expect = record.profileExpect ?? record.expect
       const facts = await page.challenge()
@@ -592,7 +608,9 @@ export class KeepaliveService implements KeepaliveTools {
       if (page !== undefined) finalUrl = page.url() || record.url
       const detail = firstLine(error)
       const reason = (error instanceof Error && error.name === 'TimeoutError') || /timeout|timed[ _-]?out/iu.test(detail) ? 'timeout' : 'network'
-      this.#fail(record, finalUrl, undefined, reason, detail, atIso, at)
+      // No page came back: the browser itself did not start (a profile a dying browser still owned).
+      if (page === undefined) this.#launched = false
+      this.#fail(record, finalUrl, undefined, reason, detail, atIso, at, false, page === undefined && !launchedBefore)
     } finally {
       if (page !== undefined) this.#pages.release(page)
       this.#release()
@@ -619,6 +637,7 @@ export class KeepaliveService implements KeepaliveTools {
     delete record.lastError
     delete record.reason
     delete record.lastNoticeAt
+    delete record.retryAfterMs
     record.nextAttemptAt = iso(at + record.everyMinutes * 60_000)
     // One event per transition, never one per successful check.
     if (previous !== 'ok') this.#publish(record, 'recovered', finalUrl, atIso)
@@ -636,6 +655,7 @@ export class KeepaliveService implements KeepaliveTools {
    * @param atIso - the attempt's time.
    * @param at - the attempt's time in milliseconds.
    * @param pending - whether authenticated text may still be loading.
+   * @param launchRetry - whether the browser itself had not started, so the next check can come back soon.
    */
   #fail(
     record: KeepaliveRecord,
@@ -646,6 +666,7 @@ export class KeepaliveService implements KeepaliveTools {
     atIso: string,
     at: number,
     pending = false,
+    launchRetry = false,
   ): void {
     const previous = record.state
     record.consecutiveFailures += 1
@@ -658,7 +679,15 @@ export class KeepaliveService implements KeepaliveTools {
     }
     record.lastError = detail
     record.reason = reason
-    record.nextAttemptAt = iso(at + backoffMs(record.consecutiveFailures))
+    record.nextAttemptAt = iso(at + (launchRetry ? LAUNCH_RETRY_MS : backoffMs(record.consecutiveFailures)))
+    record.retryAfterMs = launchRetry ? LAUNCH_RETRY_MS : backoffMs(record.consecutiveFailures)
+    // A browser that would not start is down, which is `error`, even though this attempt is retryable; a
+    // session that needs a person keeps saying so.
+    if (launchRetry) {
+      record.state = previous === 'needs-human' ? 'needs-human' : 'error'
+      if (previous !== record.state) this.#publish(record, 'error', finalUrl, atIso)
+      return
+    }
     if (challenge !== undefined && record.consecutiveFailures >= this.#escalateAfter) {
       record.state = 'needs-human'
       if (previous !== 'needs-human') {
@@ -778,6 +807,7 @@ function statusOf(record: KeepaliveRecord): KeepaliveStatus {
     ...record.reason === undefined ? {} : { reason: record.reason },
     ...record.lastUrl === undefined ? {} : { lastUrl: record.lastUrl },
     ...record.blockedStep === undefined ? {} : { blockedStep: record.blockedStep },
+    ...record.retryAfterMs === undefined ? {} : { retryAfterMs: record.retryAfterMs },
   }
 }
 

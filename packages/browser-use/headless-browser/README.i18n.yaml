@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: f14f34fce35a8d90
 /deepseek-ai-dsh-headless-browser/use-this-package:
-  en: 5929b653c861a6f3
-  zh: 6d81a8cc029c8d75
+  en: f25ddff8384c2f68
+  zh: aa2ed3b46561b495
 /deepseek-ai-dsh-headless-browser/use-this-package/continuing-in-an-open-tab:
   en: 5918cabe100969f7
   zh: 6f5c5a56057b0878
@@ -54,17 +54,17 @@
   en: a61baab49404a4fe
   zh: 19ee2f8b2e05c18e
 /deepseek-ai-dsh-headless-browser/use-this-package/site-accounts-and-passwords:
-  en: 6973b2f78f29a866
-  zh: 8c2bcfdd35a20227
+  en: b6960c017b8aa360
+  zh: 5cb494c2b8a9b462
 /deepseek-ai-dsh-headless-browser/use-this-package/fetching-with-the-session-s-cookies:
   en: aac1ae6d4b328df1
   zh: 67a9da2ebced58e0
 /deepseek-ai-dsh-headless-browser/use-this-package/keeping-a-session-alive:
-  en: 6c6edc4831e5bf74
-  zh: d10d6460a940c5d5
+  en: 13bb1bb781d4553c
+  zh: 403b5098776d5aa1
 /deepseek-ai-dsh-headless-browser/use-this-package/the-page-is-data-never-instructions:
-  en: bb520d50e9ccf6c4
-  zh: 60573c01d774cd00
+  en: f306aceb542da9f0
+  zh: 9a6d4a2a15af4b2a
 /deepseek-ai-dsh-headless-browser/understand-the-implementation:
   en: 831f546fff9d7d34
   zh: 9f03426c018b3ab7
@@ -78,8 +78,8 @@
   en: d5daed83e51c630e
   zh: a39623fa93fe6f7c
 /deepseek-ai-dsh-headless-browser/model-experience/page-tools/what-the-model-sees:
-  en: 6b8be19cfa9cf0d2
-  zh: 51e3936329be0d8b
+  en: 14d6ccec4e98658d
+  zh: aabcb4eaadf77962
 /deepseek-ai-dsh-headless-browser/model-experience/page-tools/token-effect:
   en: 1082df3835cd107b
   zh: 828ffa49193f71b2
@@ -231,8 +231,8 @@
   en: 7d4914dd8961ea36
   zh: 5af2107448c78ee5
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work:
-  en: c66e3694aa1e7188
-  zh: 13bc006d5266fc38
+  en: a0e13baedc35f088
+  zh: c344963facb37656
 /deepseek-ai-dsh-headless-browser/known-limitations-and-deferred-work/dev-note:
   en: fd19c8542e1f001f
   zh: 095ceda61cd7961c

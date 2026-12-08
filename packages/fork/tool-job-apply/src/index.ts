@@ -8,7 +8,8 @@ import z from '@deepseek-ai/schemastery'
 import { readBatchRunbook, writeBatchRunbook } from './batch-runbook.ts'
 import { convertCoverLetter } from './cover-convert.ts'
 import { registerJobSkill } from './job-skill.ts'
-import { attemptsIn, heldForLead, IssueItems, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
+import { attemptsIn, heldForLead, IssueItems, JOB_REPO, listTrackerRows, present, storedTrackerRow, TRACKER_SOURCES, TRACKER_STATUSES, TrackerHttpError, writeTrackerRow } from './operations.ts'
+import { OwnerIndex } from './owner-index.ts'
 import { JobRepository, TextRuleError, type CommandRunner } from './repo.ts'
 import { checkedTailorSettings, tailorResume, type TailorSettings } from './resume-tailor.ts'
 import { checkedWriteSettings, writeText, type WriteSettings } from './write-text.ts'
@@ -51,6 +52,11 @@ interface Config {
   writeEndpoint?: string
   /** Time budget in milliseconds for one `job_write` request. */
   writeTimeoutMs?: number
+  /**
+   * Number of the owner's to-do index issue that owner and question issues are added to and ticked in. Unset, the
+   * "Owner to-do index: issue #N" rule in the clone's answers.md names it; with neither, that step is skipped.
+   */
+  indexIssue?: number
 }
 
 /** The résumé-tailoring defaults: the owner's service and résumé site. */
@@ -76,6 +82,7 @@ export const Config: z<Config> = z.object({
   tailorMaxBytes: z.natural().default(TAILOR_DEFAULTS.maxBytes),
   writeEndpoint: z.string().default(TAILOR_DEFAULTS.writeEndpoint),
   writeTimeoutMs: z.natural().default(TAILOR_DEFAULTS.writeTimeoutMs),
+  indexIssue: z.natural(),
 })
 
 /**
@@ -225,7 +232,13 @@ export function apply(ctx: Context, config: Config): void {
   })
   const run = makeRunner(config.root, commandPath)
   const repo = new JobRepository(config.root, run)
-  const issues = new IssueItems(run)
+  // The index number comes from the config, else from the rule the owner wrote in answers.md, read on each use.
+  const locateIndex = async (): Promise<number | undefined> => {
+    if (config.indexIssue !== undefined && config.indexIssue > 0) return config.indexIssue
+    const found = /Owner to-do index: issue #(\d+)/u.exec(await repo.search('answers.md', 'Owner to-do index: issue #'))
+    return found === null ? undefined : Number(found[1])
+  }
+  const issues = new IssueItems(run, new OwnerIndex(run, JOB_REPO, locateIndex))
   registerJobSkill(ctx, repo, mode)
   // Rows whose attempt each worker Session already counted; that Session's later writes continue the attempt. Without a
   // calling Session every write that keeps a queued row queued counts.
@@ -364,7 +377,7 @@ export function apply(ctx: Context, config: Config): void {
   }))
   ctx.tools.register(defineTool({
     name: 'job_issue',
-    description: 'List up to 50 workflow issues, view one issue with its latest comments (the owner answers there; comments without the 🤖 prefix are the owner\u2019s), find the issue a kind and posting URL already have, create a workflow issue, or comment on or close any open workflow issue by its number. When the posting already has an open issue of that kind (owner and question count as one), create adds your text to it as a comment and returns its number. To record an attempt\u2019s outcome on a posting\u2019s issue, find it (or use its number), then comment. Unfinished postings belong in jobtracker.',
+    description: 'List up to 50 workflow issues, view one issue with its latest comments (the owner answers there; comments without the 🤖 prefix are the owner\u2019s), find the issue a kind and posting URL already have, create a workflow issue, comment on any issue of the repository by its number (open or closed, any label), or close an open workflow issue (one already closed answers so); close takes the outcome as text, posts it as a comment, and closes only once that comment landed (without text the comment says no outcome was given). list puts issues with a deadline (due) first, soonest first. When the posting already has an open issue of that kind (owner and question count as one), create adds your text to it as a comment and returns its number. To record an attempt\u2019s outcome on a posting\u2019s issue, find it (or use its number), then comment. Unfinished postings belong in jobtracker.',
     parameters: {
       operation: { type: 'string', enum: ['list', 'view', 'find', 'create', 'comment', 'close'], required: true },
       kind: { type: 'string', description: 'approval, question, owner, upload or browser; required for list, find and create. owner and question ask the owner to act or answer and are assigned to them; a site, CAPTCHA or tool block asks the owner nothing, so create files it as browser (a real-browser retry, not assigned) even when you say owner or question.' },
@@ -403,7 +416,7 @@ export function apply(ctx: Context, config: Config): void {
         return textOutput('Job issue operation:', await serial(signal, () => issues.comment(session, number, text, signal)))
       }
       if (args.operation === 'close' && number !== undefined && reason !== undefined) {
-        return textOutput('Job issue operation:', await serial(signal, () => issues.close(session, number, reason, signal)))
+        return textOutput('Job issue operation:', await serial(signal, () => issues.close(session, number, reason, text, signal)))
       }
       throw new Error('List requires kind; view requires number; find requires kind and ref; create requires kind, ref, title and text; comment requires number and text; close requires number and reason.')
     },

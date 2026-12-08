@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Firmas de mensajes del propietario",
+    "description": "Solo un mensaje firmado con la clave del propietario cuenta como palabras del propietario; un agente que firme con ella debe declararlo."
+  }
+}

@@ -44,6 +44,7 @@ This is the event profile's skeleton layer. It mounts what every deployment of t
 | `owner-relay` | `@deepseek-ai/dsh-owner-relay` | one rule set at each turn end, handing the answer to the channel that claimed the Session |
 | `time-gap` | `@deepseek-ai/dsh-time-gap` | the silence notice in front of a turn that starts after five quiet minutes |
 | `reasoning-loop-guard` | `@deepseek-ai/dsh-reasoning-loop-guard` | cuts a model response that streams only reasoning blocks (16 empty or 48 in all) with a plain stop, so the turn ends or takes its next input |
+| `owner-signature` | `@deepseek-ai/dsh-owner-signature` | the `owner_signature_verify` tool and the rule that only an owner-signed envelope or the owner's own WeChat chat carries the owner's words |
 | `notify-learning` | `@deepseek-ai/dsh-notify-learning` | notification rules learned from the owner's WeChat replies to proactive messages, shown to the `unattended` and `notify` presets; its tools row sits in `preset-unattended` |
 | `event-bus` | `@deepseek-ai/dsh-event-bus` | routing: every subscription, its coalescing, its caps, and the Session each one starts |
 | `event-ingest` | `@deepseek-ai/dsh-event-ingest` | the push route `POST /hooks/events`, one token per source |

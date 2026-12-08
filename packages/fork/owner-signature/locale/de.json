@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Signaturen für Nachrichten des Eigentümers",
+    "description": "Nur eine mit dem Schlüssel des Eigentümers signierte Nachricht gilt als dessen eigene Worte; ein Agent, der damit signiert, muss das erklären."
+  }
+}

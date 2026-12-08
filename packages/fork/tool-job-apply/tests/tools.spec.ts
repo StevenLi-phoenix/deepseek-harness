@@ -454,8 +454,30 @@ describe('job_issue tool', () => {
   const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
+  it('adds a new question issue to the index answers.md names, or to the configured one', async () => {
+    await writeFile(join(root, 'answers.md'), '- **Owner to-do index: issue #752 「本人待办总表」** (pinned)\n')
+    let body = '## 有截止时间\n\n## 无截止\n'
+    processes.answer = async ({ args }) => {
+      if (args[1] === 'list') return '[]'
+      if (args[1] === 'create') return 'https://github.com/StevenLi-phoenix/jobapplication/issues/8\n'
+      if (args[0] === 'api' && args[1] === '-X') { body = String(args.at(-1)).slice('body='.length); return '{}' }
+      if (args[0] === 'api') return JSON.stringify({ body, updated_at: String(body.length) })
+      return ''
+    }
+    const { call } = await mount('inbox')
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))
+      .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8\n#8 was added to the owner’s to-do index (#752).' })
+    expect(body).toContain('- [ ] **2026-12-20 23:59 ET** · Pick a start date · 约 3 分钟 · [入口](https://portal.example.com/start) · #8')
+    expect(processes.calls.find(({ args }) => args[1] === '-X')?.args.slice(0, 4)).toEqual(['api', '-X', 'PATCH', 'repos/StevenLi-phoenix/jobapplication/issues/752'])
+    const configured = await mount(async (scope) => { await scope.plugin(JobTools, { root, mode: 'inbox', indexIssue: 900 }) })
+    body = '## 无截止\n'
+    await configured.call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role-2', title: 'Start date', text: 'Which start date?', ...ASK })
+    expect(processes.calls.filter(({ args }) => args[1] === '-X').at(-1)?.args[3]).toBe('repos/StevenLi-phoenix/jobapplication/issues/900')
+  })
+
   it('runs each issue operation through the fixed gh executable with only the service token', async () => {
     vi.stubEnv('GH_TOKEN', 'fake-gh-token')
+    await writeFile(join(root, 'answers.md'), 'No index rule here.\n')
     processes.answer = async ({ args }) => {
       if (args[1] === 'list') return args.includes('--jq') ? '[]' : JSON.stringify([issue])
       if (args[1] === 'view') return JSON.stringify({ ...issue, comments: [] })
@@ -476,9 +498,14 @@ describe('job_issue tool', () => {
     expect(processes.calls[1]?.args).toEqual(expect.arrayContaining(['--state', 'all', '--limit', '5']))
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
-    expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
+    expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: expect.stringContaining('You gave no outcome') as string })
+    expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed', text: 'Email confirmed.' })).toMatchObject({ isError: false, value: 'Job issue operation:\nClosed #7 as completed.' })
+    expect(processes.calls.at(-2)?.args).toEqual(expect.arrayContaining(['comment', '--body=Email confirmed.']))
     expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Start date', text: 'Which start date?', ...ASK }))
-      .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8' })
+      .toMatchObject({
+        isError: false,
+        value: expect.stringMatching(/^Job issue operation:\ncreated 8\nThe owner’s to-do index is not set/u) as string,
+      })
     expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
     expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })

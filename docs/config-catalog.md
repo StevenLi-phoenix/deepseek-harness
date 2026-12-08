@@ -2881,7 +2881,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:42`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:43`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -3012,6 +3012,12 @@ export interface Config {
    * nothing can be freed. A shared job-application browser serves several apply workers at once. @default 8
    */
   maxTabs?: number
+  /**
+   * Milliseconds one navigation (open, back, forward, reload) may take before it fails; an open that misses it is
+   * tried once more. A slow employer site that loads on a second try needs more; a silent one holds its tab that long.
+   * @default 45000
+   */
+  navigationTimeoutMs?: number
   /** Minutes before automatic idle closure; 0 disables both kinds of eviction. @default 30 */
   tabIdleMinutes?: number
   /**
@@ -4564,6 +4570,33 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
+<a id="deepseek-aidsh-owner-signature"></a>
+
+## `@deepseek-ai/dsh-owner-signature`
+
+- `inject`: `tools` · `agents`
+- `source`: [`packages/fork/owner-signature/src/index.ts:65`](../packages/fork/owner-signature/src/index.ts)
+
+```ts config-catalog
+/** Settings; every field is checked when the plugin loads. */
+export interface Config {
+  /** SSH public keys (`ssh-ed25519 <base64>`) whose signatures can make an envelope valid. */
+  allowedSigners: string[]
+  /** SSHSIG namespace a signature must be made for. */
+  namespace: string
+  /** sha256 hex digests of signatures the owner withdrew (armored block, trimmed); an envelope carrying one is `revoked`. */
+  revokedSignatures: string[]
+  /** Characters of an envelope's body the tool shows. */
+  previewChars: number
+  /** Envelopes the tool reports from one text; the rest are counted. */
+  maxEnvelopes: number
+  /** Longest text, in characters, the tool checks. */
+  maxTextChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-permission-presets -->
 <a id="deepseek-aidsh-permission-presets"></a>
@@ -7249,7 +7282,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:20`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts:21`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7286,6 +7319,11 @@ interface Config {
   writeEndpoint?: string
   /** Time budget in milliseconds for one `job_write` request. */
   writeTimeoutMs?: number
+  /**
+   * Number of the owner's to-do index issue that owner and question issues are added to and ticked in. Unset, the
+   * "Owner to-do index: issue #N" rule in the clone's answers.md names it; with neither, that step is skipped.
+   */
+  indexIssue?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-job-apply -->

@@ -144,7 +144,7 @@ it('projects only its own captured snapshot through the read_image replacement',
   const run = async (file_path: string, agent: typeof worker) => await tool.execute({ file_path }, {
     agent, signal: new AbortController().signal,
   } as Parameters<typeof tool.execute>[1])
-  await expect(run('/tmp/unrelated.png', worker)).rejects.toThrow('belongs to this Session')
+  await expect(run('/tmp/unrelated.png', worker)).rejects.toThrow('not a browser snapshot identifier')
   await expect(run(id, inbox)).rejects.toThrow('belongs to this Session')
   const inboxTool = ctx.tools.get('read_image', inbox)
   if (inboxTool === undefined) throw new Error('Missing the read-only inbox browser image tool')

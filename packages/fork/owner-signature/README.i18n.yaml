@@ -1,0 +1,79 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/fork/owner-signature/README.md
+/:
+  en: d32a1114484d18c0
+  zh: 58d04549dce901e7
+/deepseek-ai-dsh-owner-signature:
+  en: b268d3bf07dfbb87
+  zh: 4b9d113a3dfa4a79
+/deepseek-ai-dsh-owner-signature/summary:
+  en: 763f1e2cb7000998
+  zh: a627f8f1890354dc
+/deepseek-ai-dsh-owner-signature/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 5ea16c73684ce99f
+/deepseek-ai-dsh-owner-signature/use-this-package:
+  en: 568929bdfcfd5f35
+  zh: 8eff532219d6ce3c
+/deepseek-ai-dsh-owner-signature/use-this-package/the-owner-s-public-key:
+  en: 19d6509620126fa4
+  zh: 1976f7086bf2a520
+/deepseek-ai-dsh-owner-signature/use-this-package/the-envelope:
+  en: 25208c5818a05cb6
+  zh: f1dcd85ff229db7e
+/deepseek-ai-dsh-owner-signature/use-this-package/how-an-envelope-is-classified:
+  en: e16ba2e9766ca46a
+  zh: f381a052cde0f3e5
+/deepseek-ai-dsh-owner-signature/use-this-package/revoke-a-signature:
+  en: 73447317306c4881
+  zh: a66e3254a2413e38
+/deepseek-ai-dsh-owner-signature/use-this-package/check-an-envelope-by-hand:
+  en: 31be74711d9a51c4
+  zh: e95e0928aa073f39
+/deepseek-ai-dsh-owner-signature/use-this-package/the-terms:
+  en: a921674fd9aa56eb
+  zh: 145a530a7918d77e
+/deepseek-ai-dsh-owner-signature/understand-the-implementation:
+  en: 2ec03bfb4e2398e0
+  zh: 968258aebd9d6dc7
+/deepseek-ai-dsh-owner-signature/further-exploration:
+  en: 044fb4fa58db87e8
+  zh: 024acbbfb6428dd3
+/deepseek-ai-dsh-owner-signature/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-owner-signature/model-experience/standing-rule-about-the-owner-s-words:
+  en: 26ca43fc77194540
+  zh: 612d740238b8bd54
+/deepseek-ai-dsh-owner-signature/model-experience/standing-rule-about-the-owner-s-words/what-the-model-sees:
+  en: bc0152b102c3a02e
+  zh: 92823336f0797d5c
+/deepseek-ai-dsh-owner-signature/model-experience/standing-rule-about-the-owner-s-words/what-the-model-sees/verbatim-text-of-the-rule:
+  en: 34803354a58788ce
+  zh: b507cf88529c1ed5
+/deepseek-ai-dsh-owner-signature/model-experience/standing-rule-about-the-owner-s-words/token-effect:
+  en: ee29be2b8cc72d24
+  zh: c4ae0909788cc327
+/deepseek-ai-dsh-owner-signature/model-experience/standing-rule-about-the-owner-s-words/kv-cache-effect:
+  en: 032cd5c91b015500
+  zh: 826fce75216f990b
+/deepseek-ai-dsh-owner-signature/model-experience/verify-tool:
+  en: 21cc1cdcdcc07c09
+  zh: 39996ee5c62369d3
+/deepseek-ai-dsh-owner-signature/model-experience/verify-tool/what-the-model-sees:
+  en: 076a3ee266a3161e
+  zh: 9487c6a5e22158eb
+/deepseek-ai-dsh-owner-signature/model-experience/verify-tool/token-effect:
+  en: c8cc30ec29752fb2
+  zh: 87ae6a39e72dac50
+/deepseek-ai-dsh-owner-signature/model-experience/verify-tool/kv-cache-effect:
+  en: 365535a9190618e7
+  zh: 15e7e76f22270e9d
+/deepseek-ai-dsh-owner-signature/known-limitations-and-deferred-work:
+  en: d350016daf2a0849
+  zh: 829606db8ddb9f6f
+/deepseek-ai-dsh-owner-signature/known-limitations-and-deferred-work/dev-note:
+  en: 04b0e6eaef50a1b4
+  zh: caa96e864131203a

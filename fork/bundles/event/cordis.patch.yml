@@ -126,6 +126,15 @@
     - id: reasoning-loop-guard
       name: '@deepseek-ai/dsh-reasoning-loop-guard'
 
+    # Owner message signatures for every Session: only an envelope signed with the owner's ed25519 SSH key (namespace
+    # `dsh-owner@lishuyu.app`, public key in the plugin's `allowedSigners`, nothing fetched at run time) or a message from the
+    # owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and relayed text are an operator's or a third
+    # party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
+    # declaration of the Owner-Key Agent Terms (packages/fork/owner-signature/TERMS.md) and is then `agent-declared`. Root row:
+    # the `owner_signature_verify` tool reaches every preset, and a standing rule joins each root Session once.
+    - id: owner-signature
+      name: '@deepseek-ai/dsh-owner-signature'
+
     # Notification rules learned from the owner's reactions (ctx.notifyLearning). Each answer the WeChat chat Session
     # sends in a turn the owner did not start (a reminder, a watch, a monitor, a note from the notification desk) is kept
     # with the owner's next turns for 12 hours; at 05:00 New York one model call reads them, and code learns a rule
@@ -1170,6 +1179,12 @@
                 recorded once, in logs/dsh-capability-gaps.md and one GAP: line in your report listing the affected
                 rows, never as an owner issue, not found again on every row.
                 A queued row whose deadline will be missed is reported before it is missed, not after.
+                Every time you wake, whether or not workers are still running, start with the deadlines: job_issue
+                list every kind (approval, question, owner, upload, browser; each list puts issues with a due date
+                first, soonest first) and list the queued rows. Anything due within 48 hours that DSH can do itself
+                (an email confirmation, a reset, a form, a questionnaire), whatever its label, and that no running
+                worker holds gets a worker now, even beyond the usual number of workers; an item only the owner can
+                do that is due within 24 hours is an OWNER: line. Then the rest, soonest deadline first.
                 Each final answer is your complete current report, because the main agent sees only your newest answer
                 once your run goes quiet: the applications completed since your last report, open employer steps,
                 deadlines at risk, and rows stuck for more than one attempt, grouped by blocker with counts, so the

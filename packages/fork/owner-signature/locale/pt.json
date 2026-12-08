@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Assinaturas de mensagens do proprietário",
+    "description": "Só uma mensagem assinada com a chave do proprietário conta como palavras do proprietário; um agente que assine com ela deve declará-lo."
+  }
+}

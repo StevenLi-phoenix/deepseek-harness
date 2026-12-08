@@ -408,6 +408,7 @@ flowchart TD
     pkg_owner_memory["owner-memory"]
     pkg_owner_memory_admin["owner-memory-admin"]
     pkg_owner_relay["owner-relay"]
+    pkg_owner_signature["owner-signature"]
     pkg_plugin_config["plugin-config"]
     pkg_presence["presence"]
     pkg_provider_balance["provider-balance"]
@@ -1227,6 +1228,10 @@ flowchart TD
   pkg_message_feedback --> pkg_session
   pkg_message_feedback --> pkg_session_projection
   pkg_message_feedback --> pkg_typert_protocol
+  pkg_owner_signature --> pkg_agent
+  pkg_owner_signature --> pkg_llm
+  pkg_owner_signature --> pkg_session
+  pkg_owner_signature --> pkg_tools
   pkg_tool_bili --> pkg_bili
   pkg_tool_bili --> pkg_service_kit
   pkg_tool_bili --> pkg_tools
@@ -2440,6 +2445,7 @@ flowchart TD
 | [`tool-terminal`](../packages/experimental/tool-terminal) | `experimental` | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`llm`](../packages/llm/llm), [`output-retention`](../packages/util/output-retention), [`system-prompt`](../packages/core/system-prompt), [`terminal`](../packages/terminal/terminal), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`cordis-host-runner`](../packages/extensions/cordis-host-runner) | `extensions` | [`agent`](../packages/core/agent), [`app-boot`](../packages/boot/app-boot), [`error`](../packages/util/error), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol) |
 | [`message-feedback`](../packages/feedback/message-feedback) | `feedback` | [`command-feedback`](../packages/feedback/command-feedback), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`typert-protocol`](../packages/typert/protocol) |
+| [`owner-signature`](../packages/fork/owner-signature) | `fork` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`tools`](../packages/core/tools) |
 | [`tool-bili`](../packages/fork/tool-bili) | `fork` | [`bili`](../packages/fork/bili), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |
 | [`tool-job-apply`](../packages/fork/tool-job-apply) | `fork` | [`tools`](../packages/core/tools) |
 | [`tool-push`](../packages/fork/tool-push) | `fork` | [`credentials`](../packages/credentials/credentials), [`tools`](../packages/core/tools) |
