@@ -73,6 +73,92 @@ export function readComboboxOptions(input: Element, useLocalList = false): Selec
 }
 
 /**
+ * Whether a type's target is a button or combobox that opens a list instead of taking text: Workday's "How Did You Hear
+ * About Us?" is a `<button aria-haspopup="listbox">` that opens a searchable, layered multiselect. Playwright serialises
+ * this function.
+ * @param element - the element a type resolved to.
+ * @returns true for a non-editable element that names itself a listbox button or a combobox.
+ */
+export function isPickerTrigger(element: Element): boolean {
+  if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) return false
+  return element.closest('[contenteditable=""], [contenteditable="true"]') === null
+    && element.matches('[aria-haspopup="listbox"], [aria-haspopup="true"], [role="combobox"]')
+}
+
+/**
+ * Whether a picker's list is already open (an earlier type opened it and chose a group with a deeper list).
+ * Playwright serialises this function.
+ * @param element - the picker's trigger.
+ * @returns true when the trigger reports `aria-expanded="true"`.
+ */
+export function isPickerOpen(element: Element): boolean {
+  return element.getAttribute('aria-expanded') === 'true'
+}
+
+/**
+ * The visible choices of the list a picker opened, wherever the page draws it (a popup is often a sibling of `<body>`).
+ * Each is tagged `data-dsh-option="<value>"` so the host can click it; the tag replaces the previous read's.
+ * Playwright serialises this function.
+ * @returns the choices in order; nothing while the list is closed.
+ */
+export function readPickerOptions(): SelectOption[] {
+  const found: SelectOption[] = []
+  for (const node of Array.from(document.querySelectorAll(
+    '[role="option"], [role="menuitem"], [role="menuitemradio"], [data-automation-id="promptOption"]',
+  ))) {
+    const box = node.getBoundingClientRect()
+    const label = node.textContent.replace(/\s+/gu, ' ').trim()
+    if (box.width <= 0 || box.height <= 0 || label === '') continue
+    const value = String(found.length)
+    node.setAttribute('data-dsh-option', value)
+    found.push({ label, value, disabled: node.getAttribute('aria-disabled') === 'true' })
+  }
+  return found
+}
+
+/**
+ * The search box a picker's popup opened: the focused text input, else a visible search input. Playwright serialises
+ * this function.
+ * @returns the input, or nothing when the popup has no search box.
+ */
+export function findPickerSearch(): Element | null {
+  const typable = (node: Element | null): boolean => node instanceof HTMLInputElement && !node.readOnly
+    && /^(?:text|search)$/u.test(node.type) && node.getBoundingClientRect().width > 0
+  if (typable(document.activeElement)) return document.activeElement
+  return Array.from(document.querySelectorAll('input[data-automation-id="searchBox"], input[type="search"], input[role="searchbox"]'))
+    .find(node => typable(node)) ?? null
+}
+
+/** Where a choice stands after it was clicked. */
+export type PickerChoice = 'selected' | 'deeper' | 'unconfirmed'
+
+/**
+ * What a click on a picker's option did: the option reads selected (`aria-selected` or `aria-checked`), or the list closed and
+ * the control now shows the option's words (the trigger's own text, or the pill Workday draws beside it); else a list
+ * still open means the choice has children to pick from, and a closed list that shows nothing means the click chose
+ * nothing. Playwright serialises this function.
+ * @param trigger - the picker's trigger.
+ * @param label - the option's text.
+ * @returns the state.
+ */
+export function readPickerChoice(trigger: Element, label: string): PickerChoice {
+  const options = Array.from(document.querySelectorAll(
+    '[role="option"], [role="menuitem"], [role="menuitemradio"], [data-automation-id="promptOption"]',
+  )).filter(node => node.getBoundingClientRect().width > 0)
+  const wanted = label.toLowerCase()
+  const read = (node: Node): string => {
+    if (!(node instanceof Element)) return node instanceof Text ? node.data : ''
+    if (node.matches('[role="listbox"], [role="menu"], [role="option"], [role="menuitem"], script, style') || getComputedStyle(node).display === 'none') return ''
+    return Array.from(node.childNodes).map(read).join(' ')
+  }
+  const named = options.find(node => node.textContent.replace(/\s+/gu, ' ').trim().toLowerCase() === wanted)
+  if (named !== undefined && ['aria-selected', 'aria-checked'].some(name => named.getAttribute(name) === 'true')) return 'selected'
+  if (options.length > 0) return 'deeper'
+  const container = trigger.closest('[data-automation-id="multiSelectContainer"]') ?? trigger.parentElement ?? trigger
+  return read(container).replace(/\s+/gu, ' ').toLowerCase().includes(wanted) ? 'selected' : 'unconfirmed'
+}
+
+/**
  * The suggestions of a web-component autocomplete whose list lives in a shadow root above the input (SmartRecruiters'
  * `spl-autocomplete`: the input sits in the shadow root of an `spl-input`, the listbox in that of the autocomplete
  * around it, and each entry is a `spl-select-option` host whose `role=option` is one more shadow root down, so neither

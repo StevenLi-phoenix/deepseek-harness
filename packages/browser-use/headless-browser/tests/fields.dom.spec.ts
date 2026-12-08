@@ -44,11 +44,53 @@ describe('the words a person reads for a field', () => {
     expect(read('[name="cards[a][field1]"]').words).toEqual(['What interests you?'])
   })
 
-  it('gives a radio or checkbox only its own label, since the question belongs to the group', () => {
+  it('gives a radio or checkbox its own label first, then its group\'s question with that label after it', () => {
     document.body.innerHTML = '<fieldset><legend>Are you authorized?</legend><label>Yes <input type="radio" id="yes" name="auth"></label>'
       + '<label>No <input type="radio" id="no" name="auth"></label></fieldset><div>Subscribe<span role="switch" id="toggle"></span></div>'
-    expect(read('#yes').words).toEqual(['Yes'])
+    expect(read('#yes').words).toEqual(['Yes', 'Are you authorized? Yes'])
+    expect(read('#no').words).toEqual(['No', 'Are you authorized? No'])
     expect(read('#toggle').words).toEqual([])
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    // The words of the question and one answer name one choice; the question alone names the whole group.
+    expect(engine.queryAll(document, 'authorized? no').map(node => node.id)).toEqual(['no'])
+    expect(engine.queryAll(document, 'Are you authorized').map(node => node.id)).toEqual(['yes', 'no'])
+    expect(engine.queryAll(document, 'No').map(node => node.id)).toEqual(['no'])
+  })
+
+  it('reads a group\'s question from its ARIA name, labelled-by element first, then aria-label, then a legend', () => {
+    document.body.innerHTML = '<span id="q">Former employee?</span><div role="radiogroup" aria-labelledby="q missing" aria-label="ignored">'
+      + '<input type="radio" id="a" aria-label="Yes"></div>'
+      + '<div role="group" aria-label="Relocate?"><input type="checkbox" id="b" aria-label="Maybe"></div>'
+      + '<fieldset><legend>Referred?*</legend><input type="radio" id="c"></fieldset>'
+      + '<fieldset><input type="radio" id="d" aria-label="Alone"></fieldset>'
+    expect(read('#a').words).toEqual(['Yes', 'Former employee? Yes'])
+    expect(read('#b').words).toEqual(['Maybe', 'Relocate? Maybe'])
+    // A radio with no label of its own is named by the question alone.
+    expect(read('#c').words).toEqual(['Referred?*'])
+    // A group that is named nowhere adds nothing.
+    expect(read('#d').words).toEqual(['Alone'])
+  })
+
+  it('reads the text around radios that share a name when no group names them, as Workday draws its Yes/No questions', () => {
+    document.body.innerHTML = '<div id="outer"><label id="radio-label4">Have you previously been employed here?<abbr>*</abbr></label>'
+      + '<div><input type="radio" id="yes" name="former" value="true"><label for="yes">Yes</label>'
+      + '<input type="radio" id="no" name="former" value="false"><label for="no">No</label></div></div>'
+    expect(read('#no').words).toEqual(['No', 'Have you previously been employed here? * No'])
+    const engine = createFieldEngine(readField, FIELD_SELECTOR)
+    expect(engine.queryAll(document, 'previously been employed here? no').map(node => node.id)).toEqual(['no'])
+  })
+
+  it('adds no question for a lone radio, an unnamed one, a group beside another field, and one the page nests too deep', () => {
+    document.body.innerHTML = '<div>Lone<input type="radio" id="lone" name="solo" aria-label="Solo"></div>'
+      + '<div>Unnamed<input type="radio" id="unnamed" aria-label="Unnamed"></div>'
+      + '<div>Mixed<input type="text"><input type="radio" id="m1" name="mix" aria-label="One"><input type="radio" id="m2" name="mix" aria-label="Two"></div>'
+      + '<p>Deep question</p><div><div><div><div><div><input type="radio" id="d1" name="deep" aria-label="D1"><input type="radio" id="d2" name="deep" aria-label="D2"></div></div></div></div></div>'
+      + '<input type="radio" id="s1" name="spread" aria-label="S1"><input type="radio" id="s2" name="spread" aria-label="S2">'
+    expect(read('#lone').words).toEqual(['Solo'])
+    expect(read('#unnamed').words).toEqual(['Unnamed'])
+    expect(read('#m1').words).toEqual(['One'])
+    expect(read('#d1').words).toEqual(['D1'])
+    expect(read('#s1').words).toEqual(['S1'])
   })
 
   it('stops below the body and at an ancestor that holds another field', () => {

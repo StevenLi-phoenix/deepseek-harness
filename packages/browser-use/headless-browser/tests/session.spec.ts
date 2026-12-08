@@ -1448,6 +1448,166 @@ describe('pressing Enter after a type', () => {
   })
 })
 
+/** Give an element the box a person sees; jsdom lays nothing out. */
+function drawn(node: Element): void {
+  vi.spyOn(node, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 200, height: 24 }))
+}
+
+describe('typing into a button that opens a list (Workday\'s "How Did You Hear About Us?")', () => {
+  const SOURCES = ['Company Career Site', 'Job Search Website', 'Google Jobs']
+
+  /** A multiselect: the trigger button, and a popup the test fills when the trigger or the search is used. */
+  async function withPicker(markup = '<button type="button" id="source" aria-haspopup="listbox" aria-expanded="false">Select One</button>') {
+    document.body.innerHTML = `<div id="field" data-automation-id="multiSelectContainer">${markup}</div><div id="popup"></div>`
+    const app = await withTab({}, 'https://example.wd1.myworkdayjobs.com/apply')
+    const trigger = element('#source')
+    const popup = element('#popup')
+    const list = (labels: readonly string[], selected?: string, state = 'aria-selected'): void => {
+      popup.innerHTML = labels.map(label => `<div role="option" ${label === selected ? `${state}="true"` : ''}>${label}</div>`).join('')
+      for (const option of popup.querySelectorAll('[role=option]')) drawn(option)
+    }
+    const search = (focus: boolean): void => {
+      popup.insertAdjacentHTML('afterbegin', '<input id="search" data-automation-id="searchBox" type="text">')
+      const box = element('#search')
+      drawn(box)
+      if (focus) (box as HTMLInputElement).focus()
+    }
+    // One spy on the click records what the page does for each click, in the order the tests register it.
+    const reactions: ((node: Element) => void)[] = []
+    const original = app.page.clickWith.bind(app.page)
+    vi.spyOn(app.page, 'clickWith').mockImplementation(async (record) => {
+      await original(record)
+      const last = app.page.clicked.at(-1)
+      if (last !== undefined) for (const react of reactions) react(last)
+    })
+    /** What a click on the popup's option does, by its text. */
+    const onOption = (act: (label: string) => void): void => {
+      reactions.push((node) => { if (node.getAttribute('role') === 'option') act(node.textContent) })
+    }
+    const onClick = (target: Element, act: () => void): void => {
+      reactions.push((node) => { if (node === target) act() })
+    }
+    /** What the keyboard does: the callback sees each typed text and each key. */
+    const onKeys = (typed: (text: string) => void, pressed: (key: string) => void = () => {}): void => {
+      vi.spyOn(app.page.page.keyboard, 'type').mockImplementation(async (text) => { typed(text) })
+      const press = app.page.page.keyboard.press.bind(app.page.page.keyboard)
+      vi.spyOn(app.page.page.keyboard, 'press').mockImplementation(async (key) => { await press(key); pressed(key) })
+    }
+    const pick = (label: string): void => {
+      popup.innerHTML = ''
+      element('#field').insertAdjacentHTML('beforeend', `<span data-automation-id="selectedItem">${label}</span>`)
+    }
+    return { ...app, trigger, popup, list, search, onOption, onClick, onKeys, pick }
+  }
+
+  it('opens the list, searches it (Enter when the box lists only on Enter) and clicks the one option, read back from the pill', async () => {
+    const { session, page, trigger, list, search, onClick, onKeys, onOption, pick } = await withPicker()
+    onClick(trigger, () => { search(false) })
+    onKeys(() => { list([]) }, (key) => { if (key === 'Enter') list(['Company Career Site']) })
+    onOption(pick)
+    const result = await session.fill({ selector: '#source' }, 'Company Career', 't1')
+    expect(result.selected).toBe('Company Career Site')
+    expect(page.typed).toEqual([])
+    expect(page.clicked.map(node => node.id || node.textContent)).toEqual(['source', 'search', 'Company Career Site'])
+    expect(page.filled.size).toBe(0)
+    await session.close()
+  })
+
+  it('types into the focused search box and needs no Enter when the keystrokes list the options; an option that reads selected stays open', async () => {
+    const { session, page, trigger, list, search, onClick, onKeys, onOption } = await withPicker()
+    const keys: string[] = []
+    onClick(trigger, () => { search(true) })
+    onKeys(() => { list(SOURCES) }, (key) => { keys.push(key) })
+    // The list stays open after the click, so the option itself reports the choice.
+    onOption((label) => { list(SOURCES, label) })
+    const result = await session.fill({ selector: '#source' }, 'google', 't1')
+    expect(result.selected).toBe('Google Jobs')
+    expect(keys).toEqual(['ControlOrMeta+A', 'Backspace'])
+    expect(page.clicked).toHaveLength(3)
+    await session.close()
+  })
+
+  it('reads an option that reports aria-checked as the choice', async () => {
+    const { session, trigger, list, onClick, onOption } = await withPicker()
+    onClick(trigger, () => { list(SOURCES) })
+    onOption((label) => { list(SOURCES, label, 'aria-checked') })
+    await expect(session.fill({ selector: '#source' }, 'Google Jobs', 't1')).resolves.toMatchObject({ selected: 'Google Jobs' })
+    await session.close()
+  })
+
+  it('leaves an open list as it is and picks from it when the popup has no search box', async () => {
+    const { session, page, list, onOption, pick } = await withPicker('<button type="button" id="source" aria-haspopup="listbox" aria-expanded="true">Select One</button>')
+    list(SOURCES)
+    onOption(pick)
+    const result = await session.fill({ selector: '#source' }, 'Job Search', 't1')
+    expect(result.selected).toBe('Job Search Website')
+    expect(page.clicked.map(node => node.textContent)).toEqual(['Job Search Website'])
+    await session.close()
+  })
+
+  it('opens a closed trigger whose popup lists its options at once, and shows the choice in the trigger itself', async () => {
+    const { session, page, trigger, list, onClick, onOption } = await withPicker()
+    onClick(trigger, () => { list(SOURCES) })
+    onOption((label) => { document.querySelector('#popup')?.replaceChildren(); trigger.textContent = label })
+    const result = await session.fill({ selector: '#source' }, 'Google Jobs', 't1')
+    expect(result.selected).toBe('Google Jobs')
+    expect(page.clicked).toHaveLength(2)
+    await session.close()
+  })
+
+  it('chooses nothing when no option matches, and lists what the list offers', async () => {
+    const { session, page, trigger, list, onClick } = await withPicker()
+    onClick(trigger, () => { list(SOURCES) })
+    await expect(session.fill({ selector: '#source' }, 'Radio', 't1')).rejects.toThrow(/not found in #source.*Company Career Site.*The list is open\./u)
+    expect(page.clicked).toEqual([trigger])
+    await session.close()
+  })
+
+  it('chooses nothing and says so when the popup lists no option at all, even after Enter in its search box', async () => {
+    const { session, page, trigger, search, onClick } = await withPicker()
+    onClick(trigger, () => { search(true) })
+    await expect(session.fill({ selector: '#source' }, 'Anything', 't1')).rejects.toThrow(/no option that can be chosen/u)
+    expect(page.pressed).toContain('keyboard:Enter')
+    await session.close()
+  })
+
+  it('lists every option when the search for the text lists none, by searching for nothing', async () => {
+    const { session, page, trigger, list, search, onClick, onKeys } = await withPicker()
+    let enters = 0
+    onClick(trigger, () => { search(true) })
+    onKeys(() => { list([]) }, (key) => { if (key === 'Enter' && (enters += 1) === 2) list(SOURCES) })
+    await expect(session.fill({ selector: '#source' }, 'Radio', 't1')).rejects.toThrow(/not found in #source.*"Company Career Site", "Job Search Website", "Google Jobs"/u)
+    expect(page.clicked.map(node => node.id)).toEqual(['source', 'search'])
+    await session.close()
+  })
+
+  it('reports a choice that opens a deeper list with the options of that list, and leaves it open', async () => {
+    const { session, trigger, list, onClick, onOption } = await withPicker()
+    onClick(trigger, () => { list(['Job Search Website']) })
+    onOption(() => { list(['Indeed', 'Glassdoor']) })
+    await expect(session.fill({ selector: '#source' }, 'Job Search', 't1')).rejects.toThrow(/opens a deeper list.*"Indeed", "Glassdoor"/u)
+    await session.close()
+  })
+
+  it('reports a click after which the control shows nothing as chosen', async () => {
+    const { session, trigger, list, popup, onClick, onOption } = await withPicker()
+    onClick(trigger, () => { list(['Google Jobs']) })
+    onOption(() => { popup.innerHTML = ''; element('#field').insertAdjacentHTML('beforeend', '<ul role="listbox"><li>Google Jobs</li></ul>') })
+    await expect(session.fill({ selector: '#source' }, 'Google Jobs', 't1')).rejects.toThrow(/does not show it as chosen/u)
+    await session.close()
+  })
+
+  it('sends a combobox that is no input through the picker too, and still writes an empty text into a button as before', async () => {
+    const { session, page, trigger, list, onClick, onOption } = await withPicker('<div id="source" role="combobox" tabindex="0">Select One</div>')
+    onClick(trigger, () => { list(SOURCES) })
+    onOption((label) => { document.querySelector('#popup')?.replaceChildren(); trigger.textContent = label })
+    await expect(session.fill({ selector: '#source' }, 'Company Career', 't1')).resolves.toMatchObject({ selected: 'Company Career Site' })
+    await session.fill({ selector: '#source' }, '', 't1')
+    expect(page.filled.get(trigger)).toBe('')
+    await session.close()
+  })
+})
+
 describe('typing into a spin-button segment', () => {
   it('commits a Workday year key by key and verifies the committed segment', async () => {
     document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
@@ -1536,21 +1696,20 @@ describe('typing into a spin-button segment', () => {
     ['a dropdown button with no name and no date wrapper', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years">YYYY</button>', 'https://example.wd1.myworkdayjobs.com/apply'],
     ['a dropdown button named something else', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Country">YYYY</button>', 'https://example.wd1.myworkdayjobs.com/apply'],
     ['a Year dropdown on another site', '<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>', 'https://careers.example.com/apply'],
-  ])('writes into %s instead of choosing from a date menu', async (_name, markup, url) => {
+  ])('opens %s as a picker, never writing into it, instead of choosing from a date menu', async (_name, markup, url) => {
     const { session, page, trigger } = await withDateMenu(markup, url)
-    const result = await session.fill({ selector: '#year' }, '2024')
-    expect(result.selected).toBeUndefined()
-    expect(page.filled.get(trigger)).toBe('2024')
-    expect(page.clicked).toEqual([])
+    // The option stays listed after its click and the control shows nothing: the picker path, not the date menu's.
+    await expect(session.fill({ selector: '#year' }, '2024')).rejects.toThrow(/opens a deeper list/u)
+    expect(page.filled.size).toBe(0)
+    expect(page.clicked).toEqual([trigger, element('#year-2024')])
     await session.close()
   })
 
-  it('writes into a Year dropdown button when the page address is not a URL', async () => {
-    const { session, page, trigger } = await withDateMenu('<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>')
+  it('opens a Year dropdown button as a picker when the page address is not a URL', async () => {
+    const { session, page } = await withDateMenu('<button type="button" id="year" aria-haspopup="listbox" aria-controls="years" aria-label="Year">YYYY</button>')
     page.address = 'not a url'
-    const result = await session.fill({ selector: '#year' }, '2024')
-    expect(result.selected).toBeUndefined()
-    expect(page.filled.get(trigger)).toBe('2024')
+    await expect(session.fill({ selector: '#year' }, '2024')).rejects.toThrow(/opens a deeper list/u)
+    expect(page.filled.size).toBe(0)
     await session.close()
   })
 
