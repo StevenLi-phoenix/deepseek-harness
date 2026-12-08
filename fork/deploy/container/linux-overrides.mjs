@@ -298,7 +298,7 @@ function selfTest(yaml) {
   }), 'owner keys stay and mounts are replaced')
   expect(merged.qq.disabled === undefined && merged['qq-login'].disabled === true, 'disabled is changed only where the owner sets it')
   expect(merged['web-search-searxng'].config === undefined, 'a row without config gets none; the layer supplies it')
-  expect(changes.length === 15, `fifteen changes reported, got ${changes.length}: ${changes.join(', ')}`)
+  expect(changes.length === 17, `seventeen changes reported, got ${changes.length}: ${changes.join(', ')}`)
   const removed = mergeOwner(yaml, owned, [{ id: 'sysmon', config: { macmonPath: null } }])
   expect(removed.changes.join() === 'sysmon.macmonPath (removed)' && !removed.text.includes('macmonPath'), 'null removes an owner key')
   expect(mergeOwner(yaml, text, overrides).changes.length === 0, 'a second merge changes nothing')
