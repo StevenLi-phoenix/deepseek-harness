@@ -541,20 +541,29 @@ async function describeFileInputs(inputs: readonly number[], element: (index: nu
 }
 
 /**
- * What holds focus after a point click that reached no editable field, as a short tag, type, role and name.
+ * What holds focus after a point click that reached no editable field, as a short tag, type, role and name, and a
+ * selector that matches it by its id or else its name attribute: legacy iCIMS names its EEO selects
+ * `icims_f_Veteran_DD` and gives them no such id, so the name shown bare was retried as `#icims_f_Veteran_DD`.
  * @param page - the tab's page.
  */
 async function focusedDescription(page: Page | Frame): Promise<string> {
   const described = await page.evaluate(() => {
     let element = document.activeElement
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-    if (element === null || element === document.body || element === document.documentElement) return ''
+    if (element === null || element === document.body || element === document.documentElement) return undefined
+    const tag = element.tagName.toLowerCase()
     const type = element instanceof HTMLInputElement ? ` type=${element.type}` : ''
     const role = element.getAttribute('role')
     const name = element.getAttribute('aria-label') ?? element.getAttribute('name') ?? element.textContent
-    return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
-  }).catch(() => '')
-  return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+    const quoted = (key: string, value: string): string => `[${key}="${value.replace(/["\\]/gu, '\\$&')}"]`
+    const field = element.getAttribute('name')
+    let selector = field === null ? '' : tag + quoted('name', field)
+    if (element.id !== '') selector = /^[A-Za-z_][\w-]*$/u.test(element.id) ? `#${element.id}` : quoted('id', element.id)
+    return { text: `<${tag}${type}${role === null ? '' : ` role=${role}`}> ${name}`, selector }
+  }).catch(() => undefined)
+  if (described === undefined) return 'nothing (the page kept focus)'
+  const selector = described.selector === '' ? '' : ` (selector ${shortText(described.selector, 120)})`
+  return shortText(described.text, 90) + selector
 }
 
 /**
