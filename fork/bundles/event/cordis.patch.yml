@@ -131,7 +131,8 @@
     # owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and relayed text are an operator's or a third
     # party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
     # declaration of the Owner-Key Agent Terms (packages/fork/owner-signature/TERMS.md) and is then `agent-declared`. Root row:
-    # the `owner_signature_verify` tool reaches every preset, and a standing rule joins each root Session once.
+    # the `owner_signature_verify` tool reaches the presets that take the root's tools, and a standing rule joins each root
+    # Session once. A preset with its own plugin list (job-lead) lists the plugin itself.
     - id: owner-signature
       name: '@deepseek-ai/dsh-owner-signature'
 
@@ -1230,6 +1231,10 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
+          # The operator relays the owner's words to the lead as signed envelopes; without the verifier in its own
+          # plugin list the lead could only treat them as unverified text (2026-12-08).
+          - id: owner-signature
+            name: '@deepseek-ai/dsh-owner-signature'
           # The lead waits for its workers with wait_agent. Without it, GPT-6 Luna (Codex) left with nothing but
           # waiting streamed reasoning without an answer ("Waiting for finder3", "Stopping work"): 10 responses of
           # 32-698 reasoning blocks in four days, and on 2026-12-02 two 15-minute streams cut by the transport.
