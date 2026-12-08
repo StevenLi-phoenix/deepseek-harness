@@ -188,6 +188,20 @@ function ruleVisible(session: Session): boolean {
 }
 
 /**
+ * Whether a step should carry the rule.
+ * @param session - the Session the step belongs to.
+ * @param step - the step number in the turn, from 1.
+ * @param claimed - how many messages the step is going to send.
+ * @param signal - the turn's abort signal.
+ * @returns `false` for a cancelled step, a subagent Session, an empty first step, or a Session whose surface shows the rule.
+ */
+function wantsRule(session: Session, step: number, claimed: number, signal: AbortSignal): boolean {
+  if (signal.aborted || session.header.origin === 'subagent') return false
+  if (step === 1 && claimed === 0) return false
+  return !ruleVisible(session)
+}
+
+/**
  * Register the tool and the rule listener.
  * @param ctx - the root context; the listener sees every agent's steps and the tool reaches every preset.
  * @param config - validated settings.
@@ -236,10 +250,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next): Promise<PreStepDecision> => {
     const decision = await next()
-    if (decision.kind === 'reject' || signal.aborted
-      || agent.session.header.origin === 'subagent'
-      || (step === 1 && decision.messages.length === 0)
-      || ruleVisible(agent.session)) return decision
+    if (decision.kind === 'reject' || !wantsRule(agent.session, step, decision.messages.length, signal)) return decision
     const rule = createUserMessage({
       content: [{ type: 'text', text: OWNER_SIGNATURE_RULES }],
       source: { kind: name, form: 'instructions' },

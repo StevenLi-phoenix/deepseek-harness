@@ -28,6 +28,7 @@ const ROW_OWNER: Record<string, string> = {
   'owner-relay': 'event',
   'time-gap': 'event',
   'reasoning-loop-guard': 'event',
+  'owner-signature': 'event',
   'notify-learning': 'event',
   'event-bus': 'event',
   'event-ingest': 'event',

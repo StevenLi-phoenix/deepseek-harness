@@ -88,11 +88,11 @@ describe('the standing rule', () => {
   })
 
   it('waits for the next step when the first step has no message, and leaves a rejected step alone', async () => {
-    const empty = await bench({}, undefined, (ctx) => {
-      ctx.on('agent/pre-step', async (_event, next) => {
-        const decision = await next()
-        return decision.kind === 'reject' ? decision : { ...decision, messages: [] }
-      })
+    const empty = await bench()
+    // Mounted after the plugin, so it is the inner listener and the plugin sees the empty first step.
+    empty.ctx.on('agent/pre-step', async (_event, next) => {
+      const decision = await next()
+      return decision.kind === 'reject' ? decision : { ...decision, messages: [] }
     })
     const quiet = await empty.agent('quiet')
     await empty.say(quiet, 'hello')
