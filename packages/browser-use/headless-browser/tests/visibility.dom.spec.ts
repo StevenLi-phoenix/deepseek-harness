@@ -301,6 +301,47 @@ describe('measuring what a person sees', () => {
     expect(probeElement(input)).toMatchObject({ clippedBy: 2, clippingFraction: 0.24, viewportFraction: 1, occlusion: 1 })
   })
 
+  it('lets an absolutely positioned list escape an overflow ancestor that is not its containing block', () => {
+    // iCIMS draws AddressCountry's open list at position:absolute inside a field row with overflow:hidden.
+    mount('<div id="form" style="position:relative; overflow-y:auto"><div id="row" style="overflow-x:hidden; overflow-y:hidden">'
+      + '<div id="list" style="position:absolute"><div role="option" id="us">United States</div></div></div></div>')
+    const option = find('#us')
+    layout
+      .place(find('#form'), { left: 0, top: 0, width: 600, height: 400 })
+      .place(find('#row'), { left: 0, top: 0, width: 300, height: 30 })
+      .place(option, { left: 0, top: 40, width: 250, height: 20 })
+      .paint(option)
+    expect(probeElement(option)).toMatchObject({ clippedBy: 1, clippingFraction: 1, viewportFraction: 1, occlusion: 1 })
+  })
+
+  it('lets a fixed box escape every overflow ancestor below a transformed, contained, or filtered one', () => {
+    mount('<div id="outer" style="overflow-y:hidden; will-change:transform">'
+      + '<div id="filtered" style="overflow-y:hidden; contain:paint">'
+      + '<div id="scaled" style="overflow-y:hidden; transform:scale(1)">'
+      + '<div id="row" style="overflow-y:hidden; position:relative">'
+      + '<div id="menu" style="position:fixed"><button id="pick">Pick</button></div></div></div></div></div>')
+    const button = find('#pick')
+    layout
+      .place(find('#outer'), { left: 0, top: 0, width: 600, height: 400 })
+      .place(find('#filtered'), { left: 0, top: 0, width: 600, height: 400 })
+      .place(find('#scaled'), { left: 0, top: 0, width: 600, height: 400 })
+      .place(find('#row'), { left: 0, top: 0, width: 300, height: 10 })
+      .place(button, { left: 0, top: 100, width: 80, height: 20 })
+      .paint(button)
+    // #row is positioned but does not contain a fixed box; #scaled does, and from there every ancestor clips.
+    expect(probeElement(button)).toMatchObject({ clippedBy: 3, clippingFraction: 1, viewportFraction: 1, occlusion: 1 })
+  })
+
+  it('clips an absolutely positioned box at its containing block', () => {
+    mount('<div id="panel" style="position:relative; overflow-y:hidden"><div id="tip" style="position:absolute">Hint</div></div>')
+    const tip = find('#tip')
+    layout
+      .place(find('#panel'), { left: 0, top: 0, width: 300, height: 30 })
+      .place(tip, { left: 0, top: 40, width: 100, height: 20 })
+      .paint(tip)
+    expect(probeElement(tip)).toMatchObject({ clippedBy: 1, clippingFraction: 0 })
+  })
+
   it('skips an inline or display:contents ancestor, whose overflow clips nothing and whose client box reads as zero', () => {
     // SuccessFactors draws its sign-in dialog inside `<div class="modal">` at display:inline with overflow:auto.
     mount('<div id="modal" style="display:inline; overflow-x:auto; overflow-y:auto">'
