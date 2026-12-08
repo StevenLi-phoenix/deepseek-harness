@@ -32,7 +32,7 @@ const PAGES: Record<string, string> = {
 const closers: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(closers.splice(0).map(close => close())) })
 
-async function boot(options: { readonly recordTypedText?: boolean } = {}) {
+async function boot(options: { readonly recordTypedText?: boolean; readonly cdpStealth?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-audit-live-'))
   const server: Server = createServer((request, response) => {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -45,6 +45,7 @@ async function boot(options: { readonly recordTypedText?: boolean } = {}) {
     profileDir: join(root, 'profile'),
     headless: true,
     stealth: true,
+    cdpStealth: options.cdpStealth === true,
     sensitiveActions: true,
     viewportWidth: 1280,
     viewportHeight: 800,
@@ -65,7 +66,7 @@ async function boot(options: { readonly recordTypedText?: boolean } = {}) {
       ...launchOptions, args: ['--use-mock-keychain', '--password-store=basic'],
     }),
   })
-  const audit = new AuditLog({ dir: join(root, 'audits'), log: ctx.logger, recordTypedText: options.recordTypedText === true })
+  const audit = new AuditLog({ dir: join(root, 'audits'), log: ctx.logger, recordTypedText: options.recordTypedText === true, lateBinding: options.cdpStealth === true })
   closers.push(async () => {
     await browser.close()
     await audit.flush()
@@ -76,9 +77,9 @@ async function boot(options: { readonly recordTypedText?: boolean } = {}) {
   return { base: `http://127.0.0.1:${String(port)}`, browser, audit, root, ctx }
 }
 
-describe.skipIf(!AVAILABLE)('the audit recorder in a real page', () => {
+describe.skipIf(!AVAILABLE).each([false, true])('the audit recorder in a real page (cdpStealth %s)', (cdpStealth) => {
   it('records the current document and the next as streams of their own, out of the page\'s reach', async () => {
-    const { base, browser, audit } = await boot()
+    const { base, browser, audit } = await boot({ cdpStealth })
     const opened = await browser.open(`${base}/`)
     await browser.auditTab(opened.tab, audit)
     await browser.auditTab(opened.tab, audit)
@@ -109,8 +110,25 @@ describe.skipIf(!AVAILABLE)('the audit recorder in a real page', () => {
     expect(recorded).not.toContain('hunter2-secret')
   }, 120_000)
 
+  it('shows the page a Runtime-enabled client only without cdpStealth, while it records', async () => {
+    const { base, browser, audit } = await boot({ cdpStealth })
+    const opened = await browser.open(`${base}/`)
+    await browser.auditTab(opened.tab, audit)
+    const page = await browser.page(opened.tab)
+    // The classic probe: a console argument whose `stack` the Runtime agent reads when it serializes the error.
+    const seen = await page.evaluate(async () => {
+      let read = false
+      const error = new Error('probe')
+      Object.defineProperty(error, 'stack', { get() { read = true; return '' } })
+      console.debug(error)
+      await new Promise((resolve) => { setTimeout(resolve, 100) })
+      return read
+    })
+    expect(seen).toBe(!cdpStealth)
+  }, 60_000)
+
   it('records a password field as typed when told to, and frames the page for a Session\'s automatic GIF', async () => {
-    const { base, browser, audit, root, ctx } = await boot({ recordTypedText: true })
+    const { base, browser, audit, root, ctx } = await boot({ recordTypedText: true, cdpStealth })
     const opened = await browser.open(`${base}/`)
     await browser.auditTab(opened.tab, audit)
     audit.note({ owner: 'session-2', tool: 'headless_browser_type', label: 'Type "hunter2-secret" into #password', tab: opened.tab })

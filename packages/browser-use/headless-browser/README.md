@@ -39,6 +39,7 @@ Mount the row once in a Host composition that has the Web server and the tool re
 | `displayWidth`, `displayHeight` | `1920`, `1080` | Size of that virtual display, which is also the screen its pages read |
 | `timezone` | the host's | IANA time zone the pages report, such as `America/New_York` for a host whose clock runs in UTC |
 | `stealth` | `true` | Launch as an ordinary browser (automation flag off, field trials on, locale and time zone set); a headless browser on macOS also reports that host's macOS Chrome identity |
+| `cdpStealth` | `false` | Drive the browser without `Runtime.enable` (see "Reading sites that refuse a headless browser"); page `console` and `pageerror` events are not captured; needs the repo's patched `playwright-core` |
 | `chromiumSandbox` | `false` | Run Chromium with its own sandbox (no `--no-sandbox`); the host must let an unprivileged process create user namespaces, such as a container whose seccomp profile allows `clone`, `unshare`, and `chroot`, or Chromium does not start |
 | `sensitiveActions` | `true` | Refuse a target whose name or value matches the sensitive table; `false` lets it run and records the skip as a security event |
 | `screenReads` | `false` | Screen page text through `ctx.contentGuard.screen` before a read returns it, and cover the same sentences in a screenshot; a read or screenshot fails when the guard is missing or cannot screen the text |
@@ -117,6 +118,8 @@ On macOS a headless browser also reports that host's identity, a macOS arm64 Chr
 Measured on the Linux container host from one address: Turnstile on a Workable form passed without a click, as it does for a person's Chrome, only with the window, the field trials, and the location's time zone together; with a UTC clock it asked for a click and passed; with the macOS identity or with the field-trial switch it failed after the click; and Tesla's careers site answered "Access Denied" to the macOS identity and to a headless browser and served the page to the windowed one.
 
 It invents no font list, spoofs no certificate, and answers no challenge, and it leaves the page's content alone. A site that still refuses the page is the owner's to take over: the take-over page keeps working, and the challenge itself is where the owner takes it. Use this for reading pages the owner has a right to read. Set `stealth: false` to keep Playwright's launch as it is.
+
+Playwright also sends the CDP command `Runtime.enable` on every page, frame, and worker, and a page can tell: a console argument it serializes is read by the Runtime agent. Some verifications (Lever's hCaptcha check among them) refuse a session that shows it, even when the captcha itself was solved. `cdpStealth: true` removes it: the repo's `playwright-core` carries the rebrowser-patches change (`patches/playwright-core@<version>.patch`, in `pnpm-workspace.yaml`'s `patchedDependencies`), and with the option on, Playwright asks Chromium for an execution context's id only when a call needs it, in the page's main world (`REBROWSER_PATCHES_RUNTIME_FIX_MODE=addBinding`, set by `src/cdp-stealth.ts` before the launch). Evaluate, locators, click, fill, and type, frames, workers, file inputs, routing, and CDP sessions work as before; the audit and teach recorders keep their CDP sessions off the Runtime domain too and add their binding after each document commit. The costs: Playwright hears no `console` or `pageerror` events, so the console tool shows nothing from the page, and the option fails the launch on a `playwright-core` without the patch. It is off by default, and off means stock Playwright. After a `playwright-core` upgrade, rebase the patch (rebrowser-patches publishes one per Playwright version) before the option is trusted again.
 
 ### CAPTCHAs
 
@@ -320,6 +323,7 @@ Two browser specs hold Claude in Chrome parity. `tests/cic-parity.browser.spec.t
 | [`src/tabs.ts`](src/tabs.ts) | Live tab ids, active tab, loading and navigation state, and the tab cap |
 | [`src/tab-store.ts`](src/tab-store.ts) | Private tab metadata, retention, and startup reconciliation |
 | [`src/stealth.ts`](src/stealth.ts) | The identity: launch settings, the document-start script, and the per-page client-hint override |
+| [`src/cdp-stealth.ts`](src/cdp-stealth.ts) | The `cdpStealth` switch for the patched `playwright-core`: no `Runtime.enable` |
 | [`src/display.ts`](src/display.ts) | The Xvfb virtual display a windowed browser draws into on a Linux host with no screen |
 | [`src/takeover.ts`](src/takeover.ts) | Holder state and the refusal an agent action gets |
 | [`src/input.ts`](src/input.ts) | Wire decoding, CDP command mapping, frame encoding |
