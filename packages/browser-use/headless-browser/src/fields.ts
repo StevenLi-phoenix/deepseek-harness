@@ -46,8 +46,10 @@ export interface FieldFacts {
  * Its own label comes first, then the question around it, then its placeholder
  * and title. The question is the text of the largest ancestor (six levels at
  * most) that holds no other field, without the field's own text; a radio or
- * checkbox has none, since its question belongs to the whole group and only its
- * own label tells one choice from another.
+ * checkbox gets its own label, and after it the question of its group (a fieldset's
+ * legend, an ARIA group's name, or the text around the inputs that share its name)
+ * with that label appended, since the question belongs to the whole group and only
+ * its own label tells one choice from another.
  * @param element - the field.
  * @param fields - {@link FIELD_SELECTOR}.
  * @returns its words, kind, whether it is drawn, and a selector for it alone.
@@ -55,12 +57,12 @@ export interface FieldFacts {
 export function readField(element: Element, fields: string): FieldFacts {
   const doc = element.ownerDocument
   const fold = (text: string | null | undefined): string => (text ?? '').replace(/\s+/gu, ' ').trim()
-  const textOutside = (root: Element, skip: Element): string => {
+  const textOutside = (root: Element, ...skips: readonly Element[]): string => {
     const parts: string[] = []
     const walker = doc.createTreeWalker(root, 4)
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const parent = node.parentElement
-      if (parent === null || skip.contains(parent) || parent.closest('script, style, noscript, template, option') !== null) continue
+      if (parent === null || skips.some(skip => skip.contains(parent)) || parent.closest('script, style, noscript, template, option') !== null) continue
       parts.push((node as Text).data)
     }
     return fold(parts.join(' '))
@@ -99,10 +101,32 @@ export function readField(element: Element, fields: string): FieldFacts {
       if (label.getAttribute('for') === element.name) push(label.textContent)
     }
   }
+  const top = (candidate: Element): boolean => candidate === doc.body || candidate === doc.documentElement
+  // The question a checkbox or radio belongs to: the name of its fieldset or ARIA group (a legend, `aria-labelledby`,
+  // `aria-label`), else the text around all the inputs that share its name when no other field is among them (Workday's
+  // Yes/No radios), without the choices' own labels.
+  const groupQuestion = (): string => {
+    const group = element.closest('fieldset, [role="radiogroup"], [role="group"]')
+    if (group !== null) {
+      const named = (group.getAttribute('aria-labelledby') ?? '').split(/\s+/u).map(id => doc.getElementById(id)?.textContent ?? '').join(' ')
+      return fold(named) || fold(group.getAttribute('aria-label')) || fold(group.querySelector('legend')?.textContent)
+    }
+    if (!(element instanceof HTMLInputElement) || element.name === '') return ''
+    const members = Array.from(doc.querySelectorAll('input')).filter(other => other.type === element.type && other.name === element.name)
+    if (members.length < 2) return ''
+    let around: Element = element
+    while (around.parentElement !== null && !members.every(member => around.contains(member))) around = around.parentElement
+    let question: Element | undefined
+    for (let node: Element | null = around, depth = 0; node !== null && depth < 4 && !top(node); depth += 1, node = node.parentElement) {
+      if (Array.from(node.querySelectorAll(fields)).some(other => !members.some(member => member === other))) break
+      question = node
+    }
+    const choices = [...members, ...Array.from(doc.querySelectorAll('label')).filter(label => members.some(member => label.control === member))]
+    return question === undefined ? '' : textOutside(question, ...choices).slice(0, 300)
+  }
   if (kind !== 'checkbox' && kind !== 'radio') {
     let question: Element | undefined
     let node = element.parentElement
-    const top = (candidate: Element): boolean => candidate === doc.body || candidate === doc.documentElement
     // Some inputs ask no question of their own: a choice button's value input with no box (Workday keeps the choice
     // in one beside the button), and a widget's read-only presentation input (Dojo's validation icon at ADP).
     const chooser = element.getAttribute('aria-haspopup') === 'listbox'
@@ -117,6 +141,15 @@ export function readField(element: Element, fields: string): FieldFacts {
       question = node
     }
     if (question !== undefined) push(textOutside(question, element).slice(0, 300))
+  } else {
+    // A choice is named by its own label first; the question its whole group answers follows, with each label after it
+    // ("Have you worked here? No"), so `field=<question> No` names one choice and the question alone names the group.
+    const answers = [...words]
+    const question = groupQuestion()
+    if (question !== '') {
+      if (answers.length === 0) push(question)
+      for (const answer of answers) push(`${question} ${answer}`)
+    }
   }
   // A placeholder or tooltip names a field less surely than the question it sits under ("Type here..." at Ashby).
   push(element.getAttribute('placeholder'))

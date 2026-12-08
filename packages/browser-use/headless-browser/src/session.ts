@@ -40,7 +40,10 @@ import {
   type PageScreen, type ReadPage, type ReadRequest, type ReadResult,
 } from './read.ts'
 import { cdpScrollChannel, scrollPage, type ScrollRequest, type ScrollResult } from './scroll.ts'
-import { isComboboxInput, matchOption, matchSuggestion, optionMiss, readComboboxOptions, readOptions, readSelectOptions, suggestionList, type SelectOption, type Suggestion } from './select.ts'
+import {
+  findPickerSearch, isComboboxInput, isPickerOpen, isPickerTrigger, matchOption, matchSuggestion, optionMiss, readComboboxOptions,
+  readOptions, readPickerChoice, readPickerOptions, readSelectOptions, suggestionList, type SelectOption, type Suggestion,
+} from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots, type SnapshotMiss } from './job-snapshots.ts'
@@ -2604,6 +2607,14 @@ export class HeadlessBrowserSession {
         this.#assertJobUrl(page.url())
         return { url: page.url(), target, ...selected === undefined ? {} : { selected } }
       }
+      if (text !== '' && await element.evaluate(isPickerTrigger)) {
+        // A button or combobox that opens a list takes no text itself (Workday's "How Did You Hear About Us?"): open it,
+        // search it, choose the one option the text names.
+        const selected = await this.#typeIntoPicker(page, resolution, target, element, text, allowOrigin)
+        this.#activeGuard().anchor(page.url())
+        this.#assertJobUrl(page.url())
+        return { url: page.url(), target, selected }
+      }
       if (/^[0-9]+$/u.test(text) && await element.evaluate(isSpinButton)) {
         await this.#typeDateDigits(page, resolution, element, text)
         this.#activeGuard().anchor(page.url())
@@ -2856,6 +2867,100 @@ export class HeadlessBrowserSession {
     }
     this.#log.info('headless-browser: %s listed %d option(s) after typing; choosing option %d', ref, options.length, index + 1)
     await this.#clickComboboxOption(page, resolution, option, allowOrigin)
+    return option.label
+  }
+
+  /**
+   * Choose from a picker the way a person does: open the list the trigger controls (unless an earlier type left it
+   * open), type the text into the search box the popup shows (Enter too, when the box lists matches only on Enter, as a
+   * Workday prompt does), and click the one option {@link matchOption} picks after the guard clears it. The choice is
+   * read back from the option (`aria-selected`) or the control's own text. No single match chooses nothing and lists
+   * what the list offers (every option, when the search for the text listed none); a choice with a deeper list leaves
+   * that list open and lists its options.
+   * @param page - the tab's page, whose keyboard types.
+   * @param resolution - how the trigger was found.
+   * @param target - the guard's choice among the candidates, for the click that opens the list.
+   * @param trigger - the button or combobox.
+   * @param text - the option's text.
+   * @param allowOrigin - whether the agent allowed a site change for this action.
+   * @returns the chosen option's label.
+   * @throws Error - when no single option matches, the choice opens a deeper list, or the control shows no choice afterwards.
+   */
+  async #typeIntoPicker(page: Page, resolution: Resolution, target: TargetChoice, trigger: Actionable, text: string,
+    allowOrigin: boolean): Promise<string> {
+    const ref = resolution.ref
+    if (!await trigger.evaluate(isPickerOpen)) {
+      this.#accept(this.#activeGuard().decideTarget({
+        action: 'click', url: resolution.url, ref, candidates: resolution.facts.slice(target.index, target.index + 1), allowOrigin,
+      }))
+      await trigger.click()
+    }
+    const listed = async (): Promise<readonly SelectOption[]> => {
+      let options: readonly SelectOption[] = []
+      for (let waited = 0; waited <= COMBOBOX_WAIT_MS && options.length === 0; waited += COMBOBOX_POLL_MS) {
+        await page.waitForTimeout(COMBOBOX_POLL_MS)
+        options = readSelectOptions(await resolution.scope.evaluate(readPickerOptions))
+      }
+      return options
+    }
+    let options: readonly SelectOption[] = []
+    // A popup with a search box shows it at once; one without lists its options instead.
+    await page.waitForTimeout(COMBOBOX_POLL_MS)
+    const handle = await resolution.scope.evaluateHandle(findPickerSearch)
+    const search = handle.asElement()
+    if (search === null) {
+      await handle.dispose()
+      options = await listed()
+    } else {
+      try {
+        const facts = readElementFacts(await search.evaluate(probeElement))
+        this.#accept(this.#activeGuard().decideTarget({ action: 'type', url: resolution.url, ref: `${ref} search`, candidates: [facts], allowOrigin }))
+        this.#authorizeTarget(resolution.url, facts)
+        await search.click()
+        await page.keyboard.press('ControlOrMeta+A')
+        await page.keyboard.press('Backspace')
+        await page.keyboard.type(text)
+        options = await listed()
+        if (options.length === 0) {
+          await page.keyboard.press('Enter')
+          this.#log.info('headless-browser: pressed Enter in the search of %s after typing', ref)
+          options = await listed()
+        }
+        if (options.length === 0) {
+          // Nothing matches the words: search for nothing, so the miss lists what the list does offer.
+          await page.keyboard.press('ControlOrMeta+A')
+          await page.keyboard.press('Backspace')
+          await page.keyboard.press('Enter')
+          this.#log.info('headless-browser: the search of %s lists nothing for the text; listing every option instead', ref)
+          options = await listed()
+        }
+      } finally {
+        await search.dispose()
+      }
+    }
+    // The value of a listed option is only its place in the list, so the words alone are matched and listed.
+    const named = options.map(entry => ({ ...entry, value: entry.label }))
+    const index = matchOption(named, text)
+    const option = index === undefined ? undefined : options[index]
+    if (option === undefined) {
+      this.#log.info('headless-browser: %s lists %d option(s) for %s; none chosen', ref, options.length, search === null ? 'the open list' : 'the search')
+      throw new Error(`${optionMiss(ref, named, text)} The list is open.`)
+    }
+    await this.#clickOption(page, resolution, resolution.scope.locator(`[data-dsh-option=${JSON.stringify(option.value)}]`), allowOrigin)
+    let chosen = await trigger.evaluate(readPickerChoice, option.label)
+    for (let waited = 0; waited < COMBOBOX_WAIT_MS && chosen !== 'selected'; waited += COMBOBOX_POLL_MS) {
+      await page.waitForTimeout(COMBOBOX_POLL_MS)
+      chosen = await trigger.evaluate(readPickerChoice, option.label)
+    }
+    this.#log.info('headless-browser: %s chose option %s of %d: %s', ref, JSON.stringify(option.label), options.length, chosen)
+    if (chosen === 'deeper') {
+      const deeper = readSelectOptions(await resolution.scope.evaluate(readPickerOptions))
+      throw new Error(`${ref}: ${JSON.stringify(option.label)} opens a deeper list, which is open now and offers `
+        + `${deeper.map(entry => JSON.stringify(entry.label)).join(', ')}; type the one you mean.`)
+    }
+    if (chosen === 'unconfirmed') {
+      throw new Error(`${ref}: clicked ${JSON.stringify(option.label)}, but the control does not show it as chosen; read the page before trying again.`)
+    }
     return option.label
   }
 
