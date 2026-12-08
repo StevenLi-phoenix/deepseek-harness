@@ -50,6 +50,16 @@ services:
     pids_limit: ${DSH_PIDS_LIMIT:-2048}
     # Chromium's shared memory; it counts against mem_limit.
     shm_size: ${DSH_SHM_SIZE:-1g}
+    # The host GPU's DRM nodes, for the browser's WebGL (headless-browser `gpu: angle-egl`; RUNBOOK, "Browser identity"):
+    # the render node and the card node, and the groups that own them, whose numeric IDs are the host's (`getent group render
+    # video`; 991 and 44 on the container host). Set DSH_GPU_RENDER_NODE and DSH_GPU_CARD_NODE to /dev/null on a host with no
+    # GPU: the browser starts either way and draws WebGL in software, with one warning in the log.
+    devices:
+      - ${DSH_GPU_RENDER_NODE:-/dev/dri/renderD128}:/dev/dri/renderD128
+      - ${DSH_GPU_CARD_NODE:-/dev/dri/card0}:/dev/dri/card0
+    group_add:
+      - "${DSH_GPU_RENDER_GID:-991}"
+      - "${DSH_GPU_VIDEO_GID:-44}"
     # The only port published on the host.
     ports:
       - "127.0.0.1:3081:3081"

@@ -2881,7 +2881,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:43`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:44`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2914,13 +2914,28 @@ export interface Config {
   timezone?: string
   /**
    * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
-   * `--disable-field-trial-config` and `--disable-ipc-flooding-protection` left out, third-party storage partitioning
-   * kept, and the locale and time zone set; a headless browser on macOS also
+   * `--disable-field-trial-config`, `--disable-ipc-flooding-protection` and `--disable-popup-blocking` left out,
+   * third-party storage partitioning kept, no context locale override, and the time zone set; a headless browser on macOS also
    * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
    * keep Playwright's launch as it is.
    * @default true
    */
   stealth: boolean
+  /**
+   * The build `stealth` launches: `chromium`, Playwright's own build, or `chrome`, an installed Google Chrome (Playwright's
+   * `chrome` channel, `/opt/google/chrome` on Linux), whose `navigator.userAgentData` carries the `Google Chrome` brand that
+   * Chromium's does not. `chrome` fails the launch when Chrome is not installed. Applies with `stealth` on only.
+   * @default 'chromium'
+   */
+  channel?: StealthChannel
+  /**
+   * How WebGL is drawn: `swiftshader` leaves Chromium's own choice (software rendering on a host with no display GPU, which
+   * pages see as a SwiftShader renderer), `angle-egl` asks for the host GPU through ANGLE's EGL backend and logs one warning
+   * after the launch when WebGL still runs in software (no `/dev/dri` in the container, or its groups missing); the browser
+   * starts either way. Applies with `stealth` on only.
+   * @default 'swiftshader'
+   */
+  gpu?: GpuMode
   /**
    * Drive the browser without `Runtime.enable`, which a page (and a captcha vendor's verification) can detect as a CDP
    * client attached to it. The repo's patched `playwright-core` (rebrowser-patches, `addBinding` mode) fetches execution
@@ -3104,6 +3119,12 @@ export interface Config {
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
+
+/** One of {@link STEALTH_CHANNELS}. */
+export type StealthChannel = (typeof STEALTH_CHANNELS)[number]
+
+/** One of {@link GPU_MODES}. */
+export type GpuMode = (typeof GPU_MODES)[number]
 
 /** Every configured matcher must pass; hosts and origins within one matcher are alternatives. */
 export interface KeepaliveExpectation extends Record<string, unknown> {

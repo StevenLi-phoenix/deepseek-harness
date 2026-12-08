@@ -95,6 +95,23 @@ RUN cli=$(node -e "const { createRequire } = require('node:module'); const { dir
  && command -v Xvfb \
  && rm -rf /var/lib/apt/lists/* \
  && chmod -R a+rX "$PLAYWRIGHT_BROWSERS_PATH"
+# Google Chrome, pinned to one version and checked against its SHA-256 (the deb from Google's pool; bump both ARGs and the
+# RUNBOOK's "Browser identity" together), for headless-browser `channel: chrome`: its navigator.userAgentData carries the
+# `Google Chrome` brand that Playwright's Chromium lacks. Plus Mesa's GL/EGL drivers, which `gpu: angle-egl` loads on the
+# host GPU's DRM nodes (compose.yaml `devices`). Google ships Chrome for Linux on amd64 only; other builds skip it, and a
+# profile that asks for `channel: chrome` fails its browser launch there.
+ARG CHROME_VERSION=158.0.8127.107-1
+ARG CHROME_SHA256_AMD64=fad824640cf22c30d0107952e4fa725da307e249e3401ffce67106e9229d6c78
+RUN if [ "${TARGETARCH:-amd64}" != amd64 ]; then \
+      echo "Dockerfile: no Google Chrome build for ${TARGETARCH}; channel: chrome is unavailable in this image" >&2; \
+    else \
+      curl -fsSLo /tmp/chrome.deb "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_amd64.deb" \
+      && echo "${CHROME_SHA256_AMD64}  /tmp/chrome.deb" | sha256sum -c - \
+      && apt-get update \
+      && apt-get install -y --no-install-recommends /tmp/chrome.deb libgl1-mesa-dri libegl1 libgles2 \
+      && rm -rf /var/lib/apt/lists/* /tmp/chrome.deb \
+      && /opt/google/chrome/chrome --version | grep -F "${CHROME_VERSION%-*}"; \
+    fi
 # The service account keeps the mini's name, uid aside, and its home path: the fork bundles name /Users/dsh-runtime/...
 # workspaces, and a home copied from the mini lands at the same paths.
 # Scripts written on the mini load the build from /Users/Shared/dsh/current (its playwright-core, for one); here that

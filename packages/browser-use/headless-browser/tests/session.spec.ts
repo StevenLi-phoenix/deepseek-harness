@@ -915,13 +915,42 @@ describe('launch and shutdown', () => {
       await session.close()
     }
     const [plain, located, bare] = launched
-    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection'], locale: 'en-US' })
+    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection', '--disable-popup-blocking'] })
+    expect(plain).not.toHaveProperty('locale')
     expect(plain?.['args']).toContain('--disable-blink-features=AutomationControlled')
     // A headless browser off macOS keeps its own user agent rather than another system's.
     expect(plain).not.toHaveProperty('userAgent')
     expect(located?.['timezoneId']).toBe('America/New_York')
     expect(bare).toMatchObject({ timezoneId: 'Asia/Tokyo' })
     expect(bare).not.toHaveProperty('ignoreDefaultArgs')
+  })
+
+  it('launches Google Chrome and asks for the GPU only when the channel and gpu settings say so, and reads the WebGL renderer after a GPU launch', async () => {
+    const launched: Record<string, unknown>[] = []
+    const renderers = ['ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL ES 3.2)', 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)']
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      const fake = new FakeContext()
+      // The context a GPU launch asks for its renderer holds one blank page that answers with the next renderer.
+      fake.context.pages = () => [{ evaluate: async () => renderers.shift() ?? '' } as Partial<Page> as Page]
+      return fake.context
+    }
+    for (const config of [{ stealth: true }, { stealth: true, channel: 'chrome' as const, gpu: 'angle-egl' as const }, { stealth: true, gpu: 'angle-egl' as const }, { stealth: false, channel: 'chrome' as const, gpu: 'angle-egl' as const }]) {
+      const { session } = harness({ launch, config, platform: 'linux' })
+      await session.ensure()
+      await session.close()
+    }
+    const [plain, chrome, software, unconfined] = launched
+    expect(plain).toMatchObject({ channel: 'chromium' })
+    expect(plain?.['args']).not.toContain('--use-angle=gl-egl')
+    expect(chrome).toMatchObject({ channel: 'chrome' })
+    expect(chrome?.['args']).toContain('--use-angle=gl-egl')
+    expect(software).toMatchObject({ channel: 'chromium' })
+    expect(unconfined).not.toHaveProperty('channel')
+    // The first GPU launch got a GPU renderer and the second a software one; the stealth-off launch is never asked.
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: WebGL runs on the GPU: %s', expect.stringContaining('Intel'))
+    expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('WebGL runs in software'), expect.stringContaining('SwiftShader'))
+    expect(renderers).toEqual([])
   })
 
   it('reports the macOS identity only from a headless browser on macOS', async () => {

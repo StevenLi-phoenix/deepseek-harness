@@ -20,6 +20,7 @@ import { HeadlessBrowserSession } from '../src/session.ts'
 import {
   applyStealth,
   identityApplies,
+  GPU_LAUNCH_ARGS,
   STEALTH_CHANNEL,
   STEALTH_FULL_VERSION,
   STEALTH_IGNORED_DEFAULT_ARGS,
@@ -97,9 +98,8 @@ describe('the stealth identity', () => {
     expect(stealthLaunch({ identity: true })).toEqual({
       channel: STEALTH_CHANNEL,
       args: [...STEALTH_LAUNCH_ARGS],
-      ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection'],
+      ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection', '--disable-popup-blocking'],
       userAgent: stealthIdentity().userAgent,
-      locale: 'en-US',
       timezoneId: stealthIdentity().timeZone,
     })
     // Without the identity the browser keeps its own user agent; a given zone replaces the host's.
@@ -107,9 +107,11 @@ describe('the stealth identity', () => {
       channel: STEALTH_CHANNEL,
       args: [...STEALTH_LAUNCH_ARGS],
       ignoreDefaultArgs: [...STEALTH_IGNORED_DEFAULT_ARGS],
-      locale: 'en-US',
       timezoneId: 'America/New_York',
     })
+    // The context locale is not set: it is a CDP override a Web Worker does not see.
+    expect(stealthLaunch({ identity: false })).not.toHaveProperty('locale')
+    expect(STEALTH_IGNORED_DEFAULT_ARGS).toContain('--disable-popup-blocking')
     expect(STEALTH_LAUNCH_ARGS).toContain('--disable-blink-features=AutomationControlled')
     expect(STEALTH_LAUNCH_ARGS).toContain('--lang=en-US')
     // A person's Chrome keeps third-party storage partitioning; the replacement feature list leaves it on.
@@ -119,6 +121,13 @@ describe('the stealth identity', () => {
     // The sandbox is the chromiumSandbox setting's, so the identity never turns it off.
     expect(STEALTH_LAUNCH_ARGS).not.toContain('--no-sandbox')
     expect(STEALTH_CHANNEL).toBe('chromium')
+    // The build and the way WebGL is drawn are the launch's to choose; the defaults are Chromium and Chromium's own choice.
+    expect(stealthLaunch({ identity: false, channel: 'chrome' }).channel).toBe('chrome')
+    expect(stealthLaunch({ identity: false }).args).toEqual([...STEALTH_LAUNCH_ARGS])
+    const gpu = stealthLaunch({ identity: false, gpu: 'angle-egl' })
+    expect(gpu.args).toEqual([...STEALTH_LAUNCH_ARGS, ...GPU_LAUNCH_ARGS['angle-egl']])
+    expect(gpu.args).toContain('--use-angle=gl-egl')
+    expect(GPU_LAUNCH_ARGS.swiftshader).toEqual([])
     // The flags are a copy, so a launch mutating its settings cannot change the
     // flags the next launch sends.
     const launch = stealthLaunch({ identity: true })
