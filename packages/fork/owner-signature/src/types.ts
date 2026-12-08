@@ -1,7 +1,7 @@
 /** Types of the verdicts the envelope scanner returns. */
 
-/** What a signed envelope turned out to be. */
-export type EnvelopeClass = 'owner' | 'agent-declared' | 'invalid'
+/** What a signed envelope turned out to be; `revoked` is a signature the owner withdrew, which no check after it can bring back. */
+export type EnvelopeClass = 'owner' | 'agent-declared' | 'invalid' | 'revoked'
 
 /** Why an envelope is `invalid`; the first check that failed. */
 export type InvalidReason =
@@ -30,9 +30,9 @@ export type InvalidReason =
 export interface EnvelopeVerdict {
   /** What the envelope is. */
   readonly class: EnvelopeClass
-  /** The first failed check, for `invalid`. */
+  /** The first failed check, for `invalid`; a `revoked` envelope has none. */
   readonly reason?: InvalidReason
-  /** What failed, for `invalid`. */
+  /** What failed, for `invalid`, or that the signature is on the revocation list, for `revoked`. */
   readonly detail?: string
   /** The `signer` header (`owner` or `agent <identity>`), when it was read. */
   readonly signer?: string
@@ -42,7 +42,7 @@ export interface EnvelopeVerdict {
   readonly time?: string
   /** The `channel` header, when present. */
   readonly channel?: string
-  /** The body of an `owner` envelope, or an `agent-declared` envelope's content after its declaration; empty for `invalid`. */
+  /** An `owner` envelope's body, or an `agent-declared` envelope's content after its declaration; empty for `invalid` and `revoked`. */
   readonly body: string
   /** The offset in the scanned text where the envelope begins. */
   readonly offset: number

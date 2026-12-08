@@ -16,6 +16,7 @@ const END = '-----END SSH SIGNATURE-----'
 
 /** A signature or key that cannot be read; `reason` says which check of the caller's vocabulary it belongs to. */
 export class SshSigError extends Error {
+  /** The caller's name for the failed check. */
   readonly reason: 'malformed' | 'bad-signature-format' | 'namespace' | 'bad-signature'
 
   /**

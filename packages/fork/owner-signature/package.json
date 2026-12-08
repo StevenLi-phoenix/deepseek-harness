@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-owner-signature",
-  "description": "Owner message signatures: only an envelope carrying the owner's ed25519 SSH signature counts as the owner's own words, and an agent that signs with the owner's key must declare it under the Owner-Key Agent Terms",
+  "description": "Owner message signatures: only an envelope carrying the owner's ed25519 SSH signature counts as the owner's own words, and an agent that signs with the owner's key must declare it under the Owner-Key Agent Terms, and a withdrawn signature is revoked",
   "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"

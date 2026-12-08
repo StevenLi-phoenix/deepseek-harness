@@ -55,7 +55,7 @@ kind: "package-group"
 | [`notify-learning/`](notify-learning/README.zh.md) | 从 owner 对 agent 主动消息的反应里学到的通知规则：从微信聊天 Session 记下，每晚只在 owner 自己的原话在两次交流里一致时才学成，放在不是 owner 开启的回合之前，并可用 `notify_rules` 和 `notify_rules_forget` 查看或删除 |
 | [`time-gap/`](time-gap/README.zh.md) | 所有 Session 的时间说明：安静一段时间（5 分钟）之后到达的输入，带着当前时间、Session 安静了多久，以及“按它本身来读”的提示交给模型 |
 | [`reasoning-loop-guard/`](reasoning-loop-guard/README.zh.md) | 推理空转保护：模型回复只输出推理块（空块 16 个或总共 48 个）时用一次普通 stop 截断，只需等待的 Session 就能结束回合或处理下一条输入，不会空转到传输上限 |
-| [`owner-signature/`](owner-signature/README.zh.md) | 主人消息签名：只有带主人 ed25519 SSH 签名的信封才算主人原话，agent 用主人密钥签名必须按《主人密钥 agent 条款》作出声明，`owner_signature_verify` 把每个信封判为 `owner`、`agent-declared` 或 `invalid` |
+| [`owner-signature/`](owner-signature/README.zh.md) | 主人消息签名：只有带主人 ed25519 SSH 签名的信封才算主人原话，agent 用主人密钥签名必须按《主人密钥 agent 条款》作出声明，`owner_signature_verify` 把每个信封判为 `owner`、`agent-declared`、`revoked` 或 `invalid` |
 | [`tool-courses/`](tool-courses/README.zh.md) | `courses_deadlines`、`courses_find`、`courses_get`、`courses_sync`、`courses_set_progress`、`courses_save_memo`、`courses_observe`、`courses_record_sync`、`courses_capture_pages` 工具：agent 按主人的课程记录回答并更新它们，并保存自己在平台页面上读到的内容；有共享 headless 浏览器时还为课程采集器采集 Brightspace 列表页 |
 | [`tool-gmail/`](tool-gmail/README.zh.md) | `gmail_accounts`、`gmail_search`、`gmail_read`、`gmail_attachment`、`gmail_draft`、`gmail_send`、`gmail_modify` 工具：agent 读、发主人的邮件，收到的邮件是不可信数据，每次发信都经过发信关卡 |
 | [`tool-monitor/`](tool-monitor/README.zh.md) | `monitor_start`、`monitor_stop`、`monitor_list` 工具：命令输出的每一行都回到同一个 Session |

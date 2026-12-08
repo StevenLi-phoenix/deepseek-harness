@@ -4579,7 +4579,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-owner-signature`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/owner-signature/src/index.ts:52`](../packages/fork/owner-signature/src/index.ts)
+- `source`: [`packages/fork/owner-signature/src/index.ts:65`](../packages/fork/owner-signature/src/index.ts)
 
 ```ts config-catalog
 /** Settings; every field is checked when the plugin loads. */
@@ -4588,6 +4588,8 @@ export interface Config {
   allowedSigners: string[]
   /** SSHSIG namespace a signature must be made for. */
   namespace: string
+  /** sha256 hex digests of signatures the owner withdrew (armored block, trimmed); an envelope carrying one is `revoked`. */
+  revokedSignatures: string[]
   /** Characters of an envelope's body the tool shows. */
   previewChars: number
   /** Envelopes the tool reports from one text; the rest are counted. */

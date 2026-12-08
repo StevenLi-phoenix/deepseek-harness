@@ -10,8 +10,10 @@ import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { signatureDigests } from '../src/envelope.ts'
 import * as OwnerSignature from '../src/index.ts'
 import { OWNER_SIGNATURE_RULES } from '../src/rules.ts'
+import { parsePublicKey } from '../src/sshsig.ts'
 import { NAMESPACE, OTHER_KEY, OWNER_KEY, fixture } from './support.ts'
 
 const contexts: Context[] = []
@@ -80,9 +82,9 @@ describe('the standing rule', () => {
     expect(rules(child)).toEqual([])
   })
 
-  it('names only what the model needs: the two sources of owner words, the three classes, and the tool', () => {
+  it('names only what the model needs: the two sources of owner words, the four classes, and the tool', () => {
     expect(OWNER_SIGNATURE_RULES).toContain('owner_signature_verify')
-    for (const word of ['WeChat', '`owner`', '`agent-declared`', '`invalid`', 'Remote API']) expect(OWNER_SIGNATURE_RULES).toContain(word)
+    for (const word of ['WeChat', '`owner`', '`agent-declared`', '`revoked`', '`invalid`', 'Remote API']) expect(OWNER_SIGNATURE_RULES).toContain(word)
   })
 
   it('waits for the next step when the first step has no message, and leaves a rejected step alone', async () => {
@@ -134,7 +136,7 @@ describe('owner_signature_verify', () => {
       },
     })
     expect(JSON.stringify(result)).toContain('the owner\'s own words')
-    expect(b.logs).toContain('info owner-signature: 1 envelope(s): owner 1, agent-declared 0, invalid 0')
+    expect(b.logs).toContain('info owner-signature: 1 envelope(s): owner 1, agent-declared 0, invalid 0, revoked 0')
   })
 
   it('classifies an agent envelope as that agent\'s message and an unverified one with its reason and no body', async () => {
@@ -147,7 +149,20 @@ describe('owner_signature_verify', () => {
     expect(undeclared).toMatchObject({ index: 3, class: 'invalid', reason: 'agent-declaration', signer: 'agent Claude (operator)' })
     expect(other).not.toHaveProperty('bodyPreview')
     expect(undeclared).not.toHaveProperty('bodyPreview')
-    expect(b.logs).toContain('info owner-signature: 3 envelope(s): owner 0, agent-declared 1, invalid 2 (signer-not-allowed, agent-declaration)')
+    expect(b.logs).toContain('info owner-signature: 3 envelope(s): owner 0, agent-declared 1, invalid 2, revoked 0 (signer-not-allowed, agent-declaration)')
+  })
+
+  it('reports a signature on revokedSignatures as revoked with no body, counts it in the log, and accepts upper-case or padded digests', async () => {
+    const digest = signatureDigests(`-----BEGIN SSH SIGNATURE-----${fixture('owner.txt').split('-----BEGIN SSH SIGNATURE-----')[1]!}`)[0]!
+    const b = await bench({ revokedSignatures: [`  ${digest.toUpperCase()} `] })
+    const result = await b.verify(`${fixture('owner.txt')}\n${fixture('agent-en.txt')}`) as { value: { results: Record<string, unknown>[] } }
+    const [revoked, agent] = result.value.results
+    expect(revoked).toMatchObject({ index: 1, class: 'revoked', detail: 'this signature is on the owner\'s revocation list' })
+    expect(JSON.stringify(revoked)).toContain('the owner withdrew this signature')
+    for (const key of ['bodyPreview', 'bodyChars', 'reason', 'signer', 'time']) expect(revoked).not.toHaveProperty(key)
+    expect(agent).toMatchObject({ index: 2, class: 'agent-declared' })
+    expect(b.logs).toContain('info owner-signature: 1 allowed signer(s), 1 revoked signature(s), namespace dsh-owner@lishuyu.app')
+    expect(b.logs).toContain('info owner-signature: 2 envelope(s): owner 0, agent-declared 1, invalid 0, revoked 1')
   })
 
   it('presents a call as a generic card with the checked text as raw input', async () => {
@@ -200,7 +215,16 @@ describe('start-up validation', () => {
     const defaults = OwnerSignature.Config({})
     expect(defaults.namespace).toBe(NAMESPACE)
     expect(defaults.allowedSigners).toEqual(['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+7Zt37lF18s+bbEM7fXIdkn9KWEeA3Kri+R1YXOC3p'])
-    expect(OwnerSignature.parsePublicKey(OwnerSignature.Config({}).allowedSigners[0]!).blob).toHaveLength(68)
+    expect(parsePublicKey(OwnerSignature.Config({}).allowedSigners[0]!).blob).toHaveLength(68)
+  })
+
+  it('ships the nine withdrawn signatures as the default revocation list', () => {
+    const { revokedSignatures } = OwnerSignature.Config({})
+    expect(revokedSignatures).toHaveLength(9)
+    expect(new Set(revokedSignatures).size).toBe(9)
+    for (const digest of revokedSignatures) expect(digest).toMatch(/^[0-9a-f]{64}$/u)
+    expect(revokedSignatures[0]).toBe('2ca6a03d12120674a159973eb6d81d4e4d93e1606eae1ebfa93f77dddb6d88c3')
+    expect(revokedSignatures[8]).toBe('7c71fe2e9b184912a05976a6aa6398e7da4fd0a87e1d9e49ef51b7b72d244190')
   })
 
   it('fails the load on an empty signer list, a line that is not an ed25519 key, or an unusable namespace', async () => {
@@ -208,5 +232,6 @@ describe('start-up validation', () => {
     await expect(load({ allowedSigners: ['ssh-rsa AAAA'] })).rejects.toThrow('not an ssh-ed25519 public key line')
     await expect(load({ allowedSigners: [OWNER_KEY], namespace: 'has space' })).rejects.toThrow('owner-signature: namespace "has space" must be')
     await expect(load({ allowedSigners: [OWNER_KEY], previewChars: 5 })).rejects.toThrow()
+    await expect(load({ allowedSigners: [OWNER_KEY], revokedSignatures: ['abc123'] })).rejects.toThrow('owner-signature: revokedSignatures entry "abc123" is not a sha256 hex digest')
   })
 })

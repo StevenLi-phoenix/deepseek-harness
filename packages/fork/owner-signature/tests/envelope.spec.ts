@@ -1,7 +1,8 @@
 /** Envelope scanning and classification over fixtures signed with throwaway keys. */
 
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { scanEnvelopes } from '../src/envelope.ts'
+import { scanEnvelopes, signatureDigests } from '../src/envelope.ts'
 import { declarationEn, declarationZh } from '../src/terms.ts'
 import { OPTIONS, fixture } from './support.ts'
 
@@ -90,7 +91,12 @@ describe('invalid envelopes', () => {
   })
 
   it('rethrows a failure that is not a signature problem', () => {
-    const options = { ...OPTIONS, allowedBlobs: { has: () => { throw new TypeError('boom') } } as unknown as ReadonlySet<string> }
+    class ThrowingSet extends Set<string> {
+      override has(): boolean {
+        throw new TypeError('boom')
+      }
+    }
+    const options = { ...OPTIONS, allowedBlobs: new ThrowingSet() }
     expect(() => scanEnvelopes(fixture('owner.txt'), options)).toThrow('boom')
   })
 })
@@ -127,5 +133,39 @@ describe('finding envelopes in text', () => {
   it('reads a repeated envelope once per copy', () => {
     const quoted = fixture('owner.txt')
     expect(scanEnvelopes(`${quoted}${quoted}`, OPTIONS)).toHaveLength(2)
+  })
+})
+
+describe('revoked signatures', () => {
+  const armoredOf = (name: string) => `-----BEGIN SSH SIGNATURE-----${fixture(name).split('-----BEGIN SSH SIGNATURE-----')[1]!}`
+  const revokedOptions = (name: string) => ({ ...OPTIONS, revoked: new Set(signatureDigests(armoredOf(name))) })
+
+  it('classifies an envelope whose signature is on the list as revoked: no body, no header claim, no reason', () => {
+    const verdicts = scanEnvelopes(fixture('owner.txt'), revokedOptions('owner.txt'))
+    expect(verdicts).toEqual([{ class: 'revoked', detail: 'this signature is on the owner\'s revocation list', body: '', offset: 0 }])
+  })
+
+  it('looks the signature up by the sha256 of its trimmed armored text, as the owner\'s list is written', () => {
+    const [trimmed] = signatureDigests(armoredOf('owner.txt'))
+    expect(trimmed).toBe(createHash('sha256').update(armoredOf('owner.txt').trim(), 'utf8').digest('hex'))
+    expect(trimmed).toMatch(/^[0-9a-f]{64}$/u)
+  })
+
+  it('finds a withdrawn signature that was re-sent with Windows line endings or padded lines', () => {
+    const options = revokedOptions('owner.txt')
+    const [head, signature] = fixture('owner.txt').split('-----BEGIN SSH SIGNATURE-----') as [string, string]
+    const crlf = `${head}-----BEGIN SSH SIGNATURE-----${signature.replaceAll('\n', '\r\n')}`
+    expect(scanEnvelopes(crlf, OPTIONS)[0]!.class).toBe('owner')
+    expect(scanEnvelopes(crlf, options)[0]!.class).toBe('revoked')
+    const padded = `${head}-----BEGIN SSH SIGNATURE-----${signature.replaceAll('\n', '  \n')}`
+    expect(scanEnvelopes(padded, options)[0]!.class).toBe('revoked')
+  })
+
+  it('checks the revocation list before any other check, and only revokes the listed signature', () => {
+    expect(scanEnvelopes(fixture('other-key.txt'), revokedOptions('other-key.txt'))[0]!.class).toBe('revoked')
+    expect(scanEnvelopes(fixture('bad-sha.txt'), revokedOptions('bad-sha.txt'))[0]!.class).toBe('revoked')
+    expect(scanEnvelopes(fixture('owner.txt'), revokedOptions('agent-zh.txt'))[0]!.class).toBe('owner')
+    const mixed = scanEnvelopes(`${fixture('owner.txt')}${fixture('agent-en.txt')}`, revokedOptions('owner.txt'))
+    expect(mixed.map(verdict => verdict.class)).toEqual(['revoked', 'agent-declared'])
   })
 })

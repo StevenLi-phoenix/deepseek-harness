@@ -26,6 +26,21 @@ export interface VerifyOptions {
   readonly allowedBlobs: ReadonlySet<string>
   /** The SSHSIG namespace the signature must carry. */
   readonly namespace: string
+  /** Lowercase sha256 hex digests of withdrawn signatures; see {@link signatureDigests}. */
+  readonly revoked: ReadonlySet<string>
+}
+
+/**
+ * The digests a signature block is looked up by in the revocation list: the sha256 of its armored text trimmed, and of the
+ * same text with each line trimmed and joined by `\n`. The second one is what the parser reads, so a withdrawn signature
+ * re-sent with other line endings or padding is still found.
+ * @param armored - the SSH signature block as it appeared in the text.
+ * @returns the lowercase hex digests.
+ */
+export function signatureDigests(armored: string): string[] {
+  const trimmed = armored.trim()
+  const canonical = trimmed.split('\n').map(line => line.trim()).join('\n')
+  return [...new Set([trimmed, canonical].map(text => createHash('sha256').update(text, 'utf8').digest('hex')))]
 }
 
 /** A rejected envelope's verdict. */
@@ -77,14 +92,17 @@ function afterDeclaration(body: string, identity: string): string | undefined {
 }
 
 /**
- * Classify one envelope.
+ * Classify one envelope. A signature on the revocation list is `revoked` before anything else is read from it.
  * @param signed - the signed bytes, as text.
  * @param armored - the SSH signature block.
- * @param options - allowed keys and namespace.
+ * @param options - allowed keys, namespace and revoked signatures.
  * @param offset - where the envelope begins in the scanned text.
  * @returns the verdict.
  */
 function classify(signed: string, armored: string, options: VerifyOptions, offset: number): EnvelopeVerdict {
+  if (signatureDigests(armored).some(digest => options.revoked.has(digest))) {
+    return { class: 'revoked', detail: 'this signature is on the owner\'s revocation list', body: '', offset }
+  }
   const message = Buffer.from(signed)
   try {
     const parsed = parseSignature(armored)
@@ -117,7 +135,7 @@ function classify(signed: string, armored: string, options: VerifyOptions, offse
  * Find every envelope in a text, in order, and classify it. An envelope that is cut short is reported as `invalid`
  * and scanning continues after it; an envelope nested in another's body is not read separately.
  * @param text - any text: a message, a quote, a page.
- * @param options - allowed keys and namespace.
+ * @param options - allowed keys, namespace and revoked signatures.
  * @returns one verdict per `-----BEGIN DSH OWNER MESSAGE-----` line.
  */
 export function scanEnvelopes(text: string, options: VerifyOptions): EnvelopeVerdict[] {

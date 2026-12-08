@@ -21,5 +21,5 @@ export const OWNER_KEY = fixture('owner.pub').trim()
 export const OTHER_KEY = fixture('other.pub').trim()
 /** The default namespace. */
 export const NAMESPACE = 'dsh-owner@lishuyu.app'
-/** Scanner options trusting only the test owner key. */
-export const OPTIONS = { allowedBlobs: new Set([parsePublicKey(OWNER_KEY).blob]), namespace: NAMESPACE }
+/** Scanner options trusting only the test owner key, with nothing revoked. */
+export const OPTIONS = { allowedBlobs: new Set([parsePublicKey(OWNER_KEY).blob]), namespace: NAMESPACE, revoked: new Set<string>() }
