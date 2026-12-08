@@ -2909,6 +2909,8 @@ describe('job-apply calls over the fake page', () => {
     document.body.innerHTML = '<input id="email" aria-label="Email"><textarea id="letter" aria-label="Letter"></textarea>'
       + '<input id="locked" aria-label="Locked" readonly><button id="send">Send</button><div id="host"></div>'
       + '<div id="plain"></div><div id="pick" role="combobox" tabindex="0" aria-label="Pick one"></div>'
+      + '<select name="icims_f_Veteran_DD" role="combobox"><option>-Select-</option></select><select id="a.b" aria-label="Odd"></select>'
+      + '<span tabindex="0">Bare</span>'
     const shadow = element('#host').attachShadow({ mode: 'open' })
     shadow.innerHTML = '<input id="inner" aria-label="Inner"><button id="go">Go</button>'
     const { session, page, tab } = await withJobTab()
@@ -2924,8 +2926,14 @@ describe('job-apply calls over the fake page', () => {
     expect(page.inserted).toEqual(['text', 'text', 'text'])
     await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
     await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*field=<words of its label or question>/u)
-    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one\./u)
-    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
+    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one \(selector #pick\)\./u)
+    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go \(selector #go\)\./u)
+    // A select named but not id'd is given back by its name, and an id a # cannot spell by an attribute selector.
+    await expect(typeInto(element('select[name="icims_f_Veteran_DD"]') as HTMLElement))
+      .rejects.toThrow(/it focused <select role=combobox> icims_f_Veteran_DD \(selector select\[name="icims_f_Veteran_DD"\]\)\./u)
+    await expect(typeInto(element('[id="a.b"]') as HTMLElement)).rejects.toThrow(/it focused <select> Odd \(selector \[id="a\.b"\]\)\./u)
+    await expect(typeInto(element('span') as HTMLElement)).rejects.toThrow(/it focused <span> Bare\./u)
+    ;(element('span') as HTMLElement).blur()
     ;(shadow.querySelector('#go') as HTMLElement).blur()
     await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
     await session.close()
