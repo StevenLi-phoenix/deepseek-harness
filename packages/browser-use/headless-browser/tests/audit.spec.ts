@@ -63,6 +63,17 @@ const meta = (href: string, timestamp: number) => ({ type: 4, data: { href, widt
 const full = (timestamp: number) => ({ type: 2, data: {}, timestamp })
 
 describe('recording a tab', () => {
+  it('installs the shipped recorder with the late-binding option when asked, and without it otherwise', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-audit-'))
+    roots.push(dir)
+    const log = { info: () => {}, warn: () => {} }
+    const [plain, late] = [new FakeChannel(), new FakeChannel()]
+    await new AuditLog({ dir, log }).attach('t1', plain)
+    await new AuditLog({ dir, log, lateBinding: true }).attach('t1', late)
+    expect(plain.installed[0]).not.toContain('lateBinding')
+    expect(late.installed[0]).toContain('"lateBinding":true')
+  })
+
   it('installs the recorder once read, and keeps each document as a stream of its own', async () => {
     const { log, reads, infos, dir } = setup()
     const first = new FakeChannel()
@@ -242,5 +253,33 @@ describe('the recorder script and a tab channel', () => {
     listener({ name: 'other', payload: 'no' })
     listener({ name: AUDIT_BINDING, payload: 'yes' })
     expect(heard).toEqual(['yes'])
+  })
+
+  it('never enables the Runtime domain when quiet, and adds the binding after the world exists and at each main-frame commit', async () => {
+    const send = vi.fn().mockResolvedValue({})
+    const on = vi.fn()
+    const cdp: Partial<CDPSession> = { send, on }
+    const channel = cdpAuditChannel(cdp as CDPSession, true)
+    channel.onBatch(() => {})
+    await channel.install('SOURCE')
+    expect(send.mock.calls).toEqual([
+      ['Page.enable'],
+      ['Page.addScriptToEvaluateOnNewDocument', { source: 'SOURCE', worldName: AUDIT_WORLD, runImmediately: true }],
+      ['Runtime.addBinding', { name: AUDIT_BINDING, executionContextName: AUDIT_WORLD }],
+    ])
+    const committed = on.mock.calls.find(call => call[0] === 'Page.frameNavigated')?.[1] as (event: { frame: { parentId?: string } }) => void
+    committed({ frame: { parentId: 'top' } })
+    expect(send).toHaveBeenCalledTimes(3)
+    committed({ frame: {} })
+    expect(send).toHaveBeenCalledTimes(4)
+    expect(send.mock.calls[3]).toEqual(['Runtime.addBinding', { name: AUDIT_BINDING, executionContextName: AUDIT_WORLD }])
+    send.mockRejectedValueOnce(new Error('Target closed'))
+    committed({ frame: {} })
+    await Promise.resolve()
+  })
+
+  it('puts the late-binding option in the recorder script only when asked', () => {
+    expect(auditSource('BUNDLE')).not.toContain('lateBinding')
+    expect(auditSource('BUNDLE', false, true)).toContain('"lateBinding":true')
   })
 })
