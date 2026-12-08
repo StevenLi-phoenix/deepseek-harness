@@ -56,6 +56,33 @@ describe('the job snapshot store', () => {
     expect(snapshots.get('c', third)?.length).toBe(30 * MB)
   })
 
+  it('says why a read found nothing: not an identifier, dropped for room, or not this Session\'s', () => {
+    const snapshots = new JobSnapshots()
+    const first = snapshots.add('worker', Buffer.from('first'))
+    for (let n = 0; n < MAX_SESSION_SNAPSHOTS; n++) snapshots.add('worker', Buffer.from([n]))
+    expect(snapshots.get('worker', first)).toBeUndefined()
+    expect(snapshots.miss('worker', first)).toBe('evicted')
+    expect(snapshots.miss('worker', ` ${first.slice(0, -'.png'.length)} `)).toBe('evicted')
+    // Another Session learns nothing about this one's images, evicted or not.
+    expect(snapshots.miss('other', first)).toBe('unknown')
+    expect(snapshots.miss('worker', 'job-snapshot:00000000-0000-4000-8000-000000000000.png')).toBe('unknown')
+    expect(snapshots.miss('worker', '/tmp/page.png')).toBe('malformed')
+    expect(snapshots.miss('worker', '')).toBe('malformed')
+    snapshots.clear()
+    expect(snapshots.miss('worker', first)).toBe('unknown')
+  })
+
+  it('remembers only its most recent evictions', () => {
+    const snapshots = new JobSnapshots()
+    const ids = Array.from({ length: 400 }, (_, n) => snapshots.add('worker', Buffer.from([n % 256])))
+    // The oldest 384 were evicted; only the newest 256 of those are still named.
+    expect(snapshots.miss('worker', ids[0] as string)).toBe('unknown')
+    expect(snapshots.miss('worker', ids[383] as string)).toBe('evicted')
+    expect(snapshots.miss('worker', ids[128] as string)).toBe('evicted')
+    expect(snapshots.miss('worker', ids[127] as string)).toBe('unknown')
+    expect(snapshots.get('worker', ids[399] as string)).toBeDefined()
+  })
+
   it('refuses one image larger than 32 MB', () => {
     expect(() => new JobSnapshots().add('worker', Buffer.alloc(32 * MB + 1))).toThrow('The browser snapshot is too large; capture the viewport instead.')
   })

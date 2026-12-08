@@ -24,8 +24,8 @@ import type { TabAction, TabInfo } from './input.ts'
 
 /** Largest number of tabs one browser keeps open. */
 export const MAX_TABS = 8
-/** Deadline for one navigation, so a silent site does not hold the tab forever. */
-export const NAVIGATION_TIMEOUT_MS = 20_000
+/** Deadline for one navigation when the configuration names none, so a silent site does not hold the tab forever. */
+export const NAVIGATION_TIMEOUT_MS = 45_000
 
 /** The page operations this module needs; a Playwright `Page` satisfies them. */
 export interface TabsPage {
@@ -47,7 +47,7 @@ export interface TabsPage {
 }
 
 /** Page events whose payload the tab manager ignores; a popup's payload is the new page. */
-export type TabsPageEvent = 'close' | 'domcontentloaded' | 'load'
+export type TabsPageEvent = 'close' | 'crash' | 'domcontentloaded' | 'load'
 
 /** Only top-level navigation changes a tab's last-navigation timestamp. */
 interface NavigationFrame { parentFrame(): object | null }
@@ -89,6 +89,12 @@ export class TabNavigationError extends Error {
   }
 }
 
+/** Playwright's answer from a page whose renderer died. */
+const PAGE_CRASHED = /\b(?:Target|Page) crashed\b/u
+/** What a crash means for the agent: the tab is gone, and the cause is usually the browser running short of memory. */
+const CRASH_ADVICE = '. The page crashed and its tab is closed. Open the page again in a new tab (headless_browser_open); the form'
+  + ' state of the crashed tab is lost. If it crashes again, the browser is short of memory: close other tabs, then retry.'
+
 /** One open tab, as the manager keeps it. */
 export interface Tab<Page extends TabsPage = TabsPage> {
   readonly id: string
@@ -119,7 +125,7 @@ export interface TabsOptions<Page extends TabsPage = TabsPage> {
   /** Most tabs kept open; defaults to {@link MAX_TABS}. */
   readonly maxTabs?: number
   /** Per-navigation deadline; defaults to {@link NAVIGATION_TIMEOUT_MS}. */
-  readonly navigationTimeoutMs?: number
+  readonly navigationTimeoutMs?: number | undefined
   /**
    * Pages that belong to another owner — a keepalive's offscreen page — and are
    * never adopted as a tab, so they cannot spend one of the tab slots.
@@ -673,7 +679,22 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
 
   async #navigateTab(tab: Tab<Page>, url: string): Promise<void> {
     const target = absoluteUrl(url)
-    await this.#navigateBy(tab, page => page.goto(target, { waitUntil: 'domcontentloaded', timeout: this.#navigationTimeoutMs }), target)
+    await this.#navigateBy(tab, page => this.#gotoOnce(page, target), target)
+  }
+
+  /**
+   * Open a URL, and open it once more when the first attempt hits its deadline: a page that missed the deadline often
+   * loads moments later (ASM's careers page opened on the next try), while any other failure is final.
+   */
+  async #gotoOnce(page: Page, target: string): Promise<unknown> {
+    const options = { waitUntil: 'domcontentloaded', timeout: this.#navigationTimeoutMs } as const
+    try {
+      return await page.goto(target, options)
+    } catch (error: unknown) {
+      if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error
+      this.#options.log.warn('headless-browser: opening %s exceeded %dms; retrying once', new URL(target).hostname, this.#navigationTimeoutMs)
+      return await page.goto(target, options)
+    }
   }
 
   async #navigateBy(tab: Tab<Page>, run: (page: Page) => Promise<unknown>, target = tab.url): Promise<void> {
@@ -684,7 +705,8 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       const response = await run(tab.page)
       if (response !== null) this.#recordNavigation(tab)
     } catch (error: unknown) {
-      throw new TabNavigationError(target, firstLine(error))
+      const detail = firstLine(error)
+      throw new TabNavigationError(target, PAGE_CRASHED.test(detail) ? detail + CRASH_ADVICE : detail)
     } finally {
       tab.loading = false
       await this.#refresh(tab)
@@ -757,6 +779,12 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       if (frame === undefined || frame.parentFrame() === null) this.#navigated(tab)
     }
     const onClose = (): void => { void this.#closed(tab) }
+    // A crashed renderer leaves its page open and answering "Target crashed" to everything; closing it lets the tab strip
+    // drop it, so the next call names a missing tab instead of failing the same way.
+    const onCrash = (): void => {
+      this.#options.log.warn('headless-browser: tab %s crashed; closing it', id)
+      page.close().catch((error: unknown) => { this.#options.log.warn('headless-browser: closing the crashed tab %s failed: %s', id, firstLine(error)) })
+    }
     const onPopup = (popup: Page): void => {
       this.#pendingPopups.add(popup)
       void this.#popup(tab, popup)
@@ -765,6 +793,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
     page.on('load', onLoad)
     page.on('framenavigated', onNavigation)
     page.on('close', onClose)
+    page.on('crash', onCrash)
     page.on('popup', onPopup)
     const detachAdopt = this.#options.onAdopt?.(page, openedBySessionId, id)
     tab.detach = () => {
@@ -773,6 +802,7 @@ export class BrowserTabs<Page extends TabsPage = TabsPage> {
       page.off('load', onLoad)
       page.off('framenavigated', onNavigation)
       page.off('close', onClose)
+      page.off('crash', onCrash)
       page.off('popup', onPopup)
     }
     this.#options.store?.see(tab)

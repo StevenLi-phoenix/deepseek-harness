@@ -51,6 +51,21 @@ export function registrableDomain(host: string): string | null {
   return getDomain(host, { allowPrivateDomains: true })
 }
 
+/**
+ * Published Google Forms, which employers use for required screening questions (Eulerity's `forms.gle` link redirects
+ * to one), and the form page's own scripts. Editors, the forms home, and every other docs.google.com path stay refused.
+ */
+const googleFormPath = new RegExp([
+  String.raw`^/forms/(?:u/\d{1,2}/)?d/(?:e/)?[A-Za-z\d_-]+`,
+  String.raw`(?:/(?:viewform|formResponse|viewscore|formrestricted|closedform|alreadyresponded))?/?$`,
+  String.raw`|^/static/forms/[A-Za-z\d_./-]+$`,
+].join(''), 'u')
+
+function isPublicGoogleForm(url: URL): boolean {
+  return url.protocol === 'https:' && url.hostname === 'docs.google.com' && url.port === '' && !url.pathname.includes('%')
+    && googleFormPath.test(url.pathname)
+}
+
 function isDeniedHost(host: string): boolean {
   return deniedHosts.some(name => hostMatches(host, name))
 }
@@ -69,7 +84,8 @@ function isPublicCareerUrl(raw: string, url: URL): boolean {
 
 /**
  * Decide whether the shared job profile must refuse a URL: non-HTTP(S), credentialed, local or IP hosts, NYU hosts other
- * than its login pages, denied hosts other than public career pages, and mail-provider inbox paths.
+ * than its login pages, denied hosts other than public career pages and published Google Forms, and mail-provider inbox
+ * paths.
  * @param raw - candidate URL.
  * @returns true when navigation to the URL must be refused, including when it does not parse.
  */
@@ -80,7 +96,7 @@ export function deniedJobUrl(raw: string): boolean {
   if (!host.includes('.') || isIP(host.replace(/^\[|\]$/gu, '')) !== 0
     || localSuffixes.some(name => hostMatches(host, name))
     || (hostMatches(host, 'nyu.edu') && !nyuLogin.has(host))) return true
-  if (isDeniedHost(host)) return !isPublicCareerUrl(raw, url)
+  if (isDeniedHost(host)) return !isPublicCareerUrl(raw, url) && !isPublicGoogleForm(url)
   const domain = registrableDomain(host)
   let path = url.pathname
   try {
