@@ -13,6 +13,7 @@
 import { randomBytes, randomInt } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { getDomain } from 'tldts'
 
 /** File format version; a file with another version is refused rather than overwritten. */
 const FILE_VERSION = 1
@@ -267,23 +268,30 @@ export class CredentialVault {
    * The one saved account for a host, password included.
    * @param host - the page host.
    * @param username - login name, needed only when the host has more than one account.
-   * @param label - the account's label, needed only when one login has several accounts on the host (one per employer).
+   * @param label - the account's label, needed only when one login has several accounts on the host (one per employer);
+   * with no account on the host itself, it finds the account so labelled on another host of the same registrable domain.
    * @returns the record.
    * @throws CredentialError - when the host has no account, or several and no login name or label chose one.
    */
   async find(host: string, username?: string, label?: string): Promise<SiteCredentialRecord> {
     const bare = credentialHost(host)
     const file = await this.#read()
-    const onHost = file.entries.filter(entry => entry.host === bare)
+    const wanted = labelKey(label)
+    const exact = file.entries.filter(entry => entry.host === bare)
+    // An employer's account made on its careers host signs in on the ATS's shared login host (iCIMS saves
+    // careers-skanska.icims.com and signs in at login.icims.com), so a label finds it on any host of the same site.
+    const site = getDomain(bare)
+    const onHost = exact.length > 0 || wanted === '' || site === null
+      ? exact
+      : file.entries.filter(entry => getDomain(entry.host) === site && labelKey(entry.label) === wanted)
     const named = username === undefined
       ? onHost
       : onHost.filter(entry => entry.username.toLowerCase() === username.trim().toLowerCase())
-    const wanted = labelKey(label)
     const matches = wanted === '' ? named : named.filter(entry => labelKey(entry.label) === wanted)
     const [only, ...others] = matches
     if (only !== undefined && others.length === 0) return only
     if (onHost.length === 0) {
-      throw new CredentialError(`no saved password for ${bare}; on the site's sign-up form use action create; for an account made outside this browser run the site's forgot-password flow and use action create with replace: true on its new-password form`)
+      throw new CredentialError(`no saved password for ${bare}; an account saved on another host of this site is found by passing its label (the employer); on the site's sign-up form use action create; for an account made outside this browser run the site's forgot-password flow and use action create with replace: true on its new-password form`)
     }
     // Without a login name every account on the host matches, so only a named login can match none.
     if (username !== undefined && named.length === 0) throw new CredentialError(`${bare} has no saved password for ${username}; saved login names: ${onHost.map(entry => entry.username).join(', ')}`)
