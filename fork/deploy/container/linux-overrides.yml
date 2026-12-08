@@ -22,6 +22,10 @@
   config:
     maxTabs: 8
     tabIdleMinutes: 10
+    # No Runtime.enable on pages (patched playwright-core, PR #57): Lever's post-submit check still refused the session
+    # after the IPC flooding and storage partitioning switches were restored (2026-12-08). Set false to return to
+    # stock Playwright; the page console is not captured while it is on.
+    cdpStealth: true
     headless: false
     timezone: America/New_York
     chromiumSandbox: true
