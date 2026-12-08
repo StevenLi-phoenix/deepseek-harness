@@ -84,12 +84,12 @@ describe.skipIf(!AVAILABLE)('a browser driven without Runtime.enable', () => {
     // The main world is the page's own: its variable, its worker, and the probe the Runtime agent answers.
     expect(await page.evaluate(() => Reflect.get(window, 'secret'))).toBe(42)
     expect(await page.evaluate(async () => {
-      let read = false
+      let reads = 0
       const error = new Error('probe')
-      Object.defineProperty(error, 'name', { get() { read = true; return 'Error' } })
+      Object.defineProperty(error, 'name', { get() { reads += 1; return 'Error' } })
       console.debug(error)
       await new Promise((resolve) => { setTimeout(resolve, 100) })
-      return read
+      return reads > 1
     })).toBe(false)
     await expect.poll(async () => await page.workers()[0]?.evaluate(() => Reflect.get(self, 'value'))).toBe(7)
     // Locators, fill, click, and a script run through the tool path.
