@@ -110,7 +110,7 @@ PLAYWRIGHT_BROWSERS_PATH=/srv/dsh/ms-playwright pnpm exec playwright-core instal
 
 站点的风险检查（Cloudflare Turnstile、hCaptcha、Akamai）拿浏览器去比同类机器上一个人用的浏览器。Playwright 启动的浏览器有三处与它不同：`navigator.webdriver` 为 true；Playwright 默认的 `--disable-field-trial-config` 开关去掉了每个 Chrome 构建都带的 field trial 配置；无头浏览器报 `HeadlessChrome`。第四处是报告的身份与底下的机器对不上：Linux 字体和软件 GPU 上报 macOS 字符串，或者纽约的地址配 UTC 时钟。
 
-`stealth` 选项默认打开，对每次启动修掉前两处：用完整 Chromium 构建而不是 headless shell，带 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`，去掉 Playwright 的 `--disable-field-trial-config`，并设好上下文的语言和时区（`timezone`，不设就用主机的）。第三处用 `headless: false`：浏览器带窗口运行，在没有 `DISPLAY` 的 Linux 主机上插件自己起一个 Xvfb 虚拟显示器（`displayWidth` x `displayHeight`，也是页面读到的屏幕），随浏览器一起停。带窗口的浏览器如实报告自己，什么都不用遮。
+`stealth` 选项默认打开，对每次启动修掉前两处：用完整 Chromium 构建而不是 headless shell，带 `--disable-blink-features=AutomationControlled` 和 `--lang=en-US`，去掉 Playwright 的 `--disable-field-trial-config` 和 `--disable-ipc-flooding-protection`，把 Playwright 的 `--disable-features` 清单换成去掉 `ThirdPartyStoragePartitioning` 的同一份清单（人用的 Chrome 这两项保护都开着），并设好上下文的语言和时区（`timezone`，不设就用主机的）。第三处用 `headless: false`：浏览器带窗口运行，在没有 `DISPLAY` 的 Linux 主机上插件自己起一个 Xvfb 虚拟显示器（`displayWidth` x `displayHeight`，也是页面读到的屏幕），随浏览器一起停。带窗口的浏览器如实报告自己，什么都不用遮。
 
 在 macOS 上，无头浏览器还报告这台主机自己的身份，一个 macOS arm64 的 Chrome，版本就是本包钉住的构建：每个页面和子框架里有一份文档起始脚本，替换 `navigator.userAgentData`（含 `getHighEntropyValues`）、`navigator.webdriver`、`navigator.plugins`、`navigator.languages`、`window.chrome`，以及 WebGL 的 vendor 与 renderer 字符串；每个页面还有一次 CDP `Emulation.setUserAgentOverride`，让 `Sec-CH-UA`、完整版本列表、架构、位数和平台版本与之一致。在其他主机上，无头浏览器保留自己的 `HeadlessChrome` 身份，不报另一个系统的身份。
 
