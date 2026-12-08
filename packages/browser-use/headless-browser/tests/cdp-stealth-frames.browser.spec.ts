@@ -10,7 +10,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { chromium } from 'playwright-core'
+import { chromium, type Frame } from 'playwright-core'
 import { Context } from '@deepseek-ai/cordis'
 import { ActionGuard } from '../src/guard.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
@@ -81,6 +81,7 @@ async function boot(cdpStealth: boolean): Promise<App> {
     contentType: 'text/html',
     body: route.request().url().endsWith('tiles.html') ? TILES : WRAPPER,
   }))
+  await context.route('https://*.widget.example/**', route => route.fulfill({ contentType: 'text/html', body: '<title>widget</title><body>widget' }))
   const app: App = {
     browser,
     async close() {
@@ -99,8 +100,10 @@ describe.skipIf(!AVAILABLE).each([false, true])('a CAPTCHA with a frame inside i
     await app.browser.open('https://careers.example/login')
     const page = await app.browser.page()
     await page.waitForFunction(() => document.querySelectorAll('iframe').length === 2)
-    await expect.poll(() => page.frames().filter(frame => frame.url().endsWith('tiles.html')).length).toBe(1)
-    const tiles = page.frames().find(frame => frame.url().endsWith('tiles.html'))
+    // The hidden checkbox frame holds a tiles frame too; the one in the challenge frame is the one on show.
+    const inChallenge = (): Frame | undefined => page.frames().find(frame => frame.url().endsWith('tiles.html') && frame.parentFrame()?.url().endsWith('#frame=challenge') === true)
+    await expect.poll(inChallenge).toBeDefined()
+    const tiles = inChallenge()
     if (tiles === undefined) throw new Error('the tiles frame did not load')
     await tiles.waitForFunction(() => 'moves' in window)
     // Every frame answers an evaluate, the one of the same site inside the one of another site included.
@@ -122,5 +125,23 @@ describe.skipIf(!AVAILABLE).each([false, true])('a CAPTCHA with a frame inside i
 
     await page.evaluate(() => { document.querySelector('#checkbox')?.setAttribute('data-hcaptcha-response', 'P1_token') })
     expect((await app.browser.snapshot()).captcha).toEqual([{ provider: 'hcaptcha', state: 'passed' }])
+  }, 120_000)
+
+  it('evaluates in a frame of another site the moment it is attached, before its own session is', async () => {
+    const app = await boot(cdpStealth)
+    await app.browser.open('https://careers.example/login')
+    const page = await app.browser.page()
+    const answers: Promise<string>[] = []
+    page.on('frameattached', (frame) => {
+      answers.push(frame.evaluate(() => document.readyState).then(() => 'ok', (error: unknown) => (error instanceof Error ? error.message : String(error))))
+    })
+    await page.evaluate(() => {
+      for (let index = 0; index < 8; index += 1) {
+        const frame = document.createElement('iframe')
+        frame.src = `https://w${String(index)}.widget.example/`
+        document.body.append(frame)
+      }
+    })
+    expect(await Promise.all(answers)).toEqual(Array.from({ length: 8 }, () => 'ok'))
   }, 120_000)
 })
