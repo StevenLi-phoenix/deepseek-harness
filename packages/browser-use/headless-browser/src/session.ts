@@ -48,7 +48,7 @@ import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots, type SnapshotMiss } from './job-snapshots.ts'
 import { needsVirtualDisplay, startVirtualDisplay, type DisplayDeps, type VirtualDisplay } from './display.ts'
-import { applyStealth, identityApplies, stealthIdentity, stealthLaunch } from './stealth.ts'
+import { applyStealth, identityApplies, stealthIdentity, stealthLaunch, type StealthLaunchOptions } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
@@ -70,6 +70,7 @@ import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampl
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
 import { setCdpStealth, type CdpStealthDeps } from './cdp-stealth.ts'
+import { checkGpu } from './gpu.ts'
 import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
 import { pollPage, selectorCheckScript, type PageWaitOutcome, type PageWaitRequest } from './wait.ts'
 
@@ -4002,6 +4003,7 @@ export class HeadlessBrowserSession {
       await context.close()
       throw new BrowserUnavailableError('the browser plugin is shutting down')
     }
+    if (this.#config.stealth && this.#config.gpu === 'angle-egl') await checkGpu(context, this.#log)
     this.#context = context
     this.#sessionId = randomUUID()
     this.#browserPid = await this.#findBrowserPid()
@@ -4057,7 +4059,7 @@ export class HeadlessBrowserSession {
       ...timeZone === undefined ? {} : { timezoneId: timeZone },
       // One identity for the whole context: the launch settings, and later the
       // per-page overrides that keep the client hints in step with it.
-      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...zone }) : {},
+      ...this.#config.stealth ? stealthLaunch(this.#stealthOptions(zone)) : {},
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
@@ -4074,6 +4076,20 @@ export class HeadlessBrowserSession {
         : await this.#deps.launch(this.#config.profileDir, options)
     } catch (error: unknown) {
       throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
+    }
+  }
+
+  /**
+   * What the identity's launch settings take from this session's configuration.
+   * @param zone - the configured time zone, as an object that is empty when none is set.
+   * @returns the options of {@link stealthLaunch}.
+   */
+  #stealthOptions(zone: { timeZone?: string }): StealthLaunchOptions {
+    return {
+      identity: this.#identityApplies(),
+      ...zone,
+      ...this.#config.channel === undefined ? {} : { channel: this.#config.channel },
+      ...this.#config.gpu === undefined ? {} : { gpu: this.#config.gpu },
     }
   }
 

@@ -15,7 +15,7 @@
  *
  * - launch flags and context settings: the full Chromium build rather than the headless shell,
  *   `--disable-blink-features=AutomationControlled`, the `--lang` switch, Playwright's
- *   `--disable-field-trial-config` left out, and the locale and time zone.
+ *   `--disable-field-trial-config` left out, and the time zone.
  *
  * Only a headless browser on macOS also reports a macOS Chrome identity, which is that host's own: the user-agent
  * string, a document-start script on every page and frame (`navigator.userAgentData` with `getHighEntropyValues`,
@@ -75,12 +75,43 @@ export const STEALTH_LAUNCH_ARGS: readonly string[] = [
 export const STEALTH_CHANNEL = 'chromium'
 
 /**
+ * The builds a launch can drive: Playwright's Chromium, or an installed Google Chrome, which reports the `Google Chrome`
+ * brand in `navigator.userAgentData` that a Chromium build does not (the bot-detector page's `useragent` row).
+ */
+export const STEALTH_CHANNELS = ['chromium', 'chrome'] as const
+
+/** One of {@link STEALTH_CHANNELS}. */
+export type StealthChannel = (typeof STEALTH_CHANNELS)[number]
+
+/**
+ * How WebGL is drawn: `swiftshader` leaves Chromium's own choice, which on a host with no display GPU is software
+ * rendering (WebGL reports SwiftShader, which the bot-detector page's `headless` row names); `angle-egl` asks for the host
+ * GPU through ANGLE's EGL backend, which needs the GPU's DRM nodes in the container.
+ */
+export const GPU_MODES = ['swiftshader', 'angle-egl'] as const
+
+/** One of {@link GPU_MODES}. */
+export type GpuMode = (typeof GPU_MODES)[number]
+
+/** Chromium flags of each {@link GpuMode}. */
+export const GPU_LAUNCH_ARGS: Readonly<Record<GpuMode, readonly string[]>> = {
+  swiftshader: [],
+  'angle-egl': ['--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--enable-zero-copy'],
+}
+
+/**
  * Playwright default switches the launch leaves out. `--disable-field-trial-config` runs Chromium without the
  * field-trial configuration every Chrome build ships with; Turnstile failed every ticked checkbox until it was dropped.
  * `--disable-ipc-flooding-protection` turns off a protection a person's Chrome keeps, which the bot-detector page
- * reports as ipcFloodingProtection (measured in the container, 2026-12-08).
+ * reports as ipcFloodingProtection (measured in the container, 2026-12-08). `--disable-popup-blocking` lets a script open
+ * a window with no click, which a person's Chrome refuses and the page reports as popupBlocking; a popup a click opens
+ * is allowed either way.
  */
-export const STEALTH_IGNORED_DEFAULT_ARGS: readonly string[] = ['--disable-field-trial-config', '--disable-ipc-flooding-protection']
+export const STEALTH_IGNORED_DEFAULT_ARGS: readonly string[] = [
+  '--disable-field-trial-config',
+  '--disable-ipc-flooding-protection',
+  '--disable-popup-blocking',
+]
 
 /**
  * Whether the reported macOS identity applies: only to a headless browser on macOS, the host whose identity it is. A
@@ -133,16 +164,14 @@ export interface StealthIdentity {
 
 /** The configuration one launch applies to reach that identity. */
 export interface StealthLaunch {
-  /** Playwright channel: the full Chromium build. */
-  readonly channel: string
+  /** Playwright channel: the full Chromium build, or an installed Google Chrome. */
+  readonly channel: StealthChannel
   /** Chromium command-line flags. */
   readonly args: string[]
   /** Playwright default switches left out of the command line. */
   readonly ignoreDefaultArgs: string[]
   /** User-agent string of the context, used before any page override lands; only when the identity applies. */
   readonly userAgent?: string
-  /** Context locale, which sets `Accept-Language` and `Intl`. */
-  readonly locale: string
   /** Context time zone (Playwright's `timezoneId`), which sets `Date` and `Intl`. */
   readonly timezoneId: string
 }
@@ -153,6 +182,10 @@ export interface StealthLaunchOptions {
   readonly identity: boolean
   /** IANA time zone the pages report; the host's own when absent. */
   readonly timeZone?: string
+  /** The build to drive; {@link STEALTH_CHANNEL} when absent. */
+  readonly channel?: StealthChannel
+  /** How WebGL is drawn; {@link GpuMode} `swiftshader` when absent. */
+  readonly gpu?: GpuMode
 }
 
 /** Arguments of one `Emulation.setUserAgentOverride`. */
@@ -217,17 +250,18 @@ export function stealthIdentity(): StealthIdentity {
 
 /**
  * The launch settings of one browser.
- * @param options - whether the identity applies, and the time zone to report.
+ * @param options - whether the identity applies, the time zone to report, the build, and how WebGL is drawn.
  * @param target - identity to launch; defaults to {@link stealthIdentity}.
  * @returns channel, flags, the default switches left out, and the context settings.
  */
 export function stealthLaunch(options: StealthLaunchOptions, target: StealthIdentity = stealthIdentity()): StealthLaunch {
+  // No context `locale`: Playwright applies it as a CDP override that a Web Worker does not see (the bot-detector page's
+  // workerConsistency row) and that narrows `navigator.languages` to one entry; `--lang` sets the browser's own language.
   return {
-    channel: STEALTH_CHANNEL,
-    args: [...STEALTH_LAUNCH_ARGS],
+    channel: options.channel ?? STEALTH_CHANNEL,
+    args: [...STEALTH_LAUNCH_ARGS, ...GPU_LAUNCH_ARGS[options.gpu ?? 'swiftshader']],
     ignoreDefaultArgs: [...STEALTH_IGNORED_DEFAULT_ARGS],
     ...options.identity ? { userAgent: target.userAgent } : {},
-    locale: target.language,
     timezoneId: options.timeZone ?? target.timeZone,
   }
 }

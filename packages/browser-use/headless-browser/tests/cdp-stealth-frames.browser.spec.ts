@@ -15,7 +15,10 @@ import { Context } from '@deepseek-ai/cordis'
 import { ActionGuard } from '../src/guard.ts'
 import { HeadlessBrowserSession } from '../src/session.ts'
 
-const AVAILABLE = existsSync(chromium.executablePath())
+/** `DSH_TEST_CHANNEL=chrome` runs the spec in an installed Google Chrome, which this machine may not have; Chromium otherwise. */
+const CHANNEL = process.env['DSH_TEST_CHANNEL'] === 'chrome' ? 'chrome' : 'chromium'
+
+const AVAILABLE = CHANNEL === 'chrome' || existsSync(chromium.executablePath())
 
 const CHALLENGE = 'https://newassets.hcaptcha.com/captcha/v1/test/static/hcaptcha.html'
 
@@ -55,6 +58,7 @@ async function boot(cdpStealth: boolean): Promise<App> {
     headless: true,
     stealth: true,
     cdpStealth,
+    channel: CHANNEL,
     sensitiveActions: true,
     viewportWidth: 1280,
     viewportHeight: 800,
@@ -95,7 +99,7 @@ async function boot(cdpStealth: boolean): Promise<App> {
   return app
 }
 
-describe.skipIf(!AVAILABLE).each([false, true])('a CAPTCHA with a frame inside its challenge frame (cdpStealth %s)', (cdpStealth) => {
+describe.skipIf(!AVAILABLE).each([false, true])(`a CAPTCHA with a frame inside its challenge frame (${CHANNEL}, cdpStealth %s)`, (cdpStealth) => {
   it('reads the nested frames, clicks and drags a viewport point in the innermost one, and reports the challenge', async () => {
     const app = await boot(cdpStealth)
     await app.browser.open('https://careers.example/login')
