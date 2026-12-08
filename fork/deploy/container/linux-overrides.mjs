@@ -253,7 +253,7 @@ function selfTest(yaml) {
   const rows = layerRows(composed, overrides)
   const byId = Object.fromEntries(rows.map(row => [row.id, row]))
   const expect = (condition, what) => { if (!condition) throw new Error(`linux-overrides self-test: ${what}`) }
-  expect(isDeepStrictEqual(byId['headless-browser'].config, { maxTabs: 8, screenReads: false, tabIdleMinutes: 10, cdpStealth: false, headless: false, timezone: 'America/New_York', chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 20480 }), 'the layer keeps the bundle keys')
+  expect(isDeepStrictEqual(byId['headless-browser'].config, { maxTabs: 8, screenReads: false, tabIdleMinutes: 10, cdpStealth: true, channel: 'chrome', gpu: 'angle-egl', headless: false, timezone: 'America/New_York', chromiumSandbox: true, cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 20480 }), 'the layer keeps the bundle keys')
   expect(byId['web-search-searxng'].config.baseURL === 'http://searxng:8080', 'a row inside a group is found')
   expect(byId.voice.config.asr.enabled === false && byId.voice.config.asr.baseUrl instanceof JsExpr && byId.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested keys merge')
   expect(isDeepStrictEqual(byId.sysmon.config, { mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }] }), 'arrays replace')
@@ -291,7 +291,7 @@ function selfTest(yaml) {
   const { text, changes } = mergeOwner(yaml, owned, overrides)
   const merged = Object.fromEntries(yaml.parse(text, { customTags: [JS_TAG] }).map(row => [row.id, row]))
   expect(text.includes('# the owner patch') && text.includes('# a comment the merge keeps'), 'comments stay')
-  expect(isDeepStrictEqual(merged['headless-browser'].config, { maxTabs: 8, screenReads: true, chromiumSandbox: true, tabIdleMinutes: 10, cdpStealth: false, headless: false, timezone: 'America/New_York', cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 20480 }), 'owner keys stay and the override key wins')
+  expect(isDeepStrictEqual(merged['headless-browser'].config, { maxTabs: 8, screenReads: true, chromiumSandbox: true, tabIdleMinutes: 10, cdpStealth: true, channel: 'chrome', gpu: 'angle-egl', headless: false, timezone: 'America/New_York', cookies: false, auditMode: 'audit', autoGif: true, recordTypedText: true, auditMaxMB: 20480 }), 'owner keys stay and the override key wins')
   expect(merged.voice.config.asr.enabled === true && merged.voice.config.asr.baseUrl instanceof JsExpr && merged.voice.config.tts.ffmpegPath === '/usr/bin/ffmpeg', 'nested owner keys merge, a scalar in the path becomes a map')
   expect(isDeepStrictEqual(merged.sysmon.config, {
     macmonPath: '/Users/dsh-runtime/bin/macmon', cacheMs: 5000, mounts: [{ mount: '/Users/dsh-runtime', label: 'Server disk (DSH data)' }],
