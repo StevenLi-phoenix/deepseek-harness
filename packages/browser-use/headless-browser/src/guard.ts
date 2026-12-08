@@ -111,7 +111,8 @@ export const SENSITIVE_ACTIONS: readonly SensitiveAction[] = [
 
 /** Job-apply may identify these actions only from the control's accessible name. */
 const JOB_APPLY_REFUSALS: readonly SensitiveAction[] = [
-  { label: 'pay or fee', pattern: /\b(?:pay(?:ment|ments|ing)?|fees?)\b|支付|付款|费用/iu },
+  // A pay action, not a salary question: `pay range`, `desired pay`, and `pay rate` are not here.
+  { label: 'pay or fee', pattern: /\bpay(?:ing)?(?: (?:now|online|here|the|your|with|via|using|securely|total|balance|invoice|deposit|and)\b| ?&)|^pay[\s!.]*$|\bpayments?\b|\bfees?\b|支付|付款|费用/iu },
   { label: 'purchase', pattern: /\bpurchase\b|\bbuy now\b|\bcheckout\b|购买|下单/iu },
   { label: 'order', pattern: /\b(?:place|confirm|complete) (?:the |an |your |my )?order\b/iu },
   { label: 'money transfer', pattern: /\b(?:transfer|send|withdraw)\s+(?:money\b|funds\b|cash\b|[$€£¥]|\d)|\b(?:money|funds|cash) transfer\b|转账/iu },

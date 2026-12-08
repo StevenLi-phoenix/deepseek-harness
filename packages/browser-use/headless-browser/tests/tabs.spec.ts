@@ -279,6 +279,57 @@ describe('browser tabs', () => {
     expect(tabs.state()[0]?.loading).toBe(false)
   })
 
+  it('opens a page once more after the first open misses its deadline, with the configured deadline', async () => {
+    const context = new FakeContext()
+    const warn = vi.fn()
+    const tabs = new BrowserTabs({ context: async () => context, log: { info: vi.fn(), warn }, navigationTimeoutMs: 45_000 })
+    const tab = await tabs.create()
+    const page = context.open[0] as FakePage
+    const timeout = Object.assign(new Error('page.goto: Timeout 45000ms exceeded.'), { name: 'TimeoutError' })
+    const goto = vi.spyOn(page, 'goto').mockRejectedValueOnce(timeout)
+    await tabs.navigate('https://www.asm.com/open-vacancies/?gh_jid=1', tab.id)
+    expect(goto).toHaveBeenCalledTimes(2)
+    expect(goto).toHaveBeenLastCalledWith('https://www.asm.com/open-vacancies/?gh_jid=1', { waitUntil: 'domcontentloaded', timeout: 45_000 })
+    expect(tabs.state()[0]?.url).toBe('https://www.asm.com/open-vacancies/?gh_jid=1')
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('retrying once'), 'www.asm.com', 45_000)
+  })
+
+  it('reports a second missed deadline, and does not repeat an open that failed for another reason', async () => {
+    const { context, tabs } = await boot()
+    const tab = await tabs.create()
+    const page = context.open[0] as FakePage
+    const timeout = Object.assign(new Error('page.goto: Timeout 45000ms exceeded.'), { name: 'TimeoutError' })
+    const goto = vi.spyOn(page, 'goto').mockRejectedValue(timeout)
+    await expect(tabs.navigate('https://www.asm.com/', tab.id)).rejects.toThrow(/Timeout 45000ms/u)
+    expect(goto).toHaveBeenCalledTimes(2)
+    goto.mockReset().mockRejectedValue(new Error('net::ERR_NAME_NOT_RESOLVED'))
+    await expect(tabs.navigate('https://nowhere.example/', tab.id)).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/u)
+    expect(goto).toHaveBeenCalledTimes(1)
+    goto.mockReset().mockRejectedValue('refused')
+    await expect(tabs.navigate('https://nowhere.example/', tab.id)).rejects.toBeInstanceOf(TabNavigationError)
+    expect(goto).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes a tab whose renderer crashed, tells the agent to open the page again, and tolerates a close that fails', async () => {
+    const context = new FakeContext()
+    const warn = vi.fn()
+    const tabs = new BrowserTabs({ context: async () => context, log: { info: vi.fn(), warn } })
+    const first = await tabs.create()
+    const second = await tabs.create()
+    const [one, two] = context.open as [FakePage, FakePage]
+    one.emit('crash')
+    await vi.waitFor(() => { expect(tabs.state().map(tab => tab.id)).toEqual([second.id]) })
+    expect(warn).toHaveBeenCalledWith('headless-browser: tab %s crashed; closing it', first.id)
+    two.failNextClose = 'Target page, context or browser has been closed'
+    two.emit('crash')
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith('headless-browser: closing the crashed tab %s failed: %s', second.id, expect.stringContaining('has been closed')) })
+    two.failNextNavigation = 'page.goto: Target crashed'
+    await expect(tabs.navigate('https://nelnet.wd1.myworkdayjobs.com/', second.id)).rejects.toThrow(/Target crashed\. The page crashed and its tab is closed\. Open the page again/u)
+    tabs.dispose()
+    two.emit('crash')
+    expect(warn).toHaveBeenCalledTimes(3)
+  })
+
   it('keeps a new tab whose first navigation failed, and closes a prepared one whose setup failed even when that close fails', async () => {
     const { context, tabs } = await boot()
     context.onPage = (page) => { page.failNextNavigation = 'net::ERR_NAME_NOT_RESOLVED' }

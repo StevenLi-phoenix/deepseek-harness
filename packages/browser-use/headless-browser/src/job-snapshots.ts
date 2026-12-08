@@ -14,11 +14,16 @@ import { randomUUID } from 'node:crypto'
 export const MAX_SESSION_SNAPSHOTS = 16
 /** Most bytes all Sessions' images take together; the oldest image of any Session goes first. */
 export const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
+/** Most evicted keys remembered, so a late read of an evicted image can say it was evicted. */
+const MAX_EVICTED_KEYS = 256
 /** Largest single image. */
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 
 const PREFIX = 'job-snapshot:'
 const SUFFIX = '.png'
+
+/** Why a read found no image: not an identifier at all, dropped to make room, or never held for that Session. */
+export type SnapshotMiss = 'malformed' | 'evicted' | 'unknown'
 
 /**
  * The key an identifier names: its UUID part, without the prefix, the suffix, or whitespace around it.
@@ -36,6 +41,8 @@ function keyOf(id: string): string | undefined {
 export class JobSnapshots {
   /** Every image by key, oldest first. */
   readonly #images = new Map<string, { readonly owner: string; readonly data: Buffer }>()
+  /** Keys dropped to make room, newest last, with the Session that owned each. */
+  readonly #evicted = new Map<string, string>()
   #bytes = 0
 
   /**
@@ -56,12 +63,12 @@ export class JobSnapshots {
     for (const [stale, image] of this.#images) {
       if (excess <= 0) break
       if (image.owner !== owner) continue
-      this.#delete(stale, image.data)
+      this.#delete(stale, image)
       excess -= 1
     }
     for (const [stale, image] of this.#images) {
       if (this.#bytes <= MAX_SNAPSHOT_BYTES) break
-      this.#delete(stale, image.data)
+      this.#delete(stale, image)
     }
     return `${PREFIX}${key}${SUFFIX}`
   }
@@ -78,14 +85,35 @@ export class JobSnapshots {
     return image?.owner === owner ? image.data : undefined
   }
 
+  /**
+   * Say why {@link JobSnapshots.get} found nothing, so the caller can tell the agent what to do. An eviction is reported
+   * only to the Session that owned the image.
+   * @param owner - trusted Session key.
+   * @param id - the identifier the caller wrote.
+   * @returns `malformed` when `id` is not a snapshot identifier, `evicted` when this Session's image was dropped for
+   * room (its Session's 16-image cap or the shared byte cap), and `unknown` otherwise: another Session's, one from before
+   * a restart, or one that never existed.
+   */
+  miss(owner: string, id: string): SnapshotMiss {
+    const key = keyOf(id)
+    if (key === undefined) return 'malformed'
+    return this.#evicted.get(key) === owner ? 'evicted' : 'unknown'
+  }
+
   /** Drop references to screenshot bytes on disposal. */
   clear(): void {
     this.#images.clear()
+    this.#evicted.clear()
     this.#bytes = 0
   }
 
-  #delete(key: string, data: Buffer): void {
+  #delete(key: string, image: { readonly owner: string; readonly data: Buffer }): void {
     this.#images.delete(key)
-    this.#bytes -= data.length
+    this.#bytes -= image.data.length
+    this.#evicted.set(key, image.owner)
+    for (const oldest of this.#evicted.keys()) {
+      if (this.#evicted.size <= MAX_EVICTED_KEYS) break
+      this.#evicted.delete(oldest)
+    }
   }
 }

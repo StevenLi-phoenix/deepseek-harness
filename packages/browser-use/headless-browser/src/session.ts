@@ -46,7 +46,7 @@ import {
 } from './select.ts'
 import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
-import { JobSnapshots } from './job-snapshots.ts'
+import { JobSnapshots, type SnapshotMiss } from './job-snapshots.ts'
 import { needsVirtualDisplay, startVirtualDisplay, type DisplayDeps, type VirtualDisplay } from './display.ts'
 import { applyStealth, identityApplies, stealthIdentity, stealthLaunch } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
@@ -1028,6 +1028,7 @@ export class HeadlessBrowserSession {
       context: async () => await this.ensure(),
       log: this.#log,
       maxTabs: this.#maxTabs(),
+      navigationTimeoutMs: this.#config.navigationTimeoutMs,
       now: () => this.#now(),
       ...(this.#config.tabIdleMinutes ?? DEFAULT_TAB_IDLE_MINUTES) === 0 ? {} : {
         eviction: {
@@ -1917,6 +1918,16 @@ export class HeadlessBrowserSession {
    */
   jobSnapshot(session: string, id: string): Buffer | undefined {
     return this.#jobSnapshots.get(JOB_OWNER_PREFIX + session, id)
+  }
+
+  /**
+   * Say why {@link HeadlessBrowserSession.jobSnapshot} found nothing for an identifier.
+   * @param session - trusted calling Session.
+   * @param id - the identifier the caller wrote.
+   * @returns `malformed`, `evicted` (this Session's image was dropped for room), or `unknown`.
+   */
+  jobSnapshotMiss(session: string, id: string): SnapshotMiss {
+    return this.#jobSnapshots.miss(JOB_OWNER_PREFIX + session, id)
   }
 
   /**

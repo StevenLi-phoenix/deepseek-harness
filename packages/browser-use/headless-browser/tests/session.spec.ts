@@ -2694,6 +2694,8 @@ describe('job-apply calls over the fake page', () => {
     const { session, page, tab } = await withJobTab()
     const shot = await asJob(session, async () => await session.snapshot(tab))
     expect(session.jobSnapshot('w', shot.path)).toEqual(Buffer.from('png'))
+    expect(session.jobSnapshotMiss('w', shot.path)).toBe('unknown')
+    expect(session.jobSnapshotMiss('w', 'page.png')).toBe('malformed')
     page.onScreenshot = () => { page.address = 'https://jobs.example.com/next' }
     await expect(asJob(session, async () => await session.snapshot(tab))).rejects.toThrow('The tab moved during screenshot capture.')
     await session.close()
