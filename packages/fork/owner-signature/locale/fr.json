@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Signatures des messages du propriétaire",
+    "description": "Seul un message signé avec la clé du propriétaire compte comme parole du propriétaire ; un agent qui signe avec elle doit le déclarer."
+  }
+}
