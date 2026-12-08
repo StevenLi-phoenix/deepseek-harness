@@ -230,7 +230,11 @@ export function probeElement(element: Element): ElementFacts {
       || (escapes === 'absolute' && ((position !== '' && position !== 'static') || formsFixedBlock(style)))
       || (escapes === 'fixed' && formsFixedBlock(style))
     // The node's own position decides what its ancestors may clip, so it applies after its own overflow is weighed.
-    if (contains) escapes = position === 'fixed' ? 'fixed' : position === 'absolute' ? 'absolute' : 'none'
+    if (contains) {
+      if (position === 'fixed') escapes = 'fixed'
+      else if (position === 'absolute') escapes = 'absolute'
+      else escapes = 'none'
+    }
     if (style.display === 'none') hiddenByDisplay = true
     if (node.getAttribute('aria-hidden') === 'true') ariaHidden = true
     const nodeOpacity = Number.parseFloat(style.opacity)
