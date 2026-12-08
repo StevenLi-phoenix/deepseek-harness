@@ -8,7 +8,9 @@ import type { Page } from 'playwright-core'
 import { checkGpu, SOFTWARE_RENDERER } from '../src/gpu.ts'
 
 const log = () => ({ info: vi.fn(), warn: vi.fn() })
-const page = (answer: () => Promise<string>, close: () => Promise<void> = async () => {}) => ({ evaluate: answer, close }) as Partial<Page> as Page
+const page = (answer: () => Promise<string>, close: () => Promise<void> = async () => {}): Page => {
+  return { evaluate: answer, close } as Partial<Page> as Page
+}
 
 describe('SOFTWARE_RENDERER', () => {
   it('matches the software renderers and not a GPU', () => {
