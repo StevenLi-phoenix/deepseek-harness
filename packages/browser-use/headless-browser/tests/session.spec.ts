@@ -896,7 +896,7 @@ describe('launch and shutdown', () => {
       await session.close()
     }
     const [plain, located, bare] = launched
-    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config'], locale: 'en-US' })
+    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection'], locale: 'en-US' })
     expect(plain?.['args']).toContain('--disable-blink-features=AutomationControlled')
     // A headless browser off macOS keeps its own user agent rather than another system's.
     expect(plain).not.toHaveProperty('userAgent')
