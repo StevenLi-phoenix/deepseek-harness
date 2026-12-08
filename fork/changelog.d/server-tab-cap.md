@@ -1,0 +1,2 @@
+### Fixed
+- The container host's browser keeps at most 8 tabs and closes a tab idle for 10 minutes (`linux-overrides.yml`, 2026-12-08): the 20-tab cap was sized on the 16 GB mini and carried unchanged into the 5 GiB container, and with the windowed Chromium (about 250-330 MB per page) and parallel apply lanes the container's memory limit killed Chromium. The overrides self-test fixture no longer labels an agent-set tab cap as the owner's choice.
