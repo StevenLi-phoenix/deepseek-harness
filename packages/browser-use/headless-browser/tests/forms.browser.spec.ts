@@ -220,7 +220,11 @@ async function boot(options: { readonly sensitiveActions?: boolean } = {}): Prom
       response.end(CHOICES)
       return
     }
-    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL : request.url === '/sfdocs' ? SF_DOCS
+    if (request.url === '/sfdocs') {
+      response.end(SF_DOCS)
+      return
+    }
+    response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL
       : request.url === '/story' ? STORY : request.url === '/hollow' ? HOLLOW : FORM)
   })
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
@@ -313,7 +317,7 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
     const resume = join(app.files, 'resume.pdf')
     expect(await app.browser.attachFiles({ trigger: { selector: '#sfResume' } }, [resume])).toMatchObject({ ref: '#sfResume', inputs: 1 })
     expect(await (await app.browser.page()).locator('#sfShown').textContent()).toBe('resume.pdf')
-    await expect(app.browser.attachFiles({ trigger: { selector: '#sfLetter' } }, [resume])).rejects.toThrow(/filechooser/u)
+    await expect(app.browser.attachFiles({ trigger: { selector: '#sfLetter' } }, [resume])).rejects.toThrow(/#sfLetter opened no file chooser and added no single file input/u)
   }, 120_000)
 
   it('turns a sign-in popup into the active tab, acts in it, and returns to the opener when it closes', async () => {

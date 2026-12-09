@@ -2271,6 +2271,26 @@ describe('attaching files', () => {
     expect(await session.attachFiles({ trigger: { selector: 'button' } }, files)).toMatchObject({ ref: 'button', target: { name: 'Upload from Device' } })
     await session.close()
   })
+  it('attaches through a trigger that opens no chooser to the one file input its click added, as SuccessFactors does', async () => {
+    document.body.innerHTML = '<button id="resume">Upload a Resume</button><button id="letter">Attach a Cover Letter</button><input type="file" id="before">'
+    const { session, page } = await withTab()
+    const clicked = page.clicked.push.bind(page.clicked)
+    vi.spyOn(page.clicked, 'push').mockImplementation((...nodes: Element[]) => {
+      // Each click draws the source dialog afresh, with a new file input.
+      if (nodes[0] === element('#resume')) { document.querySelector('#added')?.remove(); document.body.insertAdjacentHTML('beforeend', '<input type="file" id="added">') }
+      return clicked(...nodes)
+    })
+    const files = ['/tmp/a.pdf', '/tmp/b.pdf']
+    await expect(session.attachFiles({ trigger: { selector: '#resume' } }, files))
+      .rejects.toThrow('#resume opens a file input that takes one file; attach the files one call each')
+    expect(await session.attachFiles({ trigger: { selector: '#resume' } }, files.slice(0, 1))).toMatchObject({ ref: '#resume', inputs: 1, target: { name: 'Upload a Resume' } })
+    expect(page.attached.get(element('#added'))).toEqual(['/tmp/a.pdf'])
+    expect(page.attached.has(element('#before'))).toBe(false)
+    expect(element('#before').hasAttribute('data-dsh-file-before')).toBe(false)
+    await expect(session.attachFiles({ trigger: { selector: '#letter' } }, files.slice(0, 1)))
+      .rejects.toThrow('#letter opened no file chooser and added no single file input; read the page for the control that takes the file')
+    await session.close()
+  })
 })
 
 describe('keepalive pages', () => {
