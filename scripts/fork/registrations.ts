@@ -32,6 +32,7 @@ export const FORK_PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackage
   'packages/fork/tool-gmail': { category: 'optional', reason: 'Fork-local Gmail tools mounted by the event profile preset.' },
   'packages/fork/tool-job-apply': { category: 'optional', reason: 'Narrow repository, tracker and issue operations mounted by the job workflow presets.' },
   'packages/fork/time-gap': { category: 'optional', reason: 'Fork-local time check before an input that ends a quiet spell in a Session; mounted by the event profile bundle.' },
+  'packages/fork/restart-drain': { category: 'optional', reason: 'Fork-local restart drain the deploy scripts call before a restart (turns stop at a step boundary and continue after the start); mounted by the event profile bundle.' },
   'packages/fork/owner-signature': { category: 'optional', reason: 'Fork-local verification of owner-signed message envelopes and the rule about whose words count as the owner\'s; mounted by the event profile bundle.' },
   'packages/fork/reasoning-loop-guard': { category: 'optional', reason: 'Fork-local guard that ends a model response streaming only reasoning blocks; mounted by the event profile bundle.' },
   'packages/fork/wechat': { category: 'optional', reason: 'Fork-local WeChat channel; requires a QR-bound iLink bot account.' },
@@ -73,6 +74,7 @@ export const FORK_SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceCon
   'packages/fork/owner-memory-admin': { kind: 'none', reason: 'Settings section for reviewing agent memory; registers no tool and adds nothing to model requests.' },
   'packages/fork/wechat-settings': { kind: 'none', reason: 'Settings sections for the WeChat channel, quiet hours, and the family WeChat channel; register no tool and add nothing to model requests.' },
   'packages/fork/presence': { kind: 'none', reason: 'Tells the channels whether the owner sleeps and holds back their messages; adds nothing to model requests.' },
+  'packages/fork/restart-drain': { kind: 'none', reason: 'Holds turns before their model request during a deploy and continues them with an empty retry message, which providers drop; adds no text to model requests.' },
   'packages/fork/content-guard': { kind: 'none', reason: 'Host-side validator called by other plugins; registers no tool and adds nothing to the main agent\'s requests (its own review request is a separate one-shot call with the text fenced).' },
   'packages/fork/sysmon': { kind: 'none', reason: 'Settings section reading the Host machine status; registers nothing model-facing.' },
   'packages/fork/speaking-style-settings': { kind: 'none', reason: 'Settings section showing the speaking-style samples; registers nothing model-facing (the samples reach the model through speaking-style).' },
@@ -225,6 +227,14 @@ export const FORK_SERVICE_ROLES: readonly ServiceRole[] = [
     note: 'Reads trending videos through bili-svc.',
   },
   {
+    key: 'restartDrain',
+    pkg: 'restart-drain',
+    title: 'Restart drain for deploys',
+    mode: 'service',
+    consumers: [],
+    note: 'The deploy scripts call it through the Remote API before and after a restart; no plugin consumes it.',
+  },
+  {
     key: 'biliEvidence',
     pkg: 'tool-up',
     title: 'Bilibili reply evidence',
@@ -254,6 +264,7 @@ export const FORK_SERVICE_PAGE: Readonly<Record<string, string>> = {
   claudeCodeSessions: 'fork.md',
   bili: 'fork.md',
   biliHot: 'fork.md',
+  restartDrain: 'fork.md',
 }
 
 /** Fork services for `SERVICE_WALK_EXEMPTIONS` in `gen-cordis-catalog.ts`, with the reason each is left out of the service walk. */
