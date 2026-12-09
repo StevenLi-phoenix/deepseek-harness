@@ -29,7 +29,7 @@ afterEach(async () => {
 })
 
 /** Boot one process from the cordis.yml at `configPath`; the fixture row mounts the Host the plugin needs. */
-async function boot(configPath: string, dir: string, pool: MemoryMediaPool, script: Parameters<typeof mountHost>[1]['script']) {
+async function boot(configPath: string, dir: string, pool: MemoryMediaPool, script: NonNullable<Parameters<typeof mountHost>[1]['script']>) {
   let host: Context | undefined
   let mounted: Awaited<ReturnType<typeof mountHost>> | undefined
   const fixture = {
