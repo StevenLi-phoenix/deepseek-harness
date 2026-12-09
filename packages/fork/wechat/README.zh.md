@@ -96,7 +96,7 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 
 设置页的路由 `/api/wechat`（只要 Host 有 connection 服务就会注册，所以受它的登录保护）的回答和请求里都没有 bot token 和消息正文：id 做了遮挡，其余用时间、数量和代码表示。页面本身，即分区 `wechat`（顺序 52，文案与其他 `fork` 设置页一样有八种语言），在只含浏览器端的包 [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.zh.md) 里，这样本包不带浏览器面，也不依赖它；页面从 `./view` 子路径（`src/view.ts`）导入本包的线上类型。
 
-这个包还导出一个单 bot 账号通道的 iLink 构件，供家人微信通道 [`@deepseek-ai/dsh-wechat-guest`](../wechat-guest/README.zh.md) 使用：`AccountLink`、`LongPoll`、`ReplyWindow`、`Outbox`、`TypingIndicator`、`ChatTurns`、`WechatSettings`、`IlinkClient`、`inboundText`、`downloadMedia`、`mediaSpec` 和 `wechatTables()`（通道存储域的表）。每个都接收日志标签；账号链接、设置路由和重启提示还分别接收绑定提示、路径和文字，所以第二个通道以自己的名义记日志、绑定和说话。
+`./ilink` 子路径（[`src/ilink.ts`](src/ilink.ts)）导出一个单 bot 账号通道的 iLink 构件，供家人微信通道 [`@deepseek-ai/dsh-wechat-guest`](../wechat-guest/README.zh.md) 使用：`AccountLink`、`LongPoll`、`ReplyWindow`、`Outbox`、`TypingIndicator`、`ChatTurns`、`WechatSettings`、`IlinkClient`、`inboundText`、`downloadMedia`、`mediaSpec` 和 `wechatTables()`（通道存储域的表）。每个都接收日志标签；账号链接、设置路由和重启提示还分别接收绑定提示、路径和文字，所以第二个通道以自己的名义记日志、绑定和说话。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-wechat)是全部可用字段的权威来源。
 

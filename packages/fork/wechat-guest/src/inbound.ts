@@ -13,7 +13,7 @@ import { untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/origin'
 import {
   downloadMedia, inboundText, mediaSpec, MESSAGE_TYPE_USER, windowKey,
   type ChatTurns, type Outbox, type ReplyWindow, type WechatAccount, type WeixinMessage,
-} from '@deepseek-ai/dsh-wechat'
+} from '@deepseek-ai/dsh-wechat/ilink'
 import type { GuestChats } from './chat.ts'
 import type { Config } from './index.ts'
 import type { wechatGuestDomain } from './storage.ts'

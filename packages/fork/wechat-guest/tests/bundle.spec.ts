@@ -36,9 +36,10 @@ describe('event bundle', () => {
     const preset = inserted.find(entry => entry.id === 'preset-wechat-guest')!
     const presetConfig = Array.isArray(preset.config) ? undefined : preset.config
     expect(presetConfig?.['id']).toBe('wechat-guest')
-    const names = (presetConfig?.plugins ?? []).flatMap(plugin => plugin.name === 'cordis:group'
-      ? (Array.isArray(plugin.config) ? plugin.config : []).map(child => child.name)
-      : [plugin.name])
+    const names = (presetConfig?.plugins ?? []).flatMap((plugin) => {
+      if (plugin.name !== 'cordis:group') return [plugin.name]
+      return Array.isArray(plugin.config) ? plugin.config.map(child => child.name) : []
+    })
     expect(names).toEqual([
       '@deepseek-ai/dsh-persona',
       '@deepseek-ai/dsh-time-context',

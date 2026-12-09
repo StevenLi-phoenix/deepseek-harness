@@ -10,21 +10,20 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 // Type-only: ctx.eventBus, whose auto-archive sweep leaves the current chat Session alone.
 import type {} from '@deepseek-ai/dsh-event-bus'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { UNFINISHED_WARNING, type RelayAnswer, type RelayChannel, type RelayDelivery } from '@deepseek-ai/dsh-owner-relay'
+import type { RelayAnswer, RelayChannel, RelayDelivery } from '@deepseek-ai/dsh-owner-relay'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
-import { AccountLink, ChatTurns, LongPoll, Outbox, ReplyWindow, TypingIndicator, WechatSettings } from '@deepseek-ai/dsh-wechat'
+import { AccountLink, ChatTurns, LongPoll, Outbox, ReplyWindow, TypingIndicator, WechatSettings } from '@deepseek-ai/dsh-wechat/ilink'
 import type { ChannelStatus } from '@deepseek-ai/dsh-wechat/view'
 import z from '@deepseek-ai/schemastery'
+import { guestAnswerText } from './answer.ts'
 import { GuestChats } from './chat.ts'
 import { GuestMessages } from './inbound.ts'
 import { wechatGuestDomain } from './storage.ts'
 import { WECHAT_GUEST_PATH } from './view.ts'
-import { RESTART_CUT_REPLY, UNFINISHED_REPLY, WECHAT_GUEST_RELAY_CHANNEL } from './texts.ts'
-
-export { WECHAT_GUEST_PATH, WECHAT_GUEST_ROUTE } from './view.ts'
+import { RESTART_CUT_REPLY, WECHAT_GUEST_RELAY_CHANNEL } from './texts.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -96,19 +95,6 @@ function assertConfig(config: Config): void {
     throw new Error('wechat-guest: cdnBaseUrl must be an HTTPS URL (HTTP only on loopback)')
   }
   assertTimeZone('wechat-guest: chat.timeZone', config.chat.timeZone)
-}
-
-/**
- * The text the guest reads for a relayed answer: the answer as written, except that the warning owner-relay puts under
- * the answer of an unfinished turn (its outcome and failure reason) becomes a plain line asking to send again.
- * @param answer - the relayed answer.
- * @returns the text to deliver.
- */
-export function guestAnswerText(answer: RelayAnswer): string {
-  if (answer.outcome === 'completed') return answer.text
-  const cut = answer.text.lastIndexOf(UNFINISHED_WARNING)
-  const body = (cut < 0 ? answer.text : answer.text.slice(0, cut)).trim()
-  return body === '' ? UNFINISHED_REPLY : `${body}\n\n${UNFINISHED_REPLY}`
 }
 
 /**

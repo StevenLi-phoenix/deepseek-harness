@@ -75,7 +75,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-频道由 `@deepseek-ai/dsh-wechat` 导出的 iLink 构件拼成，每个都用日志标签 `wechat-guest`，以及本频道自己的账号文件、存储和路由：`AccountLink`（账号文件和失效的 token）、`LongPoll`（`ilink/bot/getupdates` 循环和它的游标）、`ReplyWindow`（用家人最新一条消息的 `context_token` 发送，并计入窗口）、`Outbox`（拆分、发送或排队，以及家人下次发消息时放出队列的汇总）、`TypingIndicator` 和 `ChatTurns`（“正在输入”），还有 `WechatSettings`（扫码登录、绑定视图和解绑）。它的存储域 `wechat_guest` 和 owner 频道的 `wechat` 域表结构相同（`wechatTables()`），但互相分开。勿扰时段不起作用：那是 owner 的。
+频道由 `@deepseek-ai/dsh-wechat/ilink` 里的 iLink 构件拼成，每个都用日志标签 `wechat-guest`，以及本频道自己的账号文件、存储和路由：`AccountLink`（账号文件和失效的 token）、`LongPoll`（`ilink/bot/getupdates` 循环和它的游标）、`ReplyWindow`（用家人最新一条消息的 `context_token` 发送，并计入窗口）、`Outbox`（拆分、发送或排队，以及家人下次发消息时放出队列的汇总）、`TypingIndicator` 和 `ChatTurns`（“正在输入”），还有 `WechatSettings`（扫码登录、绑定视图和解绑）。它的存储域 `wechat_guest` 和 owner 频道的 `wechat` 域表结构相同（`wechatTables()`），但互相分开。勿扰时段不起作用：那是 owner 的。
 
 长轮询拿到的每条消息，只有来自账号绑定用户（`ownerUserId`，即扫码的微信用户）的才接受。它打开回复窗口、放出发件箱，然后要么是命令，要么是一条 prompt：对话 Session 在 `resolveAgent()` 成功时沿用存下的那个，否则用 `openPresetSession()` 新建，并在第一条 prompt 之前以频道 `wechat-guest` 向 `ctx.ownerRelay` 认领；频道注册时，记住的每个 Session（最多 50 个）都重新认领。prompt 以 `steer` 模式发出，请求 id 是 `untrustedRequestId('wechat-guest')`，所以 [`turn-taint`](../turn-taint/README.zh.md) 和 [`time-gap`](../time-gap/README.zh.md) 把这一轮读作不是 owner 的话。图片从微信 CDN 下载、在内存里解密，从不落盘；拒收图片部分的 Session（`session/attachment-invalid`）会再收到一次文字，附一条说明。
 
@@ -86,6 +86,7 @@ relay 频道没有 `fallbackLabel`，所以发不出去的回答在发件箱里�
 | [`src/index.ts`](src/index.ts) | 服务、配置及加载时检查、生命周期、`wechat-guest` relay 频道、设置路由和它展示的状态 |
 | [`src/inbound.ts`](src/inbound.ts) | 绑定用户的消息：回复窗口和发件箱、`/new` 和 `/help`、图片、prompt |
 | [`src/chat.ts`](src/chat.ts) | 对话 Session：沿用、在访客预置里新建、relay 认领、`/new` |
+| [`src/answer.ts`](src/answer.ts) | 转发回答的文字，换掉 owner-relay 给未完成一轮加的警告 |
 | [`src/texts.ts`](src/texts.ts) | 家人看到的固定文字，以及给模型看的附件说明 |
 | [`src/storage.ts`](src/storage.ts) | `wechat_guest` 存储域 |
 | [`src/view.ts`](src/view.ts) | 路由路径；设置页拿来核对自己那份的 `./view` 子路径 |

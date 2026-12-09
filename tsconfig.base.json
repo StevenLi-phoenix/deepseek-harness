@@ -555,6 +555,7 @@
       "@deepseek-ai/dsh-integrity-watch/tics": ["./packages/fork/integrity-watch/src/tics.ts"],
       "@deepseek-ai/dsh-owner-memory/store": ["./packages/fork/owner-memory/src/store.ts"],
       "@deepseek-ai/dsh-owner-memory/view": ["./packages/fork/owner-memory/src/view.ts"],
+      "@deepseek-ai/dsh-owner-relay/rules": ["./packages/fork/owner-relay/src/rules.ts"],
       "@deepseek-ai/dsh-presence/view": ["./packages/fork/presence/src/view.ts"],
       "@deepseek-ai/dsh-qq/digest": ["./packages/fork/qq/src/digest.ts"],
       "@deepseek-ai/dsh-qq/status": ["./packages/fork/qq/src/status.ts"],
@@ -563,6 +564,7 @@
       "@deepseek-ai/dsh-time-gap/format": ["./packages/fork/time-gap/src/format.ts"],
       "@deepseek-ai/dsh-turn-taint/origin": ["./packages/fork/turn-taint/src/origin.ts"],
       "@deepseek-ai/dsh-turn-taint/turn-queue": ["./packages/fork/turn-taint/src/turn-queue.ts"],
+      "@deepseek-ai/dsh-wechat/ilink": ["./packages/fork/wechat/src/ilink.ts"],
       "@deepseek-ai/dsh-wechat/view": ["./packages/fork/wechat/src/view.ts"],
       "@deepseek-ai/dsh-wechat-guest/view": ["./packages/fork/wechat-guest/src/view.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
