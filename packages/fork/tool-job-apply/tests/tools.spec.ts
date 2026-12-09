@@ -238,6 +238,21 @@ describe('job_resume_tailor tool', () => {
     expect(JSON.stringify(result) + logs.join('\n')).not.toContain('fake-tailor-credential')
   })
 
+  it('offers country to the model and forwards it upper-cased in the request body', async () => {
+    vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
+    const request = service()
+    const { ctx, agent, call } = await mount('apply')
+    const tool = ctx.tools.getAll(agent).find(schema => schema.name === 'job_resume_tailor')
+    expect(JSON.stringify(tool)).toMatch(/Berlin: \\"DE\\".*omit it for a US or remote-US posting/u)
+    expect(await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', jd, country: 'cn' })).toMatchObject({ isError: false })
+    expect(JSON.parse(request.mock.calls[0]![1]!.body as string)).toMatchObject({ country: 'CN' })
+    request.mockClear()
+    expect(await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', jd, country: 'USA' })).toMatchObject({
+      isError: false, value: expect.stringContaining('country must be a two-letter') as string,
+    })
+    expect(request).not.toHaveBeenCalled()
+  })
+
   it('writes a text through job_write with the same credential, logging success and fallback without it', async () => {
     vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
     const request = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ text: 'I build services.', report: { mode: 'llm' } }))

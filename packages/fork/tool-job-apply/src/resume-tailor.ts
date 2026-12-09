@@ -67,6 +67,8 @@ export interface TailorRequest {
   readonly role: string
   readonly url?: string | undefined
   readonly jd: string
+  /** ISO 3166-1 alpha-2 code of the posting's country; the service lays the PDF out for it (paper, photo). Omitted means US. */
+  readonly country?: string | undefined
 }
 
 /** What the tool needs from its Host: the service host plus the job clone. */
@@ -92,6 +94,20 @@ export function checkedTailorSettings(settings: TailorSettings): TailorSettings 
   return settings
 }
 
+/** Two ASCII letters; the service refuses anything else with 422 `invalid_country`. */
+const COUNTRY_CODE = /^[A-Za-z]{2}$/u
+
+/**
+ * The upper-cased country code, `undefined` when none was given, or `null` when the given value is not two letters.
+ * @param country - the model's `country` argument, as passed.
+ * @returns the code, `undefined` or `null`.
+ */
+export function normalizedCountry(country: string | undefined): string | null | undefined {
+  if (country === undefined) return undefined
+  const code = country.trim()
+  return COUNTRY_CODE.test(code) ? code.toUpperCase() : null
+}
+
 /** The request body the service accepts, or the reason this posting cannot be sent. */
 function requestBody(input: TailorRequest): string {
   const company = input.company.trim().slice(0, LIMITS.company)
@@ -104,7 +120,9 @@ function requestBody(input: TailorRequest): string {
   }
   const url = input.url?.trim() ?? ''
   const posting = url.length <= LIMITS.url && /^https?:$/u.test(URL.parse(url)?.protocol ?? '') ? { url } : {}
-  return JSON.stringify({ company, role, ...posting, jd })
+  // Validated before any request in tailorResume; the service lays the PDF out for this country.
+  const country = normalizedCountry(input.country)
+  return JSON.stringify({ company, role, ...posting, jd, ...typeof country === 'string' ? { country } : {} })
 }
 
 /** The employer-facing name from a `content-disposition` header, or the configured one. */
@@ -230,6 +248,12 @@ async function tailored(input: TailorRequest, settings: TailorSettings, host: Ta
  * @throws Error - only when `host.signal` aborts.
  */
 export async function tailorResume(input: TailorRequest, settings: TailorSettings, host: TailorHost): Promise<string> {
+  // A wrong country is the caller's mistake, not a service outage: say so and ask for a retry instead of the standard-résumé fallback.
+  if (normalizedCountry(input.country) === null) {
+    host.log(`tool-job-apply: resume tailoring refused (phase input, 0 ms): country is not a two-letter ISO 3166-1 alpha-2 code (${JSON.stringify(input.country).slice(0, 40)})`, true)
+    return 'Résumé tailoring was not run: country must be a two-letter ISO 3166-1 alpha-2 code such as DE, CN, GB or CA. '
+      + 'Call job_resume_tailor again with a valid code, or leave country out for a US or unknown location.'
+  }
   return await serviceCall(host, 'resume tailoring', async (token) => {
     const done = await tailored(input, settings, host, token)
     return {
