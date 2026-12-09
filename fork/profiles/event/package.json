@@ -27,7 +27,8 @@
         "@deepseek-ai/voice-call",
         "@deepseek-ai/integrity",
         "@deepseek-ai/guard",
-        "@deepseek-ai/style"
+        "@deepseek-ai/style",
+        "@deepseek-ai/restart-drain"
       ]
     }
   }

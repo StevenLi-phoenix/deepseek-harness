@@ -17,10 +17,13 @@
 #       restart   anything else, or when the fast paths cannot be used: waits up to IMAGE_WAIT_S for IMAGE_REPO:<sha> or,
 #                 since a request means "at least this commit", for the newest descendant on origin/main with an image and
 #                 a hot artifact (pick_image), copies
-#                 its build into a new live build directory, waits up to DRAIN_S for running turns, sets DSH_IMAGE_TAG in the
+#                 its build into a new live build directory, stops the running turns (upgrade-common.sh drain_turns: at a
+#                 step boundary through the restart-drain plugin, else a wait of up to DRAIN_S), sets DSH_IMAGE_TAG in the
 #                 compose project's .env, restarts dsh-event.service, and keeps the new image only when every
 #                 UPGRADE_SERVICES container is running, healthy and of that revision within HEALTH_WAIT_S and stays so for
-#                 SETTLE_S; otherwise it puts the previous tag and live build back and restarts again.
+#                 SETTLE_S; otherwise it puts the previous tag and live build back and restarts again. After a healthy
+#                 restart the plugin continues the turns it stopped; the ones cut busy are prompted with text. An exit
+#                 before the restart releases the drain.
 #     The live build is LIVE_DIR on the host, mounted read-only at LIVE_MOUNT into dsh-event; only this script writes it. Its
 #     `state` names the image it was seeded from, its build directory, and the commit whose files that directory holds; the
 #     entrypoint (container/live-prefix.sh) starts from it only when it was seeded from the container's own image, so a
@@ -91,6 +94,8 @@ CONTAINER_LAYER=${CONTAINER_LAYER:-/opt/dsh/container/linux-layer}
 RECONCILE_BUNDLE=${RECONCILE_BUNDLE:-@deepseek-ai/dsh-event-bundle}
 RESUME_TRIES=${RESUME_TRIES:-3}
 RESUME_RETRY_S=${RESUME_RETRY_S:-15}
+RESUME_WAIT_S=${RESUME_WAIT_S:-120}
+RESUME_POLL_S=${RESUME_POLL_S:-5}
 REQUEST_WAIT_S=${REQUEST_WAIT_S:-$((HOT_WAIT_S + IMAGE_WAIT_S + PULL_TIMEOUT_S + DRAIN_S + 2 * (HEALTH_WAIT_S + SETTLE_S) + 600))}
 REQUEST_POLL_S=${REQUEST_POLL_S:-5}
 STUCK_WAIT_S=${STUCK_WAIT_S:-60}
@@ -107,7 +112,7 @@ die() { log "$*" >&2; exit 1; }
 for name in REQUEST_MAX_BYTES REQUEST_SETTLE_S IMAGE_WAIT_S IMAGE_POLL_S PULL_TIMEOUT_S DRAIN_S DRAIN_POLL_S HEALTH_WAIT_S \
     HEALTH_POLL_S SETTLE_S REQUEST_WAIT_S REQUEST_POLL_S STUCK_WAIT_S SERVICE_UID SERVICE_GID HOT_WAIT_S HOT_POLL_S \
     HOT_MAX_BYTES HOT_SETTLE_S CLONE_TIMEOUT_S FETCH_TIMEOUT_S SEED_TIMEOUT_S EXEC_TIMEOUT_S RESUME_TRIES RESUME_RETRY_S \
-    IMAGE_SEARCH_MAX; do
+    IMAGE_SEARCH_MAX RESUME_WAIT_S RESUME_POLL_S; do
   case "${!name}" in '' | *[!0-9]*) die "$name must be a whole number, got '${!name}'" ;; esac
 done
 case "$LIVE_PATHS" in 0 | 1) ;; *) die "LIVE_PATHS must be 0 or 1, got '$LIVE_PATHS'" ;; esac
@@ -403,11 +408,12 @@ wait_healthy() {
   return 1
 }
 
-# Every restart ends the turns that run: they are listed in CUT_FILE first (record_cut), so a healthy restart can prompt their
-# Sessions to continue (resumed_after_restart).
+# Every restart ends the turns that still run: they are listed in CUT_FILE first (record_cut), so a healthy restart can prompt
+# their Sessions to continue (resumed_after_restart); a drain's recorded Sessions become the new process's to continue.
 restart_service() {
   local id
   record_cut "$CUT_FILE" || true
+  drain_restarted
   # The watch (upgrade.sh watch) leaves the turns this restart cuts to this run: it knows the restart by this line.
   id=$(container_of "$DSH_SERVICE") || id=
   if [ -n "$id" ]; then
@@ -418,14 +424,21 @@ restart_service() {
   systemctl restart "$COMPOSE_UNIT"
 }
 
-# After a restart that came up healthy, on whichever revision: prompt the Sessions the restarts of this run cut (resume_cut).
-resumed_after_restart() { resume_cut "$CUT_FILE"; }
+# After a restart that came up healthy, on whichever revision: the drain's recorded Sessions continue through the plugin, and
+# the Sessions the restarts of this run cut are prompted (resume_after_restart).
+resumed_after_restart() { resume_after_restart "$CUT_FILE"; }
 
-# After a restart that did not come up: the Sessions it cut cannot be prompted; say so.
+# After a restart that did not come up: the Sessions it cut cannot be prompted; say so. The ones a drain recorded stay recorded
+# under the service home, and the plugin continues them once the service starts healthy.
 unresumed_after_restart() {
-  [ -s "$CUT_FILE" ] || return 0
-  RESUME_NOTE="被打断的 $(grep -c . "$CUT_FILE") 个回合没能续上：服务没恢复。"
-  RESUME_DETAIL="cut=$(cut -d' ' -f1 "$CUT_FILE" | paste -sd, -)
+  local parked=0
+  [ -z "${DRAIN_COMMITTED:-}" ] || parked=$(grep -c . "$PARKED_FILE" 2>/dev/null || true)
+  [ -s "$CUT_FILE" ] || [ "${parked:-0}" != 0 ] || return 0
+  RESUME_NOTE=
+  [ ! -s "$CUT_FILE" ] || RESUME_NOTE="被打断的 $(grep -c . "$CUT_FILE") 个回合没能续上：服务没恢复。"
+  [ "${parked:-0}" = 0 ] || RESUME_NOTE+="停在步骤边界的 ${parked} 个回合记在服务目录里，服务恢复健康后由 restart-drain 接着做。"
+  RESUME_DETAIL="cut=$(cut -d' ' -f1 "$CUT_FILE" 2>/dev/null | paste -sd, -)
+drained-pending=$(cut -d' ' -f1 "$PARKED_FILE" 2>/dev/null | paste -sd, -)
 resumed=
 left-to-parent=
 not-resumed=all:service-unhealthy"
@@ -882,6 +895,8 @@ INSTEAD=
 CLEAN_NOTE=
 CLEAN_DETAIL=
 CUT_FILE=$STATE_DIR/cut
+# The Sessions a restart drain recorded, as record_cut lines (drain_turns).
+PARKED_FILE=$STATE_DIR/parked
 # The watch's files: the turns running now (record_cut lines), the container they run in (`<id> <started at> <epoch>`), and
 # the containers this unit restarted (`<id> <started at>` lines).
 TURNS_FILE=$STATE_DIR/turns
@@ -945,6 +960,8 @@ on_exit() {
   if [ -n "$TAG_CHANGED" ]; then
     rollback "升级中途出错（退出码 ${rc}）"
   fi
+  # No restart follows: the turns a drain holds go on, and the ones it ended are continued in the running process.
+  drain_release
   if [ -n "$FILES_CHANGED" ]; then
     restore_files
     reconcile >/dev/null 2>&1

@@ -8,7 +8,7 @@
 # Every feature is a bundle of its own under fork/bundles/, mounted right after this one in the
 # order fork/profiles/event/package.json lists them (README.md here names each layer):
 #   github, headless-browser, provider-balance, subagent-activity, sysmon, memory, presence,
-#   wechat, cc-admin, voice, bili, qq, courses, gmail, qqbot, wechat-guest, integrity, guard, style
+#   wechat, cc-admin, voice, bili, qq, courses, gmail, qqbot, wechat-guest, integrity, guard, style, restart-drain
 #
 # A feature's rows mount after the skeleton rows they depend on (presets, tools, slots) and keep
 # the order they had in this file; nothing below may move into a later layer.

@@ -4819,6 +4819,45 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'restartDrain',
+    summary: 'The restart drain service.',
+    description: 'The restart drain service. One drain runs at a time; a `begin` for another run ends the previous one first.',
+    methods: [
+      {
+        signature: '@Remote(\'begin\') async begin(request: RestartDrainRunRequest): Promise<RestartDrainStatus>',
+        description: 'Begin a drain for a deploy run: from now on every turn holds before its next model request. A repeated call for the same run returns its status; a call for another run ends that run\'s drain first, as `release` would.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the drain\'s status.',
+      },
+      {
+        signature: '@Remote(\'status\') status(request: RestartDrainRunRequest): RestartDrainStatus',
+        description: 'Read the drain of a run and where every running Session stands.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the status.',
+        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
+      },
+      {
+        signature: '@Remote(\'commit\') async commit(request: RestartDrainRunRequest): Promise<RestartDrainCommitResult>',
+        description: 'Record every parked Session and end its turn at the step boundary; from now on a turn that reaches a boundary is recorded and ended there too. Waits up to `settleMs` for the turns this sets moving (a parent whose subagent call returns) to reach a boundary.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the recorded Sessions and the ones still busy.',
+        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
+      },
+      {
+        signature: '@Remote(\'release\') async release(request: RestartDrainRunRequest): Promise<RestartDrainReleaseResult>',
+        description: 'End a run\'s drain before a restart: held turns go on, and the Sessions a commit ended are continued now.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'whether the run had a drain, and how many recorded Sessions are being continued.',
+      },
+      {
+        signature: '@Remote(\'outcome\') async outcome(request: RestartDrainRunRequest): Promise<RestartDrainOutcome>',
+        description: 'Read the recorded Sessions of a run and what became of them; after a restart the start continues them.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the run\'s records.',
+      },
+    ],
+  },
+  {
     key: 'sandbox',
     summary: 'Abstract process-sandbox service.',
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
@@ -12741,6 +12780,46 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ResolvedSubagentStartRequest',
     declaration: 'export interface ResolvedSubagentStartRequest extends SubagentStartRequest {\n    readonly cwd: string;\n}',
+  },
+  {
+    name: 'RestartDrainCommitResult',
+    declaration: 'export interface RestartDrainCommitResult {\n    readonly runId: RestartDrainRunId;\n    readonly parked: readonly RestartDrainEntry[];\n    readonly busy: readonly RestartDrainSession[];\n}',
+  },
+  {
+    name: 'RestartDrainEntry',
+    declaration: 'export interface RestartDrainEntry {\n    readonly sessionId: SessionId;\n    readonly kind: \'root\' | \'subagent\';\n    readonly parentSessionId: SessionId | null;\n    readonly rootSessionId: SessionId | null;\n    readonly preset: string | null;\n    readonly state: RestartDrainEntryState;\n    readonly error: string | null;\n}',
+  },
+  {
+    name: 'RestartDrainEntryState',
+    declaration: 'export type RestartDrainEntryState = \'pending\' | \'resuming\' | \'resumed\' | \'superseded\' | \'left-to-parent\' | \'failed\';',
+  },
+  {
+    name: 'RestartDrainOutcome',
+    declaration: 'export interface RestartDrainOutcome {\n    readonly runId: RestartDrainRunId;\n    readonly settled: boolean;\n    readonly entries: readonly RestartDrainEntry[];\n}',
+  },
+  {
+    name: 'RestartDrainReleaseResult',
+    declaration: 'export interface RestartDrainReleaseResult {\n    readonly released: boolean;\n    readonly resuming: number;\n}',
+  },
+  {
+    name: 'RestartDrainRunId',
+    declaration: 'export type RestartDrainRunId = Branded<\'restart-drain-run-id\'>;',
+  },
+  {
+    name: 'RestartDrainRunRequest',
+    declaration: 'export interface RestartDrainRunRequest {\n    readonly runId: RestartDrainRunId;\n}',
+  },
+  {
+    name: 'RestartDrainSession',
+    declaration: 'export interface RestartDrainSession {\n    readonly sessionId: SessionId;\n    readonly state: RestartDrainSessionState;\n    readonly kind: \'root\' | \'subagent\';\n    readonly parentSessionId: SessionId | null;\n    readonly preset: string | null;\n}',
+  },
+  {
+    name: 'RestartDrainSessionState',
+    declaration: 'export type RestartDrainSessionState = \'parked\' | \'waiting\' | \'busy\';',
+  },
+  {
+    name: 'RestartDrainStatus',
+    declaration: 'export interface RestartDrainStatus {\n    readonly runId: RestartDrainRunId;\n    readonly committed: boolean;\n    readonly expiresAt: number;\n    readonly quiesced: boolean;\n    readonly sessions: readonly RestartDrainSession[];\n}',
   },
   {
     name: 'RestartReason',

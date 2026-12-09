@@ -1,0 +1,15 @@
+# fork restart-drain bundle — one feature's rows for the event profile, @deepseek-ai/restart-drain.
+#
+# A layer of the `event` profile, mounted after @deepseek-ai/dsh-event-bundle (the service skeleton)
+# and the other feature layers, before the owner's profile patch. This layer mounts the restart drain
+# the deploy scripts call before a restart (fork/deploy/upgrade-common.sh): every turn stops at a step
+# boundary, is recorded in the `restart_drain` storage domain under $DSH_HOME, and continues from that
+# boundary after the start. It reads no secret. See ../event/README.md for the mount order.
+
+- insert:
+    # Remote namespace `restartDrain`: begin, status, commit, release, outcome. ttlMs must exceed the
+    # deploy's DRAIN_S (600 s on both hosts); a drain nobody restarts or releases ends by itself then.
+    - id: restart-drain
+      name: '@deepseek-ai/dsh-restart-drain'
+      config:
+        ttlMs: 1200000

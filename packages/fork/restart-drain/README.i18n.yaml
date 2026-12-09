@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/fork/restart-drain/README.md
+/:
+  en: 80f1ed11b34bf899
+  zh: b510705f23473f4c
+/deepseek-ai-dsh-restart-drain:
+  en: 200e253ae0422934
+  zh: 051742acb64b9fec
+/deepseek-ai-dsh-restart-drain/summary:
+  en: 13676d0aea6214ed
+  zh: 86bfea7c9ec40da5
+/deepseek-ai-dsh-restart-drain/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 9f0336825ccdaacd
+/deepseek-ai-dsh-restart-drain/use-this-package:
+  en: 1a00695fd3184b78
+  zh: 8b37535bd9413dc9
+/deepseek-ai-dsh-restart-drain/understand-the-implementation:
+  en: b3f4774ef41182ff
+  zh: 3255ced55ee0a420
+/deepseek-ai-dsh-restart-drain/further-exploration:
+  en: 1f05f5aad4b62cb5
+  zh: 7c20a63f1d657c52
+/deepseek-ai-dsh-restart-drain/model-experience:
+  en: 8e051040e5644ffa
+  zh: a77c97cb86eb7481
+/deepseek-ai-dsh-restart-drain/model-experience/kv-cache-effect:
+  en: 4f5dabca5f0bb557
+  zh: 3616bee550634c84
+/deepseek-ai-dsh-restart-drain/known-limitations-and-deferred-work:
+  en: dd244ac54317297a
+  zh: f40b08e9d921e4a6
+/deepseek-ai-dsh-restart-drain/known-limitations-and-deferred-work/dev-note:
+  en: b1630f4ee0f19e8c
+  zh: 2e47394e096b88a3

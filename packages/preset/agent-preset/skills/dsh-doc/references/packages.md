@@ -342,6 +342,7 @@ Every package below exports a Cordis plugin that a bundle patch can name in a Lo
 | `@deepseek-ai/dsh-qq-login` | no | QQ settings section: the QQ observer's connection, NapCat's login state, and the login QR code to scan from the phone when QQ was signed out |
 | `@deepseek-ai/dsh-qqbot` | yes | QQ channel over the official QQ Open Platform Bot API: allowlisted private chats and group @ mentions reach per-peer chat Sessions |
 | `@deepseek-ai/dsh-reasoning-loop-guard` | yes | Ends a model response that streams reasoning blocks without ever writing text or calling a tool, so a Session that only had to wait is not stuck until the transport limit |
+| `@deepseek-ai/dsh-restart-drain` | yes | Restart drain for deploys: every turn stops at a step boundary before the process restarts, is recorded under the service home, and continues from that boundary after the start |
 | `@deepseek-ai/dsh-speaking-style` | yes | Speaking style from real people's words: short QQ group and Bilibili exchanges, filtered without a model, kept in a bounded file the owner edits, and shown to the main agent once a day as quoted data |
 | `@deepseek-ai/dsh-speaking-style-settings` | no | Speaking style settings section: the real QQ and Bilibili exchanges that tune the main agent's voice, one-tap deletion, review, lines of the owner's own, and the stock-line trend |
 | `@deepseek-ai/dsh-subagent-activity` | no | Right-Sidebar page of a Session's subagents (what each is doing now, how long, how it ended), opened from a header toggle that replaces the hover catalog |

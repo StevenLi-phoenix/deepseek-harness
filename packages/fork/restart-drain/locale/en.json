@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Restart drain",
+    "description": "Stops every turn at a step boundary before a deploy restarts the process and continues each one from there after the start."
+  }
+}

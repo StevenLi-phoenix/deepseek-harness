@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Drenagem antes de reiniciar",
+    "description": "Para cada turno num limite de passo antes de um deploy reiniciar o processo e continua-o a partir daí após o arranque."
+  }
+}

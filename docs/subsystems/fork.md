@@ -1153,6 +1153,56 @@ ownsSession(sessionId: string): boolean
 
 Source: [`packages/fork/qqbot/src/index.ts`](../../packages/fork/qqbot/src/index.ts)
 
+<a id="ctxrestartdrain--restartdrainservice"></a>
+
+### `ctx.restartDrain` — `RestartDrainService`
+
+The restart drain service. One drain runs at a time; a `begin` for another run ends the previous one first.
+
+```ts cordis-catalog
+/**
+ * Begin a drain for a deploy run: from now on every turn holds before its next model request. A repeated call for
+ * the same run returns its status; a call for another run ends that run's drain first, as `release` would.
+ * @param request - the deploy run.
+ * @returns the drain's status.
+ */
+@Remote('begin') async begin(request: RestartDrainRunRequest): Promise<RestartDrainStatus>
+
+/**
+ * Read the drain of a run and where every running Session stands.
+ * @param request - the deploy run.
+ * @returns the status.
+ * @throws RemoteError `restart-drain/not-draining` when the run has no drain.
+ */
+@Remote('status') status(request: RestartDrainRunRequest): RestartDrainStatus
+
+/**
+ * Record every parked Session and end its turn at the step boundary; from now on a turn that reaches a boundary is
+ * recorded and ended there too. Waits up to `settleMs` for the turns this sets moving (a parent whose subagent call
+ * returns) to reach a boundary.
+ * @param request - the deploy run.
+ * @returns the recorded Sessions and the ones still busy.
+ * @throws RemoteError `restart-drain/not-draining` when the run has no drain.
+ */
+@Remote('commit') async commit(request: RestartDrainRunRequest): Promise<RestartDrainCommitResult>
+
+/**
+ * End a run's drain before a restart: held turns go on, and the Sessions a commit ended are continued now.
+ * @param request - the deploy run.
+ * @returns whether the run had a drain, and how many recorded Sessions are being continued.
+ */
+@Remote('release') async release(request: RestartDrainRunRequest): Promise<RestartDrainReleaseResult>
+
+/**
+ * Read the recorded Sessions of a run and what became of them; after a restart the start continues them.
+ * @param request - the deploy run.
+ * @returns the run's records.
+ */
+@Remote('outcome') async outcome(request: RestartDrainRunRequest): Promise<RestartDrainOutcome>
+```
+
+Source: [`packages/fork/restart-drain/src/index.ts`](../../packages/fork/restart-drain/src/index.ts)
+
 <a id="ctxspeakingstyle--styleservice"></a>
 
 ### `ctx.speakingStyle` — `StyleService`

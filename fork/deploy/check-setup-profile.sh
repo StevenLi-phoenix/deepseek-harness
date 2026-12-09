@@ -21,7 +21,9 @@ PATCH="$FRESH/profiles/event/cordis.patch.yml"
 cmp -s "$PATCH" "$PREFIX/fork/profiles/event/cordis.patch.yml" || fail "fresh owner layer differs from the shipped template"
 /usr/bin/grep -q '"@deepseek-ai/dsh-event-bundle"' "$FRESH/profiles/event/package.json" || fail "event bundle missing from the manifest"
 /usr/bin/grep -q '"@deepseek-ai/dsh-headless-browser": "file:' "$FRESH/profiles/event/package.json" || fail "headless-browser is not linked in a fresh home"
-node -e 'const m=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));const fork=m.dsh.profile.bundles.filter(n=>!["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"].includes(n));if(fork.length!==19)throw new Error(`expected 19 fork bundle layers, found ${fork.length}`);if(fork[0]!=="@deepseek-ai/dsh-event-bundle")throw new Error(`the skeleton must mount first, found ${fork[0]}`)' "$FRESH/profiles/event/package.json" || fail "the profile does not list the 19 fork bundle layers with the skeleton first"
+# Every bundle the build ships under fork/bundles/ is one fork layer of the manifest.
+LAYERS=$(find "$PREFIX/fork/bundles" -mindepth 2 -maxdepth 2 -name package.json | wc -l | tr -d ' ')
+node -e 'const m=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));const want=Number(process.argv[2]);const fork=m.dsh.profile.bundles.filter(n=>!["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app"].includes(n));if(fork.length!==want)throw new Error(`expected ${want} fork bundle layers (one per fork/bundles/*), found ${fork.length}`);if(fork[0]!=="@deepseek-ai/dsh-event-bundle")throw new Error(`the skeleton must mount first, found ${fork[0]}`)' "$FRESH/profiles/event/package.json" "$LAYERS" || fail "the profile does not list the $LAYERS fork bundle layers with the skeleton first"
 compose "$FRESH" > "$WORK/fresh.yml"
 for id in event-bus github-sensor wechat preset-unattended; do
   /usr/bin/grep -q "^- id: $id\$" "$WORK/fresh.yml" || fail "composition lacks $id"
@@ -32,6 +34,7 @@ done
 /usr/bin/grep -q "@deepseek-ai/dsh-cc-bridge" "$WORK/fresh.yml" || fail "unattended preset lacks cc-bridge"
 /usr/bin/grep -q "^- id: event-ingest$" "$WORK/fresh.yml" || fail "composition lacks event-ingest"
 /usr/bin/grep -q "@deepseek-ai/dsh-sysmon" "$WORK/fresh.yml" || fail "composition lacks sysmon"
+/usr/bin/grep -q "^- id: restart-drain\$" "$WORK/fresh.yml" || fail "composition lacks restart-drain"
 /usr/bin/grep -q "@deepseek-ai/dsh-owner-memory-admin" "$WORK/fresh.yml" || fail "composition lacks owner-memory-admin"
 /usr/bin/grep -q "@deepseek-ai/dsh-owner-memory/settings" "$WORK/fresh.yml" || fail "composition lacks the owner-memory settings route"
 /usr/bin/grep -q "@deepseek-ai/dsh-event-console" "$WORK/fresh.yml" || fail "composition lacks event-console"
