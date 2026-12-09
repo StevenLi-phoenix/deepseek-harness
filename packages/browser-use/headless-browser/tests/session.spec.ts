@@ -148,6 +148,8 @@ interface FakeFrameSpec {
   /** The frame document's body markup, or nothing for a document without a body. */
   readonly body?: string
   readonly faults?: LocatorFaults
+  /** The pages this frame itself embeds. */
+  readonly children?: readonly FakeFrameSpec[]
 }
 
 /** A file chooser the next trigger click opens, the input behind it, and the files it received. */
@@ -417,6 +419,7 @@ class FakePage {
         return element
       },
       locator: (selector: string): Locator => this.locator(() => queryAll(doc, selector), spec.faults),
+      childFrames: (): Frame[] => (spec.children ?? []).map(child => this.#frame(child)),
     } as Partial<Frame> as Frame
   }
 
@@ -2320,6 +2323,21 @@ describe('reading embedded pages', () => {
     expect(whole.text).toBe('Outer page\n\n[frame https://d.example/form]\nWhy this role?')
     expect(whole.frames?.map(frame => frame.url)).toEqual(['https://c.example/detaching', 'https://d.example/form', 'https://e.example/no-body', 'https://f.example/blank'])
     expect(await session.fieldUrl({ selector: '#q' })).toBe('https://d.example/form')
+    await session.close()
+  })
+
+  it('finds a selector in a page embedded inside an embedded page, three levels deep at most', async () => {
+    document.body.innerHTML = '<p>Outer page</p>'
+    const { session, page } = await withTab({}, 'https://careers-garmin.icims.com/jobs/21552/job')
+    const eeo = '<select id="icims_f_Race_DD" name="icims_f_Race_DD"><option>-Select-</option><option>Asian</option></select>'
+    page.frames.push({ url: 'https://careers-garmin.icims.com/jobs/21552/form?in_iframe=1', box, body: '<p>Confirm Application</p>', children: [
+      { url: 'https://garmin.icims.com/eeo', box, body: eeo, children: [
+        { url: 'https://l3.example/form', box, body: '<p>third</p>', children: [{ url: 'https://l4.example/form', box, body: '<p id="deep">fourth</p>' }] },
+      ] },
+    ] })
+    expect(await session.fieldUrl({ selector: '#icims_f_Race_DD' })).toBe('https://garmin.icims.com/eeo')
+    expect(await session.fieldUrl({ selector: 'select[name="icims_f_Race_DD"]' })).toBe('https://garmin.icims.com/eeo')
+    await expect(session.fieldUrl({ selector: '#deep' })).rejects.toBeInstanceOf(SelectorMissError)
     await session.close()
   })
 
