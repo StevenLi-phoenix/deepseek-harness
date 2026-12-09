@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A deploy that restarts DSH used to wait for whole turns and then cut the ones still running mid-request or mid-tool, and ask each cut Session in words to find where it stopped. With this plugin the deploy asks every turn to stop at its next step boundary instead: the model response in flight arrives, that step's tool calls finish, and no new model request goes out. The stopped turns are written to storage under the service home before the restart, and after the start each one continues from the same boundary, so its next model request is the one the drain held back.
+A deploy that restarts DSH used to cut running turns mid-request or mid-tool and ask each cut Session in words to find where it stopped. With this plugin every turn stops at its next step boundary instead: the model response in flight arrives, that step's tool calls finish, and no new model request goes out. The stopped turns are written to storage under the service home before the restart, and after the start each continues from the same boundary, so its next model request is the one the drain held back.
 
 ## Table of Contents
 
@@ -98,7 +98,7 @@ The deploy scripts call the Remote namespace `restartDrain` through `POST /api/r
 <a id="model-experience"></a>
 ## Model Experience
 
-A held turn sends nothing while it waits. A resumed turn starts with an empty `retry` user message, which providers drop, so the model's next request has the same history as the request the drain held back, followed by whatever context the loop adds at a turn's start; no words about the restart reach the model.
+None, as a held turn sends nothing while it waits and a resumed turn starts with an empty `retry` user message that providers drop, so the next request has the history of the request the drain held back and no words about the restart.
 
 #### KV Cache effect
 

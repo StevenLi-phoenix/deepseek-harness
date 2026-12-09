@@ -5346,6 +5346,35 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-repeat-tool-reminder -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-restart-drain -->
+<a id="deepseek-aidsh-restart-drain"></a>
+
+## `@deepseek-ai/dsh-restart-drain`
+
+- `inject`: `agents` · `sessionController` · `storageDomain`
+- `source`: [`packages/fork/restart-drain/src/index.ts:52`](../packages/fork/restart-drain/src/index.ts)
+
+```ts config-catalog
+/** Settings of the drain and the resume. */
+export interface Config {
+  /** Longest a drain lasts before it releases itself, in milliseconds; longer than the deploy's wait for turns. */
+  ttlMs: number
+  /** Longest `commit` waits for turns its ending sets moving (parents of ended subagents) to reach a boundary. */
+  settleMs: number
+  /** Tools whose call waits on a subagent: a parent with only these in flight on parked children is `waiting`. */
+  delegationTools: string[]
+  /** Pause after the start before recorded Sessions are continued, so the rest of the profile finishes mounting. */
+  resumeDelayMs: number
+  /** Attempts to continue one recorded Session while the process cannot load it yet. */
+  resumeAttempts: number
+  /** Pause between those attempts. */
+  resumeRetryMs: number
+  /** How long a finished record is kept for the deploy's report. */
+  retainMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-restart-drain -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-sandbox-local -->
 <a id="deepseek-aidsh-sandbox-local"></a>
 
