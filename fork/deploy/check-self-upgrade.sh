@@ -3,7 +3,9 @@
 # a healthy build stays, a build that does not come up is rolled back, a failed build leaves current alone, and a build that is
 # already current restarts nothing. The hot path runs for real on files in a throwaway repository and build, with only the
 # reconcile faked: a plugin change replaces the running files and keeps the process, anything else takes the restart, a
-# replacement that does not hold is reported and keeps no old copy, and deploying the old commit then goes back.
+# replacement that does not hold is reported and keeps no old copy, and deploying the old commit then goes back. With the
+# restart-drain plugin faked, a restart waits until every turn parks, commits, and leaves the parked Sessions to the plugin
+# after the restart (text-prompting only the ones it could not continue); an exit before the restart releases the drain.
 # usage: check-self-upgrade.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -77,8 +79,28 @@ run_build() {
   rm -rf "$WORK/pack"
 }
 setup_profile() { echo setup >>"$CALLS"; }
-restart_dsh() { echo restart >>"$CALLS"; }
+restart_dsh() { [ -z "${FAKE_RESTART_FAILS:-}" ] || exit 1; drain_restarted; echo restart >>"$CALLS"; }
 prune_builds() { echo "prune $(basename "$1")" >>"$CALLS"; }
+# The restart-drain plugin when FAKE_DRAIN is set (otherwise the 404 of a process without it): status answers its words in
+# turn (busy or quiesced; the last repeats), commit records root-a, and outcome reports it as FAKE_DRAIN_OUTCOME.
+drain_api() {
+  local word
+  echo "drain $1" >>"$CALLS"
+  [ -n "${FAKE_DRAIN:-}" ] || { echo 'Not Found'; return 0; }
+  [ -f "$CALLS.drain" ] || echo "$FAKE_DRAIN" >"$CALLS.drain"
+  case "$1" in
+    begin | release) echo '{"result":{"ok":true,"value":{}}}' ;;
+    status)
+      word=$(cut -d' ' -f1 <"$CALLS.drain")
+      [ "$(cat "$CALLS.drain")" = "$word" ] || { cut -d' ' -f2- <"$CALLS.drain" >"$CALLS.drain.new"; mv "$CALLS.drain.new" "$CALLS.drain"; }
+      if [ "$word" = quiesced ]; then echo '{"result":{"ok":true,"value":{"quiesced":true,"sessions":[{"state":"parked"}]}}}'
+      else echo '{"result":{"ok":true,"value":{"quiesced":false,"sessions":[{"state":"busy"}]}}}'; fi
+      ;;
+    commit) echo '{"result":{"ok":true,"value":{"parked":[{"sessionId":"root-a","kind":"root","preset":"job-lead"}],"busy":[]}}}' ;;
+    outcome) echo "{\"result\":{\"ok\":true,\"value\":{\"settled\":true,\"entries\":[{\"sessionId\":\"root-a\",\"state\":\"${FAKE_DRAIN_OUTCOME:-resumed}\"}]}}}" ;;
+  esac
+}
+resume_one() { echo "prompt $1" >>"$CALLS"; printf ok; }
 dsh_pid() { echo "$FAKE_PIDS" | cut -d' ' -f"$(cat "$CALLS.pids")"; echo $(($(cat "$CALLS.pids") + 1)) >"$CALLS.pids"; }
 answers() { :; }
 running_turn_labels() { echo 'unattended「处理修复队列」'; }
@@ -220,6 +242,21 @@ called 'unattended×1' || fail "a restart that cut a turn must name the presets 
 
 HOT_TURNS=x hot hot-drain-unknown packages/boot/hmr/src/index.ts
 called restart || fail "a turn count that cannot be read must not hold a deploy"
+called 'drain begin' && ! called 'drain commit' || fail "a process without the restart-drain plugin must fall back to the wait for turns"
+
+line() { /usr/bin/grep -n "$1" "$CALLS" | head -1 | cut -d: -f1; }
+hot hot-drain-plugin packages/boot/hmr/src/index.ts FAKE_DRAIN='busy quiesced'
+[ "$RC" = 0 ] && ! called '^turns' || fail "with the plugin the restart must not count turns (rc $RC)"
+[ "$(/usr/bin/grep -c '^drain status' "$CALLS")" = 2 ] && [ "$(line '^drain commit')" -lt "$(line '^restart')" ] \
+  && [ "$(line '^restart')" -lt "$(line '^drain outcome')" ] || fail "the restart must follow the commit once every turn parked, and the outcome the restart"
+called '停在了步骤边界（job-lead×1）' && called '已原样续上 1 个' || fail "the report must say the turns were parked and continued: $(cat "$CALLS")"
+! called '^prompt' && ! called '^drain release' || fail "a Session the plugin continued must not be prompted, nor the drain released after the restart"
+
+hot hot-drain-failed packages/boot/hmr/src/index.ts FAKE_DRAIN=quiesced FAKE_DRAIN_OUTCOME=failed
+called '^prompt root-a' && called '1 个没续上、改用文字提示' || fail "a Session the plugin could not continue must be prompted with text"
+
+hot hot-drain-abort packages/boot/hmr/src/index.ts FAKE_DRAIN=quiesced FAKE_RESTART_FAILS=1
+[ "$RC" != 0 ] && called '^drain commit' && called '^drain release' && ! called '^restart' || fail "an exit before the restart must release the drain"
 
 hot hot-manifest packages/fork/demo/package.json
 called upgrade && called restart || fail "a plugin's manifest change must take the restart"

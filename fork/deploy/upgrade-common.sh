@@ -1,13 +1,19 @@
 # shellcheck shell=bash
 # What both DSH upgrade paths share: self-upgrade.sh on the mini and the container host's upgrade.sh
 # (container/systemd/dsh-event-upgrade.sh, installed beside this file as /usr/local/libexec/dsh-event/upgrade-common.sh).
-# They ask the running process through its Remote API which turns run, wait for them within a bound, and tell the main
-# agent the outcome with an `operator.dsh-upgrade` event; both hot paths ask it to reload changed plugins (reconcile). Sourced;
-# the caller sets URL (the process's HTTP base), DRAIN_S, DRAIN_POLL_S and RECONCILE_BUNDLE, and defines:
+# They ask the running process through its Remote API which turns run, stop them before a restart (drain_turns: at a step
+# boundary through the restart-drain plugin when the process has it, otherwise by waiting within a bound), continue them
+# afterwards (resume_after_restart), and tell the main agent the outcome with an `operator.dsh-upgrade` event; both hot
+# paths ask it to reload changed plugins (reconcile). Sourced; the caller sets URL (the process's HTTP base), DRAIN_S,
+# DRAIN_POLL_S and RECONCILE_BUNDLE, optionally PARKED_FILE (where drain_turns lists the Sessions the plugin recorded;
+# a temporary file when unset), and defines:
 #   log <text>        one log line
 #   web_token         prints the first-login token of the running process, or fails
 #   operator_token    prints EVENT_INGEST_TOKEN_OPERATOR, or fails
-# No token reaches a command line, where any local user could read it: curl takes each from its config on stdin.
+# It calls drain_restarted right before it restarts the process, and drain_release when it gives up before the restart.
+# No token reaches a command line, where any local user could read it: curl takes each from its config on stdin. What the
+# process answers is data: ids are matched against a fixed pattern before they reach a file or a command, presets are
+# reduced to a fixed alphabet, and titles never reach the report.
 
 # Call a Remote of the running process and print the JSON answer. usage: api <service/method> <args as JSON>
 api() {
@@ -72,15 +78,157 @@ print("reconcile:", str({k: change.get(k) for k in ("application", "restartReaso
 sys.exit(0 if change.get("application") == "applied" and not change.get("restartReason") else 2 if change.get("application") == "restart-required" else 1)'
 }
 
-# Hold a restart for a grace period so short turns end on their own, then restart whatever still runs. Bounded at 10 minutes: the
-# scheduled repair queue runs 10-46 minutes every 30 minutes and the job lead's runs last up to two hours, so "no turn runs" was
-# rarely true and a deploy waited its whole 110 minutes (2026-12-02: 26 and 20+ minutes for two restarts, both ended by luck). What
-# a restart cuts is re-run by its next schedule tick, and the job lead resumes from the job repo and tracker. DRAINED says what
-# was cut, for the report.
+# The restart-drain plugin's answers, read as data. usage: DRAIN_PY <mode> [files]; the answer JSON on stdin. Modes:
+#   ok                       exit 0 when the call succeeded
+#   status                   print `<quiesced 0|1> <parked> <waiting> <busy>`
+#   commit <parked file>     write the recorded Sessions to the file as record_cut lines; print `<roots>|<subagents>|<busy>
+#                            |<recorded presets>|<busy presets>`
+#   outcome <final 0|1> <parked file> <cut file>
+#                            print `wait` while the run is unsettled or the process does not answer and final is 0;
+#                            otherwise drop from the cut file the
+#                            Sessions the plugin owns, append the parked roots it failed (all of them when the process has
+#                            no plugin) for the text prompt, and print `<exact>|<left>|<failed>|<unsettled>|<absent 0 or 1>
+#                            |<exact ids>`
+DRAIN_PY='
+import collections, json, re, sys
+ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+mode = sys.argv[1]
+raw = sys.stdin.read()
+try:
+    result = json.loads(raw)["result"]
+    ok = result.get("ok") is True and isinstance(result.get("value"), dict)
+    value = result["value"] if ok else {}
+except (ValueError, KeyError, TypeError, AttributeError):
+    ok, value = False, {}
+def preset(item):
+    return re.sub(r"[^A-Za-z0-9_.-]", "", str(item.get("preset") or ""))[:32] or "?"
+def counted(items):
+    return "、".join("%s×%d" % pair for pair in collections.Counter(preset(item) for item in items).most_common())
+def ident(value):
+    value = str(value or "")
+    return value if ID.fullmatch(value) else None
+def line(entry):
+    kind = "subagent" if entry.get("kind") == "subagent" else "root"
+    return "%s %s %s %s %s\n" % (entry["sessionId"], ident(entry.get("parentSessionId")) or "-", preset(entry), kind, ident(entry.get("rootSessionId")) or "-")
+def entries(items):
+    return [entry for entry in items or [] if isinstance(entry, dict) and ident(entry.get("sessionId"))]
+if mode == "ok":
+    sys.exit(0 if ok else 1)
+if mode == "status":
+    if not ok:
+        sys.exit(1)
+    states = collections.Counter(str(item.get("state")) for item in value.get("sessions") or [])
+    print("%d %d %d %d" % (1 if value.get("quiesced") is True else 0, states["parked"], states["waiting"], states["busy"]))
+    sys.exit()
+if mode == "commit":
+    if not ok:
+        sys.exit(1)
+    parked = entries(value.get("parked"))
+    with open(sys.argv[2], "w") as out:
+        out.writelines(line(entry) for entry in parked)
+    busy = [item for item in value.get("busy") or [] if isinstance(item, dict)]
+    roots = sum(1 for entry in parked if entry.get("kind") != "subagent")
+    print("%d|%d|%d|%s|%s" % (roots, len(parked) - roots, len(busy), counted(parked), counted(busy)))
+    sys.exit()
+final, parked_path, cut_path = sys.argv[2] == "1", sys.argv[3], sys.argv[4]
+# No answer at all is a process not ready yet; an answer without the plugin is final.
+if not final and (not raw.strip() or (ok and value.get("settled") is not True)):
+    print("wait")
+    sys.exit()
+try:
+    with open(parked_path) as handle:
+        parked = [row.split() for row in handle if row.strip()]
+except FileNotFoundError:
+    parked = []
+states = {entry["sessionId"]: str(entry.get("state")) for entry in entries(value.get("entries"))}
+failed = [row for row in parked if row[3] == "root" and states.get(row[0], "failed") == "failed"]
+owned = {sid for sid, state in states.items() if state != "failed"} | {row[0] for row in parked if row[3] != "root"}
+try:
+    with open(cut_path) as handle:
+        cut = [row for row in handle if row.strip()]
+except FileNotFoundError:
+    cut = []
+kept = [row for row in cut if row.split(" ", 1)[0] not in owned]
+listed = {row.split(" ", 1)[0] for row in kept}
+with open(cut_path, "w") as out:
+    out.writelines(kept + [" ".join(row) + "\n" for row in failed if row[0] not in listed])
+exact = [sid for sid, state in states.items() if state in ("resumed", "superseded")]
+left = sum(1 for row in parked if row[3] != "root")
+unsettled = sum(1 for state in states.values() if state in ("pending", "resuming"))
+print("%d|%d|%d|%d|%d|%s" % (len(exact), left, len(failed), unsettled, 0 if ok else 1, ",".join(exact)))
+'
+
+# Call one method of the restart-drain plugin for this run. usage: drain_api <method>
+drain_api() { api "restartDrain/$1" "{\"request\":{\"runId\":\"$DRAIN_RUN\"}}" 2>/dev/null </dev/null; }
+
+# Begin a drain through the plugin. Fails, leaving DRAIN_RUN empty, when the process has no plugin or refuses.
+drain_begin() {
+  DRAIN_RUN=dsh-upgrade-$(/usr/bin/python3 -I -c 'import uuid; print(uuid.uuid4())')
+  if drain_api begin | /usr/bin/python3 -I -c "$DRAIN_PY" ok; then
+    log "restart drain $DRAIN_RUN began: every turn holds before its next model request"
+    return 0
+  fi
+  DRAIN_RUN=
+  return 1
+}
+
+# The process restarts now: a committed drain's Sessions are the new process's to continue. Called by the caller's restart.
+drain_restarted() { [ -z "${DRAIN_RUN:-}" ] || DRAIN_RESTARTED=1; }
+
+# Undo a drain the deploy gives up on before restarting: held turns go on, recorded ones are continued in the process.
+drain_release() {
+  [ -n "${DRAIN_RUN:-}" ] && [ -z "${DRAIN_RESTARTED:-}" ] || return 0
+  if drain_api release | /usr/bin/python3 -I -c "$DRAIN_PY" ok; then log "released restart drain $DRAIN_RUN"; else log "could not release restart drain $DRAIN_RUN; it releases itself when its time runs out"; fi
+  DRAIN_RUN=
+}
+
+# Through the plugin: wait up to DRAIN_S for every running turn to park at a step boundary (or wait on parked subagents),
+# then commit, which records the parked Sessions under the service home and ends their turns there. What is still busy at
+# the deadline is cut by the restart as before. usage: drain_plugin <deadline in SECONDS>
+# shellcheck disable=SC2034 # DRAINED and DRAIN_COMMITTED are read by the caller and resume_after_restart.
+drain_plugin() {
+  local deadline=$1 status quiesced parked waiting busy summary roots subagents recorded busy_presets
+  while :; do
+    if ! status=$(drain_api status | /usr/bin/python3 -I -c "$DRAIN_PY" status); then
+      log "the restart drain stopped answering; committing what holds"
+      break
+    fi
+    read -r quiesced parked waiting busy <<<"$status"
+    if [ "$quiesced" = 1 ]; then log "quiesced: $parked turn(s) parked at a step boundary, $waiting waiting on parked subagents"; break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then log "$busy turn(s) still busy after ${DRAIN_S}s; committing anyway: $(running_turn_labels | paste -sd ';' -)"; break; fi
+    log "waiting for $busy busy turn(s) to reach a step boundary ($parked parked, $waiting waiting)"
+    sleep "$DRAIN_POLL_S"
+  done
+  if ! summary=$(drain_api commit | /usr/bin/python3 -I -c "$DRAIN_PY" commit "$PARKED_FILE"); then
+    log "the restart drain did not commit; the restart cuts what runs"
+    DRAINED="重启前没能让回合停在步骤边界（restart-drain 没响应），正在跑的回合被这次重启打断。"
+    return 0
+  fi
+  DRAIN_COMMITTED=1
+  IFS='|' read -r roots subagents busy recorded busy_presets <<<"$summary"
+  log "restart drain committed: $roots root and $subagents subagent Session(s) recorded, $busy still busy"
+  DRAINED=
+  [ $((roots + subagents)) = 0 ] || DRAINED="重启前 $((roots + subagents)) 个回合停在了步骤边界（${recorded}），重启后原样接着做。"
+  [ "$busy" = 0 ] || DRAINED+="${busy} 个回合等了 $((DRAIN_S / 60)) 分钟仍在执行（${busy_presets}），被这次重启打断。"
+}
+
+# Stop the running turns before a restart. With the restart-drain plugin (drain_plugin): every turn stops at a step
+# boundary, its model request answered and its tool calls finished, and continues from there after the restart. Without
+# it: hold the restart for a grace period so short turns end on their own, then restart whatever still runs. Bounded at 10
+# minutes: the scheduled repair queue runs 10-46 minutes every 30 minutes and the job lead's runs last up to two hours, so
+# "no turn runs" was rarely true and a deploy waited its whole 110 minutes (2026-12-02: 26 and 20+ minutes for two restarts,
+# both ended by luck). What a restart cuts is re-run by its next schedule tick, and the job lead resumes from the job repo
+# and tracker. DRAINED says what was parked and what was cut, for the report.
 # shellcheck disable=SC2034 # DRAINED is read by the caller.
 drain_turns() {
   local deadline=$((SECONDS + DRAIN_S)) count labels
-  DRAINED=
+  DRAINED= DRAIN_RUN= DRAIN_RESTARTED= DRAIN_COMMITTED=
+  PARKED_FILE=${PARKED_FILE:-$(mktemp)}
+  : >"$PARKED_FILE"
+  if drain_begin; then
+    drain_plugin "$deadline"
+    return 0
+  fi
   while :; do
     count=$(turns_running) || { log "cannot read the running turns; restarting without waiting"; return 0; }
     [ "$count" != 0 ] || { log "no turn is running"; return 0; }
@@ -241,6 +389,44 @@ resumed=$resumed
 left-to-parent=$left
 not-resumed=$failed"
   log "resumed after the restart: $RESUME_NOTE ($resumed; left to the parent: ${left:-none}; not resumed: ${failed:-none})"
+}
+
+# After a healthy restart: continue what the restart stopped. The restart-drain plugin of the new process continues the
+# Sessions its drain recorded by itself; this waits up to RESUME_WAIT_S (default 120) for that, then prompts with text
+# (resume_cut) only the Sessions in <cut file> (cut busy by the restart) and the recorded roots the plugin could not continue
+# (all of them when the new process has no plugin, as after a rollback to an older image). A Session the plugin owns is
+# never prompted, so none continues twice; one it has not settled by then is left to it. Sets RESUME_NOTE and RESUME_DETAIL
+# as resume_cut does, with a `drained=` line naming the Sessions the plugin continued. usage: resume_after_restart <cut file>
+# shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
+resume_after_restart() {
+  local cut=$1 deadline=$((SECONDS + ${RESUME_WAIT_S:-120})) final=0 answer summary exact left failed unsettled absent ids note=''
+  if [ -n "${DRAIN_COMMITTED:-}" ]; then
+    [ -e "$cut" ] || : >"$cut"
+    while :; do
+      [ "$SECONDS" -lt "$deadline" ] || final=1
+      answer=$(drain_api outcome) || answer=
+      summary=$(printf '%s' "$answer" | /usr/bin/python3 -I -c "$DRAIN_PY" outcome "$final" "$PARKED_FILE" "$cut") || summary=
+      [ "$summary" = wait ] || break
+      sleep "${RESUME_POLL_S:-5}"
+    done
+    [ -n "$summary" ] || summary='0|0|0|0|1|'
+    IFS='|' read -r exact left failed unsettled absent ids <<<"$summary"
+    if [ "$absent" = 1 ]; then
+      note="停在步骤边界的回合，新进程里没有 restart-drain 接手，改用文字提示续上"
+    else
+      note="停在步骤边界的回合已原样续上 ${exact} 个"
+      [ "$left" = 0 ] || note+="，${left} 个子会话交给上级决定"
+      [ "$failed" = 0 ] || note+="，${failed} 个没续上、改用文字提示"
+      [ "$unsettled" = 0 ] || note+="，${unsettled} 个还在由插件接手"
+    fi
+    log "restart drain $DRAIN_RUN after the restart: exact=${ids:-none} left-to-parent=$left failed=$failed unsettled=$unsettled absent=$absent"
+  fi
+  resume_cut "$cut"
+  if [ -n "$note" ]; then
+    RESUME_NOTE="${note}。${RESUME_NOTE}"
+    RESUME_DETAIL="drained=${ids:-}${RESUME_DETAIL:+
+$RESUME_DETAIL}"
+  fi
 }
 
 # Tell the main agent the outcome: the new turn this starts is how it learns it, since its own turn ended with the restart, or
