@@ -84,6 +84,9 @@ export function stoppedByOwner(reason: TurnEndFacts): boolean {
   return reason.kind === 'aborted' && reason.reason?.kind === 'user'
 }
 
+/** Opening of the warning line under the answer of a turn that did not complete; a channel can find and replace it there. */
+export const UNFINISHED_WARNING = '⚠️ 本轮未完成'
+
 /**
  * The one rule set for every channel: what the end of a turn sends the owner.
  * Every assistant message of the turn that has text reaches the owner, in order (`text` joins them with a blank line,
@@ -104,7 +107,7 @@ export function decideRelay(texts: readonly string[], reason: TurnEndFacts, maxF
     return text === undefined ? { kind: 'empty' } : { kind: 'answer', text, outcome, ...(parts.length > 1 ? { parts } : {}) }
   }
   const detail = failureDetail(reason, maxFailureChars)
-  const warning = detail === undefined ? `⚠️ 本轮未完成（${outcome}）` : `⚠️ 本轮未完成（${outcome}）\n原因：${detail}`
+  const warning = detail === undefined ? `${UNFINISHED_WARNING}（${outcome}）` : `${UNFINISHED_WARNING}（${outcome}）\n原因：${detail}`
   // The warning goes under the last message, so a channel that sends the messages one by one adds no extra one.
   const sent = parts.length === 0 ? [warning] : [...parts.slice(0, -1), `${parts.at(-1)}\n\n${warning}`]
   return {

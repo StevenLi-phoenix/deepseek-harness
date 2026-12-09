@@ -840,6 +840,7 @@
       "@deepseek-ai/dsh-webhook": ["./packages/experimental/webhook/src"],
       "@deepseek-ai/dsh-webhook-github": ["./packages/experimental/webhook-github/src"],
       "@deepseek-ai/dsh-wechat": ["./packages/fork/wechat/src"],
+      "@deepseek-ai/dsh-wechat-guest": ["./packages/fork/wechat-guest/src"],
       "@deepseek-ai/dsh-wechat-settings": ["./packages/fork/wechat-settings/src"],
       "@deepseek-ai/dsh-wecom": ["./packages/connector/wecom/src"],
       "@deepseek-ai/dsh-win32-process": ["./packages/subprocess/win32-process/src"],

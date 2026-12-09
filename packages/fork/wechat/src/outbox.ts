@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Presence } from '@deepseek-ai/dsh-presence'
 import type { BackgroundWork } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import type { Config } from './index.ts'
+import type { ChatConfig, Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import type { OutboxRecord, SentKind, wechatDomain } from './storage.ts'
 import { buildDigest } from './digest.ts'
@@ -47,7 +47,10 @@ export interface OutboxDeps {
   readonly window: ReplyWindow
   /** Serializes every storage change and keeps the hold timer's work for the teardown. */
   readonly background: BackgroundWork
-  readonly config: Pick<Config, 'awakeAfterMessageMs' | 'chat' | 'maxMessageChars' | 'maxReplyParts' | 'outboxLimit' | 'repliesPerToken'>
+  readonly config: Pick<Config, 'awakeAfterMessageMs' | 'maxMessageChars' | 'maxReplyParts' | 'outboxLimit' | 'repliesPerToken'> & {
+    /** The zone digest times are shown in. */
+    readonly chat: Pick<ChatConfig, 'timeZone'>
+  }
   readonly logger: Context['logger']
   /** The storage domain once it opened. */
   domain(): Domain<typeof wechatDomain> | undefined

@@ -18,6 +18,7 @@ import { JobLeadReports } from './job-lead-reports.ts'
 import { contentText, decideRelay, relayFallbackNote, type RelayAnswer, type RelayDecision } from './rules.ts'
 
 export type * from './rules.ts'
+export { UNFINISHED_WARNING } from './rules.ts'
 
 const DEFAULT_FORWARD_BYTES = 8 * 1024
 const MINUTE = 60_000
