@@ -774,6 +774,20 @@ function passwordInput(node: Element): boolean {
 /** Which half of a saved account a secret fill writes. */
 export type SecretField = 'password' | 'username'
 
+/**
+ * Mark or unmark the file inputs found before an upload trigger's click.
+ * @param found - the file inputs on the page, or nothing when none were.
+ * @param on - whether to set the mark or take it off.
+ */
+async function markFileInputs(found: Awaited<ReturnType<typeof locate>>, on: boolean): Promise<void> {
+  for (let index = 0; index < (found?.count ?? 0); index += 1) {
+    await found?.locator.nth(index).evaluate((node, [name, set]) => {
+      if (set) node.setAttribute(name, '')
+      else node.removeAttribute(name)
+    }, [FILE_INPUT_BEFORE, on] as const)
+  }
+}
+
 /** Where `attachFiles` puts the files: a file input, or a control that opens the file chooser. */
 export interface AttachTarget {
   /** CSS selector of an `input[type=file]`; hidden inputs are expected and allowed. */
@@ -808,6 +822,8 @@ export class SecretFieldError extends Error {
 
 /** How long a trigger click waits for the file chooser. */
 const FILE_CHOOSER_WAIT_MS = 10_000
+/** Marks the file inputs on a page before an upload trigger's click, so one the click adds is told apart. */
+const FILE_INPUT_BEFORE = 'data-dsh-file-before'
 
 /**
  * The bare host of a page address, lower case, for the credential host check.
@@ -3394,10 +3410,33 @@ export class HeadlessBrowserSession {
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
+        // File inputs already on the page are marked, so only one the click adds can stand in for a chooser.
+        const earlier = await locate(page, 'input[type=file]')
+        await markFileInputs(earlier, true)
         const [chooser] = await Promise.all([
-          page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS }),
+          page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS })
+            .catch((error: unknown) => error instanceof Error ? error : new Error(String(error))),
           resolution.element(choice.index).click(),
         ])
+        if (chooser instanceof Error) {
+          // SuccessFactors' "Upload a Resume" opens a source dialog, not a chooser: its "Upload from Device" is plain text
+          // over a hidden file input. The one file input the click added takes the files.
+          const located = await locate(page, `input[type=file]:not([${FILE_INPUT_BEFORE}])`)
+          await markFileInputs(earlier, false)
+          if (located?.count !== 1) throw chooser
+          const input = located.locator.first()
+          if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
+            throw new Error(`${resolution.ref} opens a file input that takes one file; attach the files one call each`)
+          }
+          if (this.#job.getStore() !== undefined) {
+            this.#authorizeTarget(located.frame?.url() ?? page.url(), readElementFacts(await input.evaluate(probeElement)))
+          }
+          await input.setInputFiles(paths)
+          this.#log.info('headless-browser: %s opened no file chooser; attached %d file(s) to the one file input it left on %s',
+            resolution.ref, paths.length, pageOrigin(page.url()))
+          return { url: page.url(), ref: resolution.ref, inputs: 1, target: choice }
+        }
+        await markFileInputs(earlier, false)
         if (paths.length > 1 && !chooser.isMultiple()) throw new Error(`${resolution.ref} opens a chooser that takes one file; attach the files one call each`)
         if (this.#job.getStore() !== undefined) {
           const input = chooser.element()
