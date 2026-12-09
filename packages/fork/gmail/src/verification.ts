@@ -1,6 +1,7 @@
 import { AddressProblem, parseMailbox } from './address.ts'
 import type { GmailApi } from './api.ts'
 import { GmailError } from './errors.ts'
+import { decodeEntities } from './html.ts'
 import { bodyText, header, htmlBodyText, trimQuoted, type GmailMessage, type GmailPart } from './message.ts'
 
 /** Which mail a verification lookup reads: every message that reached the recipient inside the receipt window. */
@@ -28,6 +29,12 @@ export interface VerificationMail {
   readonly link: string | null
   /** Every such link the message holds, best first (`link` is the first), at most five. */
   readonly links: readonly string[]
+  /**
+   * Gmail's snippet of the message, its opening words, when neither a code nor a link was read from it, so the reader finds
+   * the code itself: Bombardier's SuccessFactors one-time password mail put its code after "set your password:", wording no
+   * code rule reads (2026-12-09). Null when a code or a link was read, or Gmail gave no snippet.
+   */
+  readonly text: string | null
 }
 
 /** The window's messages, newest first, and whether Gmail held more than one page of them. */
@@ -297,9 +304,11 @@ export async function readVerificationMail(
     const inline = inlinePart(full.payload)
     const body = trimQuoted(bodyText(inline, maxHtmlChars)).text.slice(0, maxBodyChars)
     const links = linksFrom(subject, [body, htmlBodyText(inline, maxHtmlChars).slice(0, maxBodyChars)])
+    const code = codeFrom(subject, body) ?? null
+    const snippet = shown(decodeEntities(full.snippet ?? ''))
     return [{
       from: sender(full), subject: shown(subject), receivedAt: time, spam: full.labelIds?.includes('SPAM') === true,
-      code: codeFrom(subject, body) ?? null, link: links[0] ?? null, links,
+      code, link: links[0] ?? null, links, text: code === null && links.length === 0 && snippet !== '' ? snippet : null,
     }]
   }))
   lookup.signal.throwIfAborted()
