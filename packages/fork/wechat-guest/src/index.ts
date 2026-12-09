@@ -15,7 +15,9 @@ import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
-import { AccountLink, ChatTurns, LongPoll, Outbox, ReplyWindow, TypingIndicator, WechatSettings } from '@deepseek-ai/dsh-wechat/ilink'
+import {
+  AccountLink, accountTyping, channelStatus, ChatTurns, LongPoll, Outbox, ReplyWindow, WechatSettings, type TypingIndicator,
+} from '@deepseek-ai/dsh-wechat/ilink'
 import type { ChannelStatus } from '@deepseek-ai/dsh-wechat/view'
 import z from '@deepseek-ai/schemastery'
 import { guestAnswerText } from './answer.ts'
@@ -156,21 +158,8 @@ export class WechatGuestChannel extends Service {
     assertConfig(config)
     const accountFile = config.accountFile ?? join(resolveDshHome(undefined, process.env), 'wechat-guest', 'account.json')
     this.ready = ctx.storageDomain.open(wechatGuestDomain)
-    this.typing = new TypingIndicator({
-      fetchTicket: async () => {
-        const account = this.link.usableAccount()
-        const window = this.window.stored()
-        const { typingTicket } = await this.link.client(account).getConfig(account.ownerUserId, window?.token, this.abort.signal)
-        if (typingTicket === undefined) throw new Error('the server gave no typing ticket')
-        return typingTicket
-      },
-      // No channel signal: the cancel must still go out while the channel stops; the request deadline bounds it.
-      send: async (ticket, status) => {
-        const account = this.link.usableAccount()
-        await this.link.client(account).sendTyping(account.ownerUserId, ticket, status)
-      },
-      warn: (message) => { this.ctx.logger.warn(`${LABEL}: typing unavailable: ${message}; replies are unaffected`) },
-      fetched: () => { this.ctx.logger.info(`${LABEL}: typing ticket fetched`) },
+    this.typing = accountTyping({
+      label: LABEL, logger: ctx.logger, signal: this.abort.signal, link: () => this.link, window: () => this.window,
     })
 
     const { ready, background, typing } = this
@@ -267,10 +256,7 @@ export class WechatGuestChannel extends Service {
     const channel: RelayChannel = {
       name: WECHAT_GUEST_RELAY_CHANNEL,
       deliver: answer => this.background.hold(this.relayAnswer(answer)),
-      onTurnStart: (sessionId) => { this.turns.start(sessionId) },
-      onTurnEnd: (sessionId) => { this.turns.end(sessionId) },
-      // Typing clears after the reply went out, so the chat never looks idle before the answer shows.
-      onTurnSettled: () => { this.turns.settleTyping() },
+      ...this.turns.relayHooks(),
     }
     return joinRelay(this.ctx, child.ownerRelay, channel, this.chats.remembered(), LABEL)
   }
@@ -300,19 +286,8 @@ export class WechatGuestChannel extends Service {
    * @returns the channel's part of the Settings view.
    */
   status(): ChannelStatus {
-    const activity = this.window.activity()
-    const rows = this.outbox.rows()
-    return {
-      channel: {
-        ...this.link.status(),
-        lastInboundAt: activity?.ownerAt ?? null,
-        lastOutboundAt: activity?.sentAt ?? null,
-        lastOutboundKind: activity?.sent ?? null,
-      },
-      window: this.window.status(),
-      outbox: { count: rows.length, limit: this.config.outboxLimit, oldestAt: rows[0]?.queuedAt ?? null },
-      delivery: { mode: 'text', toolSends: 0, repeatsSkipped: 0 },
-    }
+    const delivery = { mode: 'text', toolSends: 0, repeatsSkipped: 0 } as const
+    return channelStatus({ link: this.link, window: this.window, outbox: this.outbox, outboxLimit: this.config.outboxLimit, delivery })
   }
 
   /**

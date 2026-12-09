@@ -9,12 +9,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { type BackgroundWork, forgetOldest, openPresetSession, unavailableReason } from '@deepseek-ai/dsh-service-kit'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
-import type { WechatAccount } from '@deepseek-ai/dsh-wechat/ilink'
+import { ChatRecords, type WechatAccount } from '@deepseek-ai/dsh-wechat/ilink'
 import type { ChatConfig } from './index.ts'
 import type { wechatGuestDomain } from './storage.ts'
 import { WECHAT_GUEST_RELAY_CHANNEL } from './texts.ts'
 
-/** Chat Sessions remembered for {@link GuestChats.ownsSession}; the oldest are forgotten first. */
+/** Chat Sessions remembered for `ownsSession`; the oldest are forgotten first. */
 const MAX_REMEMBERED_SESSIONS = 50
 
 /** What {@link GuestChats} needs of the channel. */
@@ -31,36 +31,10 @@ export interface GuestChatsDeps {
 }
 
 /** The bound user's chat Sessions. */
-export class GuestChats {
+export class GuestChats extends ChatRecords {
   /** @param deps - Host services, storage, and the chat settings. */
-  constructor(private readonly deps: GuestChatsDeps) {}
-
-  /**
-   * Whether this is the bound user's current chat Session (not an earlier one `/new` replaced).
-   * @param sessionId - Session to check.
-   * @returns true for the Session the next message goes to.
-   */
-  isCurrentChat(sessionId: string): boolean {
-    const chats = this.deps.domain()?.table('chats')
-    return chats !== undefined && [...chats.entries()].some(([, chat]) => chat.sessionId === sessionId)
-  }
-
-  /**
-   * Whether this channel created a Session and still remembers it.
-   * @param sessionId - Session to check.
-   * @returns true for the current and earlier chat Sessions.
-   */
-  ownsSession(sessionId: string): boolean {
-    return this.deps.domain()?.table('sessions').get(sessionId) !== undefined
-  }
-
-  /**
-   * Every remembered chat Session, once storage is open, for the relay to claim.
-   * @returns their ids.
-   */
-  async remembered(): Promise<readonly string[]> {
-    const domain = await this.deps.ready
-    return [...domain.table('sessions').keys()]
+  constructor(private readonly deps: GuestChatsDeps) {
+    super(deps)
   }
 
   /**

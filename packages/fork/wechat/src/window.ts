@@ -71,6 +71,26 @@ export class ReplyWindow {
   constructor(private readonly deps: ReplyWindowDeps) {}
 
   /**
+   * A message of the bound user arrived: record it as the chat's latest activity and open a reply window with its
+   * `context_token`. A message without one opens none, so replies wait in the outbox.
+   * @param domain - the open storage domain.
+   * @param account - the bound account.
+   * @param token - the message's `context_token`, or an empty string.
+   * @param at - when it arrived, in Unix epoch milliseconds.
+   * @returns the chat's activity before this message, read before anything this call or a later flush records.
+   */
+  async open(domain: Domain<typeof wechatDomain>, account: WechatAccount, token: string, at: number): Promise<ActivityRecord | undefined> {
+    const before = domain.table('activity').get(account.ownerUserId)
+    await this.recordActivity(domain, account.ownerUserId, { ownerAt: at })
+    if (token === '') {
+      this.deps.logger.warn(`${this.deps.label}: message carries no context_token; replies wait in the outbox`)
+    } else {
+      await this.putWindow(domain, windowKey(account), { token, receivedAt: at, used: 0, exhausted: false })
+    }
+    return before
+  }
+
+  /**
    * The open reply window, or the code and reason it is closed.
    * @param domain - the open storage domain.
    * @returns the window to send through, or why there is none.

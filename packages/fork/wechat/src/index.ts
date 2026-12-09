@@ -21,6 +21,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
 import { WECHAT_PATH, type ChannelStatus } from './view.ts'
+import { accountTyping } from './account-typing.ts'
 import { ChatSessions } from './chat.ts'
 import { InboundMessages } from './inbound.ts'
 import { AccountLink } from './link.ts'
@@ -31,11 +32,12 @@ import { OutgoingFiles, type SendFileResult } from './outgoing.ts'
 import { LongPoll } from './poll.ts'
 import { ChatReplies, type SendTextResult } from './replies.ts'
 import { WechatSettings } from './settings.ts'
+import { channelStatus } from './status.ts'
 import { wechatDomain, type OutboxRecord } from './storage.ts'
 import { RESTART_CUT_REPLY, WECHAT_RELAY_CHANNEL } from './owner-replies.ts'
 import { WECHAT_MAX_TEXT_BYTES } from './split.ts'
 import { ChatTurns } from './turns.ts'
-import { TypingIndicator } from './typing.ts'
+import type { TypingIndicator } from './typing.ts'
 import { ReplyWindow } from './window.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -232,21 +234,8 @@ export class WechatChannel extends Service implements OwnerNotifier {
     const accountFile = config.accountFile ?? accountFilePath()
     const muteFile = config.muteFile ?? join(resolveDshHome(undefined, process.env), 'notices.muted')
     this.ready = ctx.storageDomain.open(wechatDomain)
-    this.typing = new TypingIndicator({
-      fetchTicket: async () => {
-        const account = this.link.usableAccount()
-        const window = this.window.stored()
-        const { typingTicket } = await this.link.client(account).getConfig(account.ownerUserId, window?.token, this.abort.signal)
-        if (typingTicket === undefined) throw new Error('the server gave no typing ticket')
-        return typingTicket
-      },
-      // No channel signal: the cancel must still go out while the channel stops; the request deadline bounds it.
-      send: async (ticket, status) => {
-        const account = this.link.usableAccount()
-        await this.link.client(account).sendTyping(account.ownerUserId, ticket, status)
-      },
-      warn: (message) => { this.ctx.logger.warn(`wechat: typing unavailable: ${message}; replies are unaffected`) },
-      fetched: () => { this.ctx.logger.info('wechat: typing ticket fetched') },
+    this.typing = accountTyping({
+      label: 'wechat', logger: ctx.logger, signal: this.abort.signal, link: () => this.link, window: () => this.window,
     })
 
     const { ready, background, typing } = this
@@ -353,10 +342,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     const channel: RelayChannel = {
       name: WECHAT_RELAY_CHANNEL,
       deliver: answer => this.background.hold(this.replies.relayAnswer(answer)),
-      onTurnStart: (sessionId) => { this.turns.start(sessionId) },
-      onTurnEnd: (sessionId) => { this.turns.end(sessionId) },
-      // Typing clears after the reply went out, so the chat never looks idle before the answer shows.
-      onTurnSettled: () => { this.turns.settleTyping() },
+      ...this.turns.relayHooks(),
     }
     return joinRelay(this.ctx, relay, channel, this.chat.remembered(), 'wechat')
   }
@@ -531,19 +517,13 @@ export class WechatChannel extends Service implements OwnerNotifier {
    * @returns a snapshot.
    */
   status(): ChannelStatus {
-    const activity = this.window.activity()
-    const rows = this.queue.rows()
-    return {
-      channel: {
-        ...this.link.status(),
-        lastInboundAt: activity?.ownerAt ?? null,
-        lastOutboundAt: activity?.sentAt ?? null,
-        lastOutboundKind: activity?.sent ?? null,
-      },
-      window: this.window.status(),
-      outbox: { count: rows.length, limit: this.config.outboxLimit, oldestAt: rows[0]?.queuedAt ?? null },
+    return channelStatus({
+      link: this.link,
+      window: this.window,
+      outbox: this.queue,
+      outboxLimit: this.config.outboxLimit,
       delivery: { mode: this.config.chat.delivery, ...this.replies.stats() },
-    }
+    })
   }
 
   /**

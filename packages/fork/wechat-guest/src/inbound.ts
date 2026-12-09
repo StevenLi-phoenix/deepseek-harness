@@ -11,7 +11,7 @@ import { type BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/origin'
 import {
-  downloadMedia, inboundText, mediaSpec, MESSAGE_TYPE_USER, windowKey,
+  downloadMedia, inboundText, mediaSpec, MESSAGE_TYPE_USER,
   type ChatTurns, type Outbox, type ReplyWindow, type WechatAccount, type WeixinMessage,
 } from '@deepseek-ai/dsh-wechat/ilink'
 import type { GuestChats } from './chat.ts'
@@ -45,7 +45,7 @@ interface Received {
 export interface GuestMessagesDeps {
   /** Host services: `ctx.sessionController` and `ctx.ownerRelay`. */
   readonly ctx: Context
-  readonly window: Pick<ReplyWindow, 'putWindow' | 'recallSent' | 'recordActivity'>
+  readonly window: Pick<ReplyWindow, 'open' | 'recallSent'>
   readonly outbox: Pick<Outbox, 'deliver' | 'flushOutbox'>
   readonly chats: Pick<GuestChats, 'chatSession' | 'startNewChat'>
   /** The typing line while the chat works. */
@@ -84,12 +84,7 @@ export class GuestMessages {
     ctx.logger.info(`wechat-guest: message from the bound user (${text.length} chars)`)
     const token = message.context_token ?? ''
     await this.deps.background.serialize(async () => {
-      await window.recordActivity(domain, account.ownerUserId, { ownerAt: Date.now() })
-      if (token === '') {
-        ctx.logger.warn('wechat-guest: message carries no context_token; replies wait in the outbox')
-      } else {
-        await window.putWindow(domain, windowKey(account), { token, receivedAt: Date.now(), used: 0, exhausted: false })
-      }
+      await window.open(domain, account, token, Date.now())
       await outbox.flushOutbox(domain)
     })
     if (text === '') return
