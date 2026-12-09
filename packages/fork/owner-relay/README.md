@@ -57,7 +57,7 @@ The relay keeps every assistant text of the running turn of each claimed Session
 | Every text exactly `NO_REPLY` | Nothing |
 | `completed` with text | The texts of the turn |
 | `completed` without text | Nothing |
-| Any other end (`error`, `aborted` for another cause, `max-tokens`, `interrupted`) | The text, if any, then `⚠️ 本轮未完成（<kind>）`, plus `原因：<code>: <message>` under it for an `error` |
+| Any other end (`error`, `aborted` for another cause, `max-tokens`, `interrupted`) | The text, if any, then `⚠️ 本轮未完成（<kind>）`, plus `原因：<code>: <message>` under it for an `error`; the warning opens with `UNFINISHED_WARNING` of the `./rules` subpath, which a channel such as `wechat-guest` finds to word it for its reader |
 
 ### The service
 

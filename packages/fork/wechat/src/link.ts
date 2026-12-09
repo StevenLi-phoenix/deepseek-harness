@@ -28,6 +28,10 @@ interface LongPollHealth {
 
 /** What {@link AccountLink} needs of the channel. */
 export interface AccountLinkDeps {
+  /** Log prefix naming the channel that owns this instance, such as `wechat`. */
+  readonly label: string
+  /** How to bind a bot, for the log lines about a missing or stale account. */
+  readonly bindHint: string
   /** Absolute path of the account file the login writes. */
   readonly accountFile: string
   readonly config: Pick<Config, 'accountPollMs' | 'requestTimeoutMs'>
@@ -82,11 +86,11 @@ export class AccountLink {
     if (state !== this.accountState) {
       this.accountState = state
       if (read.kind === 'missing') {
-        logger.info(`wechat: no account at ${accountFile}; run fork/deploy/wechat-login.mjs to bind a bot (re-checking every ${config.accountPollMs / 1000}s)`)
+        logger.info(`${this.deps.label}: no account at ${accountFile}; ${this.deps.bindHint} (re-checking every ${config.accountPollMs / 1000}s)`)
       } else if (read.kind === 'invalid') {
-        logger.warn(`wechat: account file ${accountFile} is unusable: ${read.reason}`)
+        logger.warn(`${this.deps.label}: account file ${accountFile} is unusable: ${read.reason}`)
       } else {
-        logger.info(`wechat: bot ${read.account.botId} active for owner ${read.account.ownerUserId}`)
+        logger.info(`${this.deps.label}: bot ${read.account.botId} active for owner ${read.account.ownerUserId}`)
       }
       this.deps.typing.forgetTicket()
       this.health = { lastPollAt: undefined, failures: 0, lastError: undefined }
@@ -107,7 +111,7 @@ export class AccountLink {
   markStale(account: WechatAccount): void {
     if (this.staleToken === account.botToken) return
     this.staleToken = account.botToken
-    this.deps.logger.error(`wechat: the token of bot ${account.botId} is stale (errcode -14); run fork/deploy/wechat-login.mjs again. Re-checking ${this.deps.accountFile} every ${this.deps.config.accountPollMs / 1000}s`)
+    this.deps.logger.error(`${this.deps.label}: the token of bot ${account.botId} is stale (errcode -14); ${this.deps.bindHint}. Re-checking ${this.deps.accountFile} every ${this.deps.config.accountPollMs / 1000}s`)
   }
 
   /**
@@ -140,7 +144,7 @@ export class AccountLink {
       ...where === 'poll' ? { failures: 0 } : {},
       ...stale ? { lastError: undefined } : {},
     }
-    if (stale) this.deps.logger.info(`wechat: ${where} works again; cleared its last error from the status`)
+    if (stale) this.deps.logger.info(`${this.deps.label}: ${where} works again; cleared its last error from the status`)
   }
 
   /**
@@ -179,9 +183,9 @@ export class AccountLink {
     try {
       if (phase === 'start') await this.client(account).notifyStart(this.deps.signal)
       else await this.client(account, STOP_NOTICE_TIMEOUT_MS).notifyStop()
-      this.deps.logger.debug(`wechat: notify${phase} sent`)
+      this.deps.logger.debug(`${this.deps.label}: notify${phase} sent`)
     } catch (error: unknown) {
-      this.deps.logger.warn(`wechat: notify${phase} failed: ${errorText(error)}`)
+      this.deps.logger.warn(`${this.deps.label}: notify${phase} failed: ${errorText(error)}`)
     }
   }
 

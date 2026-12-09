@@ -7071,6 +7071,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'wechatGuest',
+    summary: 'WeChat channel for one guest: someone other than the owner who bound a bot with their own WeChat on the Settings page.',
+    description: 'WeChat channel for one guest: someone other than the owner who bound a bot with their own WeChat on the Settings page. It long-polls that bot, forwards the guest\'s messages (marked as not the owner\'s) into the guest\'s chat Session, and delivers each turn\'s final answer that `ctx.ownerRelay` hands its `wechat-guest` channel. The account, storage, and Settings route are its own, apart from the owner\'s `wechat` channel; the reply window and outbox work as there, without quiet hours.',
+    methods: [
+      {
+        signature: 'status(): ChannelStatus',
+        description: 'Health, reply window, and outbox, for the Settings route. Delivery is always the final answer only.',
+        parameters: [],
+        returns: 'the channel\'s part of the Settings view.',
+      },
+      {
+        signature: 'reloadAccount(reason: string): void',
+        description: 'Read the account file again now instead of at the next check; the Settings route calls it after it wrote or moved the file.',
+        parameters: [{ name: 'reason', description: 'what changed, for the log.' }],
+      },
+    ],
+  },
+  {
     key: 'workflowEngine',
     summary: 'Workflow Service Definition contract.',
     description: 'Workflow Service Definition contract. Invalid requests throw before publication; a live run is holder-owned, its result never rejects, and disposal waits for script and child cleanup. Lifecycle listener failures are contained, and `workflow/end` fires exactly once as the result settles.',
@@ -8940,6 +8958,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
   },
   {
+    name: 'ChannelError',
+    declaration: 'export interface ChannelError {\n    readonly at: number;\n    readonly where: \'poll\' | \'send\';\n    readonly text: string;\n}',
+  },
+  {
+    name: 'ChannelLink',
+    declaration: 'export type ChannelLink = \'idle\' | \'starting\' | \'connected\' | \'retrying\' | \'stale\';',
+  },
+  {
+    name: 'ChannelStatus',
+    declaration: 'export interface ChannelStatus {\n    readonly channel: ChannelView;\n    readonly window: WindowView;\n    readonly outbox: OutboxView;\n    readonly delivery: DeliveryView;\n}',
+  },
+  {
+    name: 'ChannelView',
+    declaration: 'export interface ChannelView {\n    readonly link: ChannelLink;\n    readonly lastPollAt: number | null;\n    readonly failures: number;\n    readonly lastError: ChannelError | null;\n    readonly lastInboundAt: number | null;\n    readonly lastOutboundAt: number | null;\n    readonly lastOutboundKind: OutboundKind | null;\n}',
+  },
+  {
     name: 'ChecksRollup',
     declaration: 'export type ChecksRollup = \'none\' | \'pending\' | \'success\' | \'failure\';',
   },
@@ -9550,6 +9584,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeliveryRetentionBounds',
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
+  },
+  {
+    name: 'DeliveryView',
+    declaration: 'export interface DeliveryView {\n    readonly mode: \'text\' | \'hybrid\';\n    readonly toolSends: number;\n    readonly repeatsSkipped: number;\n}',
   },
   {
     name: 'DesktopFileOpenRequest',
@@ -11798,6 +11836,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OutageRecord',
     declaration: 'export type OutageRecord = z.infer<typeof outageSchema>;',
+  },
+  {
+    name: 'OutboundKind',
+    declaration: 'export type OutboundKind = \'reply\' | \'note\' | \'file\' | \'notice\' | \'digest\';',
+  },
+  {
+    name: 'OutboxView',
+    declaration: 'export interface OutboxView {\n    readonly count: number;\n    readonly limit: number;\n    readonly oldestAt: number | null;\n}',
   },
   {
     name: 'Outgoing',
@@ -15330,6 +15376,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WeeklyScheduleRecord',
     declaration: 'export interface WeeklyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'weekly\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly weekdays: number[];\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'WindowClosed',
+    declaration: 'export type WindowClosed = typeof WINDOW_CLOSED[number];',
+  },
+  {
+    name: 'WindowView',
+    declaration: 'export interface WindowView {\n    readonly open: boolean;\n    readonly closed: WindowClosed | null;\n    readonly repliesLeft: number | null;\n    readonly repliesPerToken: number;\n    readonly expiresAt: number | null;\n}',
   },
   {
     name: 'WorkflowAgentEndInfo',

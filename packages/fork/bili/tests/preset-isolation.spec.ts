@@ -47,10 +47,11 @@ const WECHAT_PRESET = 'unattended'
 /** Presets that face Bilibili or QQ: strangers' text goes in, the persona's answer comes out. */
 const OUTSIDE_PRESETS = ['bili', 'up', 'qqbot', 'qq-digest'] as const
 /**
- * Every preset that must carry no owner memory and no WeChat-side tool: the outside presets and `notify`, the notification
- * desk (host and autocut events in, one short note to the owner out, no tools, and no speaking-style layer).
+ * Every preset that must carry no owner memory and no WeChat-side tool: the outside presets, `notify`, the notification
+ * desk (host and autocut events in, one short note to the owner out, no tools, and no speaking-style layer), and
+ * `wechat-guest`, the family member's own WeChat chat (their words in, the answer back to them, and web search).
  */
-const NO_MEMORY_PRESETS = [...OUTSIDE_PRESETS, 'notify', 'qq-main'] as const
+const NO_MEMORY_PRESETS = [...OUTSIDE_PRESETS, 'notify', 'qq-main', 'wechat-guest'] as const
 /**
  * The job pipeline reads postings and recruiter mail, which can carry prompt injection. Its presets carry no owner
  * memory and reach the owner only through their final answer; Gmail and WeChat appear only in narrowed modes.
@@ -106,6 +107,12 @@ const ALLOWED: Record<(typeof NO_MEMORY_PRESETS)[number], string[]> = {
   ],
   'qq-main': [
     '@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context',
+    'cordis:group', '@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner',
+  ],
+  // Family WeChat: web search and fetch read public pages and reach nothing of the owner's; no speaking-style layer,
+  // since the style is learned from strangers and this chat is a family member's.
+  'wechat-guest': [
+    '@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context', '@deepseek-ai/dsh-tool-web',
     'cordis:group', '@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner',
   ],
 }

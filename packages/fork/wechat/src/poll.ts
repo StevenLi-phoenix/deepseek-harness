@@ -19,6 +19,8 @@ const MAX_RETRY_MS = 60_000
 
 /** What {@link LongPoll} needs of the channel. */
 export interface LongPollDeps {
+  /** Log prefix naming the channel that owns this instance, such as `wechat`. */
+  readonly label: string
   readonly link: AccountLink
   readonly config: Pick<Config, 'accountPollMs' | 'longPollTimeoutMs'>
   readonly logger: Context['logger']
@@ -46,8 +48,8 @@ export class LongPoll {
    * @param reason - what changed, for the log.
    */
   reloadAccount(reason: string): void {
-    this.deps.logger.info(`wechat: reading the account file again (${reason})`)
-    this.pollAbort?.abort(new Error(`wechat: account reload (${reason})`))
+    this.deps.logger.info(`${this.deps.label}: reading the account file again (${reason})`)
+    this.pollAbort?.abort(new Error(`${this.deps.label}: account reload (${reason})`))
     this.waiting.wake?.()
   }
 
@@ -81,7 +83,7 @@ export class LongPoll {
         failures = 0
         link.recover('poll', { lastPollAt: Date.now() })
         timeoutMs = updates.nextTimeoutMs ?? config.longPollTimeoutMs
-        if (updates.malformed > 0) logger.warn(`wechat: dropped ${updates.malformed} malformed message(s)`)
+        if (updates.malformed > 0) logger.warn(`${this.deps.label}: dropped ${updates.malformed} malformed message(s)`)
         // At-most-once: the cursor moves before handling, so a crash in between drops messages rather than repeating prompts.
         if (updates.buf !== undefined && updates.buf !== cursor?.buf) await domain.table('cursors').put(account.botId, { buf: updates.buf })
         for (const message of updates.messages) {
@@ -90,7 +92,7 @@ export class LongPoll {
             await this.deps.handleMessage(domain, account, message)
           } catch (error: unknown) {
             if (this.deps.stopping()) return
-            logger.warn(`wechat: handling an owner message failed: ${redact(errorText(error), account)}`)
+            logger.warn(`${this.deps.label}: handling an owner message failed: ${redact(errorText(error), account)}`)
           }
         }
       } catch (error: unknown) {
@@ -108,7 +110,7 @@ export class LongPoll {
         failures += 1
         link.noteError('poll', error, account, failures)
         const wait = Math.min(FIRST_RETRY_MS * 2 ** (failures - 1), MAX_RETRY_MS)
-        logger.warn(`wechat: long-poll failed (${failures} in a row): ${redact(errorText(error), account)}; retrying in ${wait / 1000}s`)
+        logger.warn(`${this.deps.label}: long-poll failed (${failures} in a row): ${redact(errorText(error), account)}; retrying in ${wait / 1000}s`)
         await this.pause(wait)
       }
     }

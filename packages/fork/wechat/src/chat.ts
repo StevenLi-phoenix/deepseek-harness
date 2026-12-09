@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-schedule'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import { type BackgroundWork, errorText, forgetOldest, openPresetSession, unavailableReason } from '@deepseek-ai/dsh-service-kit'
+import { ChatRecords } from './chat-records.ts'
 import type { Config } from './index.ts'
 import type { AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
@@ -41,39 +42,13 @@ export interface ChatSessionsDeps {
 }
 
 /** The owner's current and earlier chat Sessions. */
-export class ChatSessions {
+export class ChatSessions extends ChatRecords {
   /** The chat Session every earlier chat Session was last handed over to without a failure, in this process. */
   private handedOverTo: string | undefined
 
   /** @param deps - Host services, storage, the account, and the delivery path. */
-  constructor(private readonly deps: ChatSessionsDeps) {}
-
-  /**
-   * Whether this is the owner's current chat Session (not an earlier one a new chat replaced).
-   * @param sessionId - Session to check.
-   * @returns true for the Session each owner's chat currently runs in.
-   */
-  isCurrentChat(sessionId: string): boolean {
-    const chats = this.deps.domain()?.table('chats')
-    return chats !== undefined && [...chats.entries()].some(([, chat]) => chat.sessionId === sessionId)
-  }
-
-  /**
-   * Whether the channel created a Session: true for every chat Session it remembers.
-   * @param sessionId - Session to check.
-   * @returns true for the current and earlier chat Sessions.
-   */
-  ownsSession(sessionId: string): boolean {
-    return this.deps.domain()?.table('sessions').get(sessionId) !== undefined
-  }
-
-  /**
-   * Every remembered chat Session, once storage is open.
-   * @returns their ids, which the channel claims with `ctx.ownerRelay`.
-   */
-  async remembered(): Promise<string[]> {
-    const domain = await this.deps.ready
-    return [...domain.table('sessions').keys()]
+  constructor(private readonly deps: ChatSessionsDeps) {
+    super(deps)
   }
 
   /**

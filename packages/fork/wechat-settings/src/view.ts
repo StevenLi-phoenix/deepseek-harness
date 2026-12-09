@@ -12,6 +12,8 @@ export type { PresenceAction, PresenceAnswer, PresenceView } from '@deepseek-ai/
 
 /** Document-relative form of the WeChat route the browser fetches; `WECHAT_ROUTE` of `@deepseek-ai/dsh-wechat/view`. */
 export const WECHAT_ROUTE = 'api/wechat'
+/** Document-relative form of the family WeChat route the browser fetches; `WECHAT_GUEST_ROUTE` of `@deepseek-ai/dsh-wechat-guest/view`. */
+export const WECHAT_GUEST_ROUTE = 'api/wechat-guest'
 /** Document-relative form of the quiet-hours route the browser fetches; `PRESENCE_ROUTE` of `@deepseek-ai/dsh-presence/view`. */
 export const PRESENCE_ROUTE = 'api/presence'
 /** Login phases that still need polling; `LOGIN_OPEN` of `@deepseek-ai/dsh-wechat/view`. */

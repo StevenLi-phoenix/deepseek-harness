@@ -3,6 +3,7 @@
  * `wechat_send_file`, which an urgent prompt started, and the owner's typing line while they work.
  */
 
+import type { RelayChannel } from '@deepseek-ai/dsh-owner-relay'
 import type { TypingIndicator } from './typing.ts'
 
 /** How long typing stays on after a forwarded message when no chat turn starts. */
@@ -53,6 +54,19 @@ export class ChatTurns {
    */
   end(sessionId: string): void {
     this.working.delete(sessionId)
+  }
+
+  /**
+   * The relay hooks of the channel whose Sessions these turns are: a turn's start and end, and typing cleared once its
+   * answer settled, so the chat never looks idle before the answer shows.
+   * @returns the hooks for the channel's `RelayChannel`.
+   */
+  relayHooks(): Required<Pick<RelayChannel, 'onTurnEnd' | 'onTurnSettled' | 'onTurnStart'>> {
+    return {
+      onTurnStart: (sessionId) => { this.start(sessionId) },
+      onTurnEnd: (sessionId) => { this.end(sessionId) },
+      onTurnSettled: () => { this.settleTyping() },
+    }
   }
 
   /**

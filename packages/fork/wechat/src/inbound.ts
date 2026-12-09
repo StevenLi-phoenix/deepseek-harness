@@ -28,7 +28,7 @@ import { HELP_REPLY, STOP_IDLE_REPLY, stopReply } from './owner-replies.ts'
 import { timeGapNotice } from './prompts.ts'
 import { fitText } from './split.ts'
 import type { ChatTurns } from './turns.ts'
-import { windowKey, type ReplyWindow } from './window.ts'
+import type { ReplyWindow } from './window.ts'
 
 /** Exact owner text that starts a fresh chat Session. */
 const NEW_CHAT_COMMAND = '/new'
@@ -46,7 +46,7 @@ interface RootAgents {
 export interface InboundMessagesDeps {
   /** Host services: `ctx.sessionController`, `ctx.sessionTitle`, the agent registry, `ctx.voice`, and `ctx.ownerRelay`. */
   readonly ctx: Context
-  readonly window: Pick<ReplyWindow, 'putWindow' | 'recallSent' | 'recordActivity'>
+  readonly window: Pick<ReplyWindow, 'open' | 'recallSent'>
   readonly outbox: Pick<Outbox, 'deliver' | 'flushOutbox'>
   readonly chat: Pick<ChatSessions, 'chatSession' | 'injectNotice' | 'ownsSession' | 'startNewChat'>
   /** The typing line while the chat works. */
@@ -88,13 +88,7 @@ export class InboundMessages {
     let before: ActivityRecord | undefined
     await this.deps.background.serialize(async () => {
       // Read before the outbox flush below, whose digest would otherwise count as the latest message.
-      before = domain.table('activity').get(account.ownerUserId)
-      await window.recordActivity(domain, account.ownerUserId, { ownerAt: arrivedAt })
-      if (token === '') {
-        ctx.logger.warn('wechat: owner message carries no context_token; replies wait in the outbox')
-      } else {
-        await window.putWindow(domain, windowKey(account), { token, receivedAt: Date.now(), used: 0, exhausted: false })
-      }
+      before = await window.open(domain, account, token, arrivedAt)
       await outbox.flushOutbox(domain)
     })
     if (text === '') return

@@ -15,6 +15,8 @@ export type LoginTransport = Pick<LoginOptions, 'fetch' | 'baseUrl' | 'pollDelay
 
 /** What the sessions need of their surroundings. */
 export interface LoginSessionsOptions {
+  /** Log prefix naming the channel whose account the login writes, such as `wechat`. */
+  label: string
   /** Account file the confirmed login is written to. */
   accountFile: string
   /** Called once the account file holds the new account. */
@@ -101,7 +103,7 @@ export class LoginSessions {
     /* v8 ignore next -- the Promise executor on the next line replaces this placeholder before anything can call it. */
     let firstCode: () => void = () => {}
     const first = new Promise<void>((resolve) => { firstCode = resolve })
-    this.options.logger.info('wechat: settings login started')
+    this.options.logger.info(`${this.options.label}: settings login started`)
     const run = this.run(entry, firstCode)
     await Promise.race([first, run])
     return this.snapshot(entry)
@@ -130,7 +132,7 @@ export class LoginSessions {
     entry.waiter = undefined
     entry.phase = 'scanned'
     waiter.resolve(code)
-    this.options.logger.info('wechat: settings login: verification number handed over')
+    this.options.logger.info(`${this.options.label}: settings login: verification number handed over`)
     return this.snapshot(entry)
   }
 
@@ -169,7 +171,7 @@ export class LoginSessions {
   private cancelCurrent(why: string): void {
     const entry = this.current
     if (entry === undefined || SETTLED.includes(entry.phase)) return
-    this.options.logger.info(`wechat: settings login ended (${why})`)
+    this.options.logger.info(`${this.options.label}: settings login ended (${why})`)
     entry.controller.abort(new LoginError(why, 'cancelled'))
     // At once, so a poll right after the cancel already reads the ending.
     this.settle(entry, 'failed', 'cancelled')
@@ -198,12 +200,12 @@ export class LoginSessions {
           entry.qr = qrModules(url, attempt)
           entry.phase = 'waiting'
           entry.codeRetry = false
-          this.options.logger.info(`wechat: settings login: QR code ${attempt} ready`)
+          this.options.logger.info(`${this.options.label}: settings login: QR code ${attempt} ready`)
           firstCode()
         },
         onScanned: () => {
           entry.phase = 'scanned'
-          this.options.logger.info('wechat: settings login: QR code scanned')
+          this.options.logger.info(`${this.options.label}: settings login: QR code scanned`)
         },
         readVerifyCode: retry => new Promise<string>((resolve, reject) => {
           entry.phase = 'needs-code'
@@ -211,7 +213,7 @@ export class LoginSessions {
           entry.waiter = { resolve, reject }
           if (signal.aborted) reject(abortError(signal))
           else signal.addEventListener('abort', () => { reject(abortError(signal)) }, { once: true })
-          this.options.logger.info(`wechat: settings login: WeChat asks for the verification number${retry ? ' again' : ''}`)
+          this.options.logger.info(`${this.options.label}: settings login: WeChat asks for the verification number${retry ? ' again' : ''}`)
         }),
       })
       // A login ended while its last status call was in flight must not bind.
@@ -221,23 +223,23 @@ export class LoginSessions {
         account = await saveLogin(this.options.accountFile, result)
       } catch (error: unknown) {
         this.settle(entry, 'failed', 'save-failed')
-        this.options.logger.warn(`wechat: settings login confirmed but the account file was not written (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
+        this.options.logger.warn(`${this.options.label}: settings login confirmed but the account file was not written (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
         return
       }
       this.settle(entry, 'done', null)
-      this.options.logger.info(`wechat: settings login bound bot ${account.botId} (${(this.options.now ?? Date.now)() - started} ms)`)
+      this.options.logger.info(`${this.options.label}: settings login bound bot ${account.botId} (${(this.options.now ?? Date.now)() - started} ms)`)
       // The login is done and saved: a hook that fails afterwards does not turn it into a failed one.
       try {
         this.options.onBound(account)
       } catch (error: unknown) {
-        this.options.logger.warn(`wechat: the channel did not take the new account (${errorText(error)})`)
+        this.options.logger.warn(`${this.options.label}: the channel did not take the new account (${errorText(error)})`)
       }
     } catch (error: unknown) {
       const code = error instanceof LoginError ? error.code : undefined
       if (code === 'expired') this.settle(entry, 'expired', null)
       else this.settle(entry, 'failed', failureView(code))
       // No token exists before the scan is confirmed, so neither kind of error text can hold one.
-      const line = `wechat: settings login did not bind (${code ?? 'error'}: ${errorText(error)})`
+      const line = `${this.options.label}: settings login did not bind (${code ?? 'error'}: ${errorText(error)})`
       if (code === 'cancelled' || this.disposed) this.options.logger.info(line)
       else this.options.logger.warn(line)
     } finally {

@@ -22,6 +22,10 @@
       "types": "./lib/types/view.d.ts",
       "default": "./lib/types/view.js"
     },
+    "./ilink": {
+      "types": "./lib/types/ilink.d.ts",
+      "default": "./lib/types/ilink.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"

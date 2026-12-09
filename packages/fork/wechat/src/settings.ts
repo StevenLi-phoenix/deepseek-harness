@@ -12,7 +12,7 @@ import { jsonFailure, NO_STORE, readJsonAction } from '@deepseek-ai/dsh-service-
 import { LoginSessions, type LoginTransport } from './login-session.ts'
 import { readAccountFile, type WechatAccount } from './login.ts'
 import {
-  maskId, VERIFY_CODE_PATTERN, WECHAT_PATH,
+  maskId, VERIFY_CODE_PATTERN,
   type BindingView, type ChannelStatus, type LoginSnapshot, type WechatAction, type WechatAnswer, type WechatView,
 } from './view.ts'
 
@@ -26,6 +26,10 @@ export interface SettingsChannel {
 
 /** Settings options. */
 export interface WechatSettingsOptions {
+  /** Log prefix naming the channel the route serves, such as `wechat`. */
+  label: string
+  /** Absolute Host path of the route, such as `/api/wechat`. */
+  path: string
   /** The account file the channel reads. */
   accountFile: string
   /** IANA zone the page shows times in. */
@@ -77,6 +81,7 @@ export class WechatSettings {
   constructor(private readonly options: WechatSettingsOptions) {
     this.now = options.now ?? Date.now
     this.logins = new LoginSessions({
+      label: options.label,
       accountFile: options.accountFile,
       logger: options.logger,
       onBound: (account: WechatAccount) => { options.channel.reloadAccount(`bound bot ${account.botId}`) },
@@ -91,7 +96,7 @@ export class WechatSettings {
    * @returns the registration.
    */
   route(): ConnectionFetchRoute {
-    return { path: WECHAT_PATH, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: request => this.handle(request) }
+    return { path: this.options.path, methods: ['GET', 'POST'], requestBody: 'buffered', fetch: request => this.handle(request) }
   }
 
   /** End the open login while the channel stops. */
@@ -135,7 +140,7 @@ export class WechatSettings {
     const outcome = response.status < 300 ? 'ok' : `refused (${response.status})`
     if (action.action !== 'login.poll') {
       // Polls are frequent and their phases are logged by the login itself.
-      this.options.logger.info(`wechat: settings ${action.action} ${outcome} (${this.now() - startedAt} ms)`)
+      this.options.logger.info(`${this.options.label}: settings ${action.action} ${outcome} (${this.now() - startedAt} ms)`)
     }
     return response
   }
@@ -181,10 +186,10 @@ export class WechatSettings {
     try {
       await rename(path, backup)
     } catch (error: unknown) {
-      this.options.logger.warn(`wechat: settings unbind failed to move the account file (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
+      this.options.logger.warn(`${this.options.label}: settings unbind failed to move the account file (${(error as NodeJS.ErrnoException).code ?? 'error'})`)
       return jsonFailure(500, 'the account file could not be moved')
     }
-    this.options.logger.info(`wechat: settings unbind moved the account file to ${backup}`)
+    this.options.logger.info(`${this.options.label}: settings unbind moved the account file to ${backup}`)
     this.options.channel.reloadAccount('unbound from Settings')
     return this.answer()
   }

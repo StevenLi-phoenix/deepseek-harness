@@ -5630,6 +5630,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'sysmon SystemStatusSection id \'sysmon\'',
       'wechat-settings PresenceSection id \'presence\'',
       'wechat-settings WechatSection id \'wechat\'',
+      'wechat-settings WechatSection id \'wechat-guest\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'settings.section\', () => ctx.slots.register(\n      { name: \'settings.section\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',

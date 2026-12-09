@@ -1,5 +1,5 @@
 ---
-description: "Browser half of Settings → WeChat (bind the owner's bot by QR code, channel health, reply window, unbind) and Settings → 勿扰 (quiet hours: Sleep Focus signal, daily window, buttons); the Host routes are served by wechat and presence."
+description: "Browser half of Settings → WeChat (bind the owner's bot by QR code, channel health, reply window, unbind), Settings → 勿扰 (quiet hours: Sleep Focus signal, daily window, buttons), and Settings → 家人微信 (bind a family member's bot); the Host routes are served by wechat, presence, and wechat-guest."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Manage the owner's WeChat channel and quiet hours from any browser. **Settings → WeChat** binds the bot by QR code, shows whether it is bound, the long-poll's health, the reply window and the outbox, and unbinds after a second click. **Settings → 勿扰** shows whether you count as asleep and why, holds non-urgent messages until you wake, and shows the latest signal from `focus-watch`, the Mac mini's reader of your Sleep Focus. Both pages poll every few seconds while open and pause while the page is hidden.
+Manage the owner's WeChat channel, quiet hours, and the family WeChat channel from any browser. **Settings → WeChat** binds the bot by QR code, shows its binding, long-poll health, reply window, and outbox, and unbinds after a second click. **Settings → 勿扰** shows whether you count as asleep and why, holds non-urgent messages until you wake, and shows the latest Sleep Focus signal from `focus-watch`. **Settings → 家人微信** is the same page for a family member's bot, which they bind by scanning its QR code with their own WeChat. Pages poll every few seconds while open.
 
 ## Table of Contents
 
@@ -25,14 +25,14 @@ Manage the owner's WeChat channel and quiet hours from any browser. **Settings �
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the row next to the Web bundles; the fork event bundle mounts it. It needs the settings shell (`@deepseek-ai/dsh-client-ui-settings-general`, which declares the `settings.section` list). The pages are useful once their Host routes exist: `/api/wechat` comes with [`@deepseek-ai/dsh-wechat`](../wechat/README.md#understand-the-implementation) and `/api/presence` with [`@deepseek-ai/dsh-presence`](../presence/README.md), each mounted by its own row.
+Mount the row next to the Web bundles; the fork event bundle mounts it. It needs the settings shell (`@deepseek-ai/dsh-client-ui-settings-general`, which declares the `settings.section` list). The pages are useful once their Host routes exist: `/api/wechat` comes with [`@deepseek-ai/dsh-wechat`](../wechat/README.md#understand-the-implementation) `/api/presence` with [`@deepseek-ai/dsh-presence`](../presence/README.md), and `/api/wechat-guest` with [`@deepseek-ai/dsh-wechat-guest`](../wechat-guest/README.md), each mounted by its own row.
 
 ```yaml
 - id: wechat-settings
   name: '@deepseek-ai/dsh-wechat-settings'
 ```
 
-The package has no configuration. Its sections are `wechat` (order 52) and `presence` (order 53), with dictionaries in eight languages.
+The package has no configuration. Its sections are `wechat` (order 52), `presence` (order 53), and `wechat-guest` (order 54), with dictionaries in eight languages; the `wechat-guest` dictionaries are the `wechat` ones with the lines that address the owner worded for a family member's bot.
 
 -----
 
@@ -49,9 +49,9 @@ Each page has one store and one loader that share a request in flight, keep the 
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Node half: the empty `apply` |
-| [`src/view.ts`](src/view.ts) | The routes' wire types re-exported type-only from `@deepseek-ai/dsh-wechat/view` and `@deepseek-ai/dsh-presence/view`, and the constants the page reads |
-| [`src/client/index.ts`](src/client/index.ts) | Browser entry: registers both sections |
-| [`src/client/wechat/`](src/client/wechat) | The WeChat section: store, loader, QR drawing, the section, dictionaries |
+| [`src/view.ts`](src/view.ts) | The routes' wire types re-exported type-only from `@deepseek-ai/dsh-wechat/view` and `@deepseek-ai/dsh-presence/view`, and the constants the page reads (the family route's name checked against `@deepseek-ai/dsh-wechat-guest/view`) |
+| [`src/client/index.ts`](src/client/index.ts) | Browser entry: registers the three sections |
+| [`src/client/wechat/`](src/client/wechat) | The WeChat and family WeChat sections: one store and loader each over their own route, QR drawing, the section, dictionaries (`guest-locales.ts` for the family one) |
 | [`src/client/presence/`](src/client/presence) | The quiet-hours section: store, loader, the section, dictionaries |
 | [`src/client/SectionFrame.tsx`](src/client/SectionFrame.tsx), [`action.ts`](src/client/action.ts), [`ago.ts`](src/client/ago.ts) | What both sections share: the status line and error around the cards, one owner action's busy and error state, and the time-ago text; polling and the shared read are `@deepseek-ai/dsh-settings-kit`'s |
 

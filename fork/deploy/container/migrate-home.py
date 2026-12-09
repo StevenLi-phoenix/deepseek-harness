@@ -38,6 +38,7 @@ INCLUDE = [
     'me',                        # the WeChat chat Session's workspace (a clone of the owner's `me` repository)
     'bili',                      # the bili account Session's workspace
     'qqbot',                     # the QQ bot Sessions' workspace
+    'wechat-guest',              # the family WeChat Sessions' workspace
     'src',                       # the agent's own clones (service-code skill)
     'Codes',                     # a course repository the course tasks work in
     'opt/courses-collector',     # the courses sync's collector (not the rest of opt: the local models)

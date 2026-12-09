@@ -39,7 +39,7 @@ Talk to an always-on agent on WeChat and let it watch GitHub for you, without ed
 | [`content-guard/`](content-guard/README.md) | `ctx.contentGuard.check`: one validator for text that others can read; patterns, canary strings, overlap with the owner's memory, and a model, any layer that cannot run refusing |
 | [`integrity-watch/`](integrity-watch/README.md) | Integrity watch: digests of the files that steer the agent, a WeChat notice naming what changed, system prompt hashes, and a count of the persona's forbidden stock lines |
 | [`owner-memory/`](owner-memory/README.md) | Owner memory across Sessions: the memory block, `memory_search`, `memory_save`, `memory_forget`, and the claude.ai export importer |
-| [`wechat-settings/`](wechat-settings/README.md) | Browser half of Settings → WeChat (bind by QR code, channel health, unbind) and Settings → 勿扰 (quiet hours) |
+| [`wechat-settings/`](wechat-settings/README.md) | Browser half of Settings → WeChat (bind by QR code, channel health, unbind), Settings → 勿扰 (quiet hours), and Settings → 家人微信 (the family WeChat channel's binding and health) |
 | [`presence/`](presence/README.md) | Whether the owner sleeps (the phone's Sleep Focus, a daily window, buttons in Settings → 勿扰); WeChat holds non-urgent messages meanwhile and sends them as one digest on waking |
 | [`qq/`](qq/README.md) | QQ group observer over a OneBot v11 protocol end (NapCat): records the listed groups, digests them on a schedule, never speaks by default |
 | [`qqbot/`](qqbot/README.md) | Official QQ bot channel, disabled by default: owner-listed private chats and @-mentions, one chat Session each, answers through `owner-relay` |
@@ -67,7 +67,8 @@ Talk to an always-on agent on WeChat and let it watch GitHub for you, without ed
 | [`tool-wechat/`](tool-wechat/README.md) | `wechat_send` and `wechat_send_file` tools: the agent messages the owner mid-turn and sends pictures, videos, and files |
 | [`voice/`](voice/README.md) | `ctx.voice`: text to speech (feiyu) and speech to text for audio files (asr-service, off by default) |
 | [`web-search-searxng/`](web-search-searxng/README.md) | `searxng` search provider for `ctx.web`: `web_search` against a self-hosted SearXNG instance, free, no account, no search cap; engines that all fail are reported as a failed search |
-| [`wechat/`](wechat/README.md) | WeChat (iLink bot) channel: owner chat Session, its answers through `owner-relay`, and `ctx.ownerNotifier`; a Settings section to bind by QR code, see its health, and unbind |
+| [`wechat/`](wechat/README.md) | WeChat (iLink bot) channel: owner chat Session, its answers through `owner-relay`, and `ctx.ownerNotifier`; a Settings section to bind by QR code, see its health, and unbind; exports the iLink building blocks `wechat-guest` reuses |
+| [`wechat-guest/`](wechat-guest/README.md) | Family WeChat channel: one family member binds a bot with their own WeChat and talks to a chat Session in the `wechat-guest` preset (chat and web search only), answers through `owner-relay` (`ctx.wechatGuest`) |
 | [`owner-relay/`](owner-relay/README.md) | `ctx.ownerRelay`: one rule set for every claimed Session's final answer, handed to its channel (WeChat, Bilibili messages) with a labelled WeChat fallback |
 | [`tool-bili/`](tool-bili/README.md) | Bilibili tools of the `bili` preset: feeds, videos through subtitles, comments, inbox, likes, coins, follows, and saves through bili-svc, and a journal; no speech |
 

@@ -271,6 +271,24 @@ To enable it:
 
 Limits of the platform: a group message reaches the bot only if it @-mentions it; a reply must quote the inbound message within about an hour (private) or five minutes (group), at most five times; later answers go out as proactive messages, which QQ may refuse, and then fall back to the owner's WeChat.
 
+## 13c. Family WeChat (`wechat-guest`)
+
+`wechat-guest` gives one family member their own assistant on WeChat. They bind a bot with their own WeChat; their messages reach one chat Session titled 家人微信 in the `wechat-guest` preset (persona, time, web search and fetch, compaction; nothing of the owner's), marked as not the owner's words, and the answers go back to their WeChat. The bundle mounts the channel; without an account it idles and logs `no account at …`.
+
+1. Open **Settings → 家人微信** in the Web UI and choose "扫码绑定".
+2. The family member scans the code with WeChat on their own phone. If they are elsewhere, send them a screenshot of the code or the link under it to open in WeChat. If WeChat shows them a number, ask them for it and type it into the page.
+3. The page shows the binding. Ask them to send the bot a word, and check that an answer arrives and that the 家人微信 Session appears in the Web UI.
+4. Their time zone is `Asia/Shanghai`. To change it, add a row to the profile patch (its `config` replaces the bundle's, so restate every field you set) and restart:
+   ```yaml
+   - id: wechat-guest
+     config:
+       chat:
+         timeZone: Europe/London
+   ```
+5. Unbind on the same page; `account.json` is renamed to `account.json.bak.<timestamp>` beside it.
+
+The account file is `$DSH_HOME/wechat-guest/account.json` (600). The owner can read the conversation in the Web UI like any Session. WeChat lets the bot answer about ten times within about a day of their message, so the assistant never writes first.
+
 ## 14. Claude Code for the service user (optional)
 
 On the Linux container host Claude Code is left out by the owner's decision: the image carries no `claude`, so `cc-bridge` offers none of its tools there. Do not add it to the image.

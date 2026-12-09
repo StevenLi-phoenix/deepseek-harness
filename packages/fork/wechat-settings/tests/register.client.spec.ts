@@ -60,7 +60,8 @@ async function mount() {
   await ctx.plugin(plugin)
   const wechat: Registration<WechatInjected> = registered[0]!
   const presence: Registration<PresenceInjected> = registered[1]!
-  return { locale, slots, wechat, presence }
+  const guest: Registration<WechatInjected> = registered[2]!
+  return { locale, slots, wechat, presence, guest }
 }
 
 function stubFetch(respond: () => Response) {
@@ -81,9 +82,12 @@ describe('wechat-settings entries', () => {
     expect(plugin.inject).toEqual(['slots', 'locale'])
   })
 
-  it('registers both sections after the built-in ones, labelled from their dictionaries', async () => {
-    const { locale, slots, wechat, presence } = await mount()
-    expect(slots.inject.mock.calls.map(call => call[0])).toEqual(['settings.section', 'settings.section'])
+  it('registers the three sections after the built-in ones, labelled from their dictionaries', async () => {
+    const { locale, slots, wechat, presence, guest } = await mount()
+    expect(slots.inject.mock.calls.map(call => call[0])).toEqual(['settings.section', 'settings.section', 'settings.section'])
+    expect(guest.descriptor).toMatchObject({ name: 'settings.section', id: 'wechat-guest', order: 54, locale: 'wechat-guest' })
+    expect(guest.component).toBe(WechatSection)
+    expect(guest.descriptor.label()).toBe('Family WeChat')
     expect(wechat.descriptor).toMatchObject({ name: 'settings.section', id: 'wechat', order: 52, locale: 'wechat' })
     expect(wechat.component).toBe(WechatSection)
     expect(presence.descriptor).toMatchObject({ name: 'settings.section', id: 'presence', order: 53, locale: 'presence' })
@@ -93,6 +97,30 @@ describe('wechat-settings entries', () => {
     locale.setLocale('zh')
     expect(wechat.descriptor.label()).toBe('微信')
     expect(presence.descriptor.label()).toBe('勿扰')
+    expect(guest.descriptor.label()).toBe('家人微信')
+  })
+
+  it('words the family section for a family member\'s bot and keeps every other line of the WeChat section', async () => {
+    const { locale } = await mount()
+    locale.setLocale('zh')
+    const family = locale.bind('wechat-guest')
+    expect(family('bot.owner', { id: 'x' })).toBe('家人 x')
+    expect(family('kind.reply')).toBe(locale.bind('wechat')('kind.reply'))
+  })
+})
+
+describe('Family WeChat section requests', () => {
+  it('reads and posts through its own route, with a store apart from the owner\'s section', async () => {
+    const { wechat, guest } = await mount()
+    const fetcher = stubFetch(() => Response.json({ view: WECHAT, login: LOGIN }))
+    const injected = guest.descriptor.inject()
+    injected.refresh()
+    await vi.waitFor(() => { expect(injected.hooks.wechat.getSnapshot().view).toEqual(WECHAT) })
+    expect(fetcher).toHaveBeenCalledWith('api/wechat-guest', GET)
+    injected.startLogin()
+    await vi.waitFor(() => { expect(injected.hooks.wechat.getSnapshot().login).toEqual(LOGIN) })
+    expect(fetcher).toHaveBeenLastCalledWith('api/wechat-guest', postOf({ action: 'login.start' }))
+    expect(wechat.descriptor.inject().hooks.wechat.getSnapshot().view).toBeNull()
   })
 })
 

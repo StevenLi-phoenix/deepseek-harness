@@ -54,6 +54,8 @@ function mount(status: ChannelStatus = IDLE) {
   const reloads: string[] = []
   const channel: SettingsChannel = { status: () => status, reloadAccount: (reason) => { reloads.push(reason) } }
   const settings = new WechatSettings({
+    label: 'wechat',
+    path: WECHAT_PATH,
     accountFile,
     timeZone: 'America/New_York',
     channel,
@@ -275,7 +277,7 @@ describe('Settings route: login', () => {
     const blocked = mount()
     writeFileSync(join(dir, 'blocker'), '')
     const settings = new WechatSettings({
-      accountFile: join(dir, 'blocker', 'account.json'), timeZone: 'UTC', channel: { status: () => IDLE, reloadAccount: () => {} },
+      label: 'wechat', path: WECHAT_PATH, accountFile: join(dir, 'blocker', 'account.json'), timeZone: 'UTC', channel: { status: () => IDLE, reloadAccount: () => {} },
       logger: { info: () => {}, warn: () => {} }, login: { fetch: blocked.ilink.fetch, baseUrl: 'https://ilink.test', pollDelayMs: 0 },
     })
     open.push(settings)
@@ -291,6 +293,8 @@ describe('Settings route: login', () => {
   it('gives up a login nobody finishes, even one waiting for a number', async () => {
     const ilink = new FakeIlink()
     const settings = new WechatSettings({
+      label: 'wechat',
+      path: WECHAT_PATH,
       accountFile, timeZone: 'UTC', channel: { status: () => IDLE, reloadAccount: () => {} }, logger: { info: () => {}, warn: () => {} },
       login: { fetch: ilink.fetch, baseUrl: 'https://ilink.test', pollDelayMs: 0 }, loginTimeoutMs: 1000,
     })
@@ -422,6 +426,7 @@ describe('LoginSessions on its own', () => {
     const ilink = new FakeIlink()
     const logs: string[] = []
     const logins = new LoginSessions({
+      label: 'wechat',
       accountFile,
       onBound,
       logger: { info: (message) => { logs.push(message) }, warn: (message) => { logs.push(message) } },
