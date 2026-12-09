@@ -82,14 +82,13 @@ export type ActivityRecord = z.infer<typeof activitySchema>
 export type SentRecord = z.infer<typeof sentSchema>
 
 /**
- * Channel storage. `cursors` is keyed by bot id, `windows` by `<botId>/<ownerUserId>`,
- * `chats` and `activity` by owner id, `sessions` by Session id, and `outbox` and `sent` by zero-padded `seq`.
- * A table added later loads empty from an existing file, so `activity` needs no version change.
+ * Tables of an iLink channel's storage domain. Another channel over its own bot account
+ * (`@deepseek-ai/dsh-wechat-guest`) defines its own domain with these tables, so the account link, long-poll, reply
+ * window, and outbox work on either.
+ * @returns fresh table definitions.
  */
-export const wechatDomain = defineDomain({
-  name: 'wechat',
-  version: 1,
-  tables: {
+export function wechatTables() {
+  return {
     cursors: domainTable<string, CursorRecord>(cursorSchema),
     windows: domainTable<string, WindowRecord>(windowSchema),
     chats: domainTable<string, ChatRecord>(chatSchema),
@@ -97,5 +96,16 @@ export const wechatDomain = defineDomain({
     outbox: domainTable<string, OutboxRecord>(outboxSchema),
     activity: domainTable<string, ActivityRecord>(activitySchema),
     sent: domainTable<string, SentRecord>(sentSchema),
-  },
+  }
+}
+
+/**
+ * Channel storage. `cursors` is keyed by bot id, `windows` by `<botId>/<ownerUserId>`,
+ * `chats` and `activity` by owner id, `sessions` by Session id, and `outbox` and `sent` by zero-padded `seq`.
+ * A table added later loads empty from an existing file, so `activity` needs no version change.
+ */
+export const wechatDomain = defineDomain({
+  name: 'wechat',
+  version: 1,
+  tables: wechatTables(),
 })

@@ -14,7 +14,6 @@ import type { Config } from './index.ts'
 import { STOP_NOTICE_TIMEOUT_MS, type AccountLink } from './link.ts'
 import type { WechatAccount } from './login.ts'
 import type { ActivityRecord, SentKind, wechatDomain, WindowRecord } from './storage.ts'
-import { RESTART_CUT_REPLY } from './owner-replies.ts'
 
 /** Sent texts kept for reading back quotes, by count and by age. */
 const SENT_KEEP = 200
@@ -52,6 +51,8 @@ export function windowKey(account: WechatAccount): string {
 
 /** What {@link ReplyWindow} needs of the channel. */
 export interface ReplyWindowDeps {
+  /** Log prefix naming the channel that owns this instance, such as `wechat`. */
+  readonly label: string
   readonly link: AccountLink
   readonly config: Pick<Config, 'contextTtlMs' | 'repliesPerToken'>
   readonly logger: Context['logger']
@@ -168,14 +169,14 @@ export class ReplyWindow {
         await this.putWindow(domain, target.key, { ...target.window, exhausted: true })
         // Size and slot count tell a too-long message from a used-up window, which iLink reports alike.
         const size = typeof text === 'string' ? `${Array.from(text).length} chars, ${Buffer.byteLength(text, 'utf8')} bytes` : label
-        logger.info(`wechat: WeChat rejected a send (ret -2) of ${size}, after ${target.window.used}/${config.repliesPerToken} sends with this token; the reply window stays closed until the owner writes again`)
+        logger.info(`${this.deps.label}: WeChat rejected a send (ret -2) of ${size}, after ${target.window.used}/${config.repliesPerToken} sends with this token; the reply window stays closed until the owner writes again`)
         return 'rejected by WeChat (ret -2)'
       }
       if (isStaleTokenError(error)) {
         link.markStale(target.account)
         return 'bot token is stale'
       }
-      logger.warn(`wechat: send failed: ${redact(errorText(error), target.account)}`)
+      logger.warn(`${this.deps.label}: send failed: ${redact(errorText(error), target.account)}`)
       link.noteError('send', error, target.account)
       return 'send failed'
     }
@@ -184,7 +185,7 @@ export class ReplyWindow {
     link.recover('send')
     await this.recordActivity(domain, target.account.ownerUserId, { sentAt: Date.now(), sent: kind })
     if (typeof text === 'string') await this.rememberSent(domain, text, startedAt)
-    logger.info(`wechat: sent ${label} (${used}/${config.repliesPerToken} of this window)`)
+    logger.info(`${this.deps.label}: sent ${label} (${used}/${config.repliesPerToken} of this window)`)
     return 'sent'
   }
 
@@ -212,7 +213,7 @@ export class ReplyWindow {
       const distance = at < row.sentAt ? row.sentAt - at : at > row.doneAt ? at - row.doneAt : 0
       if (distance <= QUOTE_MATCH_MS && (best === undefined || distance < best.distance)) best = { text: row.text, distance }
     }
-    if (best !== undefined) this.deps.logger.info('wechat: read back the text of a quoted bot message')
+    if (best !== undefined) this.deps.logger.info(`${this.deps.label}: read back the text of a quoted bot message`)
     return best?.text
   }
 
@@ -243,8 +244,9 @@ export class ReplyWindow {
    * have closed, so it sends straight through the last known window and records nothing; a stale
    * count only makes a later send meet `ret -2`, which already queues the text.
    * @param running - the chat Sessions whose turn the restart cuts, for the log.
+   * @param text - what the bound user reads.
    */
-  async sendRestartNotice(running: readonly string[]): Promise<void> {
+  async sendRestartNotice(running: readonly string[], text: string): Promise<void> {
     const { link, config, logger } = this.deps
     const account = link.account
     const cached = this.lastWindow
@@ -252,13 +254,13 @@ export class ReplyWindow {
       && cached.key === windowKey(account)
       && !cached.window.exhausted && cached.window.used < config.repliesPerToken
       && Date.now() - cached.window.receivedAt <= config.contextTtlMs
-    logger.info(`wechat: stopping during a chat turn (${running.join(', ')}); ${usable ? 'telling the owner' : 'no open window to tell the owner'}`)
+    logger.info(`${this.deps.label}: stopping during a chat turn (${running.join(', ')}); ${usable ? 'telling the owner' : 'no open window to tell the owner'}`)
     if (!usable) return
     try {
-      const item = { type: ItemType.TEXT, text_item: { text: RESTART_CUT_REPLY } }
+      const item = { type: ItemType.TEXT, text_item: { text } }
       await link.client(account, STOP_NOTICE_TIMEOUT_MS).sendItem(account.ownerUserId, item, cached.window.token)
     } catch (error: unknown) {
-      logger.warn(`wechat: could not tell the owner about the restart: ${errorText(error)}`)
+      logger.warn(`${this.deps.label}: could not tell the owner about the restart: ${errorText(error)}`)
     }
   }
 }

@@ -39,6 +39,8 @@ export type HoldResult =
 
 /** What {@link Outbox} needs of the channel. */
 export interface OutboxDeps {
+  /** Log prefix naming the channel that owns this instance, such as `wechat`. */
+  readonly label: string
   /** The storage domain, once open. */
   readonly ready: Promise<Domain<typeof wechatDomain>>
   readonly link: AccountLink
@@ -99,7 +101,7 @@ export class Outbox {
       if (this.holdsBack(domain, kind, options.urgent === true)) {
         for (const part of parts) await this.enqueue(domain, part, 'owner asleep', true)
         const events = options.events === undefined || options.events.length === 0 ? '' : `, events ${options.events.join(' ')}`
-        this.deps.logger.info(`wechat: held ${parts.length} ${kind} message(s) while the owner sleeps${events}; ${this.heldCount()} held`)
+        this.deps.logger.info(`${this.deps.label}: held ${parts.length} ${kind} message(s) while the owner sleeps${events}; ${this.heldCount()} held`)
         return { parts: parts.length, sent: 0, queued: parts.map(() => 'owner asleep'), held: true }
       }
       let sent = 0
@@ -177,7 +179,7 @@ export class Outbox {
       for (const part of parts) await this.enqueue(domain, part, 'the agent asked to defer it', true, until)
       this.armHold()
       const when = until === undefined ? 'until the owner wakes' : `until ${new Date(until).toISOString()}`
-      this.deps.logger.info(`wechat: held ${parts.length} message(s) the agent asked to defer, ${when}`)
+      this.deps.logger.info(`${this.deps.label}: held ${parts.length} message(s) the agent asked to defer, ${when}`)
       return { held: parts.length, ...until === undefined ? {} : { until }, wakes }
     })
   }
@@ -204,7 +206,7 @@ export class Outbox {
         kept += 1
         await domain.table('outbox').put(seqKey(row.seq), { seq: row.seq, text: row.text, queuedAt: row.queuedAt })
       }
-      this.deps.logger.info(`wechat: ${why}; ${held} held text(s): ${sent} sent, ${kept} left for the next reply window`)
+      this.deps.logger.info(`${this.deps.label}: ${why}; ${held} held text(s): ${sent} sent, ${kept} left for the next reply window`)
       this.armHold()
       return sent
     })
@@ -249,7 +251,7 @@ export class Outbox {
         kept += 1
         await domain.table('outbox').put(seqKey(row.seq), { seq: row.seq, text: row.text, queuedAt: row.queuedAt })
       }
-      this.deps.logger.info(`wechat: ${due.length} deferred text(s) came due: ${sent} sent, ${kept} left for the next reply window`)
+      this.deps.logger.info(`${this.deps.label}: ${due.length} deferred text(s) came due: ${sent} sent, ${kept} left for the next reply window`)
       this.armHold()
       return sent
     })
@@ -263,11 +265,11 @@ export class Outbox {
     const rows = this.rows()
     const victims = rows.slice(0, Math.max(0, rows.length - this.deps.config.outboxLimit + 1))
     for (const row of victims) await outbox.delete(seqKey(row.seq))
-    if (victims.length > 0) this.deps.logger.warn(`wechat: outbox full; dropped the ${victims.length} oldest text(s)`)
+    if (victims.length > 0) this.deps.logger.warn(`${this.deps.label}: outbox full; dropped the ${victims.length} oldest text(s)`)
     const seq = (rows.at(-1)?.seq ?? 0) + 1
     const held = { ...deferred ? { deferred } : {}, ...releaseAt === undefined ? {} : { releaseAt } }
     await outbox.put(seqKey(seq), { seq, text, queuedAt: Date.now(), ...held })
-    this.deps.logger.info(`wechat: queued ${text.length} chars (${reason}); ${outbox.size} waiting`)
+    this.deps.logger.info(`${this.deps.label}: queued ${text.length} chars (${reason}); ${outbox.size} waiting`)
   }
 
   /**
@@ -289,7 +291,7 @@ export class Outbox {
       const digest = buildDigest(rows, config.maxMessageChars, config.chat.timeZone)
       if (await window.transmit(domain, target, digest.text, 'digest') !== 'sent') return sent
       for (const row of rows.slice(0, digest.count)) await domain.table('outbox').delete(seqKey(row.seq))
-      logger.info(`wechat: delivered ${digest.count} queued text(s) as one digest`)
+      logger.info(`${this.deps.label}: delivered ${digest.count} queued text(s) as one digest`)
       sent += digest.count
       rows = rows.slice(digest.count)
     }
