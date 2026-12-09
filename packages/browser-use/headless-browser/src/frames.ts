@@ -15,24 +15,33 @@ export interface EmbeddedFrame {
   readonly ref: FrameRef
 }
 
+/** How many embedded pages deep a selector, a read, or an element tree looks, as a point is followed. */
+const MAX_FRAME_DEPTH = 3
+
 /**
- * The http(s) pages embedded in a page's main frame, with their box on screen;
- * a frame that detached while it was listed is left out.
+ * The http(s) pages a page embeds, down to {@link MAX_FRAME_DEPTH} levels, with their box on screen; a frame that
+ * detached while it was listed is left out. Garmin's legacy iCIMS shows its EEO disclosures in a garmin.icims.com
+ * page inside the careers-garmin.icims.com application page, so a selector for those selects matched nothing when
+ * only the main frame's own children were asked.
  * @param page - the tab's page.
- * @returns each child frame with an address and a box, in document order.
+ * @returns each embedded frame with an address and a box, in document order, a frame before the pages inside it.
  */
 export async function childFrames(page: Page): Promise<EmbeddedFrame[]> {
   const found: EmbeddedFrame[] = []
-  for (const frame of page.mainFrame().childFrames()) {
-    const url = frame.url()
-    if (!/^https?:/iu.test(url)) continue
-    try {
-      const box = await (await frame.frameElement()).boundingBox()
-      if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
-    } catch (error: unknown) {
-      void firstLine(error)
+  const visit = async (parent: Frame, depth: number): Promise<void> => {
+    for (const frame of parent.childFrames()) {
+      const url = frame.url()
+      if (!/^https?:/iu.test(url)) continue
+      try {
+        const box = await (await frame.frameElement()).boundingBox()
+        if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
+      } catch (error: unknown) {
+        void firstLine(error)
+      }
+      if (depth < MAX_FRAME_DEPTH) await visit(frame, depth + 1)
     }
   }
+  await visit(page.mainFrame(), 1)
   return found
 }
 
