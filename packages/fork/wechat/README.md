@@ -96,6 +96,8 @@ With [`@deepseek-ai/dsh-presence`](../presence/README.md) mounted, a reply of th
 
 The Settings route `/api/wechat` (registered whenever the Host has the connection service, so under its sign-in) answers and accepts nothing that holds a bot token or a message text: ids are masked, and times, counts, and codes stand in for everything else. The page itself, the section `wechat` (order 52, eight languages like the other `fork` sections), is the browser-only package [`@deepseek-ai/dsh-wechat-settings`](../wechat-settings/README.md), which keeps this package free of a browser face and of a dependency on it; the page imports this package's wire types from the `./view` subpath (`src/view.ts`).
 
+The package also exports the iLink building blocks of a channel over one bot account, for [`@deepseek-ai/dsh-wechat-guest`](../wechat-guest/README.md), the family WeChat channel: `AccountLink`, `LongPoll`, `ReplyWindow`, `Outbox`, `TypingIndicator`, `ChatTurns`, `WechatSettings`, `IlinkClient`, `inboundText`, `downloadMedia`, `mediaSpec`, and `wechatTables()` (the tables of a channel's storage domain). Each takes a log label, and the account link, the Settings route, and the restart notice take their bind hint, path, and text, so a second channel logs, binds, and speaks as itself.
+
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-wechat) is the exhaustive source for every accepted field.
 
 -----

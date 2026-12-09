@@ -18669,6 +18669,9 @@ importers:
       '@deepseek-ai/dsh-wechat':
         specifier: workspace:*
         version: link:../wechat
+      '@deepseek-ai/dsh-wechat-guest':
+        specifier: workspace:*
+        version: link:../wechat-guest
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

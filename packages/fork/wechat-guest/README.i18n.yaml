@@ -1,0 +1,52 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/fork/wechat-guest/README.md
+/:
+  en: 3224dfe6bc1e4c02
+  zh: e1669740952eddb7
+/deepseek-ai-dsh-wechat-guest:
+  en: 6e7d8ebaf2bc2695
+  zh: 43a173343dc51f2c
+/deepseek-ai-dsh-wechat-guest/summary:
+  en: da5663dd43d66786
+  zh: 914179eedb33a064
+/deepseek-ai-dsh-wechat-guest/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 5ea16c73684ce99f
+/deepseek-ai-dsh-wechat-guest/use-this-package:
+  en: 7f54aaf14941043d
+  zh: 3b8d9b48266bf868
+/deepseek-ai-dsh-wechat-guest/use-this-package/when-to-choose-it:
+  en: 903625205ae965fd
+  zh: 01d1626f96442bb5
+/deepseek-ai-dsh-wechat-guest/use-this-package/minimal-configuration:
+  en: 20356d622222549f
+  zh: 8125ead4ef6d9cd4
+/deepseek-ai-dsh-wechat-guest/understand-the-implementation:
+  en: 022e94dc259134af
+  zh: b3b9a9e7257b12e2
+/deepseek-ai-dsh-wechat-guest/further-exploration:
+  en: e6c511efc8da93fe
+  zh: de42be4d0a0d9644
+/deepseek-ai-dsh-wechat-guest/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-wechat-guest/model-experience/chat-session:
+  en: a19f429aab1a23b3
+  zh: 55b1ba7f2ba3363e
+/deepseek-ai-dsh-wechat-guest/model-experience/chat-session/what-the-model-sees:
+  en: 3967572567663079
+  zh: 7d8757ebfe838151
+/deepseek-ai-dsh-wechat-guest/model-experience/chat-session/token-effect:
+  en: c335bc4046da222d
+  zh: 745e054be68ae8ea
+/deepseek-ai-dsh-wechat-guest/model-experience/chat-session/kv-cache-effect:
+  en: c7b8d7d73ca7f4be
+  zh: 69be252ebabe8d66
+/deepseek-ai-dsh-wechat-guest/known-limitations-and-deferred-work:
+  en: 41858c2e5d39f79d
+  zh: 11482baac4e3e0dc
+/deepseek-ai-dsh-wechat-guest/known-limitations-and-deferred-work/dev-note:
+  en: 4898ca30a4e5dfe1
+  zh: 8896afa1dc78ff2a

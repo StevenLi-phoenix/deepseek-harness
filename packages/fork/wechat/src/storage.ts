@@ -1,6 +1,6 @@
 /** Durable channel state: long-poll cursors, reply windows, chat Sessions, undelivered texts, and chat activity. */
 import { z } from 'zod'
-import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable, type DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 
 const cursorSchema = z.object({
   /** `get_updates_buf` of the last answer, sent back on the next long-poll. */
@@ -81,13 +81,24 @@ export type ActivityRecord = z.infer<typeof activitySchema>
 /** One text the bot sent, kept so a quote of it can be read back. */
 export type SentRecord = z.infer<typeof sentSchema>
 
+/** The table definitions of an iLink channel's storage domain, by table name. */
+export type WechatTables = {
+  cursors: DomainTableSpec<string, CursorRecord>
+  windows: DomainTableSpec<string, WindowRecord>
+  chats: DomainTableSpec<string, ChatRecord>
+  sessions: DomainTableSpec<string, SessionRecord>
+  outbox: DomainTableSpec<string, OutboxRecord>
+  activity: DomainTableSpec<string, ActivityRecord>
+  sent: DomainTableSpec<string, SentRecord>
+}
+
 /**
  * Tables of an iLink channel's storage domain. Another channel over its own bot account
  * (`@deepseek-ai/dsh-wechat-guest`) defines its own domain with these tables, so the account link, long-poll, reply
  * window, and outbox work on either.
  * @returns fresh table definitions.
  */
-export function wechatTables() {
+export function wechatTables(): WechatTables {
   return {
     cursors: domainTable<string, CursorRecord>(cursorSchema),
     windows: domainTable<string, WindowRecord>(windowSchema),

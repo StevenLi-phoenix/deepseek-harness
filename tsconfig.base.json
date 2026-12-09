@@ -564,6 +564,7 @@
       "@deepseek-ai/dsh-turn-taint/origin": ["./packages/fork/turn-taint/src/origin.ts"],
       "@deepseek-ai/dsh-turn-taint/turn-queue": ["./packages/fork/turn-taint/src/turn-queue.ts"],
       "@deepseek-ai/dsh-wechat/view": ["./packages/fork/wechat/src/view.ts"],
+      "@deepseek-ai/dsh-wechat-guest/view": ["./packages/fork/wechat-guest/src/view.ts"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],
       "@deepseek-ai/dsh-acp-app": ["./packages/bundle/acp-app/src"],

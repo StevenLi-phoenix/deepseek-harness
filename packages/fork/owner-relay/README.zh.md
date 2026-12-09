@@ -57,7 +57,7 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 | 每条文本都恰好是 `NO_REPLY` | 什么也不发 |
 | `completed` 且有文本 | 这一轮的各段文本 |
 | `completed` 但没有文本 | 什么也不发 |
-| 其他任何结束方式（`error`、因其他原因的 `aborted`、`max-tokens`、`interrupted`） | 有文本就先放文本，然后是 `⚠️ 本轮未完成（<kind>）`；`error` 还在下面加 `原因：<code>: <message>` |
+| 其他任何结束方式（`error`、因其他原因的 `aborted`、`max-tokens`、`interrupted`） | 有文本就先放文本，然后是 `⚠️ 本轮未完成（<kind>）`；`error` 还在下面加 `原因：<code>: <message>`；警告行以导出的 `UNFINISHED_WARNING` 开头，`wechat-guest` 这样的频道靠它找到这行，换成给自己读者的说法 |
 
 ### 服务
 

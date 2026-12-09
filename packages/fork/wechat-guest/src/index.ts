@@ -21,7 +21,10 @@ import z from '@deepseek-ai/schemastery'
 import { GuestChats } from './chat.ts'
 import { GuestMessages } from './inbound.ts'
 import { wechatGuestDomain } from './storage.ts'
+import { WECHAT_GUEST_PATH } from './view.ts'
 import { RESTART_CUT_REPLY, UNFINISHED_REPLY, WECHAT_GUEST_RELAY_CHANNEL } from './texts.ts'
+
+export { WECHAT_GUEST_PATH, WECHAT_GUEST_ROUTE } from './view.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -29,9 +32,6 @@ declare module '@deepseek-ai/cordis' {
     wechatGuest: WechatGuestChannel
   }
 }
-
-/** Absolute Host registration path of the Settings route. */
-export const WECHAT_GUEST_PATH = '/api/wechat-guest'
 
 /** Log prefix of every line this channel and its building blocks write. */
 const LABEL = 'wechat-guest'

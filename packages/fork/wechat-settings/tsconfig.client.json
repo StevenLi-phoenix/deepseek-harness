@@ -36,6 +36,9 @@
       "path": "../wechat"
     },
     {
+      "path": "../wechat-guest"
+    },
+    {
       "path": "../settings-kit"
     }
   ]

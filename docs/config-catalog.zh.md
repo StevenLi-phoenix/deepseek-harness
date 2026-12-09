@@ -4586,7 +4586,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:26`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:27`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -8414,7 +8414,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:104`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:116`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -8502,6 +8502,61 @@ export interface ChatConfig {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-wechat -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-wechat-guest -->
+<a id="deepseek-aidsh-wechat-guest"></a>
+
+## `@deepseek-ai/dsh-wechat-guest`
+
+- `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
+- `source`: [`packages/fork/wechat-guest/src/index.ts:57`](../packages/fork/wechat-guest/src/index.ts)
+
+```ts config-catalog
+/** Channel configuration. */
+export interface Config {
+  /** Account file the Settings page's login writes; defaults to `<DSH_HOME>/wechat-guest/account.json`. */
+  accountFile?: string
+  /** Chat Session settings. */
+  chat: ChatConfig
+  /** Code points per WeChat message; longer texts are split. */
+  maxMessageChars: number
+  /** Messages one text may be split into; the last is cut beyond that. */
+  maxReplyParts: number
+  /** Messages the bot may send per message of the guest. */
+  repliesPerToken: number
+  /** How long a message of the guest keeps its reply window open, in milliseconds. */
+  contextTtlMs: number
+  /** Undelivered texts kept for the next window; the oldest are dropped first. */
+  outboxLimit: number
+  /** Account file re-check period while no usable account exists, in milliseconds. */
+  accountPollMs: number
+  /** Long-poll deadline until the server suggests another, in milliseconds. */
+  longPollTimeoutMs: number
+  /** Deadline of one send, in milliseconds. */
+  requestTimeoutMs: number
+  /** WeChat CDN base for picture downloads; a server-provided `full_url` must share its origin. */
+  cdnBaseUrl: string
+  /** Largest picture downloaded, in bytes. */
+  maxMediaBytes: number
+  /** Deadline of one picture download, in milliseconds. */
+  mediaTimeoutMs: number
+}
+
+/** How the guest chat Session is created. */
+export interface ChatConfig {
+  /** Absolute directory the chat Sessions work in; created before every forwarded message. Nothing is written to it. */
+  workspacePath: string
+  /** Agent preset of a new chat Session; the bundle defines `wechat-guest`, which reaches nothing of the owner's. */
+  agentPreset: string
+  /** Permission preset applied when a chat Session is created. */
+  permissionPreset: string
+  /** Session title. */
+  title: string
+  /** IANA time zone of the guest, sent with every prompt and shown in digests and on the Settings page. */
+  timeZone: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-wechat-guest -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-wecom -->
 <a id="deepseek-aidsh-wecom"></a>

@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-wechat-settings",
-  "description": "WeChat and quiet-hours (勿扰) settings sections: bind the owner's WeChat bot by QR code, see the channel's health, unbind, and control when the owner counts as asleep (browser half; the Host routes are served by @deepseek-ai/dsh-wechat and @deepseek-ai/dsh-presence)",
+  "description": "WeChat, quiet-hours (勿扰), and family WeChat (家人微信) settings sections: bind the owner's or a family member's WeChat bot by QR code, see each channel's health, unbind, and control when the owner counts as asleep (browser half; the Host routes are served by @deepseek-ai/dsh-wechat, @deepseek-ai/dsh-presence, and @deepseek-ai/dsh-wechat-guest)",
   "version": "0.2.3-alpha.4",
   "publishConfig": {
     "access": "public"
@@ -56,7 +56,8 @@
     "react-dom": "^19.3.1",
     "@deepseek-ai/dsh-settings-kit": "workspace:*",
     "@deepseek-ai/dsh-wechat": "workspace:*",
-    "@deepseek-ai/dsh-presence": "workspace:*"
+    "@deepseek-ai/dsh-presence": "workspace:*",
+    "@deepseek-ai/dsh-wechat-guest": "workspace:*"
   },
   "files": [
     "locale/*.json",

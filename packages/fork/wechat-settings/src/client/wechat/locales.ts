@@ -110,6 +110,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The WeChat section's copy. */
     'wechat': WechatKey
+    /** The family WeChat section's copy: the same keys, worded for a family member's bot (`guest-locales.ts`). */
+    'wechat-guest': WechatKey
   }
 }
 

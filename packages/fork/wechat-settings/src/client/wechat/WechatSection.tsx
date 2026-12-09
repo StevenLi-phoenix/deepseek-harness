@@ -41,8 +41,8 @@ export interface WechatInjected {
   unbind: () => void
 }
 
-/** Props delivered by the settings shell. */
-export type WechatProps = PropsRuntime<'settings.section'> & InjectFace<WechatInjected> & PropsLocale<'wechat'>
+/** Props delivered by the settings shell; the family WeChat section renders the same component with its own dictionaries. */
+export type WechatProps = PropsRuntime<'settings.section'> & InjectFace<WechatInjected> & (PropsLocale<'wechat'> | PropsLocale<'wechat-guest'>)
 
 type Actions = Omit<WechatInjected, 'hooks' | 'refresh'>
 

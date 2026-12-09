@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/wechat-settings/README.md
 /:
-  en: 7ceeec95aa853589
-  zh: a33e41c2635a0abf
+  en: 8193025d21242919
+  zh: faae9b5c56c48007
 /deepseek-ai-dsh-wechat-settings:
   en: 011c22440dee4cf9
   zh: 14df21b867c2f37e
 /deepseek-ai-dsh-wechat-settings/summary:
-  en: 088e8fbfa5fd4a22
-  zh: 9bd627c25a883cca
+  en: d4559135f9b74504
+  zh: e14e3349252160e8
 /deepseek-ai-dsh-wechat-settings/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
 /deepseek-ai-dsh-wechat-settings/use-this-package:
-  en: eacaa901c0be694f
-  zh: 2ad735274eefa7ac
+  en: c3b749a1a6ad7fc2
+  zh: c84513760e143ce7
 /deepseek-ai-dsh-wechat-settings/understand-the-implementation:
-  en: f6be062732db354a
-  zh: afe917333ae6732f
+  en: e03877282076ccc2
+  zh: 5d4d2ac4fcb4d16a
 /deepseek-ai-dsh-wechat-settings/further-exploration:
   en: 4700635c33c3ba2b
   zh: 8bb6e6f4fc11413f
