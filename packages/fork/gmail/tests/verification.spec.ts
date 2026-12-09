@@ -65,10 +65,28 @@ describe('Gmail verification mail', () => {
       message('receipt', 'Thank you for applying', { beforeMs: 3000, sender: 'jobs@icims.com', body: simplePart('We received your application.') }),
     ])
     expect(await h.run()).toEqual({ more: false, mails: [
-      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10', links: ['https://koch.avature.net/en_US/careers/Login/password/t10'] },
-      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null, links: [] },
-      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null, links: [] },
+      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10', links: ['https://koch.avature.net/en_US/careers/Login/password/t10'], text: null },
+      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null, links: [] , text: null },
+      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null, links: [] , text: null },
     ] })
+  })
+
+  it('gives Gmail\'s snippet of a message no code or link was read from, and none when one was', async () => {
+    // Bombardier's SuccessFactors one-time password mail: its code follows "set your password:", which no code rule reads.
+    const body = 'One-Time Password for External Candidate Account Creation\n\n| Hello, The system has identified you as a new account! '
+      + 'Please use the below to set your password: 847402 Regards, Talent Acquisition |'
+    const snippet = 'Hello, The system has identified you as a new account! Please use the below to set your password: 847402 Regards'
+    const h = fixture([
+      { ...message('otp', 'One-Time Password for External Candidate Account Creation', { body: simplePart(body) }), snippet },
+      { ...message('coded', 'Your verification code', { beforeMs: 2000, body: simplePart('Your verification code is 112233.') }), snippet: 'Your verification code is 112233.' },
+      { ...message('empty', 'Thank you for applying', { beforeMs: 3000, body: simplePart('We received it.') }), snippet: '' },
+    ])
+    const { mails } = await h.run()
+    expect(mails.map(({ code, text }) => ({ code, text }))).toEqual([
+      { code: null, text: snippet }, { code: '112233', text: null }, { code: null, text: null },
+    ])
+    expect((await fixture([{ ...message('amp', 'Account', { body: simplePart('Hi') }), snippet: 'use&#39;s code &amp; 9 &lt;x&gt;' }]).run()).mails[0]?.text)
+      .toBe('use\'s code & 9 <x>')
   })
 
   it('leaves out sent and draft messages and those outside the window, and says when Gmail held more', async () => {

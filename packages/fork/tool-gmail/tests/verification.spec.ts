@@ -12,7 +12,7 @@ const contexts: Context[] = []
 const NOW = 1_700_000_001_000
 const JOB_ADDRESS = 'cv@jobs.example.org'
 const mail = (code: string | null, link: string | null, from: string, secondsAgo: number, spam = false): VerificationMail => ({
-  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link, links: link === null ? [] : [link],
+  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link, links: link === null ? [] : [link], text: null,
 })
 const ARGS = { account: 'work' }
 const SESSION = openTurn([], [], 'job-session')
@@ -173,7 +173,7 @@ describe('verification-only mode', () => {
     }
     expect(reply.value).toEqual(expected)
     expect(h.gmail.verificationMail).toHaveBeenCalledWith('work', { recipient: JOB_ADDRESS, after: NOW - 600_000, before: NOW, signal })
-    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code %d message(s) in %d min, %d with a code, %d with a link 1 10 1 0'])
+    expect(h.logs).toEqual(['tool-gmail: gmail_verification_code %d message(s) in %d min, %d with a code, %d with a link, %d with text only 1 10 1 0 0'])
     expect(JSON.stringify(reply.content)).toContain('482913')
   })
 
@@ -194,6 +194,15 @@ describe('verification-only mode', () => {
     expect(two.mails[0]).toMatchObject({ other_links: ['https://a.example/sign-in'] })
     expect(value.more).toBe(true)
     expect(value.hint).toContain('matches the site you are on')
+  })
+
+  it('shows the snippet of a message no code or link was read from, so the worker reads its one-time password', async () => {
+    const h = await mount()
+    const text = 'Hello, The system has identified you as a new account! Please use the below to set your password: 847402 Regards'
+    h.gmail.verificationMail.mockResolvedValue({ mails: [{ ...mail(null, null, 'btalent@bombardier.example', 30), text }], more: false })
+    const value = (await h.invoke(ARGS)).value as { mails: Array<Record<string, unknown>> }
+    expect(value.mails[0]).toMatchObject({ code: null, link: null, text })
+    expect(h.logs.at(-1)).toMatch(/ 1 30 0 0 1$/u)
   })
 
   it('says plainly when no mail arrived and suggests the page\'s resend', async () => {
