@@ -12,7 +12,7 @@ const contexts: Context[] = []
 const NOW = 1_700_000_001_000
 const JOB_ADDRESS = 'cv@jobs.example.org'
 const mail = (code: string | null, link: string | null, from: string, secondsAgo: number, spam = false): VerificationMail => ({
-  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link, links: link === null ? [] : [link], text: null,
+  from, subject: `Subject from ${from}`, receivedAt: NOW - secondsAgo * 1000, spam, code, link, links: link === null ? [] : [link], text: null, plainLinks: [],
 })
 const ARGS = { account: 'work' }
 const SESSION = openTurn([], [], 'job-session')
@@ -202,6 +202,10 @@ describe('verification-only mode', () => {
     h.gmail.verificationMail.mockResolvedValue({ mails: [{ ...mail(null, null, 'btalent@bombardier.example', 30), text }], more: false })
     const value = (await h.invoke(ARGS)).value as { mails: Array<Record<string, unknown>> }
     expect(value.mails[0]).toMatchObject({ code: null, link: null, text })
+    expect(value.mails[0]).not.toHaveProperty('plain_links')
+    const plainLinks = ['https://tracking.ats.example/f/a/S8Gb9N']
+    h.gmail.verificationMail.mockResolvedValue({ mails: [{ ...mail(null, null, 'ebscoind@talent.icims.example', 30), text, plainLinks }], more: false })
+    expect(((await h.invoke(ARGS)).value as { mails: Array<Record<string, unknown>> }).mails[0]).toMatchObject({ plain_links: plainLinks })
     expect(h.logs.at(-1)).toMatch(/ 1 30 0 0 1$/u)
   })
 
