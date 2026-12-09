@@ -1,5 +1,5 @@
 {
   "app": { "id": 5434427, "privateKey": "github-app.private-key.pem" },
   "default": "owner",
-  "bot": ["game-design-projects/final-project"]
+  "bot": ["game-design-projects/donjon"]
 }
