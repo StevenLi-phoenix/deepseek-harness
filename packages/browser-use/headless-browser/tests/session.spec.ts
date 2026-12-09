@@ -1677,7 +1677,7 @@ describe('typing into a spin-button segment', () => {
     })
     await session.fill({ selector: '#year' }, '2023', 't1', { enter: true })
     expect(page.focused).toEqual([year])
-    expect(steps).toEqual(['ControlOrMeta+A', 'Backspace', '2', '0', '2', '3', 'Tab', 'read'])
+    expect(steps).toEqual(['read', '2', '0', '2', '3', 'Tab', 'read'])
     expect(page.typed).toEqual([])
     expect(page.filled.has(year)).toBe(false)
     await session.close()
@@ -1792,7 +1792,7 @@ describe('typing into a spin-button segment', () => {
       if (key === '3') { year.setAttribute('aria-valuetext', '2023'); (year as HTMLInputElement).blur() }
     })
     await session.fill({ selector: '#year' }, '2023')
-    expect(keys).toEqual(['ControlOrMeta+A', 'Backspace', '2', '0', '2', '3'])
+    expect(keys).toEqual(['2', '0', '2', '3'])
     await session.close()
   })
 
@@ -1843,7 +1843,7 @@ describe('typing into a spin-button segment', () => {
       page.address = 'https://example.wd1.myworkdayjobs.com/other'
     })
     await expect(session.fill({ selector: '#year' }, '2023')).rejects.toThrow(/#year: the page changed while editing this field/u)
-    expect(keys).toEqual(['ControlOrMeta+A'])
+    expect(keys).toEqual(['2'])
     await session.close()
   })
 })

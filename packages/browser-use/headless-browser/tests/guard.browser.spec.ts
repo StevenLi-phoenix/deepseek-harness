@@ -411,6 +411,34 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(await (await app.browser.page()).locator('#display').textContent()).toBe('2023')
   }, 120_000)
 
+  it('types month then year into a Workday date whose empty year hands focus back to the month on Backspace', async () => {
+    // Live Centier Bank Workday My Experience, 2026-12-09: "01" into From's month moved focus on to the empty year, and
+    // the year's "2026" failed with "lost focus before all date digits were typed": the Backspace that clears a segment
+    // first, pressed in an empty one, moves focus back a segment.
+    const app = await boot()
+    await load(app, [
+      '<div data-automation-id="dateInputWrapper" style="margin:40px">',
+      '<input id="month" role="spinbutton" aria-label="Month" aria-valuetext="MM" style="width:30px">',
+      '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY" style="width:50px"></div>',
+      '<script>',
+      'const segs = [[document.getElementById("month"), 2], [document.getElementById("year"), 4]];',
+      'segs.forEach(([s, n], i) => s.addEventListener("keydown", e => {',
+      '  if (/^[0-9]$/.test(e.key)) { e.preventDefault(); s.value = (s.value + e.key).slice(-n); s.setAttribute("aria-valuetext", s.value);',
+      '    if (s.value.length === n && segs[i + 1]) segs[i + 1][0].focus() }',
+      '  else if (e.key === "Backspace") { e.preventDefault(); const empty = !s.value; s.value = ""; s.setAttribute("aria-valuetext", n === 2 ? "MM" : "YYYY");',
+      '    if (empty && segs[i - 1]) segs[i - 1][0].focus() }',
+      '}));',
+      '</script>',
+    ].join(''))
+    await app.browser.fill({ selector: '#month' }, '01')
+    await app.browser.fill({ selector: '#year' }, '2026')
+    const page = await app.browser.page()
+    expect(await page.locator('#month').getAttribute('aria-valuetext')).toBe('01')
+    expect(await page.locator('#year').getAttribute('aria-valuetext')).toBe('2026')
+    await app.browser.fill({ selector: '#year' }, '2025')
+    expect(await page.locator('#year').getAttribute('aria-valuetext')).toBe('2025')
+  }, 120_000)
+
   it('types a code one character per box into a Greenhouse-style row of one-character boxes', async () => {
     const app = await boot()
     await load(app, [

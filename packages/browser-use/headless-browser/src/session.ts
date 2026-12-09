@@ -2645,8 +2645,10 @@ export class HeadlessBrowserSession {
         // them in a display on top: a click lands on the display and a written value leaves
         // it at "YYYY", so focus the field and send keystrokes.
         await element.focus()
-        await page.keyboard.press('ControlOrMeta+A')
-        await page.keyboard.press('Backspace')
+        if (await element.evaluate(segmentHoldsDigits)) {
+          await page.keyboard.press('ControlOrMeta+A')
+          await page.keyboard.press('Backspace')
+        }
         await page.keyboard.type(text)
         this.#log.info('headless-browser: typed %d keystroke(s) into spin button %s', text.length, resolution.ref)
       } else if (hand !== undefined && await element.evaluate(acceptsTyping)) {
@@ -2681,7 +2683,10 @@ export class HeadlessBrowserSession {
     try {
       const pageUrl = page.url()
       await pinned.focus()
-      for (const key of ['ControlOrMeta+A', 'Backspace', ...Array.from(text)]) {
+      // An empty segment is typed into as it is: Workday hands focus back a segment on a Backspace in an empty one, and
+      // the year typed after the month auto-advanced to it was refused for lost focus.
+      const clear = await pinned.evaluate(segmentHoldsDigits) ? ['ControlOrMeta+A', 'Backspace'] : []
+      for (const key of [...clear, ...Array.from(text)]) {
         this.#assertFieldPage(page, pageUrl, resolution)
         if (!await pinned.evaluate(hasFieldFocus)) throw new Error(`${resolution.ref} lost focus before all date digits were typed`)
         await page.keyboard.press(key)
@@ -4475,6 +4480,17 @@ function isDateMenu(field: Element): boolean {
   return (field.getAttribute('role') === 'combobox' || field.matches('button[aria-haspopup="listbox"]'))
     && !field.matches('button:not([type="button"])')
     && (/^(?:month|year)$/iu.test(name.trim()) || field.closest('[data-automation-id="dateInputWrapper"]') !== null)
+}
+
+/**
+ * Whether a date segment shows digits to clear before typing; its placeholder ("YYYY", "MM") is none.
+ * Playwright serialises this function.
+ * @param field - a spin-button segment.
+ * @returns true when the segment's accessible value or own value holds a digit.
+ */
+function segmentHoldsDigits(field: Element): boolean {
+  const value = field.getAttribute('aria-valuetext') ?? (field instanceof HTMLInputElement ? field.value : '')
+  return /[0-9]/u.test(value)
 }
 
 function hasFieldFocus(field: Element): boolean {
