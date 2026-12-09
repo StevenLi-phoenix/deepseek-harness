@@ -145,7 +145,10 @@ export class WechatGuestChannel extends Service {
 
   private readonly ready: Promise<Domain<typeof wechatGuestDomain>>
   private readonly abort = new AbortController()
-  private readonly background = new BackgroundWork((error: unknown) => { this.ctx.logger.warn(`${LABEL}: background work failed: ${errorText(error)}`) })
+  private readonly background = new BackgroundWork(
+    /* v8 ignore next -- the only tracked work is AccountLink's online notice, which logs its own failure and never rejects. */
+    (error: unknown) => { this.ctx.logger.warn(`${LABEL}: background work failed: ${errorText(error)}`) },
+  )
   private domain: Domain<typeof wechatGuestDomain> | undefined
   private loop: Promise<void> | undefined
   private stopping = false
