@@ -2633,9 +2633,12 @@ export class HeadlessBrowserSession {
         this.#activeGuard().anchor(page.url())
         return { url: page.url(), target }
       }
-      const slots = Array.from(text).length > 1 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
+      const length = Array.from(text).length
+      const slots = length > 0 ? await element.evaluate(codeSlots, -1) : { count: 0, value: '' }
       const hand = await this.#handFor(tabId)
-      if (slots.count > 1) {
+      // One character into one box of a code row goes in without the Backspace that clears a field first: an empty
+      // Oracle box hands focus back a box on Backspace, and the digit meant for the sixth box overwrote the fifth.
+      if (slots.count > 1 || (slots.count === 1 && length === 1)) {
         await this.#typeIntoCodeSlots(page, element, resolution.ref, text, slots.count)
       } else if (await element.evaluate(isSpinButton)) {
         // A spin-button segment (Workday's date parts) takes digits from keydown and paints
@@ -4427,7 +4430,7 @@ async function locateNow(page: Page, selector: string): Promise<Located | undefi
  * keystroke sent next replaces it. Playwright serialises this function.
  * @param element - the field about to be typed into.
  * @param focus - the box to focus, counted from this one; -1 focuses none.
- * @returns how many boxes there are from this one on (0 when it starts no row) and their values joined.
+ * @returns how many boxes there are from this one on (0 when it is in no row, 1 for the last box of one) and their values joined.
  */
 function codeSlots(element: Element, focus: number): { readonly count: number; readonly value: string } {
   const box = (node: Element): node is HTMLInputElement => node instanceof HTMLInputElement
@@ -4443,8 +4446,8 @@ function codeSlots(element: Element, focus: number): { readonly count: number; r
     if (inputs.every(box)) row = inputs
     break
   }
+  if (row.length < 2) return { count: 0, value: '' }
   const from = row.slice(row.indexOf(element))
-  if (from.length < 2) return { count: 0, value: '' }
   const target = from[focus]
   if (target !== undefined) {
     target.focus()

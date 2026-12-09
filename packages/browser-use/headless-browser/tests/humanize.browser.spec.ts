@@ -33,8 +33,18 @@ const PAGE = `<!doctype html><title>Human</title><body style="margin:0">
 <label style="display:contents"><input id="agree" type="checkbox" aria-label="Agree"
   style="position:absolute;left:300px;top:550px;width:20px;height:20px;margin:0"><span id="box"
   style="position:absolute;left:290px;top:540px;width:40px;height:40px;background:#08f"></span></label>
+<div id="pins" style="position:absolute;left:600px;top:450px">${Array.from({ length: 6 }, (_, index) =>
+  `<div style="display:inline-block"><input id="pin-code-${String(index + 1)}" type="text" aria-label="Enter verification code digit ${String(index + 1)} of six." style="width:24px"></div>`).join('')}</div>
 <div style="height:4000px"></div>
 <script>
+  // As Oracle Recruiting's verification boxes: a box keeps the first digit typed and focuses the next;
+  // Backspace in an empty box focuses the one before.
+  const boxes = Array.from(document.querySelectorAll('#pins input'))
+  boxes.forEach((b, i) => {
+    b.addEventListener('focus', () => b.select())
+    b.addEventListener('input', () => { const c = b.value.charAt(0); b.value = /[0-9]/.test(c) ? c : ''; if (b.value && boxes[i + 1]) setTimeout(() => boxes[i + 1].focus(), 0) })
+    b.addEventListener('keydown', e => { if (e.key === 'Backspace') { e.preventDefault(); const empty = !b.value; b.value = ''; if (empty && boxes[i - 1]) boxes[i - 1].focus() } })
+  })
   window.seen = []
   for (const type of ['mousemove', 'mousedown', 'mouseup', 'click', 'keydown', 'keyup']) {
     document.addEventListener(type, (event) => {
@@ -199,6 +209,17 @@ describe.skipIf(!AVAILABLE)('humanized actions in a real page', () => {
     await app.browser.typeFocused('cd', undefined, false)
     expect(await page.locator('#note').inputValue()).toBe('abcd')
     expect(ofType(await seen(app), 'keydown').map(event => event.code)).toEqual(['KeyC', 'KeyD'])
+  }, 120_000)
+
+  it('types one digit into the last, empty box of Oracle\'s verification code without a Backspace that hands focus back a box', async () => {
+    const app = await boot(true)
+    await app.browser.open(app.base)
+    await app.browser.fill({ selector: '#pin-code-1' }, '71461')
+    await seen(app)
+    await app.browser.fill({ selector: '#pin-code-6' }, '9')
+    const page = await app.browser.page()
+    expect(await page.locator('#pins input').evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value).join(''))).toBe('714619')
+    expect(ofType(await seen(app), 'keydown').map(event => event.key)).toEqual(['9'])
   }, 120_000)
 
   it('hovers, drags, and scrolls as a person, ending where the direct action ends', async () => {

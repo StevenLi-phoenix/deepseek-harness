@@ -2436,13 +2436,25 @@ describe('typing a code into a row of one-character boxes', () => {
     await session.close()
   })
 
-  it('writes a single character, a lone box, and a row that holds another field as before', async () => {
+  it('writes a lone box and a row that holds another field as before', async () => {
     document.body.innerHTML = `${ROW}<div><input id="lone" maxlength="1"></div><div><input id="mixed" maxlength="1"><input id="wide"></div>`
     const { session, page } = await withTab()
-    await session.fill({ selector: '#c0' }, 'A', 't1')
     await session.fill({ selector: '#lone' }, 'AB', 't1')
     await session.fill({ selector: '#mixed' }, 'AB', 't1')
-    expect(page.typed).toEqual(['A', 'B', 'B'])
+    expect(page.typed).toEqual(['B', 'B'])
+    await session.close()
+  })
+
+  it('types one character into any box of a row, the last one too, as a keystroke with no Backspace first', async () => {
+    document.body.innerHTML = ROW
+    const { session, page } = await withTab()
+    typing(page)
+    await session.fill({ selector: '#c0' }, 'A', 't1')
+    await session.fill({ selector: '#c3' }, '2', 't1')
+    expect([...page.typed]).toEqual(['A', '2'])
+    expect(page.pressed).toEqual([])
+    expect(Array.from(document.querySelectorAll('#row input'), box => (box as HTMLInputElement).value).join('')).toBe('A2')
+    expect(page.filled.size).toBe(0)
     await session.close()
   })
 })
