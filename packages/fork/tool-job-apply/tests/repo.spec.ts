@@ -263,6 +263,23 @@ describe('JobRepository.read', () => {
     await expect(repo.read(path)).rejects.toThrow('not readable')
   })
 
+  it('names the skill-relative reference a bare references/ path meant, and only when that file is really there', async () => {
+    await expect(repo.read('references/candidate.md')).rejects.toThrow(
+      'references/ does not exist. Did you mean .agents/skills/job-apply/references/candidate.md?',
+    )
+    // Nothing is suggested for a path the clone does not hold, nor for a reference the skill does not have.
+    await expect(repo.read('references/missing.md')).rejects.not.toThrow(/Did you mean/u)
+    await mkdir(join(root, '.agents/skills/job-apply/references'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/references/candidate.md'), 'candidate facts\n')
+    await expect(repo.read('references/candidate.md')).rejects.toThrow(
+      'Did you mean .agents/skills/job-apply/references/candidate.md?',
+    )
+    await expect(repo.read('references/missing.md')).rejects.toThrow(/^((?!Did you mean).)*$/u)
+    // A file that is not the skill's to read is not suggested, and the named path is readable from then on.
+    await expect(repo.read('references/../../../etc/passwd')).rejects.toThrow('not readable')
+    await expect(repo.read('.agents/skills/job-apply/references/candidate.md')).resolves.toBe('candidate facts\n')
+  })
+
   it('rejects root, directory, file symlinks and file hardlinks', async () => {
     const secret = join(outside, 'secret.txt')
     await writeFile(secret, 'outside\n')

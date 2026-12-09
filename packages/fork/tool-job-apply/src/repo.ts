@@ -300,11 +300,25 @@ export class JobRepository {
         const named = parts.slice(0, depth + 1).join('/')
         const why = found === undefined ? 'does not exist'
           : found.isSymbolicLink() || found.isDirectory() ? 'is reached through a link' : 'is not a directory'
+        // The skill's text names `references/<name>.md`; a worker that copies that name meets this one place, and the refusal
+        // says where the file is (34 reads a day).
+        const hint = found === undefined && part === 'references' ? await this.#skillReference(named, parts.slice(depth + 1).join('/')) : ''
         throw new Error(`Repository path parents must be real directories within the clone: ${named}/ ${why}.`
-          + (found === undefined ? await siblings(dirname(parent), parts.slice(0, depth).join('/')) : ''))
+          + (found === undefined ? await siblings(dirname(parent), parts.slice(0, depth).join('/')) : '') + hint)
       }
     }
     return parent
+  }
+
+  /**
+   * The skill path a bare `references/...` or `private/...` stands for, when that file really is there.
+   * @param named - the refused parent, slash-separated.
+   * @param rest - the parts after it.
+   * @returns A sentence naming the real path, or '' when there is no such file.
+   */
+  async #skillReference(named: string, rest: string): Promise<string> {
+    const candidate = ['.agents/skills/job-apply', named, rest].filter(part => part !== '').join('/')
+    return regularFile(await inspect(join(this.#root, candidate))) ? ` Did you mean ${candidate}?` : ''
   }
 
   async #verifyOpen(handle: FileHandle, path: string, parts: readonly string[], root: Stats): Promise<Stats> {
