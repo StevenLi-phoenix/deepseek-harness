@@ -183,6 +183,28 @@ describe('the tree of a page', () => {
     expect(walk().text).toBe('button "Open details more words" [ref_1]\n link "details" [ref_2] href="/x"')
   })
 
+  it('lists a page whose visible content sits under aria-hidden with nothing over it, as Meta Careers draws its job pages', () => {
+    document.body.innerHTML = '<div id="scrollview" aria-hidden="true"><h1>Research Intern</h1><a href="/apply">Apply now</a></div>'
+      + '<div id="layer"></div>'
+    boxes.set(the('#layer'), new DOMRect(0, 0, 0, 0))
+    const tree = walk()
+    expect(tree.text).toBe('heading "Research Intern" [ref_1]\nlink "Apply now" [ref_2] href="/apply"')
+    expect(tree.ariaHiddenShown).toBe(true)
+    // A dialog over the hidden page is what it shows: the page behind stays out.
+    document.body.innerHTML = '<div aria-hidden="true"><a href="/apply">Apply now</a></div><div role="dialog"><button>Accept cookies</button></div>'
+    const dialog = walk()
+    expect(dialog.text).not.toContain('Apply now')
+    expect(dialog.ariaHiddenShown).toBeUndefined()
+    // A hidden region with no box, or one the page does not display, is not a page a person reads.
+    document.body.innerHTML = '<div id="gone" aria-hidden="true"><a href="/apply">Apply now</a></div><p style="display:none" aria-hidden="true">x</p>'
+    boxes.set(the('#gone'), new DOMRect(0, 0, 0, 0))
+    expect(walk()).toMatchObject({ text: '', elements: 0 })
+    expect(walk().ariaHiddenShown).toBeUndefined()
+    // A find walk already includes hidden elements, so it never walks twice.
+    document.body.innerHTML = '<div aria-hidden="true"><a href="/apply">Apply now</a></div>'
+    expect(walk({ find: true }).ariaHiddenShown).toBeUndefined()
+  })
+
   it('walks into shadow roots and the elements a slot shows', () => {
     const host = document.createElement('div')
     host.attachShadow({ mode: 'open' }).innerHTML = '<button aria-describedby="tip">Shadow go</button><span id="tip">Opens the cart</span><slot></slot>'

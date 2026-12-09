@@ -131,6 +131,8 @@ describe('a tree of a page with embedded pages', () => {
     expect((await ax.tree(fakePage(fakeFrame(URL)), { filter: 'interactive' })).notes)
       .toEqual(['No visible control is inside the viewport; scroll, or pass filter "all" for the whole page.'])
     expect((await ax.tree(fakePage(fakeFrame(URL)), {})).notes).toEqual(['The page lists no visible element yet; it may still be loading.'])
+    const hidden = await ax.tree(fakePage(fakeFrame(URL, () => ({ text: 'heading "Jobs" [ref_1]', ariaHiddenShown: true }))), {})
+    expect(hidden.notes).toEqual(['The page marks the content listed here aria-hidden though nothing covers it; it is listed as a person sees it.'])
   })
 
   it('cuts the joined tree at a line end, or at the budget when an embedded page address alone is longer', async () => {
