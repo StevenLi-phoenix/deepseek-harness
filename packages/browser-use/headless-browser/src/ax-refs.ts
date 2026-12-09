@@ -319,6 +319,8 @@ export class AxRefs {
     const notes = [
       cut ? `The tree was cut at ${String(spec.maxChars)} of ${String(total)} characters; ${focus}, or a larger maxChars (at most ${String(MAX_TREE_CHARS)}).` : '',
       parts.some(part => part.capped) ? `Only the first ${String(MAX_TREE_ELEMENTS)} elements were listed; ${focus}.` : '',
+      parts.some(part => part.ariaHiddenShown === true)
+        ? 'The page marks the content listed here aria-hidden though nothing covers it; it is listed as a person sees it.' : '',
       text === '' ? (spec.filter === 'interactive'
         ? 'No visible control is inside the viewport; scroll, or pass filter "all" for the whole page.'
         : 'The page lists no visible element yet; it may still be loading.') : '',

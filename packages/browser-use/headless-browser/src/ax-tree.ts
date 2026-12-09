@@ -93,6 +93,8 @@ export interface AxWalkOutput {
   readonly nodes: readonly AxNode[]
   /** Whether the detail budget ran out, so later nodes carry only their names; false outside find mode. */
   readonly partial: boolean
+  /** Set when the tree lists content the page marks aria-hidden, because it showed nothing else; see {@link walkElements}. */
+  readonly ariaHiddenShown?: true
 }
 
 /**
@@ -156,6 +158,9 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
   let capped = false
   let detail = 0
   let partial = false
+  // Whether aria-hidden is read as shown, and whether a walk left out a region a person sees for it alone.
+  let ariaShown = false
+  const skipped = { hidden: false }
   const lines: string[] = []
   const nodes: AxNode[] = []
   const listedFiles = new Set<Element>()
@@ -432,8 +437,11 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
     const tag = tagOf(element)
     if (SKIP.has(tag) || tag === 'input' && typeOf(element) === 'hidden') return
     const style = window.getComputedStyle(element)
-    const gone = style.display === 'none' || element.getAttribute('aria-hidden') === 'true'
-    if (gone && !find && !root) return
+    const gone = style.display === 'none' || !ariaShown && element.getAttribute('aria-hidden') === 'true'
+    if (gone && !find && !root) {
+      if (style.display !== 'none' && shown(element, style)) skipped.hidden = true
+      return
+    }
     const visible = !gone && shown(element, style)
     const control = interactive(element)
     const role = roleOf(element)
@@ -470,6 +478,13 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
     start = focus === undefined && element !== undefined ? element : null
   }
   if (start !== null) walk(start, 0, 0, input.focus !== undefined, false)
+  // Meta Careers marks the region holding its whole page aria-hidden with no dialog over it (2026-12-09), so a tree listed
+  // nothing on a page a person reads. A tree that lists nothing yet left out a region a person sees for its aria-hidden
+  // alone walks again reading aria-hidden as shown; with a dialog open, the dialog is listed and the page behind stays out.
+  if (start !== null && !find && elements === 0 && skipped.hidden) {
+    ariaShown = true
+    walk(start, 0, 0, input.focus !== undefined, false)
+  }
 
   // A file input the page hides behind a styled button is still where an upload goes, so a whole-page tree lists it.
   if (start !== null && input.focus === undefined && !find) {
@@ -502,5 +517,6 @@ export function walkElements(input: AxWalkInput): AxWalkOutput {
     ...focus === undefined ? {} : { focus },
     nodes,
     partial,
+    ...ariaShown ? { ariaHiddenShown: true as const } : {},
   }
 }
