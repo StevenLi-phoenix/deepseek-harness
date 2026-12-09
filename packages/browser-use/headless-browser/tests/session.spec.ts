@@ -1782,6 +1782,16 @@ describe('typing into a spin-button segment', () => {
     await session.close()
   })
 
+  it('sends text to an empty Workday date segment as keystrokes without clearing it first', async () => {
+    document.body.innerHTML = '<input id="month" role="spinbutton" aria-label="Month" aria-valuetext="MM">'
+    const { session, page } = await withTab()
+    await session.fill({ selector: '#month' }, 'Jan')
+    expect(page.focused).toEqual([element('#month')])
+    expect(page.pressed).toEqual([])
+    expect(page.typed).toEqual(['Jan'])
+    await session.close()
+  })
+
   it('leaves Tab to the widget when it moves focus on by itself after the last digit', async () => {
     document.body.innerHTML = '<input id="year" role="spinbutton" aria-label="Year" aria-valuetext="YYYY">'
     const year = element('#year')
