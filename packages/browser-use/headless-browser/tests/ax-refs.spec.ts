@@ -43,6 +43,7 @@ function fakeFrame(url: string, walk: Script = () => ({}), box?: { width: number
   const frame = {
     url: () => spec.url,
     isDetached: () => spec.detached,
+    childFrames: (): Frame[] => [],
     frameElement: async () => ({ boundingBox: async () => ({ x: 0, y: 0, ...spec.box ?? { width: 600, height: 400 } }) }),
     evaluate: async (fn: unknown, input: AxWalkInput) => {
       expect(fn).toBe(walkElements)

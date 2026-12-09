@@ -11,6 +11,7 @@ import z from '@deepseek-ai/schemastery'
 import { HUMAN_SPEEDS, type HumanSpeed } from './humanize.ts'
 import { ExpectationList, type KeepaliveExpectation } from './keepalive-expect.ts'
 import { AUDIT_MODES, type AuditMode } from './settings.ts'
+import { GPU_MODES, STEALTH_CHANNELS, type GpuMode, type StealthChannel } from './stealth.ts'
 import { NAVIGATION_TIMEOUT_MS } from './tabs.ts'
 
 /** Minutes a tab can go untouched before an idle sweep may close it. */
@@ -69,12 +70,38 @@ export interface Config {
   timezone?: string
   /**
    * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
-   * `--disable-field-trial-config` left out, and the locale and time zone set; a headless browser on macOS also
+   * `--disable-field-trial-config`, `--disable-ipc-flooding-protection` and `--disable-popup-blocking` left out,
+   * third-party storage partitioning kept, no context locale override, and the time zone set; a headless browser on macOS also
    * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
    * keep Playwright's launch as it is.
    * @default true
    */
   stealth: boolean
+  /**
+   * The build `stealth` launches: `chromium`, Playwright's own build, or `chrome`, an installed Google Chrome (Playwright's
+   * `chrome` channel, `/opt/google/chrome` on Linux), whose `navigator.userAgentData` carries the `Google Chrome` brand that
+   * Chromium's does not. `chrome` fails the launch when Chrome is not installed. Applies with `stealth` on only.
+   * @default 'chromium'
+   */
+  channel?: StealthChannel
+  /**
+   * How WebGL is drawn: `swiftshader` leaves Chromium's own choice (software rendering on a host with no display GPU, which
+   * pages see as a SwiftShader renderer), `angle-egl` asks for the host GPU through ANGLE's EGL backend and logs one warning
+   * after the launch when WebGL still runs in software (no `/dev/dri` in the container, or its groups missing); the browser
+   * starts either way. Applies with `stealth` on only.
+   * @default 'swiftshader'
+   */
+  gpu?: GpuMode
+  /**
+   * Drive the browser without `Runtime.enable`, which a page (and a captcha vendor's verification) can detect as a CDP
+   * client attached to it. The repo's patched `playwright-core` (rebrowser-patches, `addBinding` mode) fetches execution
+   * contexts on demand instead, so evaluate, locators, frames, workers, uploads, routing, and CDP sessions work as
+   * before, and the audit and teach recorders leave the Runtime domain off too. The cost: Playwright hears no
+   * `console` or `pageerror` events, so the console tool shows nothing from the page. Off, the browser launches as
+   * stock Playwright does; on needs the patched build and fails the launch without it. See `src/cdp-stealth.ts`.
+   * @default false
+   */
+  cdpStealth?: boolean
   /**
    * Run Chromium with its own sandbox: the launch passes Playwright's `chromiumSandbox: true`, so `--no-sandbox` is
    * not on the command line. The host must let an unprivileged process create user namespaces (a Linux container
@@ -257,6 +284,9 @@ export const Config: z<Config> = z.object({
   displayHeight: z.natural().min(240).default(DEFAULT_DISPLAY_SIZE.height),
   timezone: z.string(),
   stealth: z.boolean().default(true),
+  cdpStealth: z.boolean().default(false),
+  channel: z.union(STEALTH_CHANNELS).default('chromium'),
+  gpu: z.union(GPU_MODES).default('swiftshader'),
   chromiumSandbox: z.boolean().default(false),
   sensitiveActions: z.boolean().default(true),
   screenReads: z.boolean().default(false),

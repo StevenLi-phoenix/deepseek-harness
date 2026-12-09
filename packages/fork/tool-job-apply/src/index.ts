@@ -171,7 +171,8 @@ const INBOX = new Set([
   'headless_browser_read_page', 'headless_browser_find', 'headless_browser_click', 'headless_browser_scroll', 'headless_browser_wait',
   'headless_browser_close',
 ])
-const LEAD = new Set([...COMMON, ...DELEGATION])
+// The lead verifies the owner envelopes the operator relays (owner-signature, listed in the job-lead preset).
+const LEAD = new Set([...COMMON, ...DELEGATION, 'owner_signature_verify'])
 
 function makeRunner(root: string, commandPath: string): CommandRunner {
   return async (file, args, signal) => {
@@ -273,11 +274,14 @@ export function apply(ctx: Context, config: Config): void {
     description: 'Get a one-page résumé PDF tailored to this posting before uploading a résumé file. Pass the full job-description text from the posting page. '
       + 'Returns the path to upload instead of the standard résumé, its size, the job-description terms the résumé does not support, the tracker note line '
       + 'and the application id for job_write. Call it before job_write even when the form takes no résumé file. '
+      + 'Set country from the posting\u2019s job location so the PDF uses that country\u2019s paper size and photo convention (Berlin: "DE", Shanghai: "CN", London: "GB", Toronto: "CA"); '
+      + 'omit it for a US or remote-US posting; for a remote or multi-country posting use the country the candidate would work from if the posting names one, else omit it. '
       + 'When tailoring is unavailable it says so: then upload the standard résumé. Never a reason to stop.',
     parameters: {
       company: { type: 'string', required: true }, role: { type: 'string', required: true },
       url: { type: 'string', description: 'Posting URL.' },
       jd: { type: 'string', required: true, description: 'The posting\u2019s whole job description, 200 to 64,000 characters.' },
+      country: { type: 'string', description: 'ISO 3166-1 alpha-2 code of the posting\u2019s country, two letters (DE, CN, GB). Omit for US.' },
     },
     output: TEXT_OUTPUT,
     async execute(args, { signal }) {

@@ -48,7 +48,7 @@ import type { KeepalivePage } from './keepalive.ts'
 import { deniedJobUrl, JobNavigationRefused, protectJobPage, safeHost } from './job-apply-network.ts'
 import { JobSnapshots, type SnapshotMiss } from './job-snapshots.ts'
 import { needsVirtualDisplay, startVirtualDisplay, type DisplayDeps, type VirtualDisplay } from './display.ts'
-import { applyStealth, identityApplies, stealthIdentity, stealthLaunch } from './stealth.ts'
+import { applyStealth, identityApplies, stealthIdentity, stealthLaunch, type StealthLaunchOptions } from './stealth.ts'
 import type { TabStore } from './tab-store.ts'
 import { TOGGLE_POLL_MS, TOGGLE_SETTLE_MS, parseToggle, readToggle, shownState, stateWord, toggleWanted, type ToggleState } from './toggle.ts'
 import { BrowserTabs, MAX_TABS, ResumeTabError, TabLimitError, TabNavigationError, type ActiveTab, type ClosedTab, type ListedTab, type PopupTab, type ResumedTab, type ResumeProbe, type ResumeTarget } from './tabs.ts'
@@ -69,6 +69,8 @@ import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './p
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
+import { setCdpStealth, type CdpStealthDeps } from './cdp-stealth.ts'
+import { checkGpu } from './gpu.ts'
 import { TEACH_BINDING, TEACH_WORLD, teachSource } from './teach.ts'
 import { pollPage, selectorCheckScript, type PageWaitOutcome, type PageWaitRequest } from './wait.ts'
 
@@ -176,6 +178,8 @@ export interface SessionDeps {
   readonly platform?: NodeJS.Platform
   /** How a windowed browser's virtual display is started; Xvfb under `process.env` by default. */
   readonly display?: DisplayDeps
+  /** How the `cdpStealth` switch reads the installed Playwright and the environment; the real ones by default. */
+  readonly cdpStealth?: CdpStealthDeps
 }
 
 /**
@@ -537,20 +541,29 @@ async function describeFileInputs(inputs: readonly number[], element: (index: nu
 }
 
 /**
- * What holds focus after a point click that reached no editable field, as a short tag, type, role and name.
+ * What holds focus after a point click that reached no editable field, as a short tag, type, role and name, and a
+ * selector that matches it by its id or else its name attribute: legacy iCIMS names its EEO selects
+ * `icims_f_Veteran_DD` and gives them no such id, so the name shown bare was retried as `#icims_f_Veteran_DD`.
  * @param page - the tab's page.
  */
 async function focusedDescription(page: Page | Frame): Promise<string> {
   const described = await page.evaluate(() => {
     let element = document.activeElement
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement
-    if (element === null || element === document.body || element === document.documentElement) return ''
+    if (element === null || element === document.body || element === document.documentElement) return undefined
+    const tag = element.tagName.toLowerCase()
     const type = element instanceof HTMLInputElement ? ` type=${element.type}` : ''
     const role = element.getAttribute('role')
     const name = element.getAttribute('aria-label') ?? element.getAttribute('name') ?? element.textContent
-    return `<${element.tagName.toLowerCase()}${type}${role === null ? '' : ` role=${role}`}> ${name}`
-  }).catch(() => '')
-  return described === '' ? 'nothing (the page kept focus)' : shortText(described, 90)
+    const quoted = (key: string, value: string): string => `[${key}="${value.replace(/["\\]/gu, '\\$&')}"]`
+    const field = element.getAttribute('name')
+    let selector = field === null ? '' : tag + quoted('name', field)
+    if (element.id !== '') selector = /^[A-Za-z_][\w-]*$/u.test(element.id) ? `#${element.id}` : quoted('id', element.id)
+    return { text: `<${tag}${type}${role === null ? '' : ` role=${role}`}> ${name}`, selector }
+  }).catch(() => undefined)
+  if (described === undefined) return 'nothing (the page kept focus)'
+  const selector = described.selector === '' ? '' : ` (selector ${shortText(described.selector, 120)})`
+  return shortText(described.text, 90) + selector
 }
 
 /**
@@ -1407,7 +1420,7 @@ export class HeadlessBrowserSession {
     if (this.#audited.has(page)) return
     // Marked before the install, so a failed one is not installed twice over the listener it already added.
     this.#audited.add(page)
-    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page)))
+    await audit.attach(tabId, cdpAuditChannel(await this.#cdpFor(page), this.#config.cdpStealth === true))
   }
 
   /**
@@ -1473,9 +1486,9 @@ export class HeadlessBrowserSession {
     const page = await this.page(tabId)
     if (this.#taught.has(page)) return
     this.#taught.add(page)
-    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING)
+    const channel = cdpWorldChannel(await this.#cdpFor(page), TEACH_WORLD, TEACH_BINDING, this.#config.cdpStealth === true)
     channel.onBatch(listener)
-    await channel.install(teachSource())
+    await channel.install(teachSource(this.#config.cdpStealth === true))
   }
 
   /**
@@ -3999,6 +4012,7 @@ export class HeadlessBrowserSession {
       await context.close()
       throw new BrowserUnavailableError('the browser plugin is shutting down')
     }
+    if (this.#config.stealth && this.#config.gpu === 'angle-egl') await checkGpu(context, this.#log)
     this.#context = context
     this.#sessionId = randomUUID()
     this.#browserPid = await this.#findBrowserPid()
@@ -4054,16 +4068,37 @@ export class HeadlessBrowserSession {
       ...timeZone === undefined ? {} : { timezoneId: timeZone },
       // One identity for the whole context: the launch settings, and later the
       // per-page overrides that keep the client hints in step with it.
-      ...this.#config.stealth ? stealthLaunch({ identity: this.#identityApplies(), ...zone }) : {},
+      ...this.#config.stealth ? stealthLaunch(this.#stealthOptions(zone)) : {},
     }
     // `field=<words>` must exist before the context does; the tools advertise it, so a registry that refuses it fails the launch.
     await registerFieldEngine(selectors)
+    // The patched Playwright reads this switch while it runs, so it is set before the first page exists.
+    try {
+      await setCdpStealth(this.#config.cdpStealth === true, this.#deps.cdpStealth)
+    } catch (error: unknown) {
+      throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
+    }
+    if (this.#config.cdpStealth === true) this.#log.info('headless-browser: cdpStealth is on: Playwright runs without Runtime.enable, so page console and error events are not captured')
     try {
       return this.#deps.launch === undefined
         ? await chromium.launchPersistentContext(this.#config.profileDir, options)
         : await this.#deps.launch(this.#config.profileDir, options)
     } catch (error: unknown) {
       throw new BrowserUnavailableError(`the headless browser could not start: ${firstLine(error)}`)
+    }
+  }
+
+  /**
+   * What the identity's launch settings take from this session's configuration.
+   * @param zone - the configured time zone, as an object that is empty when none is set.
+   * @returns the options of {@link stealthLaunch}.
+   */
+  #stealthOptions(zone: { timeZone?: string }): StealthLaunchOptions {
+    return {
+      identity: this.#identityApplies(),
+      ...zone,
+      ...this.#config.channel === undefined ? {} : { channel: this.#config.channel },
+      ...this.#config.gpu === undefined ? {} : { gpu: this.#config.gpu },
     }
   }
 

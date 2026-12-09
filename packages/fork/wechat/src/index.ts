@@ -20,7 +20,8 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
-import type { ChannelStatus } from './view.ts'
+import { WECHAT_PATH, type ChannelStatus } from './view.ts'
+import { accountTyping } from './account-typing.ts'
 import { ChatSessions } from './chat.ts'
 import { InboundMessages } from './inbound.ts'
 import { AccountLink } from './link.ts'
@@ -31,11 +32,12 @@ import { OutgoingFiles, type SendFileResult } from './outgoing.ts'
 import { LongPoll } from './poll.ts'
 import { ChatReplies, type SendTextResult } from './replies.ts'
 import { WechatSettings } from './settings.ts'
+import { channelStatus } from './status.ts'
 import { wechatDomain, type OutboxRecord } from './storage.ts'
-import { WECHAT_RELAY_CHANNEL } from './owner-replies.ts'
+import { RESTART_CUT_REPLY, WECHAT_RELAY_CHANNEL } from './owner-replies.ts'
 import { WECHAT_MAX_TEXT_BYTES } from './split.ts'
 import { ChatTurns } from './turns.ts'
-import { TypingIndicator } from './typing.ts'
+import type { TypingIndicator } from './typing.ts'
 import { ReplyWindow } from './window.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -146,6 +148,9 @@ export interface Config {
   maxSendsPerTurn: number
 }
 
+/** How to bind a bot, for the log lines about a missing or stale account. */
+const BIND_HINT = 'bind a bot in Settings → WeChat or with fork/deploy/wechat-login.mjs'
+
 /** Fail at load on configuration that cannot work. */
 function assertConfig(config: Config): void {
   if (config.accountFile !== undefined && !isAbsolute(config.accountFile)) {
@@ -229,21 +234,8 @@ export class WechatChannel extends Service implements OwnerNotifier {
     const accountFile = config.accountFile ?? accountFilePath()
     const muteFile = config.muteFile ?? join(resolveDshHome(undefined, process.env), 'notices.muted')
     this.ready = ctx.storageDomain.open(wechatDomain)
-    this.typing = new TypingIndicator({
-      fetchTicket: async () => {
-        const account = this.link.usableAccount()
-        const window = this.window.stored()
-        const { typingTicket } = await this.link.client(account).getConfig(account.ownerUserId, window?.token, this.abort.signal)
-        if (typingTicket === undefined) throw new Error('the server gave no typing ticket')
-        return typingTicket
-      },
-      // No channel signal: the cancel must still go out while the channel stops; the request deadline bounds it.
-      send: async (ticket, status) => {
-        const account = this.link.usableAccount()
-        await this.link.client(account).sendTyping(account.ownerUserId, ticket, status)
-      },
-      warn: (message) => { this.ctx.logger.warn(`wechat: typing unavailable: ${message}; replies are unaffected`) },
-      fetched: () => { this.ctx.logger.info('wechat: typing ticket fetched') },
+    this.typing = accountTyping({
+      label: 'wechat', logger: ctx.logger, signal: this.abort.signal, link: () => this.link, window: () => this.window,
     })
 
     const { ready, background, typing } = this
@@ -251,10 +243,11 @@ export class WechatChannel extends Service implements OwnerNotifier {
     const signal = this.abort.signal
     const domain = (): Domain<typeof wechatDomain> | undefined => this.domain
     const stopping = (): boolean => this.stopping
-    const link = new AccountLink({ accountFile, config, logger, signal, background, typing })
-    const window = new ReplyWindow({ link, config, logger, signal, domain })
+    const label = 'wechat'
+    const link = new AccountLink({ label, bindHint: BIND_HINT, accountFile, config, logger, signal, background, typing })
+    const window = new ReplyWindow({ label, link, config, logger, signal, domain })
     const turns = new ChatTurns(typing)
-    const outbox = new Outbox({ ready, link, window, background, config, logger, domain, presence: () => ctx.get('presence'), stopping })
+    const outbox = new Outbox({ label, ready, link, window, background, config, logger, domain, presence: () => ctx.get('presence'), stopping })
     const outgoing = new OutgoingFiles({ ready, link, window, turns, background, config, logger, signal })
     const chat = new ChatSessions({ ctx, ready, link, outbox, background, config, domain })
     const inbound = new InboundMessages({ ctx, window, outbox, chat, turns, background, config, signal, stopping })
@@ -266,7 +259,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     this.chat = chat
     this.replies = new ChatReplies({ turns, outgoing, outbox, chat, window, config, logger })
     this.notes = new OwnerNotes({ ctx, muteFile, chat, outbox, turns, config, signal })
-    this.poll = new LongPoll({ link, config, logger, signal, stopping, handleMessage: (...args) => inbound.handleMessage(...args) })
+    this.poll = new LongPoll({ label, link, config, logger, signal, stopping, handleMessage: (...args) => inbound.handleMessage(...args) })
 
     ctx.effect(async () => {
       const domain = await this.ready
@@ -278,7 +271,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
         this.queue.clearHold()
         // A running chat turn dies with the process; say so while the reply window is still usable.
         const running = this.turns.running()
-        if (running.length > 0) await this.window.sendRestartNotice(running)
+        if (running.length > 0) await this.window.sendRestartNotice(running, RESTART_CUT_REPLY)
         await this.typing.stop()
         await this.link.notifyLifecycle('stop')
         this.abort.abort(new Error('wechat is stopping'))
@@ -326,6 +319,8 @@ export class WechatChannel extends Service implements OwnerNotifier {
       inject: ['connection'],
       apply: (child: Context) => {
         const settings = new WechatSettings({
+          label: 'wechat',
+          path: WECHAT_PATH,
           accountFile,
           timeZone: config.chat.timeZone,
           channel: this,
@@ -347,10 +342,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     const channel: RelayChannel = {
       name: WECHAT_RELAY_CHANNEL,
       deliver: answer => this.background.hold(this.replies.relayAnswer(answer)),
-      onTurnStart: (sessionId) => { this.turns.start(sessionId) },
-      onTurnEnd: (sessionId) => { this.turns.end(sessionId) },
-      // Typing clears after the reply went out, so the chat never looks idle before the answer shows.
-      onTurnSettled: () => { this.turns.settleTyping() },
+      ...this.turns.relayHooks(),
     }
     return joinRelay(this.ctx, relay, channel, this.chat.remembered(), 'wechat')
   }
@@ -525,19 +517,13 @@ export class WechatChannel extends Service implements OwnerNotifier {
    * @returns a snapshot.
    */
   status(): ChannelStatus {
-    const activity = this.window.activity()
-    const rows = this.queue.rows()
-    return {
-      channel: {
-        ...this.link.status(),
-        lastInboundAt: activity?.ownerAt ?? null,
-        lastOutboundAt: activity?.sentAt ?? null,
-        lastOutboundKind: activity?.sent ?? null,
-      },
-      window: this.window.status(),
-      outbox: { count: rows.length, limit: this.config.outboxLimit, oldestAt: rows[0]?.queuedAt ?? null },
+    return channelStatus({
+      link: this.link,
+      window: this.window,
+      outbox: this.queue,
+      outboxLimit: this.config.outboxLimit,
       delivery: { mode: this.config.chat.delivery, ...this.replies.stats() },
-    }
+    })
   }
 
   /**

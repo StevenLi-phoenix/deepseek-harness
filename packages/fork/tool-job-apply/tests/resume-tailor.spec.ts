@@ -99,6 +99,29 @@ describe('job_resume_tailor', () => {
     expect(logs).toEqual([{ line: expect.stringMatching(new RegExp(`^tool-job-apply: resume tailored ${ID} \\(llm, new variant, 2009 bytes, \\d+ ms\\)$`, 'u')) as string, failed: false }])
   })
 
+  it('sends the posting country upper-cased and trimmed, and leaves it out when none is given', async () => {
+    const withCountry = service()
+    await run(withCountry, { ...posting, country: ' de ' })
+    expect(sentBody(withCountry)).toEqual({ company: 'Example Corp', role: 'Software Engineer', url: 'https://jobs.example.com/1', jd: posting.jd.trim(), country: 'DE' })
+    const without = service()
+    await run(without)
+    expect(sentBody(without)).not.toHaveProperty('country')
+    const explicitlyUndefined = service()
+    await run(explicitlyUndefined, { ...posting, country: undefined })
+    expect(sentBody(explicitlyUndefined)).not.toHaveProperty('country')
+  })
+
+  it.each(['USA', '1A', '', '  ', 'D', 'D\u00c9', 'U.S.'])('rejects the country %j with a clear answer and no request', async (country) => {
+    const request = service()
+    const result = await run(request, { ...posting, country })
+    expect(result).toMatch(/^Résumé tailoring was not run: country must be a two-letter ISO 3166-1 alpha-2 code/u)
+    expect(result).toMatch(/Call job_resume_tailor again with a valid code, or leave country out/u)
+    expect(result).not.toMatch(/Upload the standard résumé/u)
+    expect(request).not.toHaveBeenCalled()
+    const line = /^tool-job-apply: resume tailoring refused \(phase input, 0 ms\): country is not a two-letter/u
+    expect(logs).toEqual([{ line: expect.stringMatching(line) as string, failed: true }])
+  })
+
   it('names the application id for job_write when the service gives one', async () => {
     const application = 'ApPlIcAtIoN0123456789_'
     expect(await run(service(() => answer({ applicationId: application })))).toContain(`\nApplication id for job_write: ${application}\n`)

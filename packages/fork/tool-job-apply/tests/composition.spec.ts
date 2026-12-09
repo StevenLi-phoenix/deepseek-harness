@@ -22,6 +22,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { mountLocalActivations, startPreparedActivation } from '../../../subagent/subagent/tests/local-activation.ts'
+import * as OwnerSignature from '../../owner-signature/src/index.ts'
 import * as JobTools from '../src/index.ts'
 
 interface Row {
@@ -47,7 +48,7 @@ const namesByPreset = {
     'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot', 'headless_browser_tabs',
     'headless_browser_wait', 'job_issue', 'job_log', 'job_repo', 'jobtracker', 'read_image', 'skill', 'todo_write',
   ],
-  'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'send_message', 'skill', 'subagent', 'todo_write', 'wait_agent'],
+  'job-lead': ['job_issue', 'job_log', 'job_repo', 'jobtracker', 'list_agents', 'owner_signature_verify', 'send_message', 'skill', 'subagent', 'todo_write', 'wait_agent'],
 } as const
 
 const contexts: Context[] = []
@@ -76,7 +77,7 @@ async function setup() {
     ctx.tools.register(defineTool({ name, description: 'Forbidden inherited fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: forbidden }))
   }
   Object.assign(ctx.loader.builtins, {
-    'dsh-agent-preset': AgentPreset, 'dsh-headless-browser': Browser, 'dsh-persona': Persona,
+    'dsh-agent-preset': AgentPreset, 'dsh-headless-browser': Browser, 'dsh-owner-signature': OwnerSignature, 'dsh-persona': Persona,
     'dsh-time-context': TimeContext, 'dsh-tool-gmail': Gmail, 'dsh-tool-job-apply': JobTools,
     'dsh-tool-subagent': SubagentTool, 'dsh-tool-subagent-control': SubagentControl, 'dsh-tool-todo': Todo,
     'dsh-tool-web': Web, 'dsh-tool-wechat': WeChat,

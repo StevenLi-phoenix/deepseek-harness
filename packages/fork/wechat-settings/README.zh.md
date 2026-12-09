@@ -1,5 +1,5 @@
 ---
-description: "设置 → 微信（扫码绑定主人的 bot、通道健康、回复窗口、解绑）和设置 → 勿扰（睡眠专注信号、每日时段、按钮）的浏览器端；Host 路由由 wechat 和 presence 提供。"
+description: "设置 → 微信（扫码绑定主人的 bot、通道健康、回复窗口、解绑）、设置 → 勿扰（睡眠专注信号、每日时段、按钮）和设置 → 家人微信（绑定家人的 bot）的浏览器端；Host 路由由 wechat、presence 和 wechat-guest 提供。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在任何浏览器里管理主人的微信通道和勿扰时段。**设置 → 微信**扫码绑定 bot，显示是否已绑定、长连接是否健康、回复窗口和发件箱，点两次解绑。**设置 → 勿扰**显示你是否被视为在睡觉及原因，把不紧急的消息留到你醒来，并显示 `focus-watch`（Mac mini 上读取你睡眠专注模式的程序）发来的最近一次信号。两页都在打开时每隔几秒轮询，页面隐藏时暂停。
+在任何浏览器里管理主人的微信通道、勿扰时段和家人微信通道。**设置 → 微信**扫码绑定 bot，显示绑定、长连接健康、回复窗口和发件箱，点两次解绑。**设置 → 勿扰**显示你是否被视为在睡觉及原因，把不紧急的消息留到你醒来，并显示 `focus-watch` 发来的最近一次睡眠专注信号。**设置 → 家人微信**是给家人 bot 用的同一个页面，家人用自己的微信扫它的二维码完成绑定。页面打开时每隔几秒轮询。
 
 ## 目录
 
@@ -25,14 +25,14 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用这个包
 
-把下面这一行挂在 Web bundles 旁边；fork event bundle 已经挂载了它。它需要设置外壳（`@deepseek-ai/dsh-client-ui-settings-general`，声明了 `settings.section` 列表）。页面要等 Host 路由存在才有用：`/api/wechat` 来自 [`@deepseek-ai/dsh-wechat`](../wechat/README.zh.md#understand-the-implementation)，`/api/presence` 来自 [`@deepseek-ai/dsh-presence`](../presence/README.zh.md)，各有自己的挂载行。
+把下面这一行挂在 Web bundles 旁边；fork event bundle 已经挂载了它。它需要设置外壳（`@deepseek-ai/dsh-client-ui-settings-general`，声明了 `settings.section` 列表）。页面要等 Host 路由存在才有用：`/api/wechat` 来自 [`@deepseek-ai/dsh-wechat`](../wechat/README.zh.md#understand-the-implementation)，`/api/presence` 来自 [`@deepseek-ai/dsh-presence`](../presence/README.zh.md)，`/api/wechat-guest` 来自 [`@deepseek-ai/dsh-wechat-guest`](../wechat-guest/README.zh.md)，各有自己的挂载行。
 
 ```yaml
 - id: wechat-settings
   name: '@deepseek-ai/dsh-wechat-settings'
 ```
 
-这个包没有配置。它的分区是 `wechat`（顺序 52）和 `presence`（顺序 53），词典有八种语言。
+这个包没有配置。它的分区是 `wechat`（顺序 52）、`presence`（顺序 53）和 `wechat-guest`（顺序 54），词典有八种语言；`wechat-guest` 的词典就是 `wechat` 的词典，只把对 owner 说的几行改成了说家人的 bot。
 
 -----
 
@@ -49,9 +49,9 @@ Host 一侧是个空的 `apply`，让插件出现在 Loader 里，浏览器端�
 | 文件 | 作用 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Node 一侧：空的 `apply` |
-| [`src/view.ts`](src/view.ts) | 路由的线上类型，仅类型地从 `@deepseek-ai/dsh-wechat/view` 和 `@deepseek-ai/dsh-presence/view` 重新导出，以及页面读取的常量 |
-| [`src/client/index.ts`](src/client/index.ts) | 浏览器入口：注册两个分区 |
-| [`src/client/wechat/`](src/client/wechat) | 微信分区：store、loader、二维码绘制、分区本身、词典 |
+| [`src/view.ts`](src/view.ts) | 路由的线上类型，仅类型地从 `@deepseek-ai/dsh-wechat/view` 和 `@deepseek-ai/dsh-presence/view` 重新导出，以及页面读取的常量（家人路由的名字对照 `@deepseek-ai/dsh-wechat-guest/view` 校验） |
+| [`src/client/index.ts`](src/client/index.ts) | 浏览器入口：注册三个分区 |
+| [`src/client/wechat/`](src/client/wechat) | 微信和家人微信分区：各自一个 store 和 loader，走各自的路由；二维码绘制、分区本身、词典（家人的在 `guest-locales.ts`） |
 | [`src/client/presence/`](src/client/presence) | 勿扰分区：store、loader、分区本身、词典 |
 | [`src/client/SectionFrame.tsx`](src/client/SectionFrame.tsx)、[`action.ts`](src/client/action.ts)、[`ago.ts`](src/client/ago.ts) | 两个分区共用的部分：卡片外的状态行和错误、一次主人操作的忙碌与错误状态，以及多久以前的文字；轮询和共享读取来自 `@deepseek-ai/dsh-settings-kit` |
 

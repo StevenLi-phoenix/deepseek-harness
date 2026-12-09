@@ -25,6 +25,7 @@ patchedDependencies:
   mdast-util-gfm-autolink-literal@2.0.1: 7fa6fc7927128a45c3f148d31faf388806895e2de39c14a144200edbc1e7aaa0
   micromark-extension-gfm-autolink-literal@2.1.0: 906ae7c0cd1f69e7ee308a41bc0542e0085276ac7517e56e96f0ccaf5a89327d
   node-pty@1.2.0-beta.15: 9d30053266d0f39d3debe894c675867f6782da6bcadbc94a693b3cfb9eff8ed0
+  playwright-core@1.63.0-alpha-2026-08-31: 568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4
 
 importers:
 
@@ -2805,7 +2806,7 @@ importers:
         version: 2.2.2
       playwright-core:
         specifier: 1.63.0-alpha-2026-08-31
-        version: 1.63.0-alpha-2026-08-31
+        version: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
       rrweb-player:
         specifier: 2.2.2
         version: 2.2.2
@@ -18673,6 +18674,61 @@ importers:
         specifier: workspace:*
         version: link:../voice
 
+  packages/fork/wechat-guest:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-timer':
+        specifier: workspace:~
+        version: link:../../../vendor/timer
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: workspace:*
+        version: link:../../api/session-controller
+      '@deepseek-ai/dsh-client-connection':
+        specifier: workspace:*
+        version: link:../../client/connection
+      '@deepseek-ai/dsh-event-bus':
+        specifier: workspace:*
+        version: link:../event-bus
+      '@deepseek-ai/dsh-home-paths':
+        specifier: workspace:*
+        version: link:../../util/home-paths
+      '@deepseek-ai/dsh-owner-relay':
+        specifier: workspace:*
+        version: link:../owner-relay
+      '@deepseek-ai/dsh-permission-presets':
+        specifier: workspace:*
+        version: link:../../interaction/permission-presets
+      '@deepseek-ai/dsh-service-kit':
+        specifier: workspace:*
+        version: link:../service-kit
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-session-title':
+        specifier: workspace:*
+        version: link:../../session/session-title
+      '@deepseek-ai/dsh-storage':
+        specifier: workspace:*
+        version: link:../../storage/storage
+      '@deepseek-ai/dsh-storage-domain':
+        specifier: workspace:*
+        version: link:../../storage/storage-domain
+      '@deepseek-ai/dsh-turn-taint':
+        specifier: workspace:*
+        version: link:../turn-taint
+      '@deepseek-ai/dsh-wechat':
+        specifier: workspace:*
+        version: link:../wechat
+      yaml:
+        specifier: ^2.9.0
+        version: 2.9.0
+
   packages/fork/wechat-settings:
     devDependencies:
       '@deepseek-ai/cordis':
@@ -18705,6 +18761,9 @@ importers:
       '@deepseek-ai/dsh-wechat':
         specifier: workspace:*
         version: link:../wechat
+      '@deepseek-ai/dsh-wechat-guest':
+        specifier: workspace:*
+        version: link:../wechat-guest
       '@testing-library/react':
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.2))(@types/react@19.3.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -37327,7 +37386,7 @@ snapshots:
   '@playwright/mcp@0.0.80':
     dependencies:
       playwright: 1.63.0-alpha-2026-08-31
-      playwright-core: 1.63.0-alpha-2026-08-31
+      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
 
   '@preact/signals-core@1.14.4': {}
 
@@ -41957,7 +42016,7 @@ snapshots:
 
   playwright-core@1.61.1: {}
 
-  playwright-core@1.63.0-alpha-2026-08-31: {}
+  playwright-core@1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4): {}
 
   playwright@1.61.1:
     dependencies:
@@ -41967,7 +42026,7 @@ snapshots:
 
   playwright@1.63.0-alpha-2026-08-31:
     dependencies:
-      playwright-core: 1.63.0-alpha-2026-08-31
+      playwright-core: 1.63.0-alpha-2026-08-31(patch_hash=568468eba1decea0c61eb3132858eb8ebaa64e7f763c553b7187db63c0d027c4)
 
   plist@3.1.0:
     dependencies:

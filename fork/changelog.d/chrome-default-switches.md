@@ -1,0 +1,2 @@
+### Fixed
+- The job browser keeps two protections a person's Chrome has on (2026-12-08): the launch leaves out Playwright's `--disable-ipc-flooding-protection` and replaces its `--disable-features` list with the same list without `ThirdPartyStoragePartitioning`. Measured in a container of the live image, the bot-detector page stopped reporting `ipcFloodingProtection` and `storagePartitioning`; Lever's post-submit "error verifying your application" is the target, which only a real submission can confirm.

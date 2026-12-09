@@ -39,7 +39,7 @@ kind: "package-group"
 | [`content-guard/`](content-guard/README.zh.md) | `ctx.contentGuard.check`：给别人能读到的文字用的统一校验器；正则模式、金丝雀字符串、与 owner 记忆的重合、再加一个模型，任何一层跑不起来就拒绝 |
 | [`integrity-watch/`](integrity-watch/README.zh.md) | 完整性监控：操控 agent 的文件的摘要、点名告诉 owner 哪里变了的微信通知、系统 prompt 哈希，以及人格禁用口头禅的计数 |
 | [`owner-memory/`](owner-memory/README.zh.md) | 跨 Session 的主人记忆：记忆块、`memory_search`、`memory_save`、`memory_forget`，以及 claude.ai 导出导入器 |
-| [`wechat-settings/`](wechat-settings/README.zh.md) | 设置 → 微信（扫码绑定、通道健康、解绑）和设置 → 勿扰的浏览器端 |
+| [`wechat-settings/`](wechat-settings/README.zh.md) | 设置 → 微信（扫码绑定、通道健康、解绑）、设置 → 勿扰，以及设置 → 家人微信（家人微信通道的绑定和健康）的浏览器端 |
 | [`presence/`](presence/README.zh.md) | 主人是否在睡觉（手机的睡眠专注、每日时段、设置 → 勿扰里的按钮）；这段时间微信压下不紧急的消息，醒来后合成一条发出 |
 | [`qq/`](qq/README.zh.md) | 基于 OneBot v11 协议端（NapCat）的 QQ 群观察者：记录名单里的群、按计划做摘要、默认从不发言 |
 | [`qqbot/`](qqbot/README.zh.md) | 官方 QQ 机器人通道，默认禁用：主人列入名单的私聊和 @ 消息各有一个对话 Session，回答经 `owner-relay` 送达 |
@@ -69,7 +69,8 @@ kind: "package-group"
 | [`tool-wechat/`](tool-wechat/README.zh.md) | `wechat_send` 与 `wechat_send_file` 工具：agent 在一轮中途给 owner 发消息，以及发图片、视频和文件 |
 | [`voice/`](voice/README.zh.md) | `ctx.voice`：文字转语音（feiyu）与音频文件转文字（asr-service，默认关闭） |
 | [`web-search-searxng/`](web-search-searxng/README.zh.md) | `ctx.web` 的 `searxng` 搜索提供者：`web_search` 查询自建的 SearXNG 实例，免费、无需账号、不限搜索次数；所有引擎都失败时报告为搜索失败 |
-| [`wechat/`](wechat/README.zh.md) | 微信（iLink bot）通道：主人对话 Session、经 `owner-relay` 送达的回答，以及 `ctx.ownerNotifier`；设置页可扫码绑定、查看通道健康和解绑 |
+| [`wechat/`](wechat/README.zh.md) | 微信（iLink bot）通道：主人对话 Session、经 `owner-relay` 送达的回答，以及 `ctx.ownerNotifier`；设置页可扫码绑定、查看通道健康和解绑；导出 `wechat-guest` 复用的 iLink 构件 |
+| [`wechat-guest/`](wechat-guest/README.zh.md) | 家人微信通道：一位家人用自己的微信绑定 bot，和 `wechat-guest` 预置里的对话 Session 聊天（只能聊天和上网查），回答经 `owner-relay` 送达（`ctx.wechatGuest`） |
 | [`owner-relay/`](owner-relay/README.zh.md) | `ctx.ownerRelay`：所有被认领 Session 的最终回答走同一套规则，交给认领它的通道（微信、B站私信），发不出时带标签降级到微信 |
 | [`tool-bili/`](tool-bili/README.zh.md) | `bili` preset 的 B站工具：动态、借字幕看视频、评论、收件箱，经 bili-svc 点赞、投币、关注和收藏，以及日记；不发言 |
 

@@ -68,10 +68,11 @@ const FRAME_GAP_MS = 1_000
 
 /**
  * The capture script for the isolated world.
+ * @param lateBinding - whether the capture starts before its binding exists ({@link TeachCaptureOptions.lateBinding}).
  * @returns the script.
  */
-export function teachSource(): string {
-  return `;(${startTeachCapture.toString()})(${JSON.stringify(TEACH_CAPTURE)});`
+export function teachSource(lateBinding = false): string {
+  return `;(${startTeachCapture.toString()})(${JSON.stringify(lateBinding ? { ...TEACH_CAPTURE, lateBinding } : TEACH_CAPTURE)});`
 }
 
 /** The DSH tool call that reproduces an act. */

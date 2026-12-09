@@ -21,6 +21,7 @@ flowchart LR
   pkg_tool_up["tool-up"]
   pkg_tool_watch["tool-watch"]
   pkg_wechat["wechat"]
+  pkg_wechat_guest["wechat-guest"]
   pkg_event_console["event-console"]
   svc_ownerNotifier["ctx.ownerNotifier<br/>Owner notification channel"]
   pkg_courses["courses"]
@@ -49,6 +50,7 @@ flowchart LR
   pkg_qq_login["qq-login"]
   pkg_speaking_style["speaking-style"]
   svc_qqBot["ctx.qqBot<br/>Official QQ bot channel"]
+  svc_wechatGuest["ctx.wechatGuest<br/>Family WeChat channel"]
   svc_voiceCall["ctx.voiceCall<br/>Voice line to the owner's phone"]
   pkg_tool_voice_call["tool-voice-call"]
   svc_speakingStyle["ctx.speakingStyle<br/>Speaking style"]
@@ -648,6 +650,7 @@ flowchart LR
   pkg_web_search_deepseek --> svc_web
   pkg_webhook --> svc_webhookRuntime
   pkg_wechat --> svc_ownerNotifier
+  pkg_wechat_guest --> svc_wechatGuest
   pkg_workflow --> svc_workflowEngine
   pkg_workflow_ptc --> svc_workflowEngine
   pkg_working_directory --> svc_workingDirectory
@@ -718,6 +721,7 @@ flowchart LR
   svc_eventBus --> pkg_tool_up
   svc_eventBus --> pkg_tool_watch
   svc_eventBus --> pkg_wechat
+  svc_eventBus --> pkg_wechat_guest
   svc_fileUploads --> pkg_api_session_controller
   svc_forge --> pkg_experimental_client_ui_forge
   svc_forge --> pkg_experimental_forge_session
@@ -767,6 +771,7 @@ flowchart LR
   svc_ownerRelay --> pkg_time_gap
   svc_ownerRelay --> pkg_voice_call
   svc_ownerRelay --> pkg_wechat
+  svc_ownerRelay --> pkg_wechat_guest
   svc_pluginManager --> pkg_plugin_manager
   svc_pluginMarket --> pkg_client_ui_plugin_market
   svc_pluginMarket --> pkg_plugin_market
@@ -911,15 +916,16 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- |
 | `ctx.remoteConfig` | `core` | [`remote-config`](../packages/boot/remote-config) | - | - | - | Retrieves and persists validated configuration by default on Desktop; consumers own the resulting product behavior. |
 | `ctx.remoteConnection` | `service` | [`client-remote-connection`](../packages/client/remote-connection) | - | - | - | Owns QR invitations, approved pairing requests, Remote browser credentials and the anonymous login document; its Client provides approval controls and an independent Token-link shortcut. |
-| `ctx.eventBus` | `service` | [`event-bus`](../packages/fork/event-bus) | - | [`event-ingest`](../packages/fork/event-ingest), [`github-sensor`](../packages/fork/github-sensor), [`qq`](../packages/fork/qq), [`qqbot`](../packages/fork/qqbot), [`tool-monitor`](../packages/fork/tool-monitor), [`tool-up`](../packages/fork/tool-up), [`tool-watch`](../packages/fork/tool-watch), [`wechat`](../packages/fork/wechat), [`event-console`](../packages/fork/event-console) | - | Owns dedupe, routes, batches, and the notification flow; sensors publish events and tools change routes. |
+| `ctx.eventBus` | `service` | [`event-bus`](../packages/fork/event-bus) | - | [`event-ingest`](../packages/fork/event-ingest), [`github-sensor`](../packages/fork/github-sensor), [`qq`](../packages/fork/qq), [`qqbot`](../packages/fork/qqbot), [`tool-monitor`](../packages/fork/tool-monitor), [`tool-up`](../packages/fork/tool-up), [`tool-watch`](../packages/fork/tool-watch), [`wechat`](../packages/fork/wechat), [`wechat-guest`](../packages/fork/wechat-guest), [`event-console`](../packages/fork/event-console) | - | Owns dedupe, routes, batches, and the notification flow; sensors publish events and tools change routes. |
 | `ctx.ownerNotifier` | `service` | [`wechat`](../packages/fork/wechat) | - | [`event-bus`](../packages/fork/event-bus), [`qq`](../packages/fork/qq), [`courses`](../packages/fork/courses), [`gmail`](../packages/fork/gmail), [`owner-memory`](../packages/fork/owner-memory), [`integrity-watch`](../packages/fork/integrity-watch), [`notify-learning`](../packages/fork/notify-learning), [`tool-watch`](../packages/fork/tool-watch), [`tool-voice`](../packages/fork/tool-voice), [`tool-wechat`](../packages/fork/tool-wechat), [`voice-call`](../packages/fork/voice-call) | - | The event bus defines the channel interface; the WeChat channel provides it. |
-| `ctx.ownerRelay` | `service` | [`owner-relay`](../packages/fork/owner-relay) | - | [`event-bus`](../packages/fork/event-bus), [`wechat`](../packages/fork/wechat), [`qqbot`](../packages/fork/qqbot), [`bili`](../packages/fork/bili), [`time-gap`](../packages/fork/time-gap), [`notify-learning`](../packages/fork/notify-learning), [`voice-call`](../packages/fork/voice-call) | - | Channels register here and claim Sessions; the relay sends each final answer through its Session's channel. |
+| `ctx.ownerRelay` | `service` | [`owner-relay`](../packages/fork/owner-relay) | - | [`event-bus`](../packages/fork/event-bus), [`wechat`](../packages/fork/wechat), [`qqbot`](../packages/fork/qqbot), [`wechat-guest`](../packages/fork/wechat-guest), [`bili`](../packages/fork/bili), [`time-gap`](../packages/fork/time-gap), [`notify-learning`](../packages/fork/notify-learning), [`voice-call`](../packages/fork/voice-call) | - | Channels register here and claim Sessions; the relay sends each final answer through its Session's channel. |
 | `ctx.presence` | `service` | [`presence`](../packages/fork/presence) | - | [`wechat`](../packages/fork/wechat), [`courses`](../packages/fork/courses), [`event-console`](../packages/fork/event-console), [`voice-call`](../packages/fork/voice-call) | - | Combines the Sleep Focus, a daily window, and manual buttons into one state. |
 | `ctx.githubSensor` | `service` | [`github-sensor`](../packages/fork/github-sensor) | - | [`tool-watch`](../packages/fork/tool-watch), [`event-console`](../packages/fork/event-console) | - | Polls and receives GitHub deliveries and publishes them to the event bus. |
 | `ctx.courses` | `service` | [`courses`](../packages/fork/courses) | - | [`tool-courses`](../packages/fork/tool-courses), [`courses-settings`](../packages/fork/courses-settings) | - | Reads the course service and sends deadline reminders. |
 | `ctx.gmail` | `service` | [`gmail`](../packages/fork/gmail) | - | [`tool-gmail`](../packages/fork/tool-gmail), [`gmail-settings`](../packages/fork/gmail-settings) | - | Reads and sends the owner's Gmail; holds a send for the owner's confirmation. |
 | `ctx.qq` | `service` | [`qq`](../packages/fork/qq) | - | [`tool-qq`](../packages/fork/tool-qq), [`qq-login`](../packages/fork/qq-login), [`speaking-style`](../packages/fork/speaking-style), [`event-console`](../packages/fork/event-console) | - | Client of the qq-recorder service; writes group digests and answers searches. |
 | `ctx.qqBot` | `service` | [`qqbot`](../packages/fork/qqbot) | - | - | - | Holds the official-bot connection; no other package calls it. |
+| `ctx.wechatGuest` | `service` | [`wechat-guest`](../packages/fork/wechat-guest) | - | - | - | Holds the family member's bot account and chat Session; no other package calls it. |
 | `ctx.voiceCall` | `service` | [`voice-call`](../packages/fork/voice-call) | - | [`tool-voice-call`](../packages/fork/tool-voice-call) | - | Rings the DSH Call app by VoIP push and talks with the owner over WebRTC through a call Session. |
 | `ctx.speakingStyle` | `service` | [`speaking-style`](../packages/fork/speaking-style) | - | [`speaking-style-settings`](../packages/fork/speaking-style-settings), [`event-console`](../packages/fork/event-console) | - | Collects style from QQ, Bilibili, and public web pages and shows it to the presets that mount it. |
 | `ctx.notifyLearning` | `service` | [`notify-learning`](../packages/fork/notify-learning) | - | - | - | Keeps proactive messages with the owner's replies, learns rules nightly, and serves the rules block and its tools row. |

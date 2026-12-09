@@ -8,7 +8,7 @@
 # Every feature is a bundle of its own under fork/bundles/, mounted right after this one in the
 # order fork/profiles/event/package.json lists them (README.md here names each layer):
 #   github, headless-browser, provider-balance, subagent-activity, sysmon, memory, presence,
-#   wechat, cc-admin, voice, bili, qq, courses, gmail, qqbot, integrity, guard, style
+#   wechat, cc-admin, voice, bili, qq, courses, gmail, qqbot, wechat-guest, integrity, guard, style
 #
 # A feature's rows mount after the skeleton rows they depend on (presets, tools, slots) and keep
 # the order they had in this file; nothing below may move into a later layer.
@@ -28,7 +28,7 @@
 # user path on behalf of others); Sessions no person prompted (schedule deliveries, bus events) count anyway.
 - id: ui-workspace
   config:
-    automatedAgentPresets: [bili, qqbot, qq-digest, up]
+    automatedAgentPresets: [bili, qqbot, qq-digest, up, wechat-guest]
 
 # The root of a subagent tree is `lead` unless its preset says otherwise. The main agent has a name of its own
 # (shuangge), so its subagents address it by that name and `lead` stays the job lead's, the job manager under it.
@@ -131,7 +131,8 @@
     # owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and relayed text are an operator's or a third
     # party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
     # declaration of the Owner-Key Agent Terms (packages/fork/owner-signature/TERMS.md) and is then `agent-declared`. Root row:
-    # the `owner_signature_verify` tool reaches every preset, and a standing rule joins each root Session once.
+    # the `owner_signature_verify` tool reaches the presets that take the root's tools, and a standing rule joins each root
+    # Session once. A preset with its own plugin list (job-lead) lists the plugin itself.
     - id: owner-signature
       name: '@deepseek-ai/dsh-owner-signature'
 
@@ -1235,6 +1236,10 @@
             name: '@deepseek-ai/dsh-tool-todo'
             config:
               allowParallelInProgress: true
+          # The operator relays the owner's words to the lead as signed envelopes; without the verifier in its own
+          # plugin list the lead could only treat them as unverified text (2026-12-08).
+          - id: owner-signature
+            name: '@deepseek-ai/dsh-owner-signature'
           # The lead waits for its workers with wait_agent. Without it, GPT-6 Luna (Codex) left with nothing but
           # waiting streamed reasoning without an answer ("Waiting for finder3", "Stopping work"): 10 responses of
           # 32-698 reasoning blocks in four days, and on 2026-12-02 two 15-minute streams cut by the transport.

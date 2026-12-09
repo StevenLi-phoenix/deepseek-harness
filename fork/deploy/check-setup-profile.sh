@@ -49,6 +49,8 @@ done
 /usr/bin/grep -q "^- id: speaking-style-settings\$" "$WORK/fresh.yml" || fail "composition lacks speaking-style-settings"
 /usr/bin/grep -q "^- id: preset-qq-digest\$" "$WORK/fresh.yml" || fail "composition lacks preset-qq-digest"
 /usr/bin/grep -q "^- id: preset-qqbot\$" "$WORK/fresh.yml" || fail "composition lacks preset-qqbot"
+/usr/bin/grep -q "^- id: wechat-guest\$" "$WORK/fresh.yml" || fail "composition lacks wechat-guest"
+/usr/bin/grep -q "^- id: preset-wechat-guest\$" "$WORK/fresh.yml" || fail "composition lacks preset-wechat-guest"
 /usr/bin/grep -q "@deepseek-ai/dsh-tool-qq" "$WORK/fresh.yml" || fail "unattended preset lacks tool-qq"
 /usr/bin/grep -q "^- id: integrity-watch$" "$WORK/fresh.yml" || fail "composition lacks integrity-watch"
 /usr/bin/grep -q "^- id: presence$" "$WORK/fresh.yml" || fail "composition lacks presence"

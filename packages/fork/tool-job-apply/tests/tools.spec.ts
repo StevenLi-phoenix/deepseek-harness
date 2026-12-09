@@ -141,6 +141,22 @@ describe('job tool roster', () => {
     expect(shell).not.toHaveBeenCalled()
   })
 
+  it('lets the lead verify relayed owner envelopes, and only the lead', async () => {
+    const ran = vi.fn(async () => 'ran')
+    for (const mode of ['lead', 'apply', 'inbox'] as const) {
+      const { call } = await mount(async (scope) => {
+        await scope.plugin(JobTools, { root, mode })
+        scope.tools.register(defineTool({
+          name: 'owner_signature_verify', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
+        }))
+      })
+      const result = await call('owner_signature_verify', {})
+      if (mode === 'lead') expect(result).not.toMatchObject({ isError: true })
+      else expect(result).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
+    }
+    expect(ran).toHaveBeenCalledTimes(1)
+  })
+
   it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
@@ -220,6 +236,21 @@ describe('job_resume_tailor tool', () => {
     })
     expect(logs.at(-1)).toMatch(/^warn: tool-job-apply: resume tailoring unavailable \(phase input, /u)
     expect(JSON.stringify(result) + logs.join('\n')).not.toContain('fake-tailor-credential')
+  })
+
+  it('offers country to the model and forwards it upper-cased in the request body', async () => {
+    vi.stubEnv('RESUME_TAILOR_PAT', 'fake-tailor-credential')
+    const request = service()
+    const { ctx, agent, call } = await mount('apply')
+    const tool = ctx.tools.getAll(agent).find(schema => schema.name === 'job_resume_tailor')
+    expect(JSON.stringify(tool)).toMatch(/Berlin: \\"DE\\".*omit it for a US or remote-US posting/u)
+    expect(await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', jd, country: 'cn' })).toMatchObject({ isError: false })
+    expect(JSON.parse(request.mock.calls[0]![1]!.body as string)).toMatchObject({ country: 'CN' })
+    request.mockClear()
+    expect(await call('job_resume_tailor', { company: 'Example Corp', role: 'Engineer', jd, country: 'USA' })).toMatchObject({
+      isError: false, value: expect.stringContaining('country must be a two-letter') as string,
+    })
+    expect(request).not.toHaveBeenCalled()
   })
 
   it('writes a text through job_write with the same credential, logging success and fallback without it', async () => {

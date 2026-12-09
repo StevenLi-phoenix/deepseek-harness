@@ -714,6 +714,7 @@
     { "path": "./packages/fork/gmail-settings/tsconfig.host.json" },
     { "path": "./packages/fork/subagent-activity/tsconfig.host.json" },
     { "path": "./packages/fork/wechat" },
+    { "path": "./packages/fork/wechat-guest" },
     { "path": "./packages/fork/tool-watch" },
     { "path": "./packages/fork/tool-wechat" },
     { "path": "./packages/fork/tool-push" },

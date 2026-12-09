@@ -22,6 +22,13 @@
   config:
     maxTabs: 8
     tabIdleMinutes: 10
+    # No Runtime.enable (the image's playwright-core carries the patch, install-app.sh checks it on every install).
+    cdpStealth: true
+    # Google Chrome, not Playwright's Chromium, and WebGL on the host's Intel GPU through its DRM nodes (compose.yaml
+    # `devices`): the bot-detector page's `useragent` and `headless` rows (RUNBOOK, "Browser identity"). Without the
+    # devices the browser still starts and the log says WebGL runs in software.
+    channel: chrome
+    gpu: angle-egl
     headless: false
     timezone: America/New_York
     chromiumSandbox: true

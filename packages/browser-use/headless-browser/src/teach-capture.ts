@@ -18,6 +18,11 @@
 /** When the capture sends and how it tells acts apart. */
 export interface TeachCaptureOptions {
   readonly binding: string
+  /**
+   * Start before the binding exists and look it up at each send, dropping what is sent before it does: a browser that
+   * never enables the Runtime domain gets its binding a moment after the document starts. Off when omitted.
+   */
+  readonly lateBinding?: boolean
   /** A pause this long over one element counts as a hover, in milliseconds. */
   readonly hoverDwellMs: number
   /** Movement beyond this many pixels restarts the pause. */
@@ -94,10 +99,12 @@ export interface CapturedCursor {
  */
 export function startTeachCapture(options: TeachCaptureOptions): void {
   const scope = globalThis as typeof globalThis & { __dshTeachStarted?: boolean }
-  const sendFn: unknown = Reflect.get(scope, options.binding)
-  if (window !== window.top || scope.__dshTeachStarted === true || typeof sendFn !== 'function') return
+  if (window !== window.top || scope.__dshTeachStarted === true || (options.lateBinding !== true && typeof Reflect.get(scope, options.binding) !== 'function')) return
   scope.__dshTeachStarted = true
-  const send = (message: object): void => { Reflect.apply(sendFn, undefined, [JSON.stringify(message)]) }
+  const send = (message: object): void => {
+    const sendFn: unknown = Reflect.get(scope, options.binding)
+    if (typeof sendFn === 'function') Reflect.apply(sendFn, undefined, [JSON.stringify(message)])
+  }
   const ROLES: Readonly<Record<string, string>> = { a: 'link', button: 'button', input: 'textbox', textarea: 'textbox', select: 'combobox', img: 'img' }
   const ATTRS = ['id', 'class', 'role', 'type', 'name', 'href', 'placeholder', 'data-testid', 'data-test', 'aria-label', 'aria-labelledby']
   const cut = (text: string, max: number): string => text.length > max ? text.slice(0, max) : text

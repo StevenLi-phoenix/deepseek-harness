@@ -1317,4 +1317,27 @@ async ring(request: RingRequest, signal?: AbortSignal): Promise<RingResult>
 ```
 
 Source: [`packages/fork/voice-call/src/index.ts`](../../packages/fork/voice-call/src/index.ts)
+
+<a id="ctxwechatguest--wechatguestchannel"></a>
+
+### `ctx.wechatGuest` — `WechatGuestChannel`
+
+WeChat channel for one guest: someone other than the owner who bound a bot with their own WeChat on the Settings page. It long-polls that bot, forwards the guest's messages (marked as not the owner's) into the guest's chat Session, and delivers each turn's final answer that `ctx.ownerRelay` hands its `wechat-guest` channel. The account, storage, and Settings route are its own, apart from the owner's `wechat` channel; the reply window and outbox work as there, without quiet hours.
+
+```ts cordis-catalog
+/**
+ * Health, reply window, and outbox, for the Settings route. Delivery is always the final answer only.
+ * @returns the channel's part of the Settings view.
+ */
+status(): ChannelStatus
+
+/**
+ * Read the account file again now instead of at the next check; the Settings route calls it after it wrote or moved
+ * the file.
+ * @param reason - what changed, for the log.
+ */
+reloadAccount(reason: string): void
+```
+
+Source: [`packages/fork/wechat-guest/src/index.ts`](../../packages/fork/wechat-guest/src/index.ts)
 <!-- END GENERATED cordis-surface -->

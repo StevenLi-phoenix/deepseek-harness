@@ -73,17 +73,33 @@ export interface AuditChannel {
  * A channel into one isolated world of a tab: a script installed there for the current document and every later one,
  * and a binding only that world sees. The Page domain is enabled, because Chromium applies a document-start script to
  * a new document only for a session that has it on.
+ *
+ * With `quiet`, the session never enables the Runtime domain: a page can tell that some CDP client did (the
+ * `Runtime.enable` leak the `cdpStealth` setting closes). Chromium then installs a binding only into the contexts that
+ * exist when `Runtime.addBinding` runs, so the binding is added after the script created the world, and again each
+ * time the tab's main frame commits a document; the script has to tolerate a binding that appears a moment late.
  * @param cdp - the tab's CDP session.
  * @param world - the isolated world's name.
  * @param binding - the binding's name.
+ * @param quiet - whether to leave the Runtime domain off. @default false
  * @returns the channel.
  */
-export function cdpWorldChannel(cdp: CDPSession, world: string, binding: string): AuditChannel {
+export function cdpWorldChannel(cdp: CDPSession, world: string, binding: string, quiet = false): AuditChannel {
+  const bind = async (): Promise<void> => { await cdp.send('Runtime.addBinding', { name: binding, executionContextName: world }) }
   return {
     async install(source) {
+      if (quiet) {
+        await cdp.send('Page.enable')
+        cdp.on('Page.frameNavigated', (event) => {
+          if (event.frame.parentId === undefined) void bind().catch(() => { /* the tab is closing */ })
+        })
+        await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: world, runImmediately: true })
+        await bind()
+        return
+      }
       await cdp.send('Runtime.enable')
       await cdp.send('Page.enable')
-      await cdp.send('Runtime.addBinding', { name: binding, executionContextName: world })
+      await bind()
       await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source, worldName: world, runImmediately: true })
     },
     onBatch(listener) {
@@ -95,10 +111,11 @@ export function cdpWorldChannel(cdp: CDPSession, world: string, binding: string)
 /**
  * The audit channel of one tab's CDP session.
  * @param cdp - the tab's CDP session.
+ * @param quiet - whether to leave the Runtime domain off ({@link cdpWorldChannel}).
  * @returns the channel into {@link AUDIT_WORLD}.
  */
-export function cdpAuditChannel(cdp: CDPSession): AuditChannel {
-  return cdpWorldChannel(cdp, AUDIT_WORLD, AUDIT_BINDING)
+export function cdpAuditChannel(cdp: CDPSession, quiet = false): AuditChannel {
+  return cdpWorldChannel(cdp, AUDIT_WORLD, AUDIT_BINDING, quiet)
 }
 
 /** One batch as the recorder sends it. */
@@ -118,6 +135,11 @@ export interface AuditStartOptions {
    * it is committed (focus leaving it), so the last field filled before a tab closes is kept too. Off when omitted.
    */
   readonly recordTypedText?: boolean
+  /**
+   * Start before the binding exists and look it up each time a batch goes out, holding the events until it does: a
+   * browser that never enables the Runtime domain gets its binding a moment after the document starts. Off when omitted.
+   */
+  readonly lateBinding?: boolean
 }
 
 /** The rrweb recorder as its bundle exposes it in the isolated world. */
@@ -143,14 +165,14 @@ export function startAudit(options: AuditStartOptions): void {
   if (window !== window.top) return
   const scope = globalThis as typeof globalThis & { rrwebRecord?: RrwebRecord; __dshAuditStarted?: boolean }
   const record = scope.rrwebRecord
-  const send: unknown = Reflect.get(scope, options.binding)
-  if (scope.__dshAuditStarted === true || record === undefined || typeof send !== 'function') return
+  if (scope.__dshAuditStarted === true || record === undefined || (options.lateBinding !== true && typeof Reflect.get(scope, options.binding) !== 'function')) return
   scope.__dshAuditStarted = true
   const stream = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
   const startedAt = Date.now()
   let held: unknown[] = []
   const flush = (): void => {
-    if (held.length === 0) return
+    const send: unknown = Reflect.get(scope, options.binding)
+    if (held.length === 0 || typeof send !== 'function') return
     const events = held
     held = []
     Reflect.apply(send, undefined, [JSON.stringify({ stream, startedAt, events })])
@@ -175,10 +197,17 @@ export function startAudit(options: AuditStartOptions): void {
  * The recorder script: the rrweb record bundle, then {@link startAudit}.
  * @param bundle - the rrweb record bundle's source.
  * @param recordTypedText - whether what is typed is recorded as it is ({@link AuditStartOptions.recordTypedText}).
+ * @param lateBinding - whether the recorder starts before its binding exists ({@link AuditStartOptions.lateBinding}).
  * @returns the script for the isolated world.
  */
-export function auditSource(bundle: string, recordTypedText = false): string {
-  const options: AuditStartOptions = { binding: AUDIT_BINDING, flushMs: AUDIT_FLUSH.ms, flushEvents: AUDIT_FLUSH.events, recordTypedText }
+export function auditSource(bundle: string, recordTypedText = false, lateBinding = false): string {
+  const options: AuditStartOptions = {
+    binding: AUDIT_BINDING,
+    flushMs: AUDIT_FLUSH.ms,
+    flushEvents: AUDIT_FLUSH.events,
+    recordTypedText,
+    ...lateBinding ? { lateBinding } : {},
+  }
   return `${bundle}\n;(${startAudit.toString()})(${JSON.stringify(options)});`
 }
 
@@ -315,6 +344,11 @@ export interface AuditLogOptions {
    * and records a field's value when it is committed otherwise; a {@link source} given here decides for itself.
    */
   readonly recordTypedText?: boolean
+  /**
+   * Start the shipped recorder before its binding exists ({@link AuditStartOptions.lateBinding}); a {@link source} given
+   * here decides for itself.
+   */
+  readonly lateBinding?: boolean
   /** The recorder script, read once on the first install; the shipped rrweb bundle and {@link startAudit} by default. */
   readonly source?: () => Promise<string>
   /** Most bytes of events one stream keeps; {@link MAX_STREAM_BYTES} by default. */
@@ -456,7 +490,9 @@ export class AuditLog {
   constructor(options: AuditLogOptions) {
     this.#dir = options.dir
     this.#log = options.log
-    this.#source = options.source ?? (async () => auditSource(await readRecordBundle(), options.recordTypedText === true))
+    this.#source = options.source ?? (async () => {
+      return auditSource(await readRecordBundle(), options.recordTypedText === true, options.lateBinding === true)
+    })
     this.#maxStreamBytes = options.maxStreamBytes ?? MAX_STREAM_BYTES
     this.#retention = options.retention
     this.#others = options.others

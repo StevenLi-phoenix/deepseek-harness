@@ -2883,7 +2883,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:43`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts:44`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -2916,12 +2916,38 @@ export interface Config {
   timezone?: string
   /**
    * Launch the browser as an ordinary browser: the full Chromium build, `navigator.webdriver` off, Playwright's
-   * `--disable-field-trial-config` left out, and the locale and time zone set; a headless browser on macOS also
+   * `--disable-field-trial-config`, `--disable-ipc-flooding-protection` and `--disable-popup-blocking` left out,
+   * third-party storage partitioning kept, no context locale override, and the time zone set; a headless browser on macOS also
    * reports that host's macOS Chrome identity on every page and every new tab; see `src/stealth.ts`. Turn it off to
    * keep Playwright's launch as it is.
    * @default true
    */
   stealth: boolean
+  /**
+   * The build `stealth` launches: `chromium`, Playwright's own build, or `chrome`, an installed Google Chrome (Playwright's
+   * `chrome` channel, `/opt/google/chrome` on Linux), whose `navigator.userAgentData` carries the `Google Chrome` brand that
+   * Chromium's does not. `chrome` fails the launch when Chrome is not installed. Applies with `stealth` on only.
+   * @default 'chromium'
+   */
+  channel?: StealthChannel
+  /**
+   * How WebGL is drawn: `swiftshader` leaves Chromium's own choice (software rendering on a host with no display GPU, which
+   * pages see as a SwiftShader renderer), `angle-egl` asks for the host GPU through ANGLE's EGL backend and logs one warning
+   * after the launch when WebGL still runs in software (no `/dev/dri` in the container, or its groups missing); the browser
+   * starts either way. Applies with `stealth` on only.
+   * @default 'swiftshader'
+   */
+  gpu?: GpuMode
+  /**
+   * Drive the browser without `Runtime.enable`, which a page (and a captcha vendor's verification) can detect as a CDP
+   * client attached to it. The repo's patched `playwright-core` (rebrowser-patches, `addBinding` mode) fetches execution
+   * contexts on demand instead, so evaluate, locators, frames, workers, uploads, routing, and CDP sessions work as
+   * before, and the audit and teach recorders leave the Runtime domain off too. The cost: Playwright hears no
+   * `console` or `pageerror` events, so the console tool shows nothing from the page. Off, the browser launches as
+   * stock Playwright does; on needs the patched build and fails the launch without it. See `src/cdp-stealth.ts`.
+   * @default false
+   */
+  cdpStealth?: boolean
   /**
    * Run Chromium with its own sandbox: the launch passes Playwright's `chromiumSandbox: true`, so `--no-sandbox` is
    * not on the command line. The host must let an unprivileged process create user namespaces (a Linux container
@@ -3095,6 +3121,12 @@ export interface Config {
   /** Mount only the isolated, scoped job-application browser when specified. */
   jobApply?: JobApplyConfig
 }
+
+/** One of {@link STEALTH_CHANNELS}. */
+export type StealthChannel = (typeof STEALTH_CHANNELS)[number]
+
+/** One of {@link GPU_MODES}. */
+export type GpuMode = (typeof GPU_MODES)[number]
 
 /** Every configured matcher must pass; hosts and origins within one matcher are alternatives. */
 export interface KeepaliveExpectation extends Record<string, unknown> {
@@ -8546,7 +8578,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:104`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:106`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -8634,6 +8666,61 @@ export interface ChatConfig {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-wechat -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-wechat-guest -->
+<a id="deepseek-aidsh-wechat-guest"></a>
+
+## `@deepseek-ai/dsh-wechat-guest`
+
+- `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
+- `source`: [`packages/fork/wechat-guest/src/index.ts:58`](../packages/fork/wechat-guest/src/index.ts)
+
+```ts config-catalog
+/** Channel configuration. */
+export interface Config {
+  /** Account file the Settings page's login writes; defaults to `<DSH_HOME>/wechat-guest/account.json`. */
+  accountFile?: string
+  /** Chat Session settings. */
+  chat: ChatConfig
+  /** Code points per WeChat message; longer texts are split. */
+  maxMessageChars: number
+  /** Messages one text may be split into; the last is cut beyond that. */
+  maxReplyParts: number
+  /** Messages the bot may send per message of the guest. */
+  repliesPerToken: number
+  /** How long a message of the guest keeps its reply window open, in milliseconds. */
+  contextTtlMs: number
+  /** Undelivered texts kept for the next window; the oldest are dropped first. */
+  outboxLimit: number
+  /** Account file re-check period while no usable account exists, in milliseconds. */
+  accountPollMs: number
+  /** Long-poll deadline until the server suggests another, in milliseconds. */
+  longPollTimeoutMs: number
+  /** Deadline of one send, in milliseconds. */
+  requestTimeoutMs: number
+  /** WeChat CDN base for picture downloads; a server-provided `full_url` must share its origin. */
+  cdnBaseUrl: string
+  /** Largest picture downloaded, in bytes. */
+  maxMediaBytes: number
+  /** Deadline of one picture download, in milliseconds. */
+  mediaTimeoutMs: number
+}
+
+/** How the guest chat Session is created. */
+export interface ChatConfig {
+  /** Absolute directory the chat Sessions work in; created before every forwarded message. Nothing is written to it. */
+  workspacePath: string
+  /** Agent preset of a new chat Session; the bundle defines `wechat-guest`, which reaches nothing of the owner's. */
+  agentPreset: string
+  /** Permission preset applied when a chat Session is created. */
+  permissionPreset: string
+  /** Session title. */
+  title: string
+  /** IANA time zone of the guest, sent with every prompt and shown in digests and on the Settings page. */
+  timeZone: string
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-wechat-guest -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-wecom -->
 <a id="deepseek-aidsh-wecom"></a>

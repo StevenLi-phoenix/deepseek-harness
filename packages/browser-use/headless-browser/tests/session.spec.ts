@@ -148,6 +148,8 @@ interface FakeFrameSpec {
   /** The frame document's body markup, or nothing for a document without a body. */
   readonly body?: string
   readonly faults?: LocatorFaults
+  /** The pages this frame itself embeds. */
+  readonly children?: readonly FakeFrameSpec[]
 }
 
 /** A file chooser the next trigger click opens, the input behind it, and the files it received. */
@@ -417,6 +419,7 @@ class FakePage {
         return element
       },
       locator: (selector: string): Locator => this.locator(() => queryAll(doc, selector), spec.faults),
+      childFrames: (): Frame[] => (spec.children ?? []).map(child => this.#frame(child)),
     } as Partial<Frame> as Frame
   }
 
@@ -610,6 +613,7 @@ interface HarnessOptions {
   readonly isSessionRunning?: (id: string) => boolean
   readonly platform?: NodeJS.Platform
   readonly display?: SessionDeps['display']
+  readonly cdpStealth?: SessionDeps['cdpStealth']
   /** Records the process-exit cleanup instead of dropping it. */
   readonly onExit?: SessionDeps['onExit']
 }
@@ -642,6 +646,8 @@ function harness(options: HarnessOptions = {}): Harness {
     ...options.isSessionRunning === undefined ? {} : { isSessionRunning: options.isSessionRunning },
     ...options.platform === undefined ? {} : { platform: options.platform },
     ...options.display === undefined ? {} : { display: options.display },
+    // Without an injected switch, a test never touches this process's environment or reads the installed bundle.
+    cdpStealth: options.cdpStealth ?? { env: {}, readBundle: async () => 'function rebrowserMode() {}' },
     ...options.realSleep === true ? {} : { sleep: async () => {} },
     ...options.realProcess === true ? {} : {
       kill: (pid: number) => { kills.push(pid); return true },
@@ -884,6 +890,22 @@ describe('launch and shutdown', () => {
     expect(launched.map(options => options['chromiumSandbox'])).toEqual([false, true])
   })
 
+  it('sets the Runtime-free switch only when cdpStealth is on, and refuses a launch on an unpatched playwright-core', async () => {
+    const env: Record<string, string | undefined> = { REBROWSER_PATCHES_RUNTIME_FIX_MODE: 'stale' }
+    const patched = { env, readBundle: async () => 'function rebrowserMode() {}' }
+    const off = harness({ cdpStealth: patched })
+    await off.session.ensure()
+    await off.session.close()
+    expect(env['REBROWSER_PATCHES_RUNTIME_FIX_MODE']).toBeUndefined()
+    const on = harness({ cdpStealth: patched, config: { cdpStealth: true } })
+    await on.session.ensure()
+    await on.session.close()
+    expect(env['REBROWSER_PATCHES_RUNTIME_FIX_MODE']).toBe('addBinding')
+    const stock = harness({ cdpStealth: { env, readBundle: async () => 'stock' }, config: { cdpStealth: true } })
+    await expect(stock.session.ensure()).rejects.toThrow('the headless browser could not start: cdpStealth is on, but the installed playwright-core is not the patched build')
+    await stock.session.close()
+  })
+
   it('launches as an ordinary browser: field trials kept, automation flag off, and the time zone it is given', async () => {
     const launched: Record<string, unknown>[] = []
     const launch: SessionDeps['launch'] = async (_profile, options) => {
@@ -896,13 +918,42 @@ describe('launch and shutdown', () => {
       await session.close()
     }
     const [plain, located, bare] = launched
-    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config'], locale: 'en-US' })
+    expect(plain).toMatchObject({ channel: 'chromium', ignoreDefaultArgs: ['--disable-field-trial-config', '--disable-ipc-flooding-protection', '--disable-popup-blocking'] })
+    expect(plain).not.toHaveProperty('locale')
     expect(plain?.['args']).toContain('--disable-blink-features=AutomationControlled')
     // A headless browser off macOS keeps its own user agent rather than another system's.
     expect(plain).not.toHaveProperty('userAgent')
     expect(located?.['timezoneId']).toBe('America/New_York')
     expect(bare).toMatchObject({ timezoneId: 'Asia/Tokyo' })
     expect(bare).not.toHaveProperty('ignoreDefaultArgs')
+  })
+
+  it('launches Google Chrome and asks for the GPU only when the channel and gpu settings say so, and reads the WebGL renderer after a GPU launch', async () => {
+    const launched: Record<string, unknown>[] = []
+    const renderers = ['ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL ES 3.2)', 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)']
+    const launch: SessionDeps['launch'] = async (_profile, options) => {
+      launched.push(options)
+      const fake = new FakeContext()
+      // The context a GPU launch asks for its renderer holds one blank page that answers with the next renderer.
+      fake.context.pages = () => [{ evaluate: async () => renderers.shift() ?? '' } as Partial<Page> as Page]
+      return fake.context
+    }
+    for (const config of [{ stealth: true }, { stealth: true, channel: 'chrome' as const, gpu: 'angle-egl' as const }, { stealth: true, gpu: 'angle-egl' as const }, { stealth: false, channel: 'chrome' as const, gpu: 'angle-egl' as const }]) {
+      const { session } = harness({ launch, config, platform: 'linux' })
+      await session.ensure()
+      await session.close()
+    }
+    const [plain, chrome, software, unconfined] = launched
+    expect(plain).toMatchObject({ channel: 'chromium' })
+    expect(plain?.['args']).not.toContain('--use-angle=gl-egl')
+    expect(chrome).toMatchObject({ channel: 'chrome' })
+    expect(chrome?.['args']).toContain('--use-angle=gl-egl')
+    expect(software).toMatchObject({ channel: 'chromium' })
+    expect(unconfined).not.toHaveProperty('channel')
+    // The first GPU launch got a GPU renderer and the second a software one; the stealth-off launch is never asked.
+    expect(LOG.info).toHaveBeenCalledWith('headless-browser: WebGL runs on the GPU: %s', expect.stringContaining('Intel'))
+    expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('WebGL runs in software'), expect.stringContaining('SwiftShader'))
+    expect(renderers).toEqual([])
   })
 
   it('reports the macOS identity only from a headless browser on macOS', async () => {
@@ -2275,6 +2326,21 @@ describe('reading embedded pages', () => {
     await session.close()
   })
 
+  it('finds a selector in a page embedded inside an embedded page, three levels deep at most', async () => {
+    document.body.innerHTML = '<p>Outer page</p>'
+    const { session, page } = await withTab({}, 'https://careers-garmin.icims.com/jobs/21552/job')
+    const eeo = '<select id="icims_f_Race_DD" name="icims_f_Race_DD"><option>-Select-</option><option>Asian</option></select>'
+    page.frames.push({ url: 'https://careers-garmin.icims.com/jobs/21552/form?in_iframe=1', box, body: '<p>Confirm Application</p>', children: [
+      { url: 'https://garmin.icims.com/eeo', box, body: eeo, children: [
+        { url: 'https://l3.example/form', box, body: '<p>third</p>', children: [{ url: 'https://l4.example/form', box, body: '<p id="deep">fourth</p>' }] },
+      ] },
+    ] })
+    expect(await session.fieldUrl({ selector: '#icims_f_Race_DD' })).toBe('https://garmin.icims.com/eeo')
+    expect(await session.fieldUrl({ selector: 'select[name="icims_f_Race_DD"]' })).toBe('https://garmin.icims.com/eeo')
+    await expect(session.fieldUrl({ selector: '#deep' })).rejects.toBeInstanceOf(SelectorMissError)
+    await session.close()
+  })
+
   it('leaves out a frame a person cannot see and says how much it left out', async () => {
     document.body.innerHTML = '<p>Outer page</p>'
     const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
@@ -2861,6 +2927,8 @@ describe('job-apply calls over the fake page', () => {
     document.body.innerHTML = '<input id="email" aria-label="Email"><textarea id="letter" aria-label="Letter"></textarea>'
       + '<input id="locked" aria-label="Locked" readonly><button id="send">Send</button><div id="host"></div>'
       + '<div id="plain"></div><div id="pick" role="combobox" tabindex="0" aria-label="Pick one"></div>'
+      + '<select name="icims_f_Veteran_DD" role="combobox"><option>-Select-</option></select><select id="a.b" aria-label="Odd"></select>'
+      + '<span tabindex="0">Bare</span>'
     const shadow = element('#host').attachShadow({ mode: 'open' })
     shadow.innerHTML = '<input id="inner" aria-label="Inner"><button id="go">Go</button>'
     const { session, page, tab } = await withJobTab()
@@ -2876,8 +2944,14 @@ describe('job-apply calls over the fake page', () => {
     expect(page.inserted).toEqual(['text', 'text', 'text'])
     await expect(typeInto(element('#locked') as HTMLElement)).rejects.toThrow(/^The viewport point did not focus an editable field; it focused <input type=text/u)
     await expect(typeInto(element('#send') as HTMLElement)).rejects.toThrow(/did not focus an editable field; it focused <button.*field=<words of its label or question>/u)
-    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one\./u)
-    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go\./u)
+    await expect(typeInto(element('#pick') as HTMLElement)).rejects.toThrow(/it focused <div role=combobox> Pick one \(selector #pick\)\./u)
+    await expect(typeInto(shadow.querySelector('#go') as HTMLElement)).rejects.toThrow(/it focused <button> Go \(selector #go\)\./u)
+    // A select named but not id'd is given back by its name, and an id a # cannot spell by an attribute selector.
+    await expect(typeInto(element('select[name="icims_f_Veteran_DD"]') as HTMLElement))
+      .rejects.toThrow(/it focused <select role=combobox> icims_f_Veteran_DD \(selector select\[name="icims_f_Veteran_DD"\]\)\./u)
+    await expect(typeInto(element('[id="a.b"]') as HTMLElement)).rejects.toThrow(/it focused <select> Odd \(selector \[id="a\.b"\]\)\./u)
+    await expect(typeInto(element('span') as HTMLElement)).rejects.toThrow(/it focused <span> Bare\./u)
+    ;(element('span') as HTMLElement).blur()
     ;(shadow.querySelector('#go') as HTMLElement).blur()
     await expect(typeInto(element('#plain') as HTMLElement)).rejects.toThrow(/it focused nothing \(the page kept focus\)\./u)
     await session.close()
