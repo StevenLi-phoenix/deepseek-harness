@@ -17,7 +17,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
+import { chromium, selectors, type BrowserContext, type CDPSession, type ElementHandle, type FileChooser, type Frame, type JSHandle, type Locator, type Page, type Request, type Response } from 'playwright-core'
 import { CaptchaWatch, type CaptchaView } from './captcha.ts'
 import { probeChallenge, readChallengeFacts, type ChallengeFacts } from './challenge.ts'
 import { DEFAULT_DISPLAY_SIZE, DEFAULT_TAB_IDLE_MINUTES, type Config } from './config.ts'
@@ -774,6 +774,19 @@ function passwordInput(node: Element): boolean {
 /** Which half of a saved account a secret fill writes. */
 export type SecretField = 'password' | 'username'
 
+/**
+ * Mark or unmark the file inputs on a page, around an upload trigger's click.
+ * @param page - the tab's page.
+ * @param on - whether to set the mark or take it off.
+ */
+async function markFileInputs(page: Page, on: boolean): Promise<void> {
+  const inputs = page.locator('input[type=file]')
+  const count = await inputs.count()
+  for (let index = 0; index < count; index += 1) {
+    await inputs.nth(index).evaluate((node, [name, set]) => { node.toggleAttribute(name, set) }, [FILE_INPUT_BEFORE, on] as const)
+  }
+}
+
 /** Where `attachFiles` puts the files: a file input, or a control that opens the file chooser. */
 export interface AttachTarget {
   /** CSS selector of an `input[type=file]`; hidden inputs are expected and allowed. */
@@ -808,6 +821,8 @@ export class SecretFieldError extends Error {
 
 /** How long a trigger click waits for the file chooser. */
 const FILE_CHOOSER_WAIT_MS = 10_000
+/** Marks the file inputs on a page before an upload trigger's click, so one the click adds is told apart. */
+const FILE_INPUT_BEFORE = 'data-dsh-file-before'
 
 /**
  * The bare host of a page address, lower case, for the credential host check.
@@ -3394,19 +3409,18 @@ export class HeadlessBrowserSession {
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
-        const [chooser] = await Promise.all([
-          page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS }),
-          resolution.element(choice.index).click(),
-        ])
-        if (paths.length > 1 && !chooser.isMultiple()) throw new Error(`${resolution.ref} opens a chooser that takes one file; attach the files one call each`)
-        if (this.#job.getStore() !== undefined) {
-          const input = chooser.element()
-          const frame = await input.ownerFrame()
-          this.#authorizeTarget(frame?.url() ?? '', readElementFacts(await input.evaluate(probeElement)))
+        // File inputs already on the page are marked, so only one the click adds stands in for a chooser that never opens.
+        await markFileInputs(page, true)
+        try {
+          const [chooser] = await Promise.all([
+            page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS }).catch(() => undefined),
+            resolution.element(choice.index).click(),
+          ])
+          if (chooser === undefined) return await this.#attachToAddedInput(page, resolution.ref, paths, choice)
+          return await this.#attachThroughChooser(page, resolution.ref, chooser, paths, choice)
+        } finally {
+          await markFileInputs(page, false)
         }
-        await chooser.setFiles(paths)
-        this.#log.info('headless-browser: attached %d file(s) through %s on %s', paths.length, resolution.ref, pageOrigin(page.url()))
-        return { url: page.url(), ref: resolution.ref, target: choice }
       }
       const selector = target.selector
       if (selector === undefined) throw new Error('give a file input selector or a trigger')
@@ -3432,6 +3446,40 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: attached %d file(s) to %s input %d of %d on %s', paths.length, selector, position, inputs.length, pageOrigin(page.url()))
       return { url: page.url(), ref: selector, inputs: inputs.length, ...inputs.length > 1 ? { index: position } : {} }
     })
+  }
+
+  /** Hand the files to the chooser an upload trigger opened. */
+  async #attachThroughChooser(page: Page, ref: string, chooser: FileChooser, paths: string[] | UploadPayload[],
+    choice: TargetChoice): Promise<AttachOutcome> {
+    if (paths.length > 1 && !chooser.isMultiple()) throw new Error(`${ref} opens a chooser that takes one file; attach the files one call each`)
+    if (this.#job.getStore() !== undefined) {
+      const input = chooser.element()
+      const frame = await input.ownerFrame()
+      this.#authorizeTarget(frame?.url() ?? '', readElementFacts(await input.evaluate(probeElement)))
+    }
+    await chooser.setFiles(paths)
+    this.#log.info('headless-browser: attached %d file(s) through %s on %s', paths.length, ref, pageOrigin(page.url()))
+    return { url: page.url(), ref, target: choice }
+  }
+
+  /**
+   * Hand the files to the one file input an upload trigger's click added, when it opened no chooser: SuccessFactors'
+   * "Upload a Resume" opens a source dialog whose "Upload from Device" is plain text over a hidden file input.
+   */
+  async #attachToAddedInput(page: Page, ref: string, paths: string[] | UploadPayload[], choice: TargetChoice): Promise<AttachOutcome> {
+    const added = page.locator(`input[type=file]:not([${FILE_INPUT_BEFORE}])`)
+    if (await added.count() !== 1) {
+      throw new Error(`${ref} opened no file chooser and added no single file input; read the page for the control that takes the file`)
+    }
+    const input = added.nth(0)
+    if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
+      throw new Error(`${ref} opens a file input that takes one file; attach the files one call each`)
+    }
+    this.#authorizeTarget(page.url(), readElementFacts(await input.evaluate(probeElement)))
+    await input.setInputFiles(paths)
+    this.#log.info('headless-browser: %s opened no file chooser; attached %d file(s) to the file input it added on %s',
+      ref, paths.length, pageOrigin(page.url()))
+    return { url: page.url(), ref, inputs: 1, target: choice }
   }
 
   /**

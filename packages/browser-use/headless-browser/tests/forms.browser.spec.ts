@@ -76,6 +76,21 @@ const CONSENT = `<!doctype html><title>Engineer</title><body>
 
 // SmartRecruiters' Country/Region list: each role=option sits in an spl-dropdown-item's shadow root, and its text is
 // light DOM slotted in through an spl-tooltip, whose own shadow root draws the truncated label over the whole option.
+const SF_DOCS = `<!doctype html><title>My Documents</title><body>
+<button id="sfResume" type="button" aria-haspopup="dialog">* Resume Upload a Resume</button>
+<button id="sfLetter" type="button">Attach a Cover Letter</button>
+<p id="sfShown"></p>
+<script>
+  // As SAP SuccessFactors' My Documents: the button opens a source dialog whose "Upload from Device" is plain text over
+  // a hidden file input; no chooser opens on the button's click.
+  document.getElementById('sfResume').addEventListener('click', () => {
+    const dialog = document.createElement('div'); dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-label', 'Select a source for your file upload')
+    dialog.innerHTML = '<span>Upload from Device</span><input type="file" style="display:none"><button type="button">Upload from Dropbox</button>'
+    dialog.querySelector('input').addEventListener('change', e => { document.getElementById('sfShown').textContent = [...e.target.files].map(f => f.name).join(',') })
+    document.body.append(dialog)
+  })
+</script>`
+
 const SPL = `<!doctype html><title>Location</title><body>
 <div role="listbox" aria-label="Country/Region" style="width:240px">
 <spl-dropdown-item><spl-tooltip>United States</spl-tooltip></spl-dropdown-item>
@@ -205,6 +220,10 @@ async function boot(options: { readonly sensitiveActions?: boolean } = {}): Prom
       response.end(CHOICES)
       return
     }
+    if (request.url === '/sfdocs') {
+      response.end(SF_DOCS)
+      return
+    }
     response.end(request.url === '/popup' ? POPUP : request.url === '/inner' ? INNER : request.url === '/consent' ? CONSENT : request.url === '/workday' ? WORKDAY : request.url === '/fade' ? FADE : request.url === '/spl' ? SPL
       : request.url === '/story' ? STORY : request.url === '/hollow' ? HOLLOW : FORM)
   })
@@ -288,6 +307,17 @@ describe.skipIf(!AVAILABLE)('form steps in a real page', () => {
       .toBe('resume:resume.pdf/12 many:resume.pdf/12+transcript.pdf/10 sf:resume.pdf/12 289:_file:resume.pdf/12 picker:transcript.pdf/10')
     await expect(app.browser.attachFiles({ selector: '#email' }, [resume])).rejects.toThrow(/matches no input\[type=file\]/u)
     await expect(app.browser.attachFiles({ selector: '#resume' }, [resume, transcript])).rejects.toThrow(/takes one file/u)
+  }, 120_000)
+
+  it('attaches through a SuccessFactors upload button that opens a source dialog instead of a chooser', async () => {
+    // Live Armstrong and Celestica SuccessFactors My Documents, 2026-12-09: the résumé trigger waited 10 s for a chooser
+    // that never opened, while the dialog it opened held the one file input.
+    const app = await boot()
+    await app.browser.open(`${app.base}/sfdocs`)
+    const resume = join(app.files, 'resume.pdf')
+    expect(await app.browser.attachFiles({ trigger: { selector: '#sfResume' } }, [resume])).toMatchObject({ ref: '#sfResume', inputs: 1 })
+    expect(await (await app.browser.page()).locator('#sfShown').textContent()).toBe('resume.pdf')
+    await expect(app.browser.attachFiles({ trigger: { selector: '#sfLetter' } }, [resume])).rejects.toThrow(/#sfLetter opened no file chooser and added no single file input/u)
   }, 120_000)
 
   it('turns a sign-in popup into the active tab, acts in it, and returns to the opener when it closes', async () => {
