@@ -35,6 +35,12 @@ export interface VerificationMail {
    * code rule reads (2026-12-09). Null when a code or a link was read, or Gmail gave no snippet.
    */
   readonly text: string | null
+  /**
+   * The message's other HTTPS links, in message order, at most five, when neither a code nor a ranked link was read from it:
+   * EBSCO's iCIMS mail put its "Start Your Application" link behind a tracking address no rule reads (2026-12-09). Empty
+   * otherwise. Unsubscribe, legal, help, social and image links are never among them.
+   */
+  readonly plainLinks: readonly string[]
 }
 
 /** The window's messages, newest first, and whether Gmail held more than one page of them. */
@@ -244,7 +250,7 @@ function linkScore(url: URL, near: string, subject: string): number {
  * @param texts - the message's plain text and its HTML as text (each button's address written after its label).
  * @returns at most {@link LINKS_SHOWN} unwrapped HTTPS links, highest score first, then in message order.
  */
-function linksFrom(subject: string, texts: readonly string[]): string[] {
+function linksFrom(subject: string, texts: readonly string[]): { ranked: string[]; plain: string[] } {
   const found = new Map<string, { score: number; order: number }>()
   let order = 0
   for (const text of texts) {
@@ -267,8 +273,10 @@ function linksFrom(subject: string, texts: readonly string[]): string[] {
   // A link is a candidate when its own path or the words beside it say so, or when it is the message's only link under a
   // confirmation or reset subject; a worded subject otherwise only ranks it.
   const sole = found.size === 1 && LINK_WORDS.test(subject)
-  return [...found].filter(([, link]) => link.score >= 3 || sole)
+  const ranked = [...found].filter(([, link]) => link.score >= 3 || sole)
     .sort(([, a], [, b]) => b.score - a.score || a.order - b.order).slice(0, LINKS_SHOWN).map(([href]) => href)
+  const plain = ranked.length > 0 ? [] : [...found].sort(([, a], [, b]) => a.order - b.order).slice(0, LINKS_SHOWN).map(([href]) => href)
+  return { ranked, plain }
 }
 
 /**
@@ -303,12 +311,13 @@ export async function readVerificationMail(
     const subject = header(full.payload, 'Subject')
     const inline = inlinePart(full.payload)
     const body = trimQuoted(bodyText(inline, maxHtmlChars)).text.slice(0, maxBodyChars)
-    const links = linksFrom(subject, [body, htmlBodyText(inline, maxHtmlChars).slice(0, maxBodyChars)])
+    const { ranked: links, plain } = linksFrom(subject, [body, htmlBodyText(inline, maxHtmlChars).slice(0, maxBodyChars)])
     const code = codeFrom(subject, body) ?? null
     const snippet = shown(decodeEntities(full.snippet ?? ''))
     return [{
       from: sender(full), subject: shown(subject), receivedAt: time, spam: full.labelIds?.includes('SPAM') === true,
       code, link: links[0] ?? null, links, text: code === null && links.length === 0 && snippet !== '' ? snippet : null,
+      plainLinks: code === null ? plain : [],
     }]
   }))
   lookup.signal.throwIfAborted()

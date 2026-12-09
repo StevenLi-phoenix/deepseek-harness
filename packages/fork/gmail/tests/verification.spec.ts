@@ -65,9 +65,9 @@ describe('Gmail verification mail', () => {
       message('receipt', 'Thank you for applying', { beforeMs: 3000, sender: 'jobs@icims.com', body: simplePart('We received your application.') }),
     ])
     expect(await h.run()).toEqual({ more: false, mails: [
-      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10', links: ['https://koch.avature.net/en_US/careers/Login/password/t10'], text: null },
-      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null, links: [] , text: null },
-      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null, links: [] , text: null },
+      { from: 'noreply@iatsapp-prod-en14.avature.net', subject: 'Password activation', receivedAt: NOW - 1000, spam: true, code: null, link: 'https://koch.avature.net/en_US/careers/Login/password/t10', links: ['https://koch.avature.net/en_US/careers/Login/password/t10'], text: null, plainLinks: [] },
+      { from: 'jobs@icims.com', subject: 'Thank you for applying', receivedAt: NOW - 3000, spam: false, code: null, link: null, links: [] , text: null, plainLinks: [] },
+      { from: 'egay.fa.sender@workflow.email.us-ashburn-1.ocs.oraclecloud.com', subject: 'Confirm your identity', receivedAt: NOW - 5000, spam: false, code: '445566', link: null, links: [] , text: null, plainLinks: [] },
     ] })
   })
 
@@ -87,6 +87,24 @@ describe('Gmail verification mail', () => {
     ])
     expect((await fixture([{ ...message('amp', 'Account', { body: simplePart('Hi') }), snippet: 'use&#39;s code &amp; 9 &lt;x&gt;' }]).run()).mails[0]?.text)
       .toBe('use\'s code & 9 <x>')
+  })
+
+  it('lists the plain links of a message no code or ranked link was read from, in order, and none beside a code or a ranked link', async () => {
+    // EBSCO's iCIMS mail: a "Start Your Application" button behind a tracking address, under a subject no rule reads.
+    const html = '<p>Please start your job application below.</p><a href="https://tracking.ats.example/f/a/S8Gb9N">Start Your Application</a>'
+      + '<a href="https://ats.example/unsubscribe">Unsubscribe</a><a href="https://ats.example/careers">Careers</a>'
+    const h = fixture([
+      { ...message('start', 'User account with EBSCO', { body: simplePart(html, 'text/html') }), snippet: 'Please start your job application below.' },
+      // The sole link under a verification-worded subject is ranked, as before.
+      message('coded', 'Your verification code', { beforeMs: 2000, body: simplePart('Your verification code is 112233. https://ats.example/careers') }),
+      message('ranked', 'Account', { beforeMs: 3000, body: simplePart('Verify your account: https://ats.example/verify?t=1 or https://ats.example/careers') }),
+    ])
+    const { mails } = await h.run()
+    expect(mails.map(({ code, link, plainLinks, text }) => ({ code, link, plainLinks, text }))).toEqual([
+      { code: null, link: null, plainLinks: ['https://tracking.ats.example/f/a/S8Gb9N', 'https://ats.example/careers'], text: 'Please start your job application below.' },
+      { code: '112233', link: 'https://ats.example/careers', plainLinks: [], text: null },
+      { code: null, link: 'https://ats.example/verify?t=1', plainLinks: [], text: null },
+    ])
   })
 
   it('leaves out sent and draft messages and those outside the window, and says when Gmail held more', async () => {
