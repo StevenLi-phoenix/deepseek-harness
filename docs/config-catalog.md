@@ -8412,7 +8412,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:104`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts:106`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -8507,7 +8507,7 @@ export interface ChatConfig {
 ## `@deepseek-ai/dsh-wechat-guest`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat-guest/src/index.ts:56`](../packages/fork/wechat-guest/src/index.ts)
+- `source`: [`packages/fork/wechat-guest/src/index.ts:58`](../packages/fork/wechat-guest/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
