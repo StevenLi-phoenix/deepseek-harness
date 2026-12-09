@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write fork/bundles/restart-drain/README.md
+/:
+  en: 2009b748021ad444
+  zh: c8d1a80749b51222
+/deepseek-ai-restart-drain:
+  en: 2769dc9ca2431a45
+  zh: 82f6253decce38d3
+/deepseek-ai-restart-drain/summary:
+  en: 8c12fc255da8133a
+  zh: 57f816a10109a52c
+/deepseek-ai-restart-drain/table-of-contents:
+  en: 5db0ae01d50cb0e4
+  zh: da127c656e81b685
+/deepseek-ai-restart-drain/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-restart-drain/use-this-package/install-into-the-event-profile:
+  en: f7a0b48ecbfa185a
+  zh: 0d16f692f9bac262
+/deepseek-ai-restart-drain/use-this-package/what-you-get:
+  en: 4f540f12954478c9
+  zh: c56db7c28b92e551
+/deepseek-ai-restart-drain/use-this-package/what-it-needs:
+  en: d38fcfec89931433
+  zh: a599bdc9db277319
+/deepseek-ai-restart-drain/understand-the-implementation:
+  en: 7af3e596e3e9749c
+  zh: 6e8d01d931f4c48f
+/deepseek-ai-restart-drain/further-exploration:
+  en: 72b7b17971f9f6c3
+  zh: 3a740b0beaa08d78
+/deepseek-ai-restart-drain/known-limitations-and-deferred-work:
+  en: 0f1272be03880dba
+  zh: f6b4db054a5ad3ed

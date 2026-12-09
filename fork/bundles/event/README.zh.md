@@ -82,6 +82,7 @@ profile 按 `dsh.profile.bundles` 的顺序把各层的 patch 合成一个扁平
 | `@deepseek-ai/integrity` | 完整性监视 | — |
 | `@deepseek-ai/guard` | `ctx.contentGuard`、设置页 | 每个写公开文本的地方 |
 | `@deepseek-ai/style` | 说话风格、设置 → 说话风格 | `ctx.contentGuard`、它挖掘的 QQ 和 B 站读取 |
+| `@deepseek-ai/restart-drain` | 部署脚本调用的 restart drain | — |
 
 -----
 

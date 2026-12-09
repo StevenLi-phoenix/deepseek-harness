@@ -26,7 +26,8 @@
         "@deepseek-ai/wechat-guest",
         "@deepseek-ai/integrity",
         "@deepseek-ai/guard",
-        "@deepseek-ai/style"
+        "@deepseek-ai/style",
+        "@deepseek-ai/restart-drain"
       ]
     }
   }

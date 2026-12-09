@@ -1,0 +1,13 @@
+{
+  "name": "@deepseek-ai/restart-drain",
+  "version": "0.2.2-rc.3",
+  "private": true,
+  "description": "Profile layer for the event service's restart drain: before a deploy restarts the process, every turn stops at a step boundary and is recorded; after the start it continues from there.",
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml"
+      ]
+    }
+  }
+}

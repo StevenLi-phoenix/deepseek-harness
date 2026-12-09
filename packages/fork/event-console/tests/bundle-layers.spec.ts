@@ -72,12 +72,13 @@ const ROW_OWNER: Record<string, string> = {
   'content-guard-settings': 'guard',
   'speaking-style': 'style',
   'speaking-style-settings': 'style',
+  'restart-drain': 'restart-drain',
 }
 
 /** The order the profile mounts the layers in, after the skeleton. */
 const FEATURE_ORDER = [
   'github', 'headless-browser', 'provider-balance', 'subagent-activity', 'sysmon', 'memory', 'presence',
-  'wechat', 'cc-admin', 'voice', 'bili', 'qq', 'courses', 'gmail', 'qqbot', 'wechat-guest', 'integrity', 'guard', 'style',
+  'wechat', 'cc-admin', 'voice', 'bili', 'qq', 'courses', 'gmail', 'qqbot', 'wechat-guest', 'integrity', 'guard', 'style', 'restart-drain',
 ]
 
 describe('fork bundle layers', () => {

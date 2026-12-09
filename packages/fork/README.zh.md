@@ -53,6 +53,7 @@ kind: "package-group"
 | [`event-console/`](event-console/README.zh.md) | 消息流页面，以及设置里的服务健康总览、事件订阅与定时提醒、Claude Code 会话与语音试听分区 |
 | [`turn-taint/`](turn-taint/README.zh.md) | 回合来源：当前回合由谁发起、陌生人的话有没有进来；只在 owner 自己的回合里联系 Claude Code，其他回合建的一直跑下去的提醒和监控要上报 |
 | [`notify-learning/`](notify-learning/README.zh.md) | 从 owner 对 agent 主动消息的反应里学到的通知规则：从微信聊天 Session 记下，每晚只在 owner 自己的原话在两次交流里一致时才学成，放在不是 owner 开启的回合之前，并可用 `notify_rules` 和 `notify_rules_forget` 查看或删除 |
+| [`restart-drain/`](restart-drain/README.zh.md) | 部署用的重启前排空：重启前每个回合停在步骤边界（模型回复已收到、工具调用已做完、不发新请求）并记在服务目录里；启动后用一条空的、不可信来源的续跑消息从那个边界接着做 |
 | [`time-gap/`](time-gap/README.zh.md) | 所有 Session 的时间说明：安静一段时间（5 分钟）之后到达的输入，带着当前时间、Session 安静了多久，以及“按它本身来读”的提示交给模型 |
 | [`reasoning-loop-guard/`](reasoning-loop-guard/README.zh.md) | 推理空转保护：模型回复只输出推理块（空块 16 个或总共 48 个）时用一次普通 stop 截断，只需等待的 Session 就能结束回合或处理下一条输入，不会空转到传输上限 |
 | [`owner-signature/`](owner-signature/README.zh.md) | 主人消息签名：只有带主人 ed25519 SSH 签名的信封才算主人原话，agent 用主人密钥签名必须按《主人密钥 agent 条款》作出声明，`owner_signature_verify` 把每个信封判为 `owner`、`agent-declared`、`revoked` 或 `invalid` |
