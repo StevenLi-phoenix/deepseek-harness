@@ -82,6 +82,7 @@ The profile applies every layer's patch as one flattened list in the order `dsh.
 | `@deepseek-ai/integrity` | integrity watch | — |
 | `@deepseek-ai/guard` | `ctx.contentGuard`, Settings view | every writer of public text |
 | `@deepseek-ai/style` | speaking style, Settings → 说话风格 | `ctx.contentGuard`, the QQ and Bilibili reads it mines |
+| `@deepseek-ai/restart-drain` | the restart drain the deploy scripts call | — |
 
 -----
 

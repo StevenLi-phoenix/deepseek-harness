@@ -5,8 +5,10 @@
 #            changed), replace the changed plugins' files in the running build, and have the framework's HMR restart just those
 #            plugins. The process, and every turn in it, stays.
 #            No copy of the old files is made: a plugin that does not load stays down until a commit with good files is deployed.
-#   restart  anything else, and plugins a live agent holds: wait until no turn runs, then TERM the process, which launchd restarts
-#            (KeepAlive). A build that does not stay up is rolled back by itself, while the old build is still on disk.
+#   restart  anything else, and plugins a live agent holds: stop the running turns (drain_turns: at a step boundary through the
+#            restart-drain plugin, which continues them after the start; otherwise by waiting until no turn runs), then TERM
+#            the process, which launchd restarts (KeepAlive). A build that does not stay up is rolled back by itself, while
+#            the old build is still on disk. A deploy that ends before the restart releases the drain.
 # Afterwards only the build that runs is left; going back means deploying the old commit.
 # The main agent hears the outcome in a new turn. Runs from the AMS service dsh-upgrade (dsh-upgrade/start.sh), since a restart
 # ends every process under DSH. The Remote API calls, the wait for turns and the report live in upgrade-common.sh. Overridable for
@@ -29,6 +31,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/upgrade-common.sh"
 STAGE=$WORK/hot-stage
 PATHS=$WORK/hot-paths
+# The Sessions a restart drain recorded, and the ones the plugin could not continue, for the text prompt.
+PARKED_FILE=$WORK/parked
+CUT_FILE=$WORK/cut
+trap drain_release EXIT
 
 log() { printf '%s dsh-upgrade: %s\n' "$(date '+%F %T')" "$*"; }
 
@@ -45,6 +51,7 @@ restart_dsh() {
   pid=$(dsh_pid)
   [ -n "$pid" ] || { log "no running DSH to stop"; return 0; }
   log "stopping DSH: $(ps -o pid=,command= -p "$pid" | cut -c1-120)"
+  drain_restarted
   kill -TERM "$pid"
 }
 
@@ -72,6 +79,14 @@ wait_healthy() {
 # ingest token from the service's .env.
 web_token() { /usr/bin/grep -a 'dsh web:' "$DSH_LOG" | tail -1 | sed -nE 's/.*[?&]token=([A-Za-z0-9_-]+).*/\1/p'; }
 operator_token() { /usr/bin/grep '^EVENT_INGEST_TOKEN_OPERATOR=' "$DSH_HOME/.env" | cut -d= -f2-; }
+
+# After a healthy restart: the plugin continues the Sessions the drain recorded; the ones it cannot, and all of them under a
+# process without it, are prompted with text (resume_after_restart). The turns a restart cuts while busy are not listed here.
+resumed() {
+  RESUME_NOTE=
+  : >"$CUT_FILE"
+  resume_after_restart "$CUT_FILE"
+}
 
 # The commit the running build runs: a hot deploy keeps the build directory, so its name stops telling.
 running_commit() { cat "$APPS/current/.hot-sha" 2>/dev/null || basename "$(readlink "$APPS/current")"; }
@@ -149,7 +164,8 @@ hot_deploy() {
     old=$(dsh_pid)
     restart_dsh
     if wait_healthy "$old"; then
-      notify "DSH 已部署到 ${SHA}：这次改动有活着的 agent 在用，没法热更新，等回合结束后重启了进程，运行正常。${DRAINED}"
+      resumed
+      notify "DSH 已部署到 ${SHA}：这次改动有活着的 agent 在用，没法热更新，等回合停下后重启了进程，运行正常。${DRAINED}${RESUME_NOTE}"
       log "done"
       exit 0
     fi
@@ -209,8 +225,9 @@ drain_turns
 OLD_PID=$(dsh_pid)
 restart_dsh
 if wait_healthy "$OLD_PID"; then
+  resumed
   prune_builds "$(readlink "$APPS/current")"
-  notify "DSH 已部署到 ${SHA}，重启了进程（${REASON}），运行正常。${DRAINED}"
+  notify "DSH 已部署到 ${SHA}，重启了进程（${REASON}），运行正常。${DRAINED}${RESUME_NOTE}"
   log "done"
   exit 0
 fi
@@ -221,8 +238,9 @@ ln -sfn "$PREVIOUS" "$APPS/current"
 setup_profile
 restart_dsh
 if wait_healthy "$OLD_PID"; then
+  resumed
   prune_builds "$PREVIOUS"
-  notify "DSH 部署 ${SHA} 失败：新版本起不来，已自动回滚到 $(basename "$PREVIOUS")。日志在 ${WORK}/logs。"
+  notify "DSH 部署 ${SHA} 失败：新版本起不来，已自动回滚到 $(basename "$PREVIOUS")。日志在 ${WORK}/logs。${RESUME_NOTE}"
 else
   log "the rollback did not come up either"
 fi

@@ -62,6 +62,8 @@ flowchart LR
   svc_bili["ctx.bili<br/>Bilibili account client"]
   pkg_tool_bili["tool-bili"]
   svc_biliHot["ctx.biliHot<br/>Bilibili trending reads"]
+  pkg_restart_drain["restart-drain"]
+  svc_restartDrain["ctx.restartDrain<br/>Restart drain for deploys"]
   svc_biliEvidence["ctx.biliEvidence<br/>Bilibili reply evidence"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
@@ -573,6 +575,7 @@ flowchart LR
   pkg_qqbot --> svc_qqBot
   pkg_read_aloud --> svc_readAloud
   pkg_remote_config --> svc_remoteConfig
+  pkg_restart_drain --> svc_restartDrain
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
@@ -924,6 +927,7 @@ flowchart LR
 | `ctx.claudeCodeSessions` | `service` | [`cc-admin`](../packages/fork/cc-admin) | - | [`event-console`](../packages/fork/event-console) | - | Lists and starts Claude Code sessions of the service account for the Settings page. |
 | `ctx.bili` | `service` | [`bili`](../packages/fork/bili) | - | [`tool-bili`](../packages/fork/tool-bili), [`speaking-style`](../packages/fork/speaking-style) | - | Thin client of bili-svc, which holds the session and writes to Bilibili. |
 | `ctx.biliHot` | `service` | [`bili`](../packages/fork/bili) | - | [`speaking-style`](../packages/fork/speaking-style) | - | Reads trending videos through bili-svc. |
+| `ctx.restartDrain` | `service` | [`restart-drain`](../packages/fork/restart-drain) | - | - | - | The deploy scripts call it through the Remote API before and after a restart; no plugin consumes it. |
 | `ctx.biliEvidence` | `service` | [`tool-up`](../packages/fork/tool-up) | - | [`speaking-style`](../packages/fork/speaking-style) | - | Serves the evidence records of the creator account tools. |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/interaction/action-cards) | - | [`creation-recommendations`](../packages/extensions/creation-recommendations), [`client-ui-action-cards`](../packages/client/ui-action-cards) | - | Owns card state, user actions and status notices; card kinds register their actions and handlers. |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/extensions/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/client/ui-plugin-recommendations) | - | Reads the current catalog text of an official plugin card and enables the plugin through the profile plugin manager after a click. |

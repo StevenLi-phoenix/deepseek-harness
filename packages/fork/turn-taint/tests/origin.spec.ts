@@ -67,6 +67,14 @@ describe('turnOrigin', () => {
     expect(turnOrigin(openTurn([source as never]))).toMatchObject({ owner: false, triggers: [label] })
   })
 
+  it('reads a deploy\'s empty continuation as a peer, so the queued owner prompt it carries makes no owner turn', () => {
+    const resumed = turnOrigin(openTurn([{ kind: 'retry', rpcId: untrustedRequestId('dsh-upgrade') } as never, owner]))
+    expect(resumed).toMatchObject({ owner: false, triggers: ['peer:dsh-upgrade', 'owner'] })
+    expect(turnOrigin(openTurn([{ kind: 'retry', rpcId: `${UNTRUSTED_REQUEST_PREFIX}:x` } as never])).triggers).toEqual(['peer:peer'])
+    // The owner's own continue button names no one: the turn has no trigger, so it is not the owner's either.
+    expect(turnOrigin(openTurn([{ kind: 'retry', rpcId: 'web-1' } as never]))).toMatchObject({ owner: false, triggers: [] })
+  })
+
   it('treats a prompt from a non-owner principal as a guest', () => {
     const origin = turnOrigin(openTurn([{ kind: 'user', rpcId: 'r1', principal: { kind: 'guest' } } as never]))
     expect(origin).toMatchObject({ owner: false, triggers: ['guest'] })

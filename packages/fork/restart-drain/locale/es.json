@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Drenaje antes de reiniciar",
+    "description": "Detiene cada turno en un límite de paso antes de que un despliegue reinicie el proceso y lo continúa desde ahí tras el arranque."
+  }
+}

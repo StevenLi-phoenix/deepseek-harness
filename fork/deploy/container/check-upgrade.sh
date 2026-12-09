@@ -22,7 +22,11 @@
 #     ancestor or a commit off main, also one whose artifacts appear during the wait; nothing when the running commit
 #     contains it; the hot path replaces only plugins whose source changed, however the builds differ;
 #   - after a settled deployment, the other images of the two repositories, their dangling ones and the other live builds go,
-#     keeping the running and previous ones, an image in use, and another repository's.
+#     keeping the running and previous ones, an image in use, and another repository's;
+#   - with the restart-drain plugin: the drain polls until quiesced, commits before the restart, and leaves the recorded
+#     Sessions to the plugin (no text prompt); what is busy at the deadline is cut and prompted, as is a root the plugin
+#     could not continue; after a rollback onto a process without the plugin every recorded root is prompted once; an abort
+#     before the restart releases the drain. Without the plugin (a 404) the wait for turns is unchanged.
 # The owner check on the request file itself needs root, so it is covered through the directory's owner.
 # usage: check-upgrade.sh
 set -euo pipefail
@@ -223,6 +227,46 @@ else:
       echo '{"result":{"ok":true,"value":{"accepted":true}}}'
     fi
     ;;
+  # The restart-drain plugin, present when $FAKE/drain exists (the process answers 404 otherwise, as one without it does).
+  # Each status call takes the next line of $FAKE/drain (`busy` or `quiesced`; the last line stays); commit answers the
+  # Sessions in $FAKE/drain-parked (`<id> <parent or -> <preset> <root|subagent> <tree root or ->`) and $FAKE/drain-busy
+  # (`<id> <preset>`); outcome answers $FAKE/drain-outcome (`<id> <state>`), or 404 when $FAKE/drain-gone exists (a
+  # process without the plugin after a rollback). Each call is recorded as `drain <method> <run id>`.
+  */api/restartDrain/*)
+    method=${url##*/}
+    echo "drain $method $(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["payload"]["args"]["request"]["runId"])' "$data")" >>"$FAKE/calls"
+    if [ ! -e "$FAKE/drain" ] || { [ "$method" = outcome ] && [ -e "$FAKE/drain-gone" ]; }; then
+      echo 'Not Found'
+      exit 0
+    fi
+    case "$method" in
+      begin | release) echo '{"result":{"ok":true,"value":{"released":true,"resuming":0}}}' ;;
+      status)
+        word=$(head -n 1 "$FAKE/drain")
+        [ "$(grep -c . "$FAKE/drain")" -le 1 ] || { tail -n +2 "$FAKE/drain" >"$FAKE/drain.next"; mv "$FAKE/drain.next" "$FAKE/drain"; }
+        python3 -c 'import json,sys
+quiet = sys.argv[1] == "quiesced"
+sessions = [{"sessionId": "root-a", "state": "parked" if quiet else "busy"}]
+print(json.dumps({"result": {"ok": True, "value": {"quiesced": quiet, "sessions": sessions}}}))' "$word"
+        ;;
+      commit)
+        python3 -c 'import json,sys
+def rows(path):
+    try:
+        return [line.split() for line in open(path) if line.strip()]
+    except FileNotFoundError:
+        return []
+parked = [{"sessionId": s, "parentSessionId": None if p == "-" else p, "preset": pr, "kind": k, "rootSessionId": None if r == "-" else r, "state": "left-to-parent" if k == "subagent" else "pending", "error": None} for s, p, pr, k, r in rows(sys.argv[1])]
+busy = [{"sessionId": s, "preset": pr, "state": "busy", "kind": "root", "parentSessionId": None} for s, pr in rows(sys.argv[2])]
+print(json.dumps({"result": {"ok": True, "value": {"parked": parked, "busy": busy}}}))' "$FAKE/drain-parked" "$FAKE/drain-busy"
+        ;;
+      outcome)
+        python3 -c 'import json,sys
+entries = [{"sessionId": s, "state": st} for s, st in (line.split() for line in open(sys.argv[1]) if line.strip())]
+print(json.dumps({"result": {"ok": True, "value": {"settled": all(e["state"] not in ("pending", "resuming") for e in entries), "entries": entries}}}))' "$FAKE/drain-outcome"
+        ;;
+    esac
+    ;;
   */hooks/events) printf '%s\n' "$data" >>"$FAKE/events"; printf 202 ;;
   *) echo "fake curl: unexpected $url" >&2; exit 2 ;;
 esac
@@ -401,7 +445,7 @@ refused() {
   [ ! -e "$VOL/.dsh/upgrade/request" ] && [ ! -L "$VOL/.dsh/upgrade/request" ] || fail "$1: the request must be taken"
   [ "$(events)" = 1 ] || fail "$1: a refused request must be reported once"
   ! called pull || fail "$1: a refused request must pull nothing"
-  ! called restart || fail "$1: a refused request must restart nothing"
+  ! called 'systemctl restart' || fail "$1: a refused request must restart nothing"
   ! called session/list || fail "$1: a refused request must not ask for turns"
   unchanged "$1"
   no_secrets "$1"
@@ -451,7 +495,7 @@ serve linked-dir
 [ "$RC" = 0 ] && [ "$(events)" = 1 ] || fail "a linked request directory must be refused and reported (rc $RC)"
 [ "$(cat "$WORK/outside/request")" = "$NEW" ] && [ ! -e "$WORK/outside/result" ] || fail "a linked request directory must leave its target alone"
 [ ! -L "$VOL/.dsh/upgrade" ] && ls -d "$VOL"/.dsh/upgrade.rejected-* >/dev/null 2>&1 || fail "a linked request directory must move aside"
-! called restart && ! called pull || fail "a linked request directory must change nothing"
+! called 'systemctl restart' && ! called pull || fail "a linked request directory must change nothing"
 unchanged linked-dir
 
 # A volume that is not the service user's: refused and logged; nothing in it can be moved or trusted, not even the
@@ -465,7 +509,7 @@ serve other-owner SERVICE_UID=$(($(id -u) + 1)) STUCK_WAIT_S=2
 grep -q 'could not be moved aside' "$OUT" || fail "a request that stays must say so"
 [ -e "$VOL/.dsh/upgrade/request" ] && [ ! -e "$VOL/.dsh/upgrade/result" ] || fail "a request directory of another owner must not be touched"
 grep -q 'does not belong to uid' "$OUT" || fail "a request directory of another owner must say why"
-! called restart && ! called pull || fail "a request directory of another owner must change nothing"
+! called 'systemctl restart' && ! called pull || fail "a request directory of another owner must change nothing"
 unchanged other-owner
 
 # The restart path, for images that predate the live build: unchanged.
@@ -475,7 +519,7 @@ serve running
 [ "$RC" = 0 ] || fail "the commit that runs must exit 0 (rc $RC)"
 [ "$(result outcome)" = already-running ] && [ "$(result sha)" = "$OLD" ] || fail "the commit that runs must say so in the result file"
 [ "$(events)" = 1 ] && titles | grep -q '已经是' || fail "the commit that runs must be reported"
-! called pull && ! called restart || fail "the commit that runs must change nothing"
+! called pull && ! called 'systemctl restart' || fail "the commit that runs must change nothing"
 unchanged running
 
 reset
@@ -536,7 +580,7 @@ write_request "$LATER"
 serve missing
 [ "$RC" = 1 ] || fail "an image that never appears must exit 1 (rc $RC)"
 unchanged missing
-! called restart && ! called session/list || fail "an image that never appears must not restart or wait for turns"
+! called 'systemctl restart' && ! called session/list || fail "an image that never appears must not restart or wait for turns"
 [ "$(grep -c "docker pull -q .*:$LATER" "$FAKE/calls")" -ge 2 ] || fail "an image that never appears must be tried again"
 [ "$(result outcome)" = image-timeout ] && [ "$(events)" = 1 ] || fail "an image that never appears must be reported"
 
@@ -579,7 +623,7 @@ rm -rf "${FAKE:?}/registry/img-$C1"
 write_request "$C1"
 serve contained
 [ "$RC" = 0 ] && [ "$(result outcome)" = already-running ] && result message | grep -q '已经包含' || fail "a request the running commit contains must be already-running (rc $RC, $(result outcome))"
-! called restart || fail "a request the running commit contains must not restart"
+! called 'systemctl restart' || fail "a request the running commit contains must not restart"
 
 # After a settled restart deployment: images of the two repositories but the new one and the previous one (the rollback
 # target) go, with the dangling ones pulled from them; an image a container uses, and anything of another repository, stay.
@@ -611,7 +655,7 @@ serve unwritable
 chmod 0755 "$WORK/srv"
 [ "$RC" != 0 ] || fail "an unexpected failure must exit non-zero"
 unchanged unwritable
-! called restart || fail "an unexpected failure before the tag changed must not restart"
+! called 'systemctl restart' || fail "an unexpected failure before the tag changed must not restart"
 [ "$(result outcome)" = failed ] && [ "$(events)" = 1 ] || fail "an unexpected failure must be reported"
 
 # --- Turns a restart cuts ---
@@ -676,6 +720,74 @@ write_request "$NEW"
 serve resume-down DRAIN_S=0
 [ "$(result outcome)" = rollback-failed ] && [ "$(result not-resumed)" = all:service-unhealthy ] && ! called '^prompt ' && ! called '^subprompt ' \
   || fail "a service that does not come back must prompt nothing and say so"
+# Without the restart-drain plugin the wait for turns is the one above: it asked, got a 404, and never committed.
+called '^drain begin dsh-upgrade-' && ! called '^drain status' && ! called '^drain commit' || fail "a process without the plugin must fall back to the wait for turns"
+
+# --- Turns stopped at a step boundary (the restart-drain plugin) ---
+
+# drain_setup <status lines>: the process has the plugin; root-a parks and its subagent child-b is left to it.
+drain_setup() {
+  printf '%s\n' "$@" >"$FAKE/drain"
+  printf 'root-a - job-lead root -\nchild-b root-a job-worker subagent root-a\n' >"$FAKE/drain-parked"
+  : >"$FAKE/drain-busy"
+  printf 'root-a resumed\nchild-b left-to-parent\n' >"$FAKE/drain-outcome"
+}
+
+# Quiesced: begin, wait while a turn is busy, commit once all hold, restart, and let the plugin continue them; no text prompt.
+reset
+drain_setup busy quiesced
+write_request "$NEW"
+serve drain-quiesced
+[ "$RC" = 0 ] && [ "$(result outcome)" = deployed ] || fail "a drained restart must deploy (rc $RC)"
+[ "$(count '^drain status')" = 2 ] && [ "$(count '^drain commit')" = 1 ] || fail "the drain must poll until quiesced, then commit once"
+run_id=$(sed -n 's/^drain begin //p' "$FAKE/calls")
+[ "$(sed -n 's/^drain commit //p' "$FAKE/calls")" = "$run_id" ] && [ "$(sed -n 's/^drain outcome //p' "$FAKE/calls" | sort -u)" = "$run_id" ] \
+  || fail "every drain call must name the run that began it"
+[ "$(line_of '^drain commit')" -lt "$(line_of 'systemctl restart')" ] && [ "$(line_of 'systemctl restart')" -lt "$(line_of '^drain outcome')" ] \
+  || fail "the commit must come before the restart and the outcome after it"
+! called '^prompt ' && ! called '^subprompt ' && ! called '^drain release' || fail "drained Sessions must not be prompted with text nor released after the restart"
+[ "$(result drained)" = root-a ] || fail "the result must name the Sessions the plugin continued (got '$(result drained)')"
+titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个子会话交给上级决定' \
+  || fail "the report must say how many turns were parked and continued exactly: $(titles)"
+[ "$(cat "$WORK/state/parked")" = "$(cat "$FAKE/drain-parked")" ] || fail "the drain must keep its recorded Sessions in the state directory"
+no_secrets drain-quiesced
+
+# Busy at the deadline: what still runs is cut and prompted with text; a recorded Session the plugin failed is prompted too.
+reset
+drain_setup busy
+printf 'worker-x unattended\n' >"$FAKE/drain-busy"
+printf 'worker-x - unattended\n' >"$FAKE/sessions"
+printf 'root-a failed\nchild-b left-to-parent\n' >"$FAKE/drain-outcome"
+write_request "$NEW"
+serve drain-busy DRAIN_S=0
+[ "$(result outcome)" = deployed ] && [ "$(count '^drain commit')" = 1 ] || fail "a drain still busy at the deadline must commit and deploy"
+[ "$(count '^prompt worker-x untrusted:dsh-upgrade:')" = 1 ] && [ "$(count '^prompt root-a untrusted:dsh-upgrade:')" = 1 ] \
+  && ! called '^prompt child-b' && ! called '^subprompt ' \
+  || fail "the busy Session and the root the plugin could not continue must be prompted once each, the subagent left to its parent"
+[ "$(result cut)" = 'worker-x,root-a' ] || fail "the result must list what was prompted with text (got '$(result cut)')"
+titles | grep -q '停在步骤边界的回合已原样续上 0 个，1 个子会话交给上级决定，1 个没续上、改用文字提示' \
+  && grep -q '1 turn(s) still busy after 0s; committing anyway' "$OUT" \
+  || fail "the report must say what the restart cut and what the plugin could not continue: $(titles)"
+
+# A rollback onto a process without the plugin: every recorded root is prompted with text, once.
+reset
+drain_setup quiesced
+touch "$FAKE/drain-gone"
+printf '%s\n' "$NEW" >"$FAKE/broken"
+write_request "$NEW"
+serve drain-rollback RESUME_WAIT_S=0
+[ "$(result outcome)" = rolled-back ] && [ "$(count '^prompt root-a untrusted:dsh-upgrade:')" = 1 ] && ! called '^subprompt child-b' \
+  || fail "after a rollback onto a process without the plugin, the recorded root must be prompted once: $(grep -E '^(prompt|subprompt|drain)' "$FAKE/calls" | tr '\n' ';')"
+
+# An abort before the restart releases the drain, so held turns go on and recorded ones continue in the running process.
+reset
+drain_setup quiesced
+write_request "$NEW"
+chmod 0555 "$WORK/srv"
+serve drain-abort
+chmod 0755 "$WORK/srv"
+[ "$RC" != 0 ] && [ "$(result outcome)" = failed ] && ! called 'systemctl restart' || fail "an abort before the restart must not restart"
+[ "$(count '^drain release')" = 1 ] && [ "$(line_of '^drain commit')" -lt "$(line_of '^drain release')" ] || fail "an abort before the restart must release the drain"
 
 # --- Restarts outside a deployment (upgrade.sh watch) ---
 
@@ -783,7 +895,7 @@ echo "img-$C0" >"$FAKE/running"
 echo "$WORK/vol>/Users/dsh-runtime;" >"$FAKE/mounts"
 write_request "$C0"
 serve no-mount
-[ "$(result outcome)" = already-running ] && ! called restart || fail "a container without the live mount must not be restarted to switch"
+[ "$(result outcome)" = already-running ] && ! called 'systemctl restart' || fail "a container without the live mount must not be restarted to switch"
 
 # no-build: docs, a skill and the courses collector. Of three older live builds and a partial seeding, the cleanup keeps the
 # newest as the previous one.
@@ -799,7 +911,7 @@ serve no-build
 [ "$(cat "$(app)/fork/skills/demo/SKILL.md")" = skill-1 ] || fail "the no-build path must put the commit's skill into the live build"
 [ -f "$(app)/fork/courses-collector/collect.py" ] || fail "the no-build path must put the commit's courses collector into the live build"
 [ "$(state revision)" = "$C1" ] && [ "$(state image)" = "$C0" ] || fail "the no-build path must record the commit, on the same image"
-! called restart && ! called reconcile && ! called 'docker pull' || fail "the no-build path must not pull, restart or reconcile"
+! called 'systemctl restart' && ! called reconcile && ! called 'docker pull' || fail "the no-build path must not pull, restart or reconcile"
 ! called '^prompt ' || fail "the no-build path cuts no turn, so it must prompt no Session"
 grep -q "docker exec --user $(id -u):$(id -g) c-dsh-event-1 /opt/dsh/live/app-$C0-100/fork/deploy/setup-profile.sh" "$FAKE/calls" \
   || fail "the no-build path must run the profile setup on the live build in the container"
@@ -817,7 +929,7 @@ serve hot
 [ "$(wechat)" = wechat-1 ] || fail "the hot path must replace the changed plugin's files"
 [ "$(cat "$(app)/node_modules/@deepseek-ai/dsh-presence/lib/index.js")" = presence-0 ] || fail "the hot path must leave a plugin whose source did not change alone, however its build differs"
 [ "$(count 'reconcile applied wechat-1')" = 1 ] || fail "the hot path must reconcile once, after the files changed"
-! called restart && ! called session/list || fail "the hot path must not restart or wait for turns"
+! called 'systemctl restart' && ! called session/list || fail "the hot path must not restart or wait for turns"
 ! called '^prompt ' || fail "the hot path cuts no turn, so it must prompt no Session"
 [ "$(state revision)" = "$C2" ] || fail "the hot path must record the commit"
 titles | grep -q '热更新到.*wechat' || fail "the hot path must name the plugin it replaced"
@@ -835,7 +947,7 @@ serve hot-fails
 [ "$RC" = 1 ] && [ "$(result outcome)" = rolled-back ] && [ "$(result path)" = hot ] || fail "a plugin that does not load must be rolled back (rc $RC, $(result outcome))"
 [ "$(wechat)" = wechat-0 ] || fail "a plugin that does not load must get its previous files back"
 called 'reconcile failed wechat-1' && called 'reconcile applied wechat-0' || fail "the previous files must be reloaded after the failure"
-! called restart || fail "a reload of the previous files must not restart"
+! called 'systemctl restart' || fail "a reload of the previous files must not restart"
 [ "$(state revision)" = "$C1" ] || fail "the live build must record the previous commit again"
 titles | grep -q 'Cannot find module' || fail "the report must carry the load error"
 
@@ -863,7 +975,7 @@ for variant in commit tamper label; do
   serve "unverified-$variant"
   [ "$RC" = 1 ] && [ "$(result outcome)" = failed ] && [ "$(result path)" = hot ] || fail "an unverifiable artifact ($variant) must fail (rc $RC, $(result outcome))"
   [ "$(tree_sum)" = "$BEFORE" ] || fail "an unverifiable artifact ($variant) must change nothing in the live build"
-  ! called reconcile && ! called restart && ! called exec || fail "an unverifiable artifact ($variant) must not reload, restart or set up"
+  ! called reconcile && ! called 'systemctl restart' && ! called exec || fail "an unverifiable artifact ($variant) must not reload, restart or set up"
   titles | grep -q '没通过校验' || fail "an unverifiable artifact ($variant) must be reported as such"
   unchanged "unverified-$variant"
 done

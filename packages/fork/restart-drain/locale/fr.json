@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Vidage avant redémarrage",
+    "description": "Arrête chaque tour à une limite d'étape avant qu'un déploiement redémarre le processus, puis le reprend à cet endroit après le démarrage."
+  }
+}

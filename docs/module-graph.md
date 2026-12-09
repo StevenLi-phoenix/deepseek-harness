@@ -416,6 +416,7 @@ flowchart TD
     pkg_qq_login["qq-login"]
     pkg_qqbot["qqbot"]
     pkg_reasoning_loop_guard["reasoning-loop-guard"]
+    pkg_restart_drain["restart-drain"]
     pkg_service_kit["service-kit"]
     pkg_settings_kit["settings-kit"]
     pkg_speaking_style["speaking-style"]
@@ -1962,6 +1963,15 @@ flowchart TD
   pkg_owner_relay --> pkg_turn_taint
   pkg_owner_relay --> pkg_working_directory
   pkg_owner_relay --> pkg_workspace
+  pkg_restart_drain --> pkg_agent
+  pkg_restart_drain --> pkg_api_session_controller
+  pkg_restart_drain --> pkg_brand
+  pkg_restart_drain --> pkg_llm
+  pkg_restart_drain --> pkg_service_kit
+  pkg_restart_drain --> pkg_session
+  pkg_restart_drain --> pkg_storage_domain
+  pkg_restart_drain --> pkg_turn_taint
+  pkg_restart_drain --> pkg_typert_protocol
   pkg_speaking_style --> pkg_agent
   pkg_speaking_style --> pkg_agent_default_model
   pkg_speaking_style --> pkg_atomic_write
@@ -2554,6 +2564,7 @@ flowchart TD
 | [`gmail-settings`](../packages/fork/gmail-settings) | `fork` | [`gmail`](../packages/fork/gmail) |
 | [`owner-memory`](../packages/fork/owner-memory) | `fork` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint) |
 | [`owner-relay`](../packages/fork/owner-relay) | `fork` | [`api-session-controller`](../packages/api/session-controller), [`atomic-write`](../packages/util/atomic-write), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`llm`](../packages/llm/llm), [`schedule`](../packages/schedule/schedule), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`turn-taint`](../packages/fork/turn-taint), [`working-directory`](../packages/session/working-directory), [`workspace`](../packages/workspace/workspace) |
+| [`restart-drain`](../packages/fork/restart-drain) | `fork` | [`agent`](../packages/core/agent), [`api-session-controller`](../packages/api/session-controller), [`brand`](../packages/util/brand), [`llm`](../packages/llm/llm), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`storage-domain`](../packages/storage/storage-domain), [`turn-taint`](../packages/fork/turn-taint), [`typert-protocol`](../packages/typert/protocol) |
 | [`speaking-style`](../packages/fork/speaking-style) | `fork` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`atomic-write`](../packages/util/atomic-write), [`compaction`](../packages/compaction/compaction), [`credentials`](../packages/credentials/credentials), [`event-bus`](../packages/fork/event-bus), [`home-paths`](../packages/util/home-paths), [`integrity-watch`](../packages/fork/integrity-watch), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`web`](../packages/web/web) |
 | [`tool-gmail`](../packages/fork/tool-gmail) | `fork` | [`gmail`](../packages/fork/gmail), [`service-kit`](../packages/fork/service-kit), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`turn-taint`](../packages/fork/turn-taint), [`util-values`](../packages/util/values) |
 | [`tool-qq`](../packages/fork/tool-qq) | `fork` | [`attachment`](../packages/attachment/attachment), [`llm`](../packages/llm/llm), [`qq`](../packages/fork/qq), [`service-kit`](../packages/fork/service-kit), [`tools`](../packages/core/tools), [`util-values`](../packages/util/values) |

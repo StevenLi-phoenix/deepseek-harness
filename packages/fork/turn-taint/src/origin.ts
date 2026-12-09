@@ -75,10 +75,16 @@ export function untrustedRequestId(origin: string): string {
   return `${UNTRUSTED_REQUEST_PREFIX}${slug === '' ? 'peer' : slug}:${randomUUID()}`
 }
 
+/** The trigger label of an untrusted request's origin slug. */
+function peerLabel(origin: string): string {
+  return `peer:${origin === '' ? 'peer' : origin}`
+}
+
 /**
  * The trigger label of a user message's source, as {@link TurnOrigin.triggers} lists it.
  * @param source - the `source` of a `user/message` event.
- * @returns `owner`, `guest`, `peer:<origin>`, `scheduled`, `event`, `monitor`, or `job`; undefined for context the host injected.
+ * @returns `owner`, `guest`, `peer:<origin>` (an untrusted prompt or continuation), `scheduled`, `event`, `monitor`, or
+ *   `job`; undefined for context the host injected and for the owner's own empty continuation.
  */
 export function triggerOf(source: unknown): string | undefined {
   if (typeof source !== 'object' || source === null) return undefined
@@ -86,8 +92,13 @@ export function triggerOf(source: unknown): string | undefined {
   switch (sourceKind(record.kind)) {
     case 'user': {
       const origin = untrustedOrigin(record.rpcId)
-      if (origin !== undefined) return `peer:${origin === '' ? 'peer' : origin}`
+      if (origin !== undefined) return peerLabel(origin)
       return record.principal === undefined ? 'owner' : 'guest'
+    }
+    // An empty continuation: one minted untrusted (a deploy's resume) names its origin; the owner's own carries no words.
+    case 'retry': {
+      const origin = untrustedOrigin(record.rpcId)
+      return origin === undefined ? undefined : peerLabel(origin)
     }
     case 'schedule': return 'scheduled'
     case 'webhook': return 'event'
