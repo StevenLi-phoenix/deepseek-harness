@@ -43,7 +43,7 @@ pnpm run verify-config-catalog && pnpm run verify-cordis-catalog && pnpm run ver
 
 ```sh
 export DSH_HOME=/path/to/test-home            # never the live ~/.dsh
-fork/deploy/setup-profile.sh "$DSH_HOME" "$PWD" # links the plugins and all 19 fork bundles
+fork/deploy/setup-profile.sh "$DSH_HOME" "$PWD" # links the plugins and every fork bundle
 pnpm dsh event --dump-config | less            # composed tree, with the layer that set each row
 pnpm dsh event --port 3092 --no-open           # Web UI + sensors + bus + WeChat channel
 ```
