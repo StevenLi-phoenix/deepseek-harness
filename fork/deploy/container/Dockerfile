@@ -138,6 +138,10 @@ ENV HOME=/Users/dsh-runtime \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     PATH=/Users/dsh-runtime/.dsh/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Users/dsh-runtime/bin:/Users/dsh-runtime/.local/bin \
     LANG=C.UTF-8
+# The pre-push hook's repository-wide typecheck needs more memory than this container's 5 GiB, which DSH and its browser
+# share: the kernel killed it on 2026-12-04 and again on 2026-12-10, when the self-improvement round could not push its
+# tested fix (issue #86). Fork CI runs the typecheck on every pull request; the hook's other jobs still run here.
+ENV LEFTHOOK_EXCLUDE=typecheck
 USER 10001:10001
 # The agent's tool list, as the service user with a throwaway HOME: anything written to /Users/dsh-runtime here would
 # be copied into a new home volume.
