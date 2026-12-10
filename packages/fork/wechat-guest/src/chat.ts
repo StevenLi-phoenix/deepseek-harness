@@ -70,6 +70,56 @@ export class GuestChats extends ChatRecords {
   }
 
   /**
+   * Whether a remembered chat Session was created for this user.
+   * @param sessionId - Session to check.
+   * @param userId - the bound user's id.
+   * @returns false for a Session of another user and for one that is not remembered.
+   */
+  isUsersSession(sessionId: string, userId: string): boolean {
+    return this.deps.domain()?.table('sessions').get(sessionId)?.ownerUserId === userId
+  }
+
+  /**
+   * Forget everything the channel holds for any user other than the bound one: their chat Sessions (the relay claim is
+   * released, so a turn still running there is never delivered), reply windows, activity, and the quote cache, and
+   * every queued text, since the outbox carries no user and its texts came from those Sessions. A user who scans again
+   * (the same stable WeChat user id, such as after a login expiry) keeps all of it. Run it before anything is sent
+   * to the bound user. The purge protects the next user from the previous one's answers (#66, audit of #67).
+   * @param domain - the open storage domain.
+   * @param userId - the bound user's id.
+   * @returns how many chat Sessions of other users were forgotten, or undefined when nothing belonged to another user.
+   */
+  async retireOtherUsers(domain: Domain<typeof wechatGuestDomain>, userId: string): Promise<number | undefined> {
+    const foreign = (id: string): boolean => id !== userId
+    const foreignWindow = (key: string): boolean => !key.endsWith(`/${userId}`)
+    const holdsOthers = (): boolean => [...domain.table('sessions').entries()].some(([, row]) => foreign(row.ownerUserId))
+      || [...domain.table('chats').keys()].some(foreign)
+      || [...domain.table('activity').keys()].some(foreign)
+      || [...domain.table('windows').keys()].some(foreignWindow)
+    const { ctx } = this.deps
+    // Checked inside the serialized section, so a second caller that waited behind the first finds nothing left to do
+    // and cannot clear texts queued for the bound user in between.
+    return this.deps.background.serialize(async () => {
+      if (!holdsOthers()) return undefined
+      const relay = ctx.get('ownerRelay')
+      let sessions = 0
+      for (const [id] of [...domain.table('sessions').entries()].filter(([, entry]) => foreign(entry.ownerUserId))) {
+        await domain.table('sessions').delete(id)
+        relay?.release(id)
+        sessions += 1
+      }
+      for (const key of [...domain.table('chats').keys()].filter(foreign)) await domain.table('chats').delete(key)
+      for (const key of [...domain.table('activity').keys()].filter(foreign)) await domain.table('activity').delete(key)
+      for (const key of [...domain.table('windows').keys()].filter(foreignWindow)) await domain.table('windows').delete(key)
+      const queued = domain.table('outbox').size
+      for (const key of [...domain.table('outbox').keys()]) await domain.table('outbox').delete(key)
+      for (const key of [...domain.table('sent').keys()]) await domain.table('sent').delete(key)
+      ctx.logger.info(`wechat-guest: the bound user changed; forgot ${sessions} chat Session(s) of the previous user and ${queued} queued text(s)`)
+      return sessions
+    })
+  }
+
+  /**
    * `/new`: forget the current chat Session, so the next message starts a new one. The earlier Session stays
    * remembered and claimed, so a turn it is still running is answered.
    * @param domain - the open storage domain.

@@ -79,7 +79,7 @@ kind: "package-reference"
 
 长轮询拿到的每条消息，只有来自账号绑定用户（`ownerUserId`，即扫码的微信用户）的才接受。它打开回复窗口、放出发件箱，然后要么是命令，要么是一条 prompt：对话 Session 在 `resolveAgent()` 成功时沿用存下的那个，否则用 `openPresetSession()` 新建，并在第一条 prompt 之前以频道 `wechat-guest` 向 `ctx.ownerRelay` 认领；频道注册时，记住的每个 Session（最多 50 个）都重新认领。prompt 以 `steer` 模式发出，请求 id 是 `untrustedRequestId('wechat-guest')`，所以 [`turn-taint`](../turn-taint/README.zh.md) 和 [`time-gap`](../time-gap/README.zh.md) 把这一轮读作不是 owner 的话。图片从微信 CDN 下载、在内存里解密，从不落盘；拒收图片部分的 Session（`session/attachment-invalid`）会再收到一次文字，附一条说明。
 
-relay 频道没有 `fallbackLabel`，所以发不出去的回答在发件箱里等，永远不会变成 owner 对话里的一条通知。频道不记得的 Session 的回答留在那个 Session 里（`kept`）。回答不经过 `ctx.contentGuard`，和 `qqbot` 频道的私聊回复一样：读者是绑定 bot 的家人，不是陌生人，而且预置碰不到任何需要拦下的 owner 数据。挂了 `ctx.eventBus` 时，当前的对话 Session 用 `protectSessions('wechat-guest', …)` 认领，自动归档不会动它。
+relay 频道没有 `fallbackLabel`，所以发不出去的回答在发件箱里等，永远不会变成 owner 对话里的一条通知。频道不记得的 Session 的回答留在那个 Session 里（`kept`）。为绑定用户之外的人建的 Session 的回答也一样：发件箱不按用户分，发送时发给当时绑定的人。绑定用户的 id 与已存 Session 的创建者不同时（解绑后换了别人扫码），频道在发出任何内容之前先忘掉上一位用户的 Session（并释放它们的 relay 认领）、回复窗口、活动记录、引用缓存和全部排队的文字：新用户的第一条消息或第一个到达的回答，谁先到就在谁那里做；同一个微信用户 id 重新扫码则全部保留，没有人绑定时到达的回答留在发件箱里等他。回答不经过 `ctx.contentGuard`，和 `qqbot` 频道的私聊回复一样：读者是绑定 bot 的家人，不是陌生人，而且预置碰不到任何需要拦下的 owner 数据。挂了 `ctx.eventBus` 时，当前的对话 Session 用 `protectSessions('wechat-guest', …)` 认领，自动归档不会动它。
 
 | 文件 | 作用 |
 |---|---|

@@ -264,13 +264,24 @@ export class WechatGuestChannel extends Service {
   /**
    * Deliver a chat Session's answer that the relay handed over: sent now through the open reply window, or queued
    * for the guest's next message.
-   * @returns `sent` once delivered or queued, `kept` for a Session this channel does not remember.
+   * @returns `sent` once delivered or queued, `kept` for a Session this channel does not remember or one created for a
+   * user other than the bound one.
    */
   private async relayAnswer(answer: RelayAnswer): Promise<RelayDelivery> {
-    await this.ready
+    const domain = await this.ready
     if (!this.chats.ownsSession(answer.sessionId)) {
       this.ctx.logger.info(`${LABEL}: Session ${answer.sessionId} is not a guest chat; its answer stays in the Session`)
       return 'kept'
+    }
+    // Bound user only: the outbox is not keyed by user and sends to whoever is bound when it flushes, so an earlier
+    // user's answer must never be queued (#66, audit of #67). With no account bound it waits for the same user to scan again.
+    const bound = this.link.account?.ownerUserId
+    if (bound !== undefined) {
+      await this.chats.retireOtherUsers(domain, bound)
+      if (!this.chats.isUsersSession(answer.sessionId, bound)) {
+        this.ctx.logger.info(`${LABEL}: Session ${answer.sessionId} belongs to a previously bound user; its answer stays in the Session`)
+        return 'kept'
+      }
     }
     if (answer.outcome !== 'completed') {
       this.ctx.logger.warn(`${LABEL}: chat Session ${answer.sessionId} ended a turn ${answer.outcome}${answer.detail === undefined ? '' : ` (${answer.detail})`}; the guest is asked to send again`)
