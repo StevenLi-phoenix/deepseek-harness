@@ -48,10 +48,12 @@ const WECHAT_PRESET = 'unattended'
 const OUTSIDE_PRESETS = ['bili', 'up', 'qqbot', 'qq-digest'] as const
 /**
  * Every preset that must carry no owner memory and no WeChat-side tool: the outside presets, `notify`, the notification
- * desk (host and autocut events in, one short note to the owner out, no tools, and no speaking-style layer), and
- * `wechat-guest`, the family member's own WeChat chat (their words in, the answer back to them, and web search).
+ * desk (host and autocut events in, one short note to the owner out, no tools, and no speaking-style layer),
+ * `wechat-guest`, the family member's own WeChat chat (their words in, the answer back to them, and web search), and
+ * `voice-call`, a phone call's Session (the owner's speech in, spoken answers out, no tools; the main Session acts on
+ * its transcript).
  */
-const NO_MEMORY_PRESETS = [...OUTSIDE_PRESETS, 'notify', 'qq-main', 'wechat-guest'] as const
+const NO_MEMORY_PRESETS = [...OUTSIDE_PRESETS, 'notify', 'qq-main', 'wechat-guest', 'voice-call'] as const
 /**
  * The job pipeline reads postings and recruiter mail, which can carry prompt injection. Its presets carry no owner
  * memory and reach the owner only through their final answer; Gmail and WeChat appear only in narrowed modes.
@@ -113,6 +115,11 @@ const ALLOWED: Record<(typeof NO_MEMORY_PRESETS)[number], string[]> = {
   // since the style is learned from strangers and this chat is a family member's.
   'wechat-guest': [
     '@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context', '@deepseek-ai/dsh-tool-web',
+    'cordis:group', '@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner',
+  ],
+  // A call Session: what the owner says on the phone, spoken back. Nothing that acts, nothing of the owner's memory.
+  'voice-call': [
+    '@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context',
     'cordis:group', '@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner',
   ],
 }

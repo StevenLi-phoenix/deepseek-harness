@@ -677,6 +677,38 @@ A PAT is an identity, not a scoped key, so the token has the scope `admin` and t
 4. Check, read-only: on the mini `sudo -n -u dsh-runtime /bin/zsh -fc 't=$(/usr/bin/grep "^RESUME_TAILOR_PAT=" /Users/dsh-runtime/.dsh/.env | /usr/bin/cut -d= -f2-); for u in resume-tailor/variants?limit=1 v2/auth/me; do /usr/bin/curl -s -o /dev/null -w "%{http_code}\n" "https://api.lishuyu.app/$u" -H "Authorization: Bearer $t"; done'`, and on the container host the same loop in an `sh -c` through `sudo docker compose exec -T dsh-event` with `$HOME/.dsh/.env`. It prints `200` then `401` when the token is right; a 401 or 403 on the first means it is not. After the restart, the first application that uploads a résumé logs `tool-job-apply: resume tailored <id> (…)`.
 5. Rotate: mint a new one, install it as in step 2 (it replaces the line), restart, check, then revoke the old one.
 
+## 32. Voice calls with DSH Call (disabled by default)
+
+`voice-call` lets the main agent phone the owner (`call_owner`) and the owner phone the agent from the DSH Call iOS app (`fork/apps/voice-call-ios`). A VoIP push through Apple rings the phone through CallKit; the call itself is WebRTC between the phone and this Mac over the tailnet, with no telephone network. The bundle carries both its rows, the line and the `voice-call` preset of its call Sessions, with `disabled: true`, so a stock install loads nothing, lists no `voice-call` preset, sends no push, and answers every `/voice-call/v1/` request with 503.
+
+To enable it:
+
+1. Apple (you, in the Apple Developer account): register an App ID for the app's bundle identifier with Push Notifications, and create an APNs auth key (Keys → Apple Push Notifications service). Download the `.p8` once and note its Key ID and the Team ID.
+2. Build and install the app on your iPhone from Xcode with that bundle identifier and your team, as `fork/apps/voice-call-ios/README.md` describes. A development build registers with the sandbox push environment, a TestFlight build with production; the app reports which.
+3. Secrets (typed in your terminal, never pasted into a chat): the key file goes next to `.env`, and four names go into `.env`. `VOICE_CALL_TOKEN` is the app's only guard on the routes, so it is 64 random hex characters here (`openssl rand -hex 32`); the service treats a token shorter than 32 characters as not set and answers 503:
+   ```sh
+   sudo install -o dsh-runtime -m 600 ~/Downloads/AuthKey_<KEYID>.p8 /Users/dsh-runtime/.dsh/voice-call-apns.p8
+   cd / && sudo -u dsh-runtime /bin/zsh -fc 'umask 077; f=/Users/dsh-runtime/.dsh/.env; read -r "k?APNs Key ID: "; read -r "t?Team ID: "; v=$(/usr/bin/openssl rand -hex 32); { /usr/bin/grep -v -e "^VOICE_CALL_" $f 2>/dev/null; print -r -- "VOICE_CALL_APNS_KEY_ID=$k"; print -r -- "VOICE_CALL_APNS_TEAM_ID=$t"; print -r -- "VOICE_CALL_APNS_KEY=/Users/dsh-runtime/.dsh/voice-call-apns.p8"; print -r -- "VOICE_CALL_TOKEN=$v"; } >| $f.new && /bin/mv -f $f.new $f && /bin/ls -l $f && /usr/bin/cut -d= -f1 $f'
+   ```
+   Read the token once to enter it in the app: `sudo -u dsh-runtime /usr/bin/sed -n 's/^VOICE_CALL_TOKEN=//p' /Users/dsh-runtime/.dsh/.env`.
+4. In `/Users/dsh-runtime/.dsh/profiles/event/cordis.patch.yml` add
+   ```yaml
+   - id: voice-call
+     disabled: false
+     config:
+       apns:
+         bundleId: <the app's bundle identifier>
+       ice:
+         bindAddress: <this Mac's Tailscale IPv4, `tailscale ip -4`>
+   - id: preset-voice-call
+     disabled: false
+   ```
+   Both rows go on together: the line without its preset has no call Session preset, and the preset alone does nothing. `ice.bindAddress` is required: the service refuses to load without it, so the media sockets never bind every interface. Set it to the Tailscale address. The second entry has no `config`, so the bundle's preset stays as shipped. Restart (`sudo -n /bin/launchctl kickstart -k system/app.lishuyu.dsh-events`), because `.env` is read at launch. `tool-voice-call` registers `call_owner` in the unattended preset once the line is mounted.
+5. In the app, tap **Settings** (the gear): enter the HTTPS address of §10 (`https://dsh.<tailnet>.ts.net`) and the token, tap **Save**, then **Check connection** (it shows Voice calls On) and **Register**. Call DSH from the app to check both directions; the call shows up as a `通话` Session in the Web UI.
+6. Disable it again: set `disabled: true` on both rows (or remove the entries), delete the `VOICE_CALL_*` lines from `.env` and the `.p8` file, and revoke the key in the Apple Developer account if it leaked.
+
+Media uses UDP straight to `ice.bindAddress`; if the macOS firewall blocks incoming connections for `node`, allow it, or set `ice.minPort`/`ice.maxPort` to a range you allow. Speech runs on the phone by default (`speech.stt`/`speech.tts: device`); `server` uses `ctx.voice` of §13 Voice instead.
+
 ## Linux container host
 
 The same event service runs on a Linux host as a docker compose project, so a command the agent runs cannot reach the host: no capabilities, no host paths, no Docker socket, and a cgroup memory limit around the service and its Chromium. Docker and systemd supervise it (this host has both; AMS stays on the mini): each container's restart policy restarts it, `dsh-event.service` starts the project at boot and puts its output in the journal, and a health timer reports a service that stays down. Nothing on the host builds it.
