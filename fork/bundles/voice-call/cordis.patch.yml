@@ -25,6 +25,7 @@
     # owner's call goes to the main agent with the transcript when the call ends.
     - id: preset-voice-call
       name: '@deepseek-ai/dsh-agent-preset'
+      # Disabled with the line: an enabled preset would list `voice-call` on every deployment while the line is off (PR #2 review).
       disabled: true
       config:
         id: voice-call

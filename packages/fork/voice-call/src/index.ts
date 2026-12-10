@@ -187,7 +187,10 @@ export interface CallPusher {
 const RELAY_CHANNEL = 'voice-call'
 /** Who the main agent is told sent a call's transcript. */
 const HAND_OFF_FROM = 'the voice-call line (a phone call between the owner and a call Session; the owner\'s lines are what they said)'
-/** Shortest bearer token the routes accept; the routes are anonymous to the web server, so the token is their only guard. */
+/**
+ * Shortest bearer token the routes accept; the routes are `auth: 'anonymous'` to the web server, so the token
+ * is their only guard (PR #2 review).
+ */
 const MIN_TOKEN_CHARS = 32
 /** Grace between the server's hangup frame and closing the leg, so the frame arrives. */
 const HANGUP_FLUSH_MS = 300
@@ -331,6 +334,7 @@ export class VoiceCall extends Service {
       floorRatio: z.number().min(1).default(3),
     }),
     ice: z.object({
+      // No usable default: '' would bind every interface, so assertConfig refuses it at load (PR #2 review; RUNBOOK step 32).
       bindAddress: z.string().default(''),
       minPort: z.natural().max(65_535).default(0),
       maxPort: z.natural().max(65_535).default(0),
@@ -412,7 +416,8 @@ export class VoiceCall extends Service {
     }
     const pusher = await this.pusher()
     if (typeof pusher === 'string') return { status: 'refused', reason: pusher }
-    // The awaits above let another ring or the app's own call take the line, or the service stop; only one call may be live.
+    // Re-checked after the awaits above: a concurrent ring() or the app's placeCall may have opened a call, and a second open()
+    // would orphan the first call's `ended` promise, hanging its call_owner (PR #2 review); the service may also have stopped.
     const lost = this.lineRefusal()
     if (lost !== undefined) {
       pusher.close()
@@ -722,6 +727,8 @@ export class VoiceCall extends Service {
     mkdirSync(session.workspacePath, { recursive: true })
     const time = new Intl.DateTimeFormat('zh-CN', { timeZone: session.timeZone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(answeredAt)
     const sessionId = await openPresetSession(this.ctx, session, `${session.titlePrefix} ${live.record.initiator === 'owner' ? '主人来电' : '打给主人'} ${time}`)
+    // The owner may hang up while the Session is created; end() found no sessionId to release, so a claim now
+    // would last until dispose (PR #2 review).
     if (this.live !== live) {
       this.ctx.logger.info(`voice-call: call ${live.id} ended while its Session ${sessionId} was created; the Session is not claimed`)
       return undefined
