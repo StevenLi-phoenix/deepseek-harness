@@ -16,7 +16,7 @@ description: 自改进的方向和做法：每日自改进任务开始时用；�
 本技能目录的 `scripts/`（`~/.dsh/skills/self-improve/scripts/`）下，用 `python3` 运行：
 
 - `outcomes.py`：从会话日志按任务族列出近 7 天和前 7 天的对比：回合、失败回合、工具调用、工具报错、重复调用警告、LLM 重试、定时任务的次数和失败、主人和操作方的消息数。然后列出：失败回合、工具报错簇、重复调用警告、主人和操作方说的话（可能是纠正的排前面，每条附 DSH 前一句）、每个定时任务最近几次的结果。每类失败有一个稳定编号（`e…` 工具报错、`t…` 失败回合、`r…` 重复调用），开账时用它指定目标。每处证据按固定的哈希分在 D 或 V 一半：**D 用来诊断，V 留着核对改动**。`--family <名字片段>` 只看一族，`show <会话 id> <seq>` 看一处前后的步骤。
-- `ledger.py`：账本 `~/logs/self-improve.jsonl`，只追加。`report` 列出先要做的事；`open` 开账时自动量改动前 7 天的目标和护栏；`measure` 量上线以来的数并按固定规则给出 keep、rollback、no-effect 或 inconclusive；`close --verdict keep` 只认 `measure` 给出的 keep。一个任务族同时只能有一条未判定的改动，总共最多五条。
+- `ledger.py`：账本 `~/logs/self-improve.jsonl`，只追加。`report` 列出先要做的事（含因外部障碍搁着的工作、它在哪、要重跑哪条命令）；`open` 开账时自动量改动前 7 天的目标和护栏；`measure` 量上线以来的数并按固定规则给出 keep、rollback、no-effect 或 inconclusive；`close --verdict keep` 只认 `measure` 给出的 keep。一个任务族同时只能有一条未判定的改动，总共最多五条。
 - `token-report.py`：花费和上下文构成，只在最后一档“浪费”时用。
 
 2026-12-10 以前的记录在 `~/logs/self-improve.archive-20261210.md`，只读，查以前试过什么时用 `rg` 搜产物名。每轮是一个新会话，上一轮知道的东西只在账本里。
@@ -24,7 +24,7 @@ description: 自改进的方向和做法：每日自改进任务开始时用；�
 ## 一轮怎么走
 
 0. **主人反对就先回滚。** `outcomes.py` 里主人或操作方对某个已上线改动表示反对（说它不对、要撤），先撤掉那个改动（revert、部署），`ledger.py close --verdict rollback --cause owner-rejected`，再做别的。
-1. **结账。** `ledger.py refresh`，再 `ledger.py report`，照 DO FIRST 一条条做：被驳回的读理由；该量的 `measure`；量出 keep 的 `close --verdict keep`；量出 rollback 或 no-effect 的先撤改动再 `close`（写 `--cause`）；该复审的 `measure`。另看最近放弃的条目：只因外部障碍放弃的（推不出去、部署通道坏了、服务暂时不可用），障碍已经解除就先把它做完，用 `--retry-of` 开账，新证据写障碍怎么解除的；它的诊断和测试已经做过，本地分支上的提交还在。障碍是否解除，要重试被挡住的那一步来确认（推送被挡过，就 `git push --dry-run` 一次；服务不可用过，就查一次它的 health），不凭账本里的旧备注下结论：备注写的是当时的状态。
+1. **结账。** `ledger.py refresh`，再 `ledger.py report`，照 DO FIRST 一条条做：被驳回的读理由；该量的 `measure`；量出 keep 的 `close --verdict keep`；量出 rollback 或 no-effect 的先撤改动再 `close`（写 `--cause`）；该复审的 `measure`；“blocked by an outside obstacle”的，自己重跑它记下的那条命令（不交给子代理，也不凭账本里的旧备注下结论：备注写的是当时的状态），通过了就用 `--retry-of` 开账、新证据写重跑的结果，再从它记下的仓库和分支把做完的工作推出去、上线；仍不通过就把输出 `note` 上去。最近放弃的条目里，备注说做完了却因外部原因推不出去、记成别的原因的，先补记成外部障碍（见第 8 步），再照上面做。
 2. **取信号。** 运行 `outcomes.py`。
 3. **选目标。** 按下面的先后，前一档有合格目标就不看后一档：
    1. 主人和操作方的话：纠正、抱怨、催促（“又是零线”“判断不对”“没投出去”）、中途停下的回合、被关掉的 PR。
@@ -43,6 +43,7 @@ description: 自改进的方向和做法：每日自改进任务开始时用；�
 8. **按影响面上线。**
    - `reliability`、`knowledge`：带着第 7 步的测试或核对结果，PR 过了 `Fork CI` 就合并，按 `service-code` 部署。
    - `owner-visible`（改主人收到什么、什么时候收到、任务的节奏、通知的方式）和 `cost`：开 PR 不合并，在汇报里用一句话请主人决定。等主人决定的 PR 同时最多两个。
+   - 做完了却因外部原因推不出去、部署不了（推送被拦、部署通道坏了、服务暂时不可用）：`ledger.py close <id> --verdict abandon --cause external --work <仓库路径>@<分支> --blocked-step '<失败的那条命令>' --note <原因>`。`insufficient-evidence` 只用于诊断后证据不够。
    - 合并后 `ledger.py change <id> <PR 链接>`，部署完成后 `ledger.py deployed <id>`。根因在 DSH 能推送的其他仓库里（例如投递仓库的 `.agents/skills/job-apply/`），就在那个仓库开 PR，同样记账。
 9. **以后的轮次复测。** `ledger.py measure` 给出判定；`keep` 才能记 keep；记 keep 一周后再量一次（复审），复审不过就回滚。
 

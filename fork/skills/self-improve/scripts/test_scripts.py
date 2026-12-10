@@ -289,6 +289,43 @@ class LedgerTest(unittest.TestCase):
                                                 family=verdict, artifacts=art))
         self.assertIn("retries", self.call("report"))
 
+    def test_work_blocked_outside_is_listed_until_retried(self):
+        eid = self.open_entry()
+        step = "git -C ~/src/repo push --dry-run origin fix/x"
+        with self.assertRaises(SystemExit):  # no command to rerun
+            self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed")
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed",
+                  "--work", "~/src/repo@fix/x", "--blocked-step", step)
+        report = self.call("report")
+        self.assertIn("DO FIRST (1)", report)
+        self.assertIn("rerun `%s`" % step, report)
+        self.assertIn("~/src/repo@fix/x", report)
+        self.assertIn("blocked at", self.call("list"))
+        self.open_entry("--retry-of", eid, "--new-evidence", "dry-run push passes now")
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+
+    def test_abandoned_entry_can_be_closed_again_as_external(self):
+        eid = self.open_entry()
+        self.call("close", eid, "--verdict", "abandon", "--cause", "insufficient-evidence", "--note", "push killed")
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+        with self.assertRaises(SystemExit):  # only as external
+            self.call("close", eid, "--verdict", "abandon", "--cause", "no-effect", "--note", "again")
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "the push was blocked",
+                  "--work", "~/src/repo@fix/x", "--blocked-step", "git push --dry-run")
+        e = ledger.load(self.file)[eid]
+        self.assertEqual((e["status"], e["cause"], e["work"]), ("abandoned", "external", "~/src/repo@fix/x"))
+        self.assertIn("blocked by an outside obstacle", self.call("report"))
+        self.clock += (ledger.STALE_DAYS + 1) * ledger.DAY_MS
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+        kept = self.open_entry(family="mail", artifacts="mail/repo.ts")
+        self.ship(kept)
+        self.counts["after"] = (40, 5, 2, 10)
+        self.call("measure", kept)
+        self.call("close", kept, "--verdict", "keep", "--note", "fixed")
+        with self.assertRaises(SystemExit):  # a kept entry is not reopened this way
+            self.call("close", kept, "--verdict", "abandon", "--cause", "external", "--note", "n",
+                      "--blocked-step", "git push --dry-run")
+
     def test_rollback_needs_a_cause(self):
         eid = self.open_entry()
         with self.assertRaises(SystemExit):
