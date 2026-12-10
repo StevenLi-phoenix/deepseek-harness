@@ -12,6 +12,8 @@
 //
 // The lock also covers this checker and the owner-signature verifier's source (LOCKED_PATHS), so a pull request
 // cannot loosen the check together with the content it guards.
+// Not covered: a pull request that removes this check from .github/workflows/fork-ci.yml; catching that needs the
+// signature verified outside the repository, at the deploy boundary.
 //
 // Digest: sha256 over the files `git ls-files` lists under LOCKED_PATHS, except fork/skills/self-improve/LOCK, sorted by
 // path relative to the repository; each file adds `<path>\0<git mode>\0<sha256 of its working-tree bytes>\n`. The git mode

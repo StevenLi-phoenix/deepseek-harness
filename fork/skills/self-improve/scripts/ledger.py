@@ -21,17 +21,22 @@ The round that makes a change does not choose how it is judged. `open` counts th
 outcomes.py, or family counters where lower is better) and the guards (the family's work volume and failure rate)
 over the 7 days before; `measure` counts the same over the time since deployment, and `judge` decides:
 
-- inconclusive: at the old rate fewer than 3 target occurrences were expected since deployment;
-- rollback: work volume per day (turns, tool calls, scheduled runs) fell by more than a quarter, or the share of
-  failed turns rose by more than a quarter and by at least 3 turns;
-- keep: the target fell to at most half of what the old rate predicts;
+- inconclusive: less than a day since deployment, the family no longer appears in the logs (renamed?), or at the
+  old rate fewer than 5 target occurrences were expected since deployment;
+- rollback: work volume per day fell by more than a quarter (turns and scheduled runs; tool calls too unless the
+  target is a tool error or a repeated call, whose fix removes calls), counted only where the old rate predicts at
+  least 3 since deployment; or the share of failed turns rose by more than a quarter and by at least 3 turns;
+- keep: the target fell to at most 40% of what the old rate predicts;
 - no-effect: the target stayed at 80% or more of the prediction; otherwise inconclusive.
+Rates are per turn when both windows have turns, otherwise per day.
 
-`close --verdict keep` needs a latest `keep` from `measure`; a kept entry is measured again a week later (re-audit)
-over the whole time since deployment. One unfinished entry per family and five in total: a family's second change
+`close --verdict keep` needs a `keep` from a `measure` taken after the latest `change` and `deployed`; a kept entry
+is measured again a week later (re-audit) over the whole time since deployment. `deployed` cannot be backdated before
+the latest change was recorded or set in the future. One unfinished entry per family and five in total: a family's second change
 waits until its first is judged, so each verdict belongs to one change.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -69,6 +74,10 @@ def parse_iso(text):
     return int(datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() * 1000)
 
 
+def norm_path(path):
+    return os.path.normpath(path.strip()).lstrip("./") if path.strip() else ""
+
+
 def csv(text):
     return [x.strip() for x in (text or "").split(",") if x.strip()]
 
@@ -95,10 +104,15 @@ def load(path):
 
 
 def apply(entries, ev):
+    if not isinstance(ev, dict):
+        return
     op, eid = ev.get("op"), ev.get("id")
     if op == "open":
+        if eid in entries:
+            sys.stderr.write("ledger: a second open of %s is ignored\n" % eid)
+            return
         e = {k: v for k, v in ev.items() if k != "op"}
-        e.update(status="open", changes=[], notes=[], measures=[], opened=ev.get("ts"))
+        e.update(status="open", changes=[], notes=[], measures=[], opened=ev.get("ts"), valid_after=ev.get("ms", 0))
         entries[eid] = e
         return
     e = entries.get(eid)
@@ -106,11 +120,14 @@ def apply(entries, ev):
         return
     if op == "change":
         e["changes"].append(ev["ref"])
+        e["changed_ms"] = ev.get("ms", 0)
+        e["valid_after"] = ev.get("ms", 0)
+        e.pop("deployed_ms", None)
         if e["status"] == "open":
             e["status"] = "shipped"
-            e.setdefault("deployed_ms", ev.get("ms"))
     elif op == "deployed":
         e["deployed_ms"] = ev["at_ms"]
+        e["valid_after"] = ev.get("ms", 0)
     elif op == "measure":
         e["measures"].append(ev)
     elif op == "close":
@@ -128,9 +145,31 @@ def append(path, ev):
     ms = now_ms()
     ev = dict(ev, ts=iso(ms), ms=ms)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    with open(path, "a+b") as f:
+        f.seek(0, os.SEEK_END)
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write((json.dumps(ev, ensure_ascii=False) + "\n").encode("utf-8"))
     return ev
+
+
+class Locked:
+    """Exclusive lock on the ledger for one read-check-append sequence."""
+
+    def __init__(self, path):
+        self.path = path + ".lock"
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        self.f = open(self.path, "a")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
 
 
 def new_id(entries):
@@ -154,6 +193,7 @@ def run_outcomes(family, since_ms, until_ms):
 def snapshot(e, since_ms, until_ms):
     """The counts an entry is judged by, for one window."""
     data = run_outcomes(e["family"], since_ms, until_ms)
+    present = e["family"] in (data.get("families") or {})
     fam = (data.get("families") or {}).get(e["family"], {}).get("current") or {}
     target = {}
     for sid in e.get("signatures") or []:
@@ -162,41 +202,45 @@ def snapshot(e, since_ms, until_ms):
     for m in e.get("metrics") or []:
         target["metric:" + m] = fam.get(m, 0)
     return {"since_ms": int(since_ms), "until_ms": int(until_ms), "days": (until_ms - since_ms) / DAY_MS,
+            "present": present, "removes_calls": any(x[0] in "er" for x in e.get("signatures") or [])
+            or bool(set(e.get("metrics") or []) & {"tool_errors", "repeat_warnings"}),
             "target": target, "family": {k: fam.get(k, 0) for k in VOLUME + ("failed",)}}
 
 
 def judge(before, after):
     """Fixed verdict from two snapshots; see the module docstring for the rule."""
-    reasons = []
+    if after["days"] < 1:
+        return "inconclusive", "less than a day since deployment"
+    if not after.get("present", True):
+        return "inconclusive", "the family has no records since deployment (renamed, or not run)"
     b_turns, a_turns = before["family"]["turns"], after["family"]["turns"]
-    exp_b = b_turns or before["days"]
-    exp_a = a_turns or after["days"]
+    per_turn = b_turns > 0 and a_turns > 0
+    exp_b = b_turns if per_turn else before["days"]
+    exp_a = a_turns if per_turn else after["days"]
     b_target = sum(before["target"].values())
     a_target = sum(after["target"].values())
     expected = (b_target / exp_b) * exp_a if exp_b else 0.0
-    guard_failed = False
-    for k in VOLUME:
+    reasons = []
+    volume = [k for k in VOLUME if not (k == "tool_calls" and after.get("removes_calls"))]
+    for k in volume:
         b = before["family"][k] / max(before["days"], 1e-9)
         a = after["family"][k] / max(after["days"], 1e-9)
-        if b > 0 and a < 0.75 * b:
-            guard_failed = True
+        if b * after["days"] >= 3 and a < 0.75 * b:
             reasons.append("%s per day fell from %.1f to %.1f" % (k, b, a))
     b_fail = before["family"]["failed"] / b_turns if b_turns else 0.0
     a_fail = after["family"]["failed"] / a_turns if a_turns else 0.0
-    extra = after["family"]["failed"] - b_fail * a_turns
-    if a_turns and a_fail > 1.25 * b_fail and extra >= 3:
-        guard_failed = True
+    if a_turns and a_fail > 1.25 * b_fail and after["family"]["failed"] - b_fail * a_turns >= 3:
         reasons.append("failed turns rose from %.1f%% to %.1f%%" % (100 * b_fail, 100 * a_fail))
     summary = "target %d against %.1f expected at the old rate" % (a_target, expected)
-    if guard_failed:
+    if reasons:
         return "rollback", "; ".join(reasons + [summary])
-    if expected < 3:
-        return "inconclusive", summary + "; fewer than 3 expected, wait for more runs"
-    if a_target <= 0.5 * expected:
+    if expected < 5:
+        return "inconclusive", summary + "; fewer than 5 expected, wait for more runs"
+    if a_target <= 0.4 * expected:
         return "keep", summary
     if a_target >= 0.8 * expected:
         return "no-effect", summary
-    return "inconclusive", summary + "; between half and 80% of expected"
+    return "inconclusive", summary + "; between 40% and 80% of expected"
 
 
 # ---------------------------------------------------------------- commands
@@ -206,7 +250,9 @@ def unfinished(entries):
 
 
 def last_measure(e):
-    return e["measures"][-1] if e["measures"] else None
+    """The latest measure taken after the entry's latest change and deployment, or None."""
+    valid = [m for m in e["measures"] if m.get("ms", 0) > e.get("valid_after", 0)]
+    return valid[-1] if valid else None
 
 
 def todo(e, now):
@@ -216,7 +262,7 @@ def todo(e, now):
         return "no change recorded: ship it (`change`) or close it"
     if e["status"] == "shipped":
         if not e.get("deployed_ms"):
-            return "record the deployment time (`deployed`)"
+            return "after the change is merged and deployed, record it (`deployed`)"
         if now - e["deployed_ms"] > STALE_DAYS * DAY_MS and not (m and m["verdict"] == "keep"):
             return "stale for %d days: close as rollback or abandon" % STALE_DAYS
         if m and m["verdict"] in ("rollback", "no-effect"):
@@ -249,6 +295,9 @@ def cmd_report(args, entries):
         print("  %s rejected by the owner: %s" % (e["id"], (e["notes"][-1] if e["notes"] else "")[:300]))
     for e, t in due:
         print("  %s [%s] %s" % (e["id"], e.get("family"), t))
+    for e in unfinished(entries):
+        if e.get("retry_of"):
+            print("  %s retries %s (tell the owner): %s" % (e["id"], e["retry_of"], (e.get("new_evidence") or "")[:200]))
     busy = sorted({e["family"] for e in unfinished(entries)})
     print("FAMILIES WITH AN UNFINISHED CHANGE (no new entry there): %s" % (", ".join(busy) or "none"))
     print("FREE SLOTS: %d of %d" % (max(0, MAX_UNFINISHED - len(unfinished(entries))), MAX_UNFINISHED))
@@ -311,7 +360,7 @@ def cmd_search(args, entries):
 
 
 def cmd_open(args, entries):
-    fields = dict(family=args.family, target=args.target, artifacts=csv(args.artifacts),
+    fields = dict(family=args.family, target=args.target, artifacts=[norm_path(a) for a in csv(args.artifacts)],
                   signatures=csv(args.signatures), metrics=csv(args.metrics), root_cause=args.root_cause,
                   expected=args.expected, invariants=args.invariants, falsifier=args.falsifier, tier=args.tier,
                   evidence=csv(args.evidence), parent=args.parent)
@@ -335,21 +384,25 @@ def cmd_open(args, entries):
     if len(rest) >= MAX_UNFINISHED:
         sys.exit("ledger: %d unfinished entries; measure and close some first" % len(rest))
     blocked = [e for e in entries.values()
-               if e["status"] in ("rejected", "rolled-back")
-               and set(e.get("artifacts") or []) & set(fields["artifacts"])
-               and (set(e.get("signatures") or []) & set(fields["signatures"]) or e.get("target") == args.target)]
+               if e["status"] in ("rejected", "rolled-back", "abandoned")
+               and {norm_path(a) for a in e.get("artifacts") or []} & set(fields["artifacts"])
+               and (set(e.get("signatures") or []) & set(fields["signatures"])
+                    or set(e.get("metrics") or []) & set(fields["metrics"]) or e.get("target") == args.target)]
     if blocked and not (args.retry_of in {e["id"] for e in blocked} and (args.new_evidence or "").strip()):
         ids = ", ".join("%s (%s)" % (e["id"], e["status"]) for e in blocked)
         sys.exit("ledger: the same failure on the same artifact was already tried: %s. Read why with `search`; retry "
                  "only with --retry-of <id> and --new-evidence saying what is different (mechanism or evidence)." % ids)
-    eid = new_id(entries)
-    e = dict(fields, id=eid)
     now = now_ms()
-    before = snapshot(e, now - BEFORE_DAYS * DAY_MS, now)
-    ev = dict(op="open", id=eid, before=before, **fields)
-    if args.retry_of:
-        ev.update(retry_of=args.retry_of, new_evidence=args.new_evidence)
-    append(args.file, ev)
+    before = snapshot(dict(fields), now - BEFORE_DAYS * DAY_MS, now)
+    with Locked(args.file):
+        fresh = load(args.file)
+        if any(x["family"] == args.family for x in unfinished(fresh)) or len(unfinished(fresh)) >= MAX_UNFINISHED:
+            sys.exit("ledger: another entry was opened meanwhile; run `report` and decide again")
+        eid = new_id(fresh)
+        ev = dict(op="open", id=eid, before=before, **fields)
+        if args.retry_of:
+            ev.update(retry_of=args.retry_of, new_evidence=args.new_evidence)
+        append(args.file, ev)
     print(eid)
     print("before (7 days): target %s; volume %s" % (before["target"], before["family"]))
 
@@ -371,7 +424,12 @@ def cmd_deployed(args, entries):
     e = need(entries, args.id)
     if e["status"] != "shipped":
         sys.exit("ledger: %s is %s; record a change first" % (args.id, e["status"]))
-    at = parse_iso(args.at) if args.at else now_ms()
+    now = now_ms()
+    at = parse_iso(args.at) if args.at else now
+    if at > now:
+        sys.exit("ledger: --at is in the future")
+    if at < e.get("changed_ms", 0):
+        sys.exit("ledger: --at is before the change was recorded (%s)" % iso(e["changed_ms"]))
     append(args.file, dict(op="deployed", id=args.id, at_ms=at))
 
 
@@ -435,8 +493,8 @@ def cmd_refresh(args, entries):
     for e in entries.values():
         if e["status"] in CLOSED:
             continue
-        for ref in e["changes"]:
-            m = PR_RE.search(ref)
+        for ref in e["changes"][-1:]:
+            m = PR_RE.fullmatch(ref.strip())
             if not m:
                 continue
             st = pr_state(m.group(0))

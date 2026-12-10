@@ -49,7 +49,7 @@ CORRECTION_RE = re.compile(
     r"\bwrong\b|\brevert\b|\bstop\b|\bwhy\b|don't|didn't|not what",
     re.I,
 )
-FAILED_KINDS = ("error", "aborted:user", "interrupted")
+INCOMPLETE = []  # logs zstd could not decode to the end
 # Messages that start work in a Session (plus every `*-wechat` relay kind); context notices and reminders do not.
 CONVERSATION_KINDS = ("schedule", "user", "agent-message", "wechat", "subagent-settled")
 
@@ -70,8 +70,9 @@ def read_log(path):
                 continue
     finally:
         stream.close()
-        if proc:
-            proc.wait()
+        if proc and proc.wait() != 0:
+            # A log being written ends in an unfinished frame; what decoded before it is kept.
+            INCOMPLETE.append(path)
 
 
 def find_logs(root, since_ms):
@@ -129,14 +130,23 @@ def one_line(s, n):
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
+def _collapse(line):
+    line = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", line)
+    # Random names (temp files, request ids): 8+ word characters with at least two digits and two letters.
+    line = re.sub(r"\b(?=\w*\d\w*\d)(?=\w*[a-zA-Z]\w*[a-zA-Z])\w{8,}\b", "<rand>", line)
+    # Numbers of up to three digits (HTTP status, exit codes, signals) name the cause; longer ones are ids and sizes.
+    return re.sub(r"\d{4,}", "#", line)
+
+
 def error_signature(text):
-    """Collapse ids, numbers and long hex so one cause groups into one cluster."""
-    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
-    first = re.sub(r"^Error:\s*", "", first)
-    first = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", first)
-    first = re.sub(r"\b[0-9a-fA-F]{12,}\b", "<hex>", first)
-    first = re.sub(r"\d+", "#", first)
-    return one_line(first, 140)
+    """One cause, one cluster: ids, long numbers and random names collapse; short codes and the second line stay."""
+    lines = [ln.strip() for ln in (text or "").strip().splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    first = _collapse(re.sub(r"^Error:\s*", "", lines[0]))
+    if len(lines) > 1:
+        first = "%s | %s" % (one_line(first, 120), one_line(_collapse(lines[1]), 60))
+    return one_line(first, 190)
 
 
 def ts(ms):
@@ -235,7 +245,7 @@ class Scan:
             seq = r.get("seq")
             data = r.get("data") or {}
             if when > self.until:
-                break
+                continue
             if when >= self.since:
                 bucket = self.cur[family]
             elif when >= self.prev_since:
@@ -289,13 +299,14 @@ class Scan:
                 kind = reason.get("kind") or "?"
                 if kind == "aborted":
                     sub = (reason.get("reason") or {}).get("kind") or "?"
-                    kind = "aborted:user" if sub == "user" else "aborted:restart"
+                    kind = "aborted:restart" if sub == "disposed" else "aborted:" + sub
+                failed = kind not in ("completed", "aborted:restart")
                 if bucket is not None:
-                    if kind in FAILED_KINDS:
+                    if failed:
                         bucket.c["failed"] += 1
                     elif kind == "aborted:restart":
                         bucket.c["aborted_restart"] += 1
-                if kind in FAILED_KINDS:
+                if failed:
                     err = reason.get("error") or {}
                     tid = sig_id("t", kind, str(err.get("code") or ""), error_signature(err.get("message") or "")[:80])
                     count(tid, "turn %s %s" % (kind, one_line(str(err.get("code") or ""), 40)))
@@ -307,7 +318,7 @@ class Scan:
                 if run is not None:
                     if bucket is not None:
                         bucket.c["scheduled_runs"] += 1
-                        if kind in FAILED_KINDS:
+                        if failed:
                             bucket.c["scheduled_failed"] += 1
                     if current:
                         self.runs[family].append((run[0], sid, run[1], kind, run[2], run[3]))
@@ -366,7 +377,7 @@ def report(s, args):
     print("  [id] is a failure class's stable id for the ledger; D@/V@ are its diagnose and verify examples.")
 
     print()
-    failed = [x for x in s.failed_turns if x[4] in FAILED_KINDS]
+    failed = [x for x in s.failed_turns if x[4] != "aborted:restart"]
     print("FAILED TURNS — %d (newest first; restarts omitted)" % len(failed))
     for when, fam, sid, seq, kind, detail, tid in sorted(failed, reverse=True)[: args.top]:
         print("  %s  [%s] %-14s %-28s %s %s@%s  %s" % (
@@ -417,6 +428,7 @@ def as_json(s):
                    "families": {f: {"current": c[0], "previous": c[1]} for f, c in sorted(by_fam.items())}}
             for sid_, by_fam in sorted(s.sigs.items())
         },
+        "incomplete_logs": len(INCOMPLETE),
         "tool_error_clusters": [
             {"id": e["id"], "tool": name, "error": sig, "count": e["n"], "sessions": len(e["sessions"])}
             for (name, sig), e in sorted(s.errors.items(), key=lambda kv: -kv[1]["n"])
