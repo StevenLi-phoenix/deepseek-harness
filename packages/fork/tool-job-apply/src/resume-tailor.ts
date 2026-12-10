@@ -107,7 +107,7 @@ export function normalizedCountry(country: string | undefined): string | null | 
   if (country === undefined) return undefined
   const code = country.trim()
   // Blank means not given: models send "" for an omitted optional argument, and every country refusal in
-  // production (5, 2026-12-09/10) was "" (same reading as courses_run_collector, 0e85c91113).
+  // production (5, 2026-12-09/10) was "" (courses_run_collector reads empty arguments the same way).
   if (code === '') return undefined
   return COUNTRY_CODE.test(code) ? code.toUpperCase() : null
 }
