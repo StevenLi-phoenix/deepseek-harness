@@ -97,11 +97,13 @@ export function isPickerOpen(element: Element): boolean {
 
 /**
  * The visible choices of the list a picker opened, wherever the page draws it (a popup is often a sibling of `<body>`).
- * Each is tagged `data-dsh-option="<value>"` so the host can click it; the tag replaces the previous read's.
- * Playwright serialises this function.
+ * Each is tagged `data-dsh-option="<value>"` so the host can click it; the tags of the previous read are removed first,
+ * since a list closed since (iCIMS hides its phone-code list and keeps it in the page) would otherwise still answer to
+ * the same value. Playwright serialises this function.
  * @returns the choices in order; nothing while the list is closed.
  */
 export function readPickerOptions(): SelectOption[] {
+  for (const node of Array.from(document.querySelectorAll('[data-dsh-option]'))) node.removeAttribute('data-dsh-option')
   const found: SelectOption[] = []
   for (const node of Array.from(document.querySelectorAll(
     '[role="option"], [role="menuitem"], [role="menuitemradio"], [data-automation-id="promptOption"]',

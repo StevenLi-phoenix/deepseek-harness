@@ -226,6 +226,19 @@ describe('a button or combobox that opens a list', () => {
     expect(find('#hidden').hasAttribute('data-dsh-option')).toBe(false)
   })
 
+  it('drops the tags of an earlier read, so a list hidden since does not answer to the same value', () => {
+    document.body.innerHTML = '<div id="codes"><div role="option" id="code0">+1</div><div role="option" id="code1">+44</div></div>'
+      + '<div id="countries"><div role="option" id="usa">United States</div><div role="option" id="china">China</div></div>'
+    show('#code0, #code1')
+    expect(readPickerOptions().map(option => option.label)).toEqual(['+1', '+44'])
+    sizes.delete(find('#code0'))
+    sizes.delete(find('#code1'))
+    show('#usa, #china')
+    expect(readPickerOptions().map(option => option.label)).toEqual(['United States', 'China'])
+    expect(document.querySelectorAll('[data-dsh-option="1"]')).toHaveLength(1)
+    expect(find('#code1').hasAttribute('data-dsh-option')).toBe(false)
+  })
+
   it('finds the focused text box, else a drawn search box, and refuses a read-only, hidden or other input', () => {
     document.body.innerHTML = '<input id="typed" type="text"><input id="query" type="search"><input data-automation-id="searchBox" id="box">'
       + '<input id="locked" type="text" readonly><input id="check" type="checkbox">'
