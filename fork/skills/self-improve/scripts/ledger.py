@@ -14,6 +14,7 @@ Every operation appends one JSON line to ~/logs/self-improve.jsonl; an entry's s
     ledger.py deployed <id> [--at 2026-12-10T08:30:00Z]
     ledger.py measure <id>                 # count the target and the guards since deployment; record the verdict
     ledger.py close <id> --verdict keep|rollback|abandon --cause C --note N
+                   [--work REPOSITORY@BRANCH --blocked-step COMMAND]   # abandon --cause external
     ledger.py note <id> <text>
     ledger.py refresh                      # pull request states through gh; a closed unmerged one is a rejection
 
@@ -34,6 +35,12 @@ Rates are per turn when both windows have turns, otherwise per day.
 is measured again a week later (re-audit) over the whole time since deployment. `deployed` cannot be backdated before
 the latest change was recorded or set in the future. One unfinished entry per family and five in total: a family's second change
 waits until its first is judged, so each verdict belongs to one change.
+
+Work that is done but cannot ship for an outside reason (a push the host cannot run, a broken deploy path, a service
+that is down) is closed `abandon --cause external` with the command that failed (`--blocked-step`) and where the work
+waits (`--work`); an entry abandoned for another cause may be closed again that way once the round learns the reason
+was outside. `report` lists such an entry under DO FIRST until a later entry retries it (`open --retry-of`) or it is
+21 days old, so the next round reruns the failed command instead of judging the obstacle from an old note.
 """
 import argparse
 import fcntl
@@ -135,6 +142,9 @@ def apply(entries, ev):
         e["closed"] = ev.get("ts")
         e["closed_ms"] = ev.get("ms")
         e["cause"] = ev.get("cause")
+        for k in ("work", "blocked_step"):
+            if ev.get(k):
+                e[k] = ev[k]
         if ev.get("note"):
             e["notes"].append("%s %s: %s" % (ev.get("ts", "")[:10], ev.get("cause") or ev["status"], ev["note"]))
     elif op == "note":
@@ -258,11 +268,20 @@ def last_measure(e):
 def todo(e, now):
     """What the next round must do with an entry, or None."""
     m = last_measure(e)
+    if e["status"] in ("open", "shipped") and not (e.get("before") or {}).get("present", True):
+        return ("opened in family %r, which had no sessions, so it can never be measured: close it `abandon --cause "
+                "superseded`, then open it again with the family as outcomes.py prints it and `--retry-of %s`; its "
+                "work and pull request carry over" % (e.get("family"), e["id"]))
     if e["status"] == "open":
         return "no change recorded: ship it (`change`) or close it"
     if e["status"] == "shipped":
         if not e.get("deployed_ms"):
-            return "after the change is merged and deployed, record it (`deployed`)"
+            if not PR_RE.fullmatch((e["changes"][-1] if e["changes"] else "").strip()):
+                return ("not deployed, and the latest change is not a bare pull request URL: record the pull "
+                        "request with `change`, then wait for its checks in this round, merge when green, deploy, "
+                        "and record `deployed`")
+            return ("not deployed: if its pull request is open, wait for its checks in this round, merge when "
+                    "green, deploy, and record `deployed`; if it is merged, deploy if needed and record `deployed`")
         if now - e["deployed_ms"] > STALE_DAYS * DAY_MS and not (m and m["verdict"] == "keep"):
             return "stale for %d days: close as rollback or abandon" % STALE_DAYS
         if m and m["verdict"] in ("rollback", "no-effect"):
@@ -280,6 +299,14 @@ def todo(e, now):
     return None
 
 
+def waiting(entries, now):
+    """Entries abandoned for an outside obstacle that no later entry retried, from the last STALE_DAYS days."""
+    retried = {e.get("retry_of") for e in entries.values()}
+    return [e for e in entries.values()
+            if e["status"] == "abandoned" and e.get("cause") == "external" and e.get("blocked_step")
+            and e["id"] not in retried and now - (e.get("closed_ms") or 0) < STALE_DAYS * DAY_MS]
+
+
 def line(e):
     return "%s  %-11s %-24s %s → %s" % (e["id"], e["status"], (e.get("family") or "")[:24], e.get("target", ""),
                                        ",".join(e.get("artifacts") or []))
@@ -290,11 +317,17 @@ def cmd_report(args, entries):
     due = [(e, todo(e, now)) for e in entries.values()]
     due = [(e, t) for e, t in due if t]
     rejected = [e for e in entries.values() if e["status"] == "rejected" and now - (e.get("closed_ms") or 0) < 3 * DAY_MS]
-    print("DO FIRST (%d)" % (len(due) + len(rejected)))
+    blocked = waiting(entries, now)
+    print("DO FIRST (%d)" % (len(due) + len(rejected) + len(blocked)))
     for e in rejected:
         print("  %s rejected by the owner: %s" % (e["id"], (e["notes"][-1] if e["notes"] else "")[:300]))
     for e, t in due:
         print("  %s [%s] %s" % (e["id"], e.get("family"), t))
+    for e in blocked:
+        print("  %s [%s] blocked by an outside obstacle: rerun `%s` yourself; if it passes, `open --retry-of %s` "
+              "with its output as --new-evidence and ship %s; if not, `note` the output"
+              % (e["id"], e.get("family"), e["blocked_step"], e["id"],
+                 "the finished work in " + e["work"] if e.get("work") else "the change again"))
     for e in unfinished(entries):
         if e.get("retry_of"):
             print("  %s retries %s (tell the owner): %s" % (e["id"], e["retry_of"], (e.get("new_evidence") or "")[:200]))
@@ -341,6 +374,8 @@ def cmd_list(args, entries):
         t = todo(e, now)
         if t:
             print("      %s" % t)
+        if e.get("blocked_step"):
+            print("      waits in %s; blocked at `%s`" % (e.get("work") or "(no finished work)", e["blocked_step"]))
         if e["notes"]:
             print("      %s" % e["notes"][-1][:300])
 
@@ -394,6 +429,12 @@ def cmd_open(args, entries):
                  "only with --retry-of <id> and --new-evidence saying what is different (mechanism or evidence)." % ids)
     now = now_ms()
     before = snapshot(dict(fields), now - BEFORE_DAYS * DAY_MS, now)
+    if not before["present"]:
+        origin = entries.get(args.retry_of) or entries.get(args.parent) or {}
+        sys.exit("ledger: family %r has no sessions in outcomes.py over the last %d days, so the change could never "
+                 "be measured; use the family name as outcomes.py prints it%s"
+                 % (args.family, BEFORE_DAYS, " (%s is in %r)" % (origin["id"], origin.get("family"))
+                    if origin else ""))
     with Locked(args.file):
         fresh = load(args.file)
         if any(x["family"] == args.family for x in unfinished(fresh)) or len(unfinished(fresh)) >= MAX_UNFINISHED:
@@ -451,10 +492,16 @@ def cmd_measure(args, entries):
 
 def cmd_close(args, entries):
     e = need(entries, args.id)
-    if e["status"] in CLOSED:
-        sys.exit("ledger: %s is already %s" % (args.id, e["status"]))
+    external = args.verdict == "abandon" and args.cause == "external"
+    if e["status"] in CLOSED and not (e["status"] == "abandoned" and external):
+        sys.exit("ledger: %s is already %s (an abandoned entry may be closed again as `abandon --cause external` "
+                 "when the reason turns out to be outside)" % (args.id, e["status"]))
     if not (args.note or "").strip():
         sys.exit("ledger: close needs --note saying why, for whoever tries this again")
+    if external and not (args.blocked_step or "").strip():
+        sys.exit("ledger: abandon --cause external needs --blocked-step, the command that failed, which the next "
+                 "round reruns to see whether the obstacle is gone; add --work REPOSITORY@BRANCH when finished work "
+                 "waits there")
     if args.verdict == "keep":
         m = last_measure(e)
         if not (m and m["verdict"] == "keep"):
@@ -464,7 +511,10 @@ def cmd_close(args, entries):
         if args.cause not in CAUSES or args.cause == "kept":
             sys.exit("ledger: %s needs --cause, one of %s" % (args.verdict, ", ".join(c for c in CAUSES if c != "kept")))
         cause = args.cause
-    append(args.file, dict(op="close", id=args.id, status=VERDICT_STATUS[args.verdict], cause=cause, note=args.note))
+    ev = dict(op="close", id=args.id, status=VERDICT_STATUS[args.verdict], cause=cause, note=args.note)
+    if external:
+        ev.update(blocked_step=args.blocked_step.strip(), work=(args.work or "").strip())
+    append(args.file, ev)
 
 
 def cmd_note(args, entries):
@@ -543,6 +593,8 @@ def main(argv=None):
     p.add_argument("--verdict", choices=sorted(VERDICT_STATUS), required=True)
     p.add_argument("--cause", default="")
     p.add_argument("--note", default="")
+    p.add_argument("--work", default="")
+    p.add_argument("--blocked-step", default="")
     p = sub.add_parser("note")
     p.add_argument("id")
     p.add_argument("text")

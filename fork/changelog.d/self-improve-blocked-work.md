@@ -1,0 +1,2 @@
+### Changed
+- The self-improve ledger records work abandoned for an outside obstacle with the command that failed and the repository and branch it waits on, and its report lists that work first until a later round retries it, so the next round reruns the failed command instead of judging the obstacle from an old note or searching for the commits (2026-12-10: a round's audit subagent read the stale note, missed the branch in `~/src/deepseek-harness`, and left the main chat's tested fix unpushed).

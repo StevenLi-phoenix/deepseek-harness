@@ -842,7 +842,7 @@ The entrypoint picks the build (`live-prefix.sh`: the host's live build when it 
 
 ### Agent environment
 
-The agent's shell tool runs commands with the service's environment minus every name that holds `KEY`, `TOKEN`, `SECRET` or `PASSWORD` and every `DSH_*` name (`scrubbedParentEnv` in `@deepseek-ai/dsh-subprocess`), so it inherits the image's `PATH`, `HOME` and the service addresses, but not `DSH_HOME` or `DSH_REAL_GH`. A script the shell runs finds DSH's paths from `HOME` (`~/.dsh`); `github-identity.py` takes `DSH_REAL_GH` when a caller sets it and otherwise the first of `/opt/homebrew/bin/gh`, `/usr/local/bin/gh` and `/usr/bin/gh`, never itself, and stops with a one-line message naming them when none exists.
+The agent's shell tool runs commands with the service's environment minus every name that holds `KEY`, `TOKEN`, `SECRET` or `PASSWORD` and every `DSH_*` name (`scrubbedParentEnv` in `@deepseek-ai/dsh-subprocess`), so it inherits the image's `PATH`, `HOME`, `LEFTHOOK_EXCLUDE` (the pre-push hook skips its repository-wide typecheck, which this container cannot hold in memory; Fork CI runs it) and the service addresses, but not `DSH_HOME` or `DSH_REAL_GH`. A script the shell runs finds DSH's paths from `HOME` (`~/.dsh`); `github-identity.py` takes `DSH_REAL_GH` when a caller sets it and otherwise the first of `/opt/homebrew/bin/gh`, `/usr/local/bin/gh` and `/usr/bin/gh`, never itself, and stops with a one-line message naming them when none exists.
 
 | What | In the container |
 |---|---|

@@ -59,7 +59,7 @@ ams ctl restart <id>
 
   部署和重启前先看在飞任务：烤肉 `$KAOROU_API_URL/jobs`，autocut `$AUTOCUT_WORKER_URL/v1/jobs`。
 
-- **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
+- **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支（容器的环境变量 `LEFTHOOK_EXCLUDE=typecheck` 让 pre-push hook 跳过全仓类型检查，其余检查照跑，不用 `--no-verify`）、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
 
 mini 上的服务在这里做完 = 修复推到部署分支、`service-ops <服务> deploy <SHA>` 得到 `deployed`、再用 status、logs 和服务的产出验过。这些服务由你运维，不交给主人。
 

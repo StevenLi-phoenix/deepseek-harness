@@ -169,6 +169,8 @@ class LedgerTest(unittest.TestCase):
         self.windows.append((since_ms, until_ms))
         turns, target, failed, calls = self.counts[phase]
         days = (until_ms - since_ms) / ledger.DAY_MS
+        if family == "nowhere":  # a family name outcomes.py never prints
+            return {"families": {}, "signatures": {}}
         return {"families": {family: {"current": {"turns": turns, "tool_calls": int(calls * days),
                                                   "scheduled_runs": int(days), "failed": failed,
                                                   "repeat_warnings": target}}},
@@ -289,6 +291,43 @@ class LedgerTest(unittest.TestCase):
                                                 family=verdict, artifacts=art))
         self.assertIn("retries", self.call("report"))
 
+    def test_work_blocked_outside_is_listed_until_retried(self):
+        eid = self.open_entry()
+        step = "git -C ~/src/repo push --dry-run origin fix/x"
+        with self.assertRaises(SystemExit):  # no command to rerun
+            self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed")
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed",
+                  "--work", "~/src/repo@fix/x", "--blocked-step", step)
+        report = self.call("report")
+        self.assertIn("DO FIRST (1)", report)
+        self.assertIn("rerun `%s`" % step, report)
+        self.assertIn("~/src/repo@fix/x", report)
+        self.assertIn("blocked at", self.call("list"))
+        self.open_entry("--retry-of", eid, "--new-evidence", "dry-run push passes now")
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+
+    def test_abandoned_entry_can_be_closed_again_as_external(self):
+        eid = self.open_entry()
+        self.call("close", eid, "--verdict", "abandon", "--cause", "insufficient-evidence", "--note", "push killed")
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+        with self.assertRaises(SystemExit):  # only as external
+            self.call("close", eid, "--verdict", "abandon", "--cause", "no-effect", "--note", "again")
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "the push was blocked",
+                  "--work", "~/src/repo@fix/x", "--blocked-step", "git push --dry-run")
+        e = ledger.load(self.file)[eid]
+        self.assertEqual((e["status"], e["cause"], e["work"]), ("abandoned", "external", "~/src/repo@fix/x"))
+        self.assertIn("blocked by an outside obstacle", self.call("report"))
+        self.clock += (ledger.STALE_DAYS + 1) * ledger.DAY_MS
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+        kept = self.open_entry(family="mail", artifacts="mail/repo.ts")
+        self.ship(kept)
+        self.counts["after"] = (40, 5, 2, 10)
+        self.call("measure", kept)
+        self.call("close", kept, "--verdict", "keep", "--note", "fixed")
+        with self.assertRaises(SystemExit):  # a kept entry is not reopened this way
+            self.call("close", kept, "--verdict", "abandon", "--cause", "external", "--note", "n",
+                      "--blocked-step", "git push --dry-run")
+
     def test_rollback_needs_a_cause(self):
         eid = self.open_entry()
         with self.assertRaises(SystemExit):
@@ -332,6 +371,29 @@ class LedgerTest(unittest.TestCase):
         e = ledger.load(self.file)[eid]
         self.assertEqual(e["status"], "shipped")
         self.assertIn("after a torn line", e["notes"][-1])
+
+    def test_family_must_exist_in_the_logs(self):
+        eid = self.open_entry()
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed",
+                  "--blocked-step", "git push --dry-run")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            self.open_entry("--retry-of", eid, "--new-evidence", "push passes", family="nowhere")
+        self.assertIn("'jobs'", str(cm.exception.code))
+        # an entry opened before this check, in a family with no sessions, is reopened rather than left unmeasurable
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"op": "open", "id": "si-old-1", "family": "nowhere", "target": "t", "artifacts": [],
+                                "signatures": [], "metrics": [], "before": {"present": False}}) + "\n")
+        self.assertIn("can never be measured", self.call("report"))
+
+    def test_undeployed_change_asks_to_wait_for_checks_and_merge(self):
+        eid = self.open_entry()
+        self.call("change", eid, "https://github.com/o/r/tree/fix/x")
+        self.assertIn("not a bare pull request URL", self.call("report"))
+        self.call("change", eid, "https://github.com/o/r/pull/95")
+        out = self.call("report")
+        self.assertIn("wait for its checks in this round, merge when green", out)
+        self.assertNotIn("not a bare pull request URL", out)
 
     def test_report_names_what_to_do(self):
         eid = self.open_entry()

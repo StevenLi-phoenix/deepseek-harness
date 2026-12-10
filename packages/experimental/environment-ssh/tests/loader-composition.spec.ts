@@ -113,7 +113,9 @@ describe('SSH transport through real Loader composition', () => {
     expect(await readFile(knownHosts, 'utf8')).toBe(`box.example ssh-ed25519 ${keyBase64}\n`)
     await context!.fiber.dispose()
     context = undefined
-    expect(() => process.kill(Number(processId), 0)).toThrow()
+    // Disposal awaits the SSH client and the end of its output, not the daemon's removal from the process table: the
+    // daemon can still be ending, or exited and not yet reaped, right after, as a remote daemon would be (#80).
+    await vi.waitFor(() => { expect(() => process.kill(Number(processId), 0)).toThrow() }, { timeout: 15_000 })
     const again = await boot({ config })
     expect(await daemonPid(again.ctx)).not.toBe(processId)
   })
