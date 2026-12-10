@@ -874,6 +874,33 @@ interface Resolution {
 }
 
 /**
+ * The candidates a resolution offers the guard: the elements the target itself named, then what stands in for them.
+ * @param ref - the selector or accessibility id, for the error when an index is out of range.
+ * @param named - facts for each element the target named.
+ * @param nth - the named element at one index.
+ * @param aims - click points inside named elements, by index, when not their centres.
+ * @param covers - the stand-ins, scored after the named elements.
+ * @returns the facts, and the element, click point and hidden select at each index.
+ */
+function candidatesOf(
+  ref: string, named: readonly ElementFacts[], nth: (index: number) => Actionable, aims: ReadonlyMap<number, ClickPoint | undefined>,
+  covers: readonly StandIn[],
+): Pick<Resolution, 'facts' | 'element' | 'aim' | 'select'> {
+  const count = named.length
+  return {
+    facts: [...named, ...covers.map(cover => cover.facts)],
+    element: (index) => {
+      if (index < count) return nth(index)
+      const cover = covers[index - count]
+      if (cover === undefined) throw new Error(`${ref} has no candidate ${String(index)}`)
+      return cover.element
+    },
+    aim: index => index < count ? aims.get(index) : covers[index - count]?.aim,
+    select: index => (index < count ? undefined : covers[index - count]?.select),
+  }
+}
+
+/**
  * @param page - a job page.
  * @returns distinct http(s) hostnames of the main frame's first 500 anchors, or none when the page does not answer
  *   within {@link JOB_LINK_READ_MS}.
@@ -3622,16 +3649,8 @@ export class HeadlessBrowserSession {
       // An accessibility id names one element, not a selector's matches; what stands in for a hidden one is scored after it,
       // as for a selector: Oracle's styled disability radio, named by ref from read_page, was refused at opacity 0 (Tradeweb).
       const { aim, covers } = await this.#standInsOf(handle, facts, request.axId, 0)
-      return {
-        ref: request.axId,
-        facts: [facts, ...covers.map(cover => cover.facts)],
-        element: index => (index === 0 ? handle : covers[index - 1]?.element ?? handle),
-        aim: index => (index === 0 ? aim : covers[index - 1]?.aim),
-        select: index => (index === 0 ? undefined : covers[index - 1]?.select),
-        url,
-        scope: frame ?? page,
-        matches: 0,
-      }
+      const candidates = candidatesOf(request.axId, [facts], () => handle, new Map([[0, aim]]), covers)
+      return { ref: request.axId, url, scope: frame ?? page, matches: 0, ...candidates }
     }
     const selector = request.selector
     if (selector === undefined) throw new Error('a guarded action needs a selector, an accessibility id, or a point')
@@ -3647,12 +3666,12 @@ export class HeadlessBrowserSession {
     }
     const facts: ElementFacts[] = []
     const covers: StandIn[] = []
-    const aims = new Map<number, ClickPoint>()
+    const aims = new Map<number, ClickPoint | undefined>()
     for (let index = 0; index < count; index += 1) {
       const candidate = readElementFacts(await locator.nth(index).evaluate(probeElement))
       facts.push(candidate)
       const found = await this.#standInsOf(locator.nth(index), candidate, selector, index)
-      if (found.aim !== undefined) aims.set(index, found.aim)
+      aims.set(index, found.aim)
       covers.push(...found.covers)
     }
     return {
@@ -3660,15 +3679,7 @@ export class HeadlessBrowserSession {
       url: frame?.url() ?? page.url(),
       scope: frame ?? page,
       matches: count,
-      select: index => (index < count ? undefined : covers[index - count]?.select),
-      facts: [...facts, ...covers.map(cover => cover.facts)],
-      element: (index) => {
-        if (index < count) return locator.nth(index)
-        const cover = covers[index - count]
-        if (cover === undefined) throw new Error(`${selector} has no candidate ${String(index)}`)
-        return cover.element
-      },
-      aim: index => index < count ? aims.get(index) : covers[index - count]?.aim,
+      ...candidatesOf(selector, facts, index => locator.nth(index), aims, covers),
     }
   }
 
