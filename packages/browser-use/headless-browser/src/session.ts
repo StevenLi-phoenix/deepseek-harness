@@ -25,7 +25,7 @@ import { cookieSnapshot, cookieSummary, type CookieResult } from './cookies.ts'
 import { DOWNLOAD_START_WAIT_MS, DownloadStore, ensureDownloadPrefs, isDownloadStarting, type DownloadRecord } from './downloads.ts'
 import { AxRefs, type ElementTree, type ElementTreeRequest, type FoundElements } from './ax-refs.ts'
 import { firstLine } from './error.ts'
-import { childFrames, formFrames } from './frames.ts'
+import { childFrames, embeddedFrames, formFrames } from './frames.ts'
 import {
   ActionGuard, ActionRefusedError, blockedAction, pageOrigin, refusalOf, untrusted,
   type Decision, type PointChoice, type PointDecisionInput, type TargetChoice, type TargetDecisionInput,
@@ -775,12 +775,12 @@ function passwordInput(node: Element): boolean {
 export type SecretField = 'password' | 'username'
 
 /**
- * Mark or unmark the file inputs on a page, around an upload trigger's click.
- * @param page - the tab's page.
+ * Mark or unmark the file inputs in a page or embedded page, around an upload trigger's click.
+ * @param scope - the page or embedded page the trigger is in.
  * @param on - whether to set the mark or take it off.
  */
-async function markFileInputs(page: Page, on: boolean): Promise<void> {
-  const inputs = page.locator('input[type=file]')
+async function markFileInputs(scope: Page | Frame, on: boolean): Promise<void> {
+  const inputs = scope.locator('input[type=file]')
   const count = await inputs.count()
   for (let index = 0; index < count; index += 1) {
     await inputs.nth(index).evaluate((node, [name, set]) => { node.toggleAttribute(name, set) }, [FILE_INPUT_BEFORE, on] as const)
@@ -1185,9 +1185,11 @@ export class HeadlessBrowserSession {
     const page = await this.#currentJobPage(session)
     if (page === null) return []
     const hosts = new Set<string>()
-    for (const frame of page.mainFrame().childFrames()) {
+    // Frames without a box count: a mailed code vouches by the vendor's host, not by where the frame sits (Greenhouse mail
+    // for a form an employer page embeds).
+    for (const frame of embeddedFrames(page)) {
       const url = URL.parse(frame.url())
-      if (url !== null && (url.protocol === 'https:' || url.protocol === 'http:')) hosts.add(safeHost(url.href))
+      if (url !== null) hosts.add(safeHost(url.href))
     }
     return [...hosts]
   }
@@ -3409,17 +3411,25 @@ export class HeadlessBrowserSession {
         }
         const choice = this.#decideOn('click', resolution, false)
         this.#authorizeTarget(resolution.url, resolution.facts[choice.index])
-        // File inputs already on the page are marked, so only one the click adds stands in for a chooser that never opens.
-        await markFileInputs(page, true)
         try {
+          // File inputs already in the trigger's frame are marked, so only one the click adds stands in for a chooser that never
+          // opens (#74); the trigger can sit in an embedded form page, which `page.locator` does not reach.
+          await markFileInputs(resolution.scope, true)
           const [chooser] = await Promise.all([
-            page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS }).catch(() => undefined),
+            page.waitForEvent('filechooser', { timeout: FILE_CHOOSER_WAIT_MS }).catch((error: unknown) => {
+              // Only the wait running out means no chooser opened (#74); a closed page or browser is reported as it is.
+              if (!/timeout/iu.test(firstLine(error))) throw error
+              return undefined
+            }),
             resolution.element(choice.index).click(),
           ])
-          if (chooser === undefined) return await this.#attachToAddedInput(page, resolution.ref, paths, choice)
+          if (chooser === undefined) return await this.#attachToAddedInput(page, resolution, paths, choice)
           return await this.#attachThroughChooser(page, resolution.ref, chooser, paths, choice)
         } finally {
-          await markFileInputs(page, false)
+          await markFileInputs(resolution.scope, false).catch((error: unknown) => {
+            // The page may be gone or have navigated; its marks went with it.
+            this.#log.debug('headless-browser: could not clear the file input marks on %s (%s)', pageOrigin(resolution.url), firstLine(error))
+          })
         }
       }
       const selector = target.selector
@@ -3466,8 +3476,10 @@ export class HeadlessBrowserSession {
    * Hand the files to the one file input an upload trigger's click added, when it opened no chooser: SuccessFactors'
    * "Upload a Resume" opens a source dialog whose "Upload from Device" is plain text over a hidden file input.
    */
-  async #attachToAddedInput(page: Page, ref: string, paths: string[] | UploadPayload[], choice: TargetChoice): Promise<AttachOutcome> {
-    const added = page.locator(`input[type=file]:not([${FILE_INPUT_BEFORE}])`)
+  async #attachToAddedInput(page: Page, resolution: Resolution, paths: string[] | UploadPayload[],
+    choice: TargetChoice): Promise<AttachOutcome> {
+    const { ref } = resolution
+    const added = resolution.scope.locator(`input[type=file]:not([${FILE_INPUT_BEFORE}])`)
     if (await added.count() !== 1) {
       throw new Error(`${ref} opened no file chooser and added no single file input; read the page for the control that takes the file`)
     }
@@ -3475,7 +3487,7 @@ export class HeadlessBrowserSession {
     if (paths.length > 1 && !await input.evaluate(node => node instanceof HTMLInputElement && node.multiple)) {
       throw new Error(`${ref} opens a file input that takes one file; attach the files one call each`)
     }
-    this.#authorizeTarget(page.url(), readElementFacts(await input.evaluate(probeElement)))
+    this.#authorizeTarget(resolution.url, readElementFacts(await input.evaluate(probeElement)))
     await input.setInputFiles(paths)
     this.#log.info('headless-browser: %s opened no file chooser; attached %d file(s) to the file input it added on %s',
       ref, paths.length, pageOrigin(page.url()))
@@ -4330,9 +4342,8 @@ function readable(page: Page, whole: 'main' | 'body'): ReadPage {
         try {
           const body = frame.locator('body').first()
           if (await body.count() === 0) continue
-          // A frame a person cannot see (faded out, moved off the page) adds nothing.
-          const holder = await (await frame.frameElement()).evaluate(visibleText)
-          if (holder.unseen) {
+          // A frame a person cannot see (faded out, moved off the page) adds nothing, nor does a page inside one.
+          if (await frameUnseen(frame)) {
             withheld += (await body.evaluate(visibleText, undefined, { timeout: FRAME_READ_TIMEOUT_MS })).text.replace(/\s+/gu, '').length
             continue
           }
@@ -4347,6 +4358,21 @@ function readable(page: Page, whole: 'main' | 'body'): ReadPage {
     },
     frames: async () => (await childFrames(page)).map(entry => entry.ref),
   }
+}
+
+/**
+ * Whether a person cannot see an embedded page: the {@link visibleText} rule applied to its own frame element, then to
+ * the frame element of each page that embeds it, up to the main page's child.
+ * @param frame - an embedded page.
+ * @returns true when any of those elements is unseen.
+ */
+async function frameUnseen(frame: Frame): Promise<boolean> {
+  // The page inside a hidden frame is as hidden as the frame, once reads reach nested frames (#65): the rule that reads leave
+  // out text a person cannot see applies up the chain.
+  for (let held: Frame | null = frame; held !== null && held.parentFrame() !== null; held = held.parentFrame()) {
+    if ((await (await held.frameElement()).evaluate(visibleText)).unseen) return true
+  }
+  return false
 }
 
 /** How long reading one embedded page's text may take before the read goes on without it. */
