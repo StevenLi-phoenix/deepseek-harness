@@ -1,0 +1,3 @@
+### Changed
+- The `service-code` skill reads a red pull request's failing job through `gh api repos/<owner>/<repository>/actions/jobs/<job id>/logs` and fixes from that log, instead of rerunning repository-wide checks in the container, and notes that the DSH clone's `gh` default repository is the fork (2026-12-10: in the container `gh` resolved to the upstream repository and its 2.46 `gh run view --log` printed nothing, so a self-improve round ran the repository lint locally, `tsgolint` was killed for memory, and the round recorded a fixable CI failure as an outside obstacle).
+- The `self-improve` skill treats an unreadable CI log as a wrong way of reading it, not an outside obstacle.

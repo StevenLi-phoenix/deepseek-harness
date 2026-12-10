@@ -19,7 +19,7 @@ description: 修改并上线 mini 和 server 上服务和主人 App 的代码：
 | `global-awareness`（已按主人的决定停用，见下方“server 上的服务”） | GitHub `StevenLi-phoenix/global-awareness`（私有，`main`）；你的克隆放 `~/src/global-awareness` | 推到 `main` 就是部署：server 两分钟内构建、上线、做健康检查，不健康自动回滚；见下方“server 上的服务” |
 | `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
-| `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
+| `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push；clone 里还有指向上游的 `upstream` remote，`gh` 的默认仓库已用 `gh repo set-default` 设成 `StevenLi-phoenix/deepseek-harness`，新 clone 也要设，否则 `gh` 查的是上游，run 和 job 都报 404），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
 | `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 它随 DSH 的构建发布：`/Users/dsh-runtime/opt/courses-collector` 链接到正在跑的构建里的这个目录（只读），推到 `main` 后像下方“部署 DSH 自己”那样部署（只改采集器走免构建），部署完再用 `courses_run_collector`（`dry_run: true`、`areas: ["assignments"]`、`courses: ["<一门课>"]`、`report: "check"`）跑一次确认报告完整（`check` 写单独的报告，不覆盖当天的报告；工具自己把浏览器的登录会话交给采集器，不要在 shell 里读 Cookie 或直接跑启动脚本）；不重启 DSH |
 
 `service.toml` 在 `/Users/dsh-runtime/.ams/services/<id>/service.toml`，配置写这里，密钥用 `ams secret set`。各仓库 RUNBOOK 里的 `~/services/x`、`~/Codes/x` 对你来说就是 `/Users/Shared/ams-src/x`。
@@ -91,7 +91,7 @@ mini 上的服务在这里做完 = 修复推到部署分支、`service-ops <服�
 ## 主人的常驻规则：推送三条和要主人本人做的事
 
 - **推之前在本地跑通该仓库 CI 会跑的同一套检查**：先读仓库的 CI 配置（`.github/workflows/`）找出它对这次改动跑哪些命令，在本地跑同样的命令；容器里跑不动的全仓检查（见上面的内存一条）就走分支和 pull request，让 CI 跑。
-- **推之后盯到 CI 出结论**：`gh run list --branch <分支> --limit 5` 找到这次推送的 run，`gh run watch <id> --exit-status` 等它结束。红了当场读失败的 job 并修好再推；修不了就 `git revert` 自己的提交推上去，并告诉主人卡在哪一步、错误原文是什么。默认分支已经是红的，先把它修绿，再推别的提交。
+- **推之后盯到 CI 出结论**：`gh run list --branch <分支> --limit 5` 找到这次推送的 run，`gh run watch <id> --exit-status` 等它结束。红了当场读失败的 job：`gh api repos/<owner>/<仓库>/actions/jobs/<job id>/logs`（job id 是 `gh pr checks <PR>` 里那个 job 链接的最后一段；整个 run 结束后才有日志；容器里的 `gh` 是 2.46，`gh run view --log`、`--log-failed` 拿不到日志、返回空，网页和未登录的 API 也拿不到），照日志里的错误修好再推，不在容器里跑全仓检查来找原因（2026-12-10 为找 PR 的失败原因在容器里跑全仓 lint，`tsgolint` 被 OOM 杀掉，失败原因其实就在 CI 日志里）；修不了就 `git revert` 自己的提交推上去，并告诉主人卡在哪一步、错误原文是什么。默认分支已经是红的，先把它修绿，再推别的提交。
 - **只改任务要的内容；自己能做的自己做完**：不顺手重构、不改无关文件。验证码、登录、读邮件里的验证码这类你有工具能做的事由你做完；做不成是能力坏了，先查原因（哪次改动、哪个工具报了什么错），把原因和证据报给主人或记进台账，不写成“请主人手动完成”。
 - **要主人本人做的事，GitHub issue 里点一下就能开始**：测评、面试、视频、待发草稿、登录、确认这类事项，issue 正文写明要做什么、截止时间（ET）、预计耗时，并给出可直接点击的操作入口（测评或预约页、官方页面、待发草稿）和原邮件的 Gmail 直达链接（`https://mail.google.com/mail/?authuser=<该邮箱地址>#all/<thread_id>`）。主人只在 GitHub 上看这些 issue，常在手机上，入口不在 issue 里这件事就办不了。链接取自原邮件正文或官方页面，跳转包装链接还原成真实地址；验证码、一次性密码和密码重置链接不贴。
 
