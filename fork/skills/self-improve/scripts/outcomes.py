@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""Outcome signals for the self-improve skill: where DSH's own work failed.
+
+Reads the Session logs under ~/.dsh/sessions (read-only) and reports, per task
+family, what happened in the window against the window before it:
+
+    outcomes.py                       # last 7 days against the 7 before
+    outcomes.py --days 3 --family 投递  # one family, shorter window
+    outcomes.py --json                # numbers only, for ledger before/after
+    outcomes.py show <session-id> <seq> [--before 15] [--after 15]
+
+Sections: family table (work volume and failures), failed turns, tool-error
+clusters, repeated-call warnings, trusted messages (the owner's, or an
+operator's such as a monitoring session) with what DSH said just before, and the last results of every scheduled task. The script collects and
+counts; judging what went wrong is the reader's job.
+
+A family is the scheduled task's title for Sessions whose first message came
+from that schedule,
+"subagent: <preset> @ <dir>" for delegated Sessions, and otherwise the Session
+title. Trusted messages are user messages whose rpcId is not marked untrusted.
+A seeded Session counts only the records written after its creation.
+"""
+import argparse
+import collections
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime
+
+HOME = os.path.expanduser("~")
+SESSIONS = os.path.join(HOME, ".dsh", "sessions")
+SCHEDULES = os.path.join(HOME, ".dsh", "storages", "schedule.json")
+LOG_NAMES = ("session.v4.jsonl.zstd", "session.v4.jsonl")
+SCHEDULE_ID_RE = re.compile(r'schedule_id_json:\s*\\?"([^"\\]+)')
+# Ordering hint only: matching messages are listed first. Every owner message is a candidate.
+CORRECTION_RE = re.compile(
+    r"不对|错了|不是这|别再|不要再|为什么|怎么又|又是|还没|没用|没意义|没有意义|撤回|回滚|删掉|停掉|"
+    r"烂|屎|傻|垃圾|重新|不行|应该|胡|乱|瞎|白做|没做|没投|没发|"
+    r"\bwrong\b|\brevert\b|\bstop\b|\bwhy\b|don't|didn't|not what",
+    re.I,
+)
+FAILED_KINDS = ("error", "aborted:user", "interrupted")
+# Messages that start work in a Session (plus every `*-wechat` relay kind); context notices and reminders do not.
+CONVERSATION_KINDS = ("schedule", "user", "agent-message", "wechat", "subagent-settled")
+
+
+def read_log(path):
+    """Yield the JSON records of one Session log; zstd logs go through the zstd CLI."""
+    if path.endswith(".zstd"):
+        proc = subprocess.Popen(["zstd", "-dc", path], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        stream = proc.stdout
+    else:
+        proc = None
+        stream = open(path, "rb")
+    try:
+        for raw in stream:
+            try:
+                yield json.loads(raw)
+            except ValueError:
+                continue
+    finally:
+        stream.close()
+        if proc:
+            proc.wait()
+
+
+def find_logs(root, since_ms):
+    """Session log paths modified at or after since_ms (older logs hold no event in the window)."""
+    out = []
+    for d in glob.glob(os.path.join(root, "*", "session-*")):
+        for name in LOG_NAMES:
+            p = os.path.join(d, name)
+            if os.path.exists(p) and os.path.getmtime(p) * 1000 >= since_ms:
+                out.append(p)
+                break
+    return out
+
+
+def schedule_titles(path):
+    """Map schedule id -> title from the Schedule storage file, whatever its nesting."""
+    titles = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return titles
+
+    def walk(o):
+        if isinstance(o, dict):
+            rec = o.get("record")
+            if isinstance(rec, dict) and rec.get("id") and "title" in rec:
+                titles[rec["id"]] = rec.get("title") or rec["id"]
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+        elif isinstance(o, str) and o.startswith("{") and '"record"' in o:
+            try:
+                walk(json.loads(o))
+            except ValueError:
+                pass
+
+    walk(data)
+    return titles
+
+
+def text_blocks(message, kinds=("text",)):
+    """Join the text of a message's content blocks of the given types."""
+    out = []
+    for b in (message or {}).get("content") or []:
+        if b.get("type") in kinds and b.get("text"):
+            out.append(b["text"])
+    return "".join(out)
+
+
+def one_line(s, n):
+    s = re.sub(r"\s+", " ", s or "").strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def error_signature(text):
+    """Collapse ids, numbers and long hex so one cause groups into one cluster."""
+    first = (text or "").strip().splitlines()[0] if (text or "").strip() else ""
+    first = re.sub(r"^Error:\s*", "", first)
+    first = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", first)
+    first = re.sub(r"\b[0-9a-fA-F]{12,}\b", "<hex>", first)
+    first = re.sub(r"\d+", "#", first)
+    return one_line(first, 140)
+
+
+def ts(ms):
+    return datetime.fromtimestamp(ms / 1000).strftime("%m-%d %H:%M") if ms else "?"
+
+
+class Metrics:
+    FIELDS = ("sessions", "turns", "failed", "aborted_restart", "steps", "tool_calls", "tool_errors",
+              "repeat_warnings", "llm_retries", "compactions", "owner_messages")
+
+    def __init__(self):
+        self.ids = set()
+        self.c = collections.Counter()
+
+    def as_dict(self):
+        d = {k: self.c[k] for k in self.FIELDS if k != "sessions"}
+        d["sessions"] = len(self.ids)
+        return d
+
+
+class Scan:
+    """Everything the report needs, gathered in one pass over the logs."""
+
+    def __init__(self, since, prev_since, titles, family_filter):
+        self.since = since
+        self.prev_since = prev_since
+        self.titles = titles
+        self.family_filter = family_filter
+        self.cur = collections.defaultdict(Metrics)
+        self.prev = collections.defaultdict(Metrics)
+        self.failed_turns = []  # (time, family, sid, seq, kind, detail)
+        self.errors = collections.defaultdict(lambda: {"n": 0, "sessions": set(), "families": set(), "ex": None})
+        self.repeats = collections.Counter()  # (family, summary)
+        self.owner = []  # (time, family, sid, seq, before, text)
+        self.runs = collections.defaultdict(list)  # family -> [(time, sid, seq, end, steps, final)]
+
+    def scan(self, path):
+        sid = os.path.basename(os.path.dirname(path))
+        records = list(read_log(path))
+        head = next((r for r in records if r.get("type") == "session"), {})
+        if head.get("isSeeded") and head.get("createdAt"):
+            # A seeded Session starts with a copy of another Session's history; count only its own records.
+            records = [r for r in records if r.get("type") == "session" or (r.get("time") or 0) >= head["createdAt"]]
+        depth = head.get("delegationDepth") or 0
+        preset = head.get("agentPreset") or "?"
+        cwd = head.get("cwd") or "?"
+        title = ""
+        first_kind = None
+        sched = []
+        for r in records:
+            t = r.get("type")
+            data = r.get("data") or {}
+            if t == "session/title":
+                title = data.get("title") or title
+            elif t == "user/message":
+                kind = (data.get("source") or {}).get("kind")
+                if first_kind is None and (kind in CONVERSATION_KINDS or str(kind).endswith("-wechat")):
+                    first_kind = kind
+                if kind == "schedule":
+                    m = SCHEDULE_ID_RE.search(text_blocks(data))
+                    if m and m.group(1) not in sched:
+                        sched.append(m.group(1))
+        known = [s for s in sched if s in self.titles] or sched
+        if first_kind == "schedule" and known:
+            # Sessions a schedule created or owns; a chat Session that also takes schedule deliveries keeps its title.
+            family = "定时: " + " / ".join(self.titles.get(s, s) for s in known)
+        elif depth:
+            family = "subagent: %s @ %s" % (preset, os.path.basename(cwd.rstrip("/")) or cwd)
+        else:
+            family = title or "%s @ %s" % (preset, os.path.basename(cwd.rstrip("/")) or cwd)
+        if self.family_filter and self.family_filter.lower() not in family.lower():
+            return
+
+        call_names = {}
+        last_text = ""
+        run = None  # current scheduled run: [time, seq, steps, final]
+        for r in records:
+            t = r.get("type")
+            when = r.get("time") or 0
+            seq = r.get("seq")
+            data = r.get("data") or {}
+            if when >= self.since:
+                bucket = self.cur[family]
+            elif when >= self.prev_since:
+                bucket = self.prev[family]
+            else:
+                bucket = None
+            if bucket is not None and t not in ("session", "session/title"):
+                bucket.ids.add(sid)
+            current = when >= self.since
+
+            if t == "tool/call":
+                call_names[data.get("callId")] = data.get("name") or "?"
+                if bucket is not None:
+                    bucket.c["tool_calls"] += 1
+            elif t == "assistant/message":
+                if bucket is not None:
+                    bucket.c["steps"] += 1
+                txt = text_blocks(data.get("message"))
+                if txt.strip():
+                    last_text = txt
+                    if run is not None:
+                        run[3] = txt
+                if run is not None:
+                    run[2] += 1
+            elif t == "tool/result":
+                msg = data.get("message") or {}
+                if msg.get("isError"):
+                    if bucket is not None:
+                        bucket.c["tool_errors"] += 1
+                    if current:
+                        name = call_names.get(msg.get("toolCallId"), "?")
+                        sig = error_signature(text_blocks(msg))
+                        e = self.errors[(name, sig)]
+                        e["n"] += 1
+                        e["sessions"].add(sid)
+                        e["families"].add(family)
+                        e["ex"] = "%s@%s" % (sid, seq)
+            elif t == "turn/start":
+                if bucket is not None:
+                    bucket.c["turns"] += 1
+            elif t == "turn/end":
+                reason = data.get("reason") or {}
+                kind = reason.get("kind") or "?"
+                if kind == "aborted":
+                    sub = (reason.get("reason") or {}).get("kind") or "?"
+                    kind = "aborted:user" if sub == "user" else "aborted:restart"
+                if bucket is not None:
+                    if kind in FAILED_KINDS:
+                        bucket.c["failed"] += 1
+                    elif kind == "aborted:restart":
+                        bucket.c["aborted_restart"] += 1
+                if current and kind != "completed":
+                    err = reason.get("error") or {}
+                    detail = one_line("%s %s" % (err.get("code") or "", err.get("message") or ""), 140) or one_line(last_text, 140)
+                    self.failed_turns.append((when, family, sid, seq, kind, detail))
+                if run is not None:
+                    self.runs[family].append((run[0], sid, run[1], kind, run[2], run[3]))
+                    run = None
+            elif t == "user/message":
+                src = data.get("source") or {}
+                kind = src.get("kind")
+                txt = text_blocks(data)
+                if kind == "schedule" and current:
+                    run = [when, seq, 0, ""]
+                elif kind == "repeat-tool-reminder":
+                    if bucket is not None:
+                        bucket.c["repeat_warnings"] += 1
+                    if current:
+                        self.repeats[(family, src.get("summary") or "?")] += 1
+                elif kind == "user" and not str(src.get("rpcId") or "").startswith("untrusted:") and not txt.startswith("[SCHEDULE"):
+                    if bucket is not None:
+                        bucket.c["owner_messages"] += 1
+                    if current:
+                        self.owner.append((when, family, sid, seq, last_text, txt))
+            elif t == "llm/retry":
+                if bucket is not None:
+                    bucket.c["llm_retries"] += 1
+            elif t == "compaction/start":
+                if bucket is not None:
+                    bucket.c["compactions"] += 1
+
+
+def delta(cur, prev):
+    if not prev:
+        return str(cur)
+    return "%d(%+d)" % (cur, cur - prev)
+
+
+def report(s, args):
+    days = args.days
+    fams = sorted(set(s.cur) | set(s.prev), key=lambda f: -(s.cur[f].c["failed"] * 10 + s.cur[f].c["tool_errors"]))
+    print("FAMILIES — last %gd, (change against the %gd before)" % (days, days))
+    print("%-44s %8s %8s %9s %9s %10s %10s %7s %7s %6s" % (
+        "family", "sessions", "turns", "failed", "restarts", "tool calls", "tool errs", "repeats", "retries", "owner"))
+    for f in fams:
+        c, p = s.cur[f].as_dict(), s.prev[f].as_dict()
+        if not any(c.values()):
+            continue
+        print("%-44s %8s %8s %9s %9s %10s %10s %7s %7s %6s" % (
+            one_line(f, 44), delta(c["sessions"], p["sessions"]), delta(c["turns"], p["turns"]),
+            delta(c["failed"], p["failed"]), delta(c["aborted_restart"], p["aborted_restart"]),
+            delta(c["tool_calls"], p["tool_calls"]), delta(c["tool_errors"], p["tool_errors"]),
+            delta(c["repeat_warnings"], p["repeat_warnings"]), delta(c["llm_retries"], p["llm_retries"]),
+            delta(c["owner_messages"], p["owner_messages"])))
+    print("  failed = turns that ended in error, were stopped by the owner, or were interrupted; restarts are listed apart.")
+
+    print()
+    failed = [x for x in s.failed_turns if x[4] in FAILED_KINDS]
+    print("FAILED TURNS — %d (newest first; restarts omitted)" % len(failed))
+    for when, fam, sid, seq, kind, detail in sorted(failed, reverse=True)[: args.top]:
+        print("  %s  %-14s %-30s %s@%s  %s" % (ts(when), kind, one_line(fam, 30), sid, seq, detail))
+
+    print()
+    errs = sorted(s.errors.items(), key=lambda kv: -(kv[1]["n"] * len(kv[1]["sessions"])))
+    print("TOOL-ERROR CLUSTERS — %d clusters (count × sessions first)" % len(errs))
+    for (name, sig), e in errs[: args.top]:
+        print("  %4d× in %3d sessions  %-24s %s" % (e["n"], len(e["sessions"]), one_line(name, 24), sig))
+        print("        families: %s  e.g. %s" % (one_line(", ".join(sorted(e["families"])), 90), e["ex"]))
+
+    if s.repeats:
+        print()
+        print("REPEATED-CALL WARNINGS (the loop guard saw the same call again)")
+        for (fam, summary), n in s.repeats.most_common(args.top):
+            print("  %4d× %-36s %s" % (n, one_line(fam, 36), summary))
+
+    print()
+    owner = sorted(s.owner, key=lambda o: (0 if CORRECTION_RE.search(o[5]) else 1, -o[0]))
+    print("OWNER AND OPERATOR WORDS — %d trusted messages (possible corrections first, marked !); what DSH said just before is under each" % len(owner))
+    for when, fam, sid, seq, before, txt in owner[: args.owner_top]:
+        mark = "!" if CORRECTION_RE.search(txt) else " "
+        print("%s %s  %s@%s  [%s]" % (mark, ts(when), sid, seq, one_line(fam, 24)))
+        print("      DSH:   %s" % one_line(before, 160))
+        print("      owner: %s" % one_line(txt, 240))
+    if len(owner) > args.owner_top:
+        print("  … %d more; --owner-top N to list them" % (len(owner) - args.owner_top))
+
+    if s.runs:
+        print()
+        print("SCHEDULED RUNS — last %d per task: when, ending, steps, the final answer" % args.runs)
+        for fam in sorted(s.runs):
+            print("  %s" % fam)
+            for when, sid, seq, end, steps, final in sorted(s.runs[fam], reverse=True)[: args.runs]:
+                print("    %s  %-14s %4d steps  %s@%s  %s" % (ts(when), end, steps, sid, seq, one_line(final, 150)))
+
+
+def as_json(s):
+    fams = set(s.cur) | set(s.prev)
+    return {
+        "since": s.since,
+        "families": {f: {"current": s.cur[f].as_dict(), "previous": s.prev[f].as_dict()} for f in sorted(fams)},
+        "tool_error_clusters": [
+            {"tool": name, "error": sig, "count": e["n"], "sessions": len(e["sessions"])}
+            for (name, sig), e in sorted(s.errors.items(), key=lambda kv: -kv[1]["n"])
+        ],
+    }
+
+
+def show(args):
+    """Print the events around one record of one Session, each on one short line."""
+    matches = [p for name in LOG_NAMES for p in glob.glob(os.path.join(args.root, "*", args.session, name))]
+    if not matches:
+        sys.exit("no log for %s under %s" % (args.session, args.root))
+    records = list(read_log(matches[0]))
+    idx = next((i for i, r in enumerate(records) if r.get("seq") == args.seq), None)
+    if idx is None:
+        sys.exit("seq %s not in %s" % (args.seq, args.session))
+    names = {}
+    for r in records:
+        if r.get("type") == "tool/call":
+            d = r.get("data") or {}
+            names[d.get("callId")] = d.get("name")
+    for r in records[max(0, idx - args.before): idx + args.after + 1]:
+        t = r.get("type")
+        d = r.get("data") or {}
+        if t in ("step/start", "step/end", "job/registered", "job/settled", "agent/inbox/spliced"):
+            continue
+        mark = ">>" if r is records[idx] else "  "
+        if t == "tool/call":
+            body = "%s %s" % (d.get("name"), one_line(str(d.get("arguments")), args.width))
+        elif t == "tool/result":
+            m = d.get("message") or {}
+            body = "%s%s %s" % (names.get(m.get("toolCallId"), "?"), " ERROR" if m.get("isError") else "",
+                                one_line(text_blocks(m), args.width))
+        elif t == "assistant/message":
+            body = one_line(text_blocks(d.get("message")), args.width)
+        elif t == "user/message":
+            body = "(%s) %s" % ((d.get("source") or {}).get("kind"), one_line(text_blocks(d), args.width))
+        else:
+            body = one_line(json.dumps(d, ensure_ascii=False), args.width)
+        print("%s %6s %s %-18s %s" % (mark, r.get("seq"), ts(r.get("time")), t, body))
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Outcome signals for DSH's self-improvement")
+    ap.add_argument("--root", default=SESSIONS)
+    sub = ap.add_subparsers(dest="cmd")
+    sh = sub.add_parser("show", help="events around one record")
+    sh.add_argument("session")
+    sh.add_argument("seq", type=int)
+    sh.add_argument("--before", type=int, default=15)
+    sh.add_argument("--after", type=int, default=15)
+    sh.add_argument("--width", type=int, default=300)
+    ap.add_argument("--days", type=float, default=7)
+    ap.add_argument("--family", default="", help="only families whose name contains this text")
+    ap.add_argument("--schedules", default=SCHEDULES)
+    ap.add_argument("--top", type=int, default=20)
+    ap.add_argument("--owner-top", type=int, default=40)
+    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--now", type=float, default=None, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if args.cmd == "show":
+        show(args)
+        return
+    now = args.now if args.now is not None else time.time() * 1000
+    since = now - args.days * 86400 * 1000
+    prev_since = since - args.days * 86400 * 1000
+    t0 = time.time()
+    s = Scan(since, prev_since, schedule_titles(args.schedules), args.family)
+    logs = find_logs(args.root, prev_since)
+    for p in logs:
+        s.scan(p)
+    if args.json:
+        print(json.dumps(as_json(s), ensure_ascii=False, indent=1))
+    else:
+        print("scanned %d Session logs in %.1fs" % (len(logs), time.time() - t0))
+        report(s, args)
+
+
+if __name__ == "__main__":
+    main()
