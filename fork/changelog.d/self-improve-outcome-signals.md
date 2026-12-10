@@ -4,5 +4,5 @@
 ### Added
 - `fork/skills/self-improve/scripts/outcomes.py` reports per task family, from the Session logs, the week's failed turns, tool-error clusters, repeated-call warnings, scheduled-run results and the owner's and operators' words against the week before, with a stable id per failure class and a fixed diagnose/verify split of the evidence.
 - `fork/skills/self-improve/scripts/ledger.py` keeps the append-only ledger `logs/self-improve.jsonl`: change contracts with parents and closing causes, measurement of the target and the work-volume guards before and after deployment, fixed keep/rollback/no-effect/inconclusive rules, one unfinished change per family, and closed unmerged pull requests recorded as rejections. `token-report.py` moved into the same directory from the service home.
-- `fork/ci/self-improve-lock.mjs`: Fork CI fails until `fork/skills/self-improve/LOCK` holds an owner-signed envelope naming the digest of the skill directory, the checker and the owner-signature verifier's source, so the loop cannot change how it is judged; Fork CI also runs the scripts' tests.
+- Fork CI runs the self-improvement scripts' tests.
 - `fork/skills/self-improve/references/` holds the research behind the rules (`research.md`) and the paper catalog (`papers.md`).
