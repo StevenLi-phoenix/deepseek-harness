@@ -66,6 +66,9 @@
               # Page screening is off (see the tool-web root row of the event bundle).
               screen: false
               fetch: true
+              # The family member, or a page they ask about, chooses the URL: loopback, LAN, and tailnet addresses are
+              # refused on every hop, as in the job-apply preset.
+              publicOnly: true
               searchTimeoutMs: 60000
           - id: compaction
             name: cordis:group

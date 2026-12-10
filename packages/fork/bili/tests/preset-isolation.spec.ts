@@ -140,8 +140,15 @@ describe('channel isolation of the event bundle\'s presets', () => {
 
   it.each(NO_MEMORY_PRESETS)('the %s preset mounts only the plugins reviewed for it', (preset) => {
     const unreviewed = names(preset).filter(name => !ALLOWED[preset].includes(name))
-    // No shell, file, web, job, or subagent tool means no way to call the Host's own HTTP routes from the model.
+    // No shell, file, job, or subagent tool, and web fetch only in `wechat-guest` (below, public addresses only), means no
+    // way to call the Host's own HTTP routes from the model.
     expect(unreviewed).toEqual([])
+  })
+
+  it('lets the wechat-guest preset fetch pages only from public addresses, since a family member chooses the URL', () => {
+    const web = pluginsOf(presets.get('wechat-guest')!).filter(row => row.name === '@deepseek-ai/dsh-tool-web')
+    expect(web).toHaveLength(1)
+    expect(fieldsOf(web[0]!)).toMatchObject({ fetch: true, publicOnly: true })
   })
 
   it('mounts the owner memory in the WeChat preset only, with its tools and taint rules beside it', () => {
