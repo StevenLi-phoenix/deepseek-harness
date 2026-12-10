@@ -370,6 +370,15 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(e["status"], "shipped")
         self.assertIn("after a torn line", e["notes"][-1])
 
+    def test_undeployed_change_asks_to_wait_for_checks_and_merge(self):
+        eid = self.open_entry()
+        self.call("change", eid, "https://github.com/o/r/tree/fix/x")
+        self.assertIn("not a bare pull request URL", self.call("report"))
+        self.call("change", eid, "https://github.com/o/r/pull/95")
+        out = self.call("report")
+        self.assertIn("wait for its checks in this round, merge when green", out)
+        self.assertNotIn("not a bare pull request URL", out)
+
     def test_report_names_what_to_do(self):
         eid = self.open_entry()
         self.ship(eid)

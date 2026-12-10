@@ -272,7 +272,12 @@ def todo(e, now):
         return "no change recorded: ship it (`change`) or close it"
     if e["status"] == "shipped":
         if not e.get("deployed_ms"):
-            return "after the change is merged and deployed, record it (`deployed`)"
+            if not PR_RE.fullmatch((e["changes"][-1] if e["changes"] else "").strip()):
+                return ("not deployed, and the latest change is not a bare pull request URL: record the pull "
+                        "request with `change`, then wait for its checks in this round, merge when green, deploy, "
+                        "and record `deployed`")
+            return ("not deployed: if its pull request is open, wait for its checks in this round, merge when "
+                    "green, deploy, and record `deployed`; if it is merged, deploy if needed and record `deployed`")
         if now - e["deployed_ms"] > STALE_DAYS * DAY_MS and not (m and m["verdict"] == "keep"):
             return "stale for %d days: close as rollback or abandon" % STALE_DAYS
         if m and m["verdict"] in ("rollback", "no-effect"):
