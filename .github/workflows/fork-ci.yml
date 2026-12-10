@@ -204,7 +204,11 @@ jobs:
   # shells, pwsh) and the exempt gate on shard 1.
   coverage:
     name: coverage ${{ matrix.shard }}/12
-    runs-on: ubuntu-latest
+    # Pinned: `ubuntu-latest` is moving to 26.04, where `playwright-core install --with-deps chromium` asks apt for font
+    # packages 26.04 does not carry (`fonts-freefont-ttf` and others) and the shard fails before any test runs
+    # (2026-12-10: main runs 48569204933 and 48595552705, pull request #95). Move to `ubuntu-latest` once Playwright's
+    # dependency list supports 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
