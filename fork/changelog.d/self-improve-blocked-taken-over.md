@@ -1,0 +1,3 @@
+### Changed
+- The self-improve ledger stops listing work blocked by an outside obstacle once a later entry targets the same failure in the same family, even when that entry's `--retry-of` names an older entry of the chain (2026-12-10: the round that took the main chat's fix over as `si-20261210-5` retried `si-20261210-3`, so `si-20261210-4` stayed under DO FIRST and the next round reran its log command again).
+- The `self-improve` skill records `deployed` only after the host's deploy result shows the merged commit deployed (2026-12-10: a round recorded `si-20261210-5` deployed when the host took the request, while the host was still waiting for the commit's plugin bundle).

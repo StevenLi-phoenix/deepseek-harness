@@ -44,7 +44,7 @@ description: 自改进的方向和做法：每日自改进任务开始时用；�
    - `reliability`、`knowledge`：带着第 7 步的测试或核对结果开 PR，在本轮等它的检查出结论（要十几到几十分钟，放后台等，同时做别的目标），绿了就合并，按 `service-code` 部署；红了读失败的 job 的日志（读法见 `service-code`），照日志在分支上修好再推；读不到日志是读法不对，不算外部障碍。检查没出结论不结束本轮。分支落后 `main` 但没有冲突时直接合并：PR 的检查跑的是合并后的代码。
    - `owner-visible`（改主人收到什么、什么时候收到、任务的节奏、通知的方式）和 `cost`：开 PR 不合并，在汇报里用一句话请主人决定。等主人决定的 PR 同时最多两个。
    - 做完了却因外部原因推不出去、部署不了（推送被拦、部署通道坏了、服务暂时不可用）：`ledger.py close <id> --verdict abandon --cause external --work <仓库路径>@<分支> --blocked-step '<失败的那条命令>' --note <原因>`。`insufficient-evidence` 只用于诊断后证据不够。
-   - 开了 PR 就 `ledger.py change <id> <PR 链接>`（只写链接本身，`refresh` 靠它看出 PR 被关），部署完成后 `ledger.py deployed <id>`。根因在 DSH 能推送的其他仓库里（例如投递仓库的 `.agents/skills/job-apply/`），就在那个仓库开 PR，同样记账。
+   - 开了 PR 就 `ledger.py change <id> <PR 链接>`（只写链接本身，`refresh` 靠它看出 PR 被关），部署完成后 `ledger.py deployed <id>`：完成以主机的部署结果为准（`~/.dsh/upgrade/result` 写着 `outcome=deployed`，`sha=` 是含这次合并的提交），请求被主机取走只说明它开始处理。根因在 DSH 能推送的其他仓库里（例如投递仓库的 `.agents/skills/job-apply/`），就在那个仓库开 PR，同样记账。
 9. **以后的轮次复测。** `ledger.py measure` 给出判定；`keep` 才能记 keep；记 keep 一周后再量一次（复审），复审不过就回滚。
 
 ## 判定的规矩
