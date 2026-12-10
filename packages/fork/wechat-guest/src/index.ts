@@ -273,8 +273,8 @@ export class WechatGuestChannel extends Service {
       this.ctx.logger.info(`${LABEL}: Session ${answer.sessionId} is not a guest chat; its answer stays in the Session`)
       return 'kept'
     }
-    // The outbox is not keyed by user and sends to whoever is bound when it flushes, so only the bound user's own
-    // Sessions are delivered. With no account bound the answer waits, for the same user to scan again.
+    // Bound user only: the outbox is not keyed by user and sends to whoever is bound when it flushes, so an earlier
+    // user's answer must never be queued (#66, audit of #67). With no account bound it waits for the same user to scan again.
     const bound = this.link.account?.ownerUserId
     if (bound !== undefined) {
       await this.chats.retireOtherUsers(domain, bound)

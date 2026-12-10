@@ -145,6 +145,8 @@ describe('channel isolation of the event bundle\'s presets', () => {
     expect(unreviewed).toEqual([])
   })
 
+  // The family member (or a page they ask about) names the URL; without `publicOnly` the host would read its loopback,
+  // LAN, and tailnet pages (#66, audit of #67).
   it('lets the wechat-guest preset fetch pages only from public addresses, since a family member chooses the URL', () => {
     const web = pluginsOf(presets.get('wechat-guest')!).filter(row => row.name === '@deepseek-ai/dsh-tool-web')
     expect(web).toHaveLength(1)

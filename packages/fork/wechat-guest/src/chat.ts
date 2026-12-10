@@ -84,7 +84,7 @@ export class GuestChats extends ChatRecords {
    * released, so a turn still running there is never delivered), reply windows, activity, and the quote cache, and
    * every queued text, since the outbox carries no user and its texts came from those Sessions. A user who scans again
    * (the same stable WeChat user id, such as after a login expiry) keeps all of it. Run it before anything is sent
-   * to the bound user.
+   * to the bound user. The purge protects the next user from the previous one's answers (#66, audit of #67).
    * @param domain - the open storage domain.
    * @param userId - the bound user's id.
    * @returns how many chat Sessions of other users were forgotten, or undefined when nothing belonged to another user.
