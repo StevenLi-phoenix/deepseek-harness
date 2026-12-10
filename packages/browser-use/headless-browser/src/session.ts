@@ -3717,7 +3717,8 @@ export class HeadlessBrowserSession {
         return done()
       }
     }
-    if (candidateFacts.ariaHidden && scoreVisibility({ ...candidateFacts, ariaHidden: false, occlusion: 1 }).score >= VISIBILITY_THRESHOLD) {
+    const paintedText = scoreVisibility({ ...candidateFacts, ariaHidden: false, occlusion: 1 }).score >= VISIBILITY_THRESHOLD
+    if (candidateFacts.ariaHidden && paintedText) {
       // Painted text marked aria-hidden (LinkedIn's card titles) is clicked through the element that reads exactly like it;
       // a same-name overlay found below competes with it on score, so Workday's covered buttons still reach theirs.
       const holder = (await candidate.evaluateHandle(findHiddenTextHolder)).asElement()
