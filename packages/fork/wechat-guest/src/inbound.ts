@@ -47,7 +47,7 @@ export interface GuestMessagesDeps {
   readonly ctx: Context
   readonly window: Pick<ReplyWindow, 'open' | 'recallSent'>
   readonly outbox: Pick<Outbox, 'deliver' | 'flushOutbox'>
-  readonly chats: Pick<GuestChats, 'chatSession' | 'startNewChat'>
+  readonly chats: Pick<GuestChats, 'chatSession' | 'retireOtherUsers' | 'startNewChat'>
   /** The typing line while the chat works. */
   readonly turns: Pick<ChatTurns, 'armTypingGrace' | 'settleTyping' | 'startTyping'>
   /** Serializes every storage change. */
@@ -83,6 +83,8 @@ export class GuestMessages {
     const text = inboundText(message, at => window.recallSent(domain, at))
     ctx.logger.info(`wechat-guest: message from the bound user (${text.length} chars)`)
     const token = message.context_token ?? ''
+    // A different user than before (another bot bound after an unbind) starts with nothing of the previous one's.
+    await chats.retireOtherUsers(domain, account.ownerUserId)
     await this.deps.background.serialize(async () => {
       await window.open(domain, account, token, Date.now())
       await outbox.flushOutbox(domain)

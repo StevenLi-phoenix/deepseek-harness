@@ -386,6 +386,93 @@ describe('wechat-guest channel', () => {
     expect(h.sessions.created).toEqual([])
   })
 
+  describe('when the bound user changes', () => {
+    const MOTHER = 'mother@im.wechat'
+    /** Replace the account file as an unbind and a new scan would, and have the channel read it. */
+    const rebind = async (h: Awaited<ReturnType<typeof harness>>, account: Partial<WechatAccount>): Promise<void> => {
+      writeAccount(h.accountFile, account)
+      h.ctx.wechatGuest.reloadAccount('test rebind')
+      await vi.advanceTimersByTimeAsync(0)
+    }
+
+    it('never delivers the previous user\'s queued answer to the user bound next', async () => {
+      const h = await harness({ config: { contextTtlMs: 60_000 } })
+      await h.says('帮我查一下', GUEST, 'ctx-1')
+      await h.finishTurn('guest-chat-1', '第一条答案。')
+      expect(h.ilink.sent).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(61_000)
+      await h.finishTurn('guest-chat-1', '这是给第一位的答案。')
+      expect(h.ilink.sent).toHaveLength(1)
+      expect(h.ctx.wechatGuest.status().outbox.count).toBe(1)
+
+      await rebind(h, { botId: 'motherbot@im.bot', ownerUserId: MOTHER })
+      await h.says('你好', MOTHER, 'ctx-m1')
+
+      expect(h.ilink.sent.map(sent => sent.text).join('\n')).not.toContain('这是给第一位的答案。')
+      expect(h.ilink.sent).toHaveLength(1)
+      expect(h.ctx.wechatGuest.status().outbox.count).toBe(0)
+      expect(h.sessions.created).toHaveLength(2)
+      expect(h.sessions.prompts.at(-1)?.sessionId).toBe('guest-chat-2')
+      expect(h.logs.some(line => line.text.includes('the bound user changed; forgot 1 chat Session(s) of the previous user and 1 queued text(s)'))).toBe(true)
+    })
+
+    it('leaves the answer of the previous user\'s still-running turn in its Session', async () => {
+      const h = await harness()
+      await h.says('讲个长故事', GUEST, 'ctx-1')
+      await rebind(h, { botId: 'motherbot@im.bot', ownerUserId: MOTHER })
+
+      await h.finishTurn('guest-chat-1', '故事讲完了。')
+      expect(h.ilink.sent).toEqual([])
+      expect(h.ctx.wechatGuest.status().outbox.count).toBe(0)
+      expect(h.logs.some(line => line.text.includes('belongs to a previously bound user') || line.text.includes('is not a guest chat'))).toBe(true)
+
+      await h.says('你好', MOTHER, 'ctx-m1')
+      expect(h.ilink.sent.map(sent => sent.text).join('\n')).not.toContain('故事讲完了。')
+    })
+
+    it('forgets the previous user once, whichever of their answer and the new user\'s message comes first', async () => {
+      const h = await harness()
+      await h.says('讲个长故事', GUEST, 'ctx-1')
+      await rebind(h, { botId: 'motherbot@im.bot', ownerUserId: MOTHER })
+
+      h.ilink.updates([textMessage(MOTHER, '你好', 'ctx-m1')])
+      await h.finishTurn('guest-chat-1', '故事讲完了。')
+      expect(h.ilink.sent.map(sent => sent.text).join('\n')).not.toContain('故事讲完了。')
+      expect(h.logs.filter(line => line.text.includes('the bound user changed'))).toHaveLength(1)
+    })
+
+    it('keeps the Sessions and queued answers of a user who scans again with a new bot', async () => {
+      const h = await harness({ config: { contextTtlMs: 60_000 } })
+      await h.says('帮我查一下', GUEST, 'ctx-1')
+      await vi.advanceTimersByTimeAsync(61_000)
+      await h.finishTurn('guest-chat-1', '查到了：明天下雨。')
+
+      await rebind(h, { botId: 'newbot@im.bot' })
+      await h.says('在吗', GUEST, 'ctx-2')
+
+      expect(h.ilink.sent.map(sent => sent.text).join('\n')).toContain('查到了：明天下雨。')
+      expect(h.sessions.created).toHaveLength(1)
+      expect(h.sessions.prompts.at(-1)?.sessionId).toBe('guest-chat-1')
+      expect(h.logs.some(line => line.text.includes('the bound user changed'))).toBe(false)
+    })
+
+    it('queues the answer of a turn that ends while nobody is bound, for the same user to scan again', async () => {
+      const h = await harness()
+      await h.says('讲个长故事', GUEST, 'ctx-1')
+      rmSync(h.accountFile)
+      h.ctx.wechatGuest.reloadAccount('test unbind')
+      await vi.advanceTimersByTimeAsync(0)
+
+      await h.finishTurn('guest-chat-1', '故事讲完了。')
+      expect(h.ilink.sent).toEqual([])
+      expect(h.ctx.wechatGuest.status().outbox.count).toBe(1)
+
+      await rebind(h, { botId: 'newbot@im.bot' })
+      await h.says('在吗', GUEST, 'ctx-2')
+      expect(h.ilink.sent.map(sent => sent.text).join('\n')).toContain('故事讲完了。')
+    })
+  })
+
   it('remembers at most 50 chat Sessions and releases the oldest one\'s claim', async () => {
     const h = await harness()
     const release = vi.spyOn(h.ctx.ownerRelay, 'release')
