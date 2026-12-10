@@ -5,7 +5,8 @@
 # reconcile faked: a plugin change replaces the running files and keeps the process, anything else takes the restart, a
 # replacement that does not hold is reported and keeps no old copy, and deploying the old commit then goes back. With the
 # restart-drain plugin faked, a restart waits until every turn parks, commits, and leaves the parked Sessions to the plugin
-# after the restart (text-prompting only the ones it could not continue); an exit before the restart releases the drain.
+# after the restart (text-prompting only the ones it could not continue, and the ones a rollback cut after their
+# continuation); an exit before the restart releases the drain.
 # usage: check-self-upgrade.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -115,7 +116,18 @@ turns_running() {
   [ "$word" != x ] || return 1
   echo "$word"
 }
-wait_healthy() { echo health >>"$CALLS"; [ -z "$FAKE_UNHEALTHY" ]; }
+# FAKE_UNHEALTHY=first: only the first restart does not come up, so the rollback's does.
+wait_healthy() {
+  echo health >>"$CALLS"
+  if [ "$FAKE_UNHEALTHY" = first ]; then [ ! -e "$CALLS.unhealthy" ] || return 0; touch "$CALLS.unhealthy"; return 1; fi
+  [ -z "$FAKE_UNHEALTHY" ]
+}
+# The process's session list when FAKE_SESSIONS (`<id>` per running root) is set; any other call fails, as without a web token.
+api() {
+  [ "$1" = session/list ] && [ -n "${FAKE_SESSIONS:-}" ] || return 1
+  echo "list" >>"$CALLS"
+  python3 -I -c 'import json, sys; print(json.dumps({"result": {"ok": True, "value": {"items": [{"sessionId": s, "running": True, "origin": "schedule"} for s in sys.argv[1].split()]}}}))' "$FAKE_SESSIONS"
+}
 # One word per call: applied, failed, or pending; the last repeats.
 reconcile() {
   local word
@@ -254,6 +266,14 @@ called '停在了步骤边界（job-lead×1）' && called '已原样续上 1 个
 
 hot hot-drain-failed packages/boot/hmr/src/index.ts FAKE_DRAIN=quiesced FAKE_DRAIN_OUTCOME=failed
 called '^prompt root-a' && called '1 个没续上、改用文字提示' || fail "a Session the plugin could not continue must be prompted with text"
+
+# A rollback after the new process continued the recorded root: the rollback's restart cuts that continuation, so the root
+# is prompted with text once after it and not reported as continued exactly.
+hot hot-drain-recut packages/boot/hmr/src/index.ts FAKE_DRAIN=quiesced FAKE_UNHEALTHY=first FAKE_SESSIONS=root-a
+[ "$RC" != 0 ] && called '自动回滚' && [ "$(/usr/bin/grep -c '^prompt root-a' "$CALLS")" = 1 ] \
+  && [ "$(line '^prompt root-a')" -gt "$(/usr/bin/grep -n '^restart' "$CALLS" | tail -n 1 | cut -d: -f1)" ] \
+  || fail "a root the rollback cut after the plugin continued it must be prompted once after the rollback: $(cat "$CALLS")"
+called '已原样续上 0 个，1 个续上后又被重启打断、改用文字提示' || fail "the report must say the continuation was cut: $(cat "$CALLS")"
 
 hot hot-drain-abort packages/boot/hmr/src/index.ts FAKE_DRAIN=quiesced FAKE_RESTART_FAILS=1
 [ "$RC" != 0 ] && called '^drain commit' && called '^drain release' && ! called '^restart' || fail "an exit before the restart must release the drain"

@@ -25,8 +25,9 @@
 #     keeping the running and previous ones, an image in use, and another repository's;
 #   - with the restart-drain plugin: the drain polls until quiesced, commits before the restart, and leaves the recorded
 #     Sessions to the plugin (no text prompt); what is busy at the deadline is cut and prompted, as is a root the plugin
-#     could not continue; after a rollback onto a process without the plugin every recorded root is prompted once; an abort
-#     before the restart releases the drain. Without the plugin (a 404) the wait for turns is unchanged.
+#     could not continue; an outcome refused while the plugin mounts is asked again; after a rollback onto a process without
+#     the plugin every recorded root is prompted once, and after a rollback that cut a continued root that root is prompted
+#     once; an abort before the restart releases the drain. Without the plugin (a 404) the wait for turns is unchanged.
 # The owner check on the request file itself needs root, so it is covered through the directory's owner.
 # usage: check-upgrade.sh
 set -euo pipefail
@@ -131,6 +132,8 @@ echo "systemctl $*" >>"$FAKE/calls"
 case "$1" in
   is-active) exit 0 ;;
   restart)
+    # $FAKE/sessions-next, when present, becomes the running Sessions of the process this restart starts.
+    [ ! -e "$FAKE/sessions-next" ] || mv -f "$FAKE/sessions-next" "$FAKE/sessions"
     tag=$(sed -n 's/^DSH_IMAGE_TAG=//p' "$COMPOSE_DIR/.env" | tail -n 1)
     if [ -d "$FAKE/local/img-${tag:-main}" ]; then echo "img-${tag:-main}" >"$FAKE/running"; else echo missing >"$FAKE/running"; fi
     echo $(($(cat "$FAKE/gen") + 1)) >"$FAKE/gen"
@@ -231,10 +234,16 @@ else:
   # Each status call takes the next line of $FAKE/drain (`busy` or `quiesced`; the last line stays); commit answers the
   # Sessions in $FAKE/drain-parked (`<id> <parent or -> <preset> <root|subagent> <tree root or ->`) and $FAKE/drain-busy
   # (`<id> <preset>`); outcome answers $FAKE/drain-outcome (`<id> <state>`), or 404 when $FAKE/drain-gone exists (a
-  # process without the plugin after a rollback). Each call is recorded as `drain <method> <run id>`.
+  # process without the plugin after a rollback), or 404 once when $FAKE/drain-mounting exists (a process whose plugin has
+  # not mounted yet). Each call is recorded as `drain <method> <run id>`.
   */api/restartDrain/*)
     method=${url##*/}
     echo "drain $method $(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["payload"]["args"]["request"]["runId"])' "$data")" >>"$FAKE/calls"
+    if [ "$method" = outcome ] && [ -e "$FAKE/drain-mounting" ]; then
+      rm -f "$FAKE/drain-mounting"
+      echo 'Not Found'
+      exit 0
+    fi
     if [ ! -e "$FAKE/drain" ] || { [ "$method" = outcome ] && [ -e "$FAKE/drain-gone" ]; }; then
       echo 'Not Found'
       exit 0
@@ -778,6 +787,33 @@ write_request "$NEW"
 serve drain-rollback RESUME_WAIT_S=0
 [ "$(result outcome)" = rolled-back ] && [ "$(count '^prompt root-a untrusted:dsh-upgrade:')" = 1 ] && ! called '^subprompt child-b' \
   || fail "after a rollback onto a process without the plugin, the recorded root must be prompted once: $(grep -E '^(prompt|subprompt|drain)' "$FAKE/calls" | tr '\n' ';')"
+
+# A process whose plugin has not mounted when the outcome is first asked: the deploy keeps asking within RESUME_WAIT_S and
+# leaves the recorded Sessions to the plugin, prompting none with text.
+reset
+drain_setup quiesced
+touch "$FAKE/drain-mounting"
+write_request "$NEW"
+serve drain-mounting RESUME_POLL_S=0
+[ "$(result outcome)" = deployed ] && [ "$(count '^drain outcome')" = 2 ] && ! called '^prompt ' && ! called '^subprompt ' \
+  || fail "an outcome refused while the plugin mounts must be asked again, not read as a process without the plugin: $(grep -E '^(prompt|subprompt|drain)' "$FAKE/calls" | tr '\n' ';')"
+titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个子会话交给上级决定' && [ "$(result drained)" = root-a ] \
+  || fail "the report must say the plugin continued the recorded root: $(titles)"
+
+# A rollback after the new process continued a recorded root: the rollback's restart cuts that continuation, so the root is
+# prompted with text once after the rollback and is not reported as continued exactly; its subagent stays with it.
+reset
+drain_setup quiesced
+printf 'root-a - job-lead\n' >"$FAKE/sessions-next"
+printf '%s\n' "$NEW" >"$FAKE/broken"
+write_request "$NEW"
+serve drain-recut RESUME_WAIT_S=0
+[ "$(result outcome)" = rolled-back ] && [ "$(count '^prompt root-a untrusted:dsh-upgrade:')" = 1 ] && ! called '^subprompt child-b' \
+  && [ "$(line_of '^prompt root-a')" -gt "$(grep -n 'systemctl restart' "$FAKE/calls" | tail -n 1 | cut -d: -f1)" ] \
+  || fail "a root the rollback cut after the plugin continued it must be prompted once after the rollback: $(grep -E '^(prompt|subprompt|drain|systemctl restart)' "$FAKE/calls" | tr '\n' ';')"
+[ "$(result drained)" = '' ] && [ "$(result cut)" = root-a ] || fail "the result must list the cut continuation, not name it continued (drained '$(result drained)', cut '$(result cut)')"
+titles | grep -q '停在步骤边界的回合已原样续上 0 个，1 个子会话交给上级决定，1 个续上后又被重启打断、改用文字提示' \
+  || fail "the report must say the continuation was cut: $(titles)"
 
 # An abort before the restart releases the drain, so held turns go on and recorded ones continue in the running process.
 reset

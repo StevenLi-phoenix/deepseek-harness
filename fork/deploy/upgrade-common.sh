@@ -6,7 +6,7 @@
 # afterwards (resume_after_restart), and tell the main agent the outcome with an `operator.dsh-upgrade` event; both hot
 # paths ask it to reload changed plugins (reconcile). Sourced; the caller sets URL (the process's HTTP base), DRAIN_S,
 # DRAIN_POLL_S and RECONCILE_BUNDLE, optionally PARKED_FILE (where drain_turns lists the Sessions the plugin recorded;
-# a temporary file when unset), and defines:
+# a temporary file when unset; the turns later restarts of the run cut go beside it as `<PARKED_FILE>.recut`), and defines:
 #   log <text>        one log line
 #   web_token         prints the first-login token of the running process, or fails
 #   operator_token    prints EVENT_INGEST_TOKEN_OPERATOR, or fails
@@ -83,12 +83,12 @@ sys.exit(0 if change.get("application") == "applied" and not change.get("restart
 #   status                   print `<quiesced 0|1> <parked> <waiting> <busy>`
 #   commit <parked file>     write the recorded Sessions to the file as record_cut lines; print `<roots>|<subagents>|<busy>
 #                            |<recorded presets>|<busy presets>`
-#   outcome <final 0|1> <parked file> <cut file>
-#                            print `wait` while the run is unsettled or the process does not answer and final is 0;
-#                            otherwise drop from the cut file the
+#   outcome <final 0|1> <parked file> <cut file> <recut file>
+#                            print `wait` while final is 0 and the answer is not a settled run (no answer, an error,
+#                            or no plugin yet); otherwise drop from the cut file the
 #                            Sessions the plugin owns, append the parked roots it failed (all of them when the process has
-#                            no plugin) for the text prompt, and print `<exact>|<left>|<failed>|<unsettled>|<absent 0 or 1>
-#                            |<exact ids>`
+#                            no plugin) and the recorded Sessions in the recut file for the text prompt, and print
+#                            `<exact>|<left>|<failed>|<recut>|<unsettled>|<absent 0 or 1>|<exact ids>`
 DRAIN_PY='
 import collections, json, re, sys
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -130,19 +130,28 @@ if mode == "commit":
     roots = sum(1 for entry in parked if entry.get("kind") != "subagent")
     print("%d|%d|%d|%s|%s" % (roots, len(parked) - roots, len(busy), counted(parked), counted(busy)))
     sys.exit()
-final, parked_path, cut_path = sys.argv[2] == "1", sys.argv[3], sys.argv[4]
-# No answer at all is a process not ready yet; an answer without the plugin is final.
-if not final and (not raw.strip() or (ok and value.get("settled") is not True)):
+final, parked_path, cut_path, recut_path = sys.argv[2] == "1", sys.argv[3], sys.argv[4], sys.argv[5]
+# Until the final read, any answer but a settled run waits: a process whose plugin has not mounted yet answers like one
+# without it, and reading that as final text-prompts Sessions the plugin then continues too (PR #70 follow-up).
+if not final and (not ok or value.get("settled") is not True):
     print("wait")
     sys.exit()
-try:
-    with open(parked_path) as handle:
-        parked = [row.split() for row in handle if row.strip()]
-except FileNotFoundError:
-    parked = []
+def rows(path):
+    try:
+        with open(path) as handle:
+            return [row.split() for row in handle if row.strip()]
+    except FileNotFoundError:
+        return []
+parked = rows(parked_path)
 states = {entry["sessionId"]: str(entry.get("state")) for entry in entries(value.get("entries"))}
-failed = [row for row in parked if row[3] == "root" and states.get(row[0], "failed") == "failed"]
-owned = {sid for sid, state in states.items() if state != "failed"} | {row[0] for row in parked if row[3] != "root"}
+# A recorded Session that a later restart of the run (a rollback) cut while it ran had already been continued, so that
+# restart cut the continuation: it is prompted with text like any cut turn and not counted as continued (PR #70 follow-up;
+# cut turns are prompted after a rollback since 5527d98f0f).
+recorded = set(states) | {row[0] for row in parked}
+recut = [row for row in rows(recut_path) if row[0] in recorded]
+recut_ids = {row[0] for row in recut}
+failed = [row for row in parked if row[3] == "root" and row[0] not in recut_ids and states.get(row[0], "failed") == "failed"]
+owned = ({sid for sid, state in states.items() if state != "failed"} | {row[0] for row in parked if row[3] != "root"}) - recut_ids
 try:
     with open(cut_path) as handle:
         cut = [row for row in handle if row.strip()]
@@ -150,12 +159,16 @@ except FileNotFoundError:
     cut = []
 kept = [row for row in cut if row.split(" ", 1)[0] not in owned]
 listed = {row.split(" ", 1)[0] for row in kept}
+for row in failed + recut:
+    if row[0] not in listed:
+        kept.append(" ".join(row) + "\n")
+        listed.add(row[0])
 with open(cut_path, "w") as out:
-    out.writelines(kept + [" ".join(row) + "\n" for row in failed if row[0] not in listed])
-exact = [sid for sid, state in states.items() if state in ("resumed", "superseded")]
-left = sum(1 for row in parked if row[3] != "root")
+    out.writelines(kept)
+exact = [sid for sid, state in states.items() if state in ("resumed", "superseded") and sid not in recut_ids]
+left = sum(1 for row in parked if row[3] != "root" and row[0] not in recut_ids)
 unsettled = sum(1 for state in states.values() if state in ("pending", "resuming"))
-print("%d|%d|%d|%d|%d|%s" % (len(exact), left, len(failed), unsettled, 0 if ok else 1, ",".join(exact)))
+print("%d|%d|%d|%d|%d|%d|%s" % (len(exact), left, len(failed), len(recut), unsettled, 0 if ok else 1, ",".join(exact)))
 '
 
 # Call one method of the restart-drain plugin for this run. usage: drain_api <method>
@@ -173,7 +186,13 @@ drain_begin() {
 }
 
 # The process restarts now: a committed drain's Sessions are the new process's to continue. Called by the caller's restart.
-drain_restarted() { [ -z "${DRAIN_RUN:-}" ] || DRAIN_RESTARTED=1; }
+# A later restart of the same run (a rollback) lists the turns it cuts in RECUT_FILE (record_cut): a recorded Session that
+# runs then is a continuation that restart cuts, which the outcome hands to the text prompt (PR #70 follow-up).
+drain_restarted() {
+  [ -n "${DRAIN_RUN:-}" ] || return 0
+  [ -z "${DRAIN_RESTARTED:-}" ] || [ -z "${DRAIN_COMMITTED:-}" ] || record_cut "${RECUT_FILE:?}" || true
+  DRAIN_RESTARTED=1
+}
 
 # Undo a drain the deploy gives up on before restarting: held turns go on, recorded ones are continued in the process.
 drain_release() {
@@ -224,7 +243,9 @@ drain_turns() {
   local deadline=$((SECONDS + DRAIN_S)) count labels
   DRAINED= DRAIN_RUN= DRAIN_RESTARTED= DRAIN_COMMITTED=
   PARKED_FILE=${PARKED_FILE:-$(mktemp)}
+  RECUT_FILE=$PARKED_FILE.recut
   : >"$PARKED_FILE"
+  : >"$RECUT_FILE"
   if drain_begin; then
     drain_plugin "$deadline"
     return 0
@@ -393,33 +414,35 @@ not-resumed=$failed"
 
 # After a healthy restart: continue what the restart stopped. The restart-drain plugin of the new process continues the
 # Sessions its drain recorded by itself; this waits up to RESUME_WAIT_S (default 120) for that, then prompts with text
-# (resume_cut) only the Sessions in <cut file> (cut busy by the restart) and the recorded roots the plugin could not continue
-# (all of them when the new process has no plugin, as after a rollback to an older image). A Session the plugin owns is
+# (resume_cut) only the Sessions in <cut file> (cut busy by the restart), the recorded roots the plugin could not continue
+# (all of them when the new process has no plugin, as after a rollback to an older image), and the recorded Sessions a later
+# restart of the run cut after their continuation (RECUT_FILE, see drain_restarted). A Session the plugin owns is
 # never prompted, so none continues twice; one it has not settled by then is left to it. Sets RESUME_NOTE and RESUME_DETAIL
 # as resume_cut does, with a `drained=` line naming the Sessions the plugin continued. usage: resume_after_restart <cut file>
 # shellcheck disable=SC2034 # RESUME_NOTE and RESUME_DETAIL are read by the caller.
 resume_after_restart() {
-  local cut=$1 deadline=$((SECONDS + ${RESUME_WAIT_S:-120})) final=0 answer summary exact left failed unsettled absent ids note=''
+  local cut=$1 deadline=$((SECONDS + ${RESUME_WAIT_S:-120})) final=0 answer summary exact left failed recut unsettled absent ids note=''
   if [ -n "${DRAIN_COMMITTED:-}" ]; then
     [ -e "$cut" ] || : >"$cut"
     while :; do
       [ "$SECONDS" -lt "$deadline" ] || final=1
       answer=$(drain_api outcome) || answer=
-      summary=$(printf '%s' "$answer" | /usr/bin/python3 -I -c "$DRAIN_PY" outcome "$final" "$PARKED_FILE" "$cut") || summary=
+      summary=$(printf '%s' "$answer" | /usr/bin/python3 -I -c "$DRAIN_PY" outcome "$final" "$PARKED_FILE" "$cut" "$RECUT_FILE") || summary=
       [ "$summary" = wait ] || break
       sleep "${RESUME_POLL_S:-5}"
     done
-    [ -n "$summary" ] || summary='0|0|0|0|1|'
-    IFS='|' read -r exact left failed unsettled absent ids <<<"$summary"
+    [ -n "$summary" ] || summary='0|0|0|0|0|1|'
+    IFS='|' read -r exact left failed recut unsettled absent ids <<<"$summary"
     if [ "$absent" = 1 ]; then
       note="停在步骤边界的回合，新进程里没有 restart-drain 接手，改用文字提示续上"
     else
       note="停在步骤边界的回合已原样续上 ${exact} 个"
       [ "$left" = 0 ] || note+="，${left} 个子会话交给上级决定"
       [ "$failed" = 0 ] || note+="，${failed} 个没续上、改用文字提示"
+      [ "$recut" = 0 ] || note+="，${recut} 个续上后又被重启打断、改用文字提示"
       [ "$unsettled" = 0 ] || note+="，${unsettled} 个还在由插件接手"
     fi
-    log "restart drain $DRAIN_RUN after the restart: exact=${ids:-none} left-to-parent=$left failed=$failed unsettled=$unsettled absent=$absent"
+    log "restart drain $DRAIN_RUN after the restart: exact=${ids:-none} left-to-parent=$left failed=$failed recut=$recut unsettled=$unsettled absent=$absent"
   fi
   resume_cut "$cut"
   if [ -n "$note" ]; then
