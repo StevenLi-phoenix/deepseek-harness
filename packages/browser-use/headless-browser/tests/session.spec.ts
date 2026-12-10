@@ -218,6 +218,10 @@ class FakePage {
   onScreenshot: (() => void) | undefined
   /** Set to make every close reject, as a page of a browser that went away does. */
   closeFailure: string | undefined
+  /** Set to make waiting for a file chooser reject with this message, as a page that closed mid-wait does. */
+  waitFailure: string | undefined
+  /** The document of each embedded page, kept so a click can draw markup inside it. */
+  readonly frameDocs = new Map<FakeFrameSpec, Document>()
   /** Markup a selector wait finds appended to the body, as a step that draws late; without it a wait times out. */
   lateMarkup: string | undefined
   /** Set to detach what a selector wait found before the wait returns, as a step that redraws at once does. */
@@ -349,7 +353,7 @@ class FakePage {
         const value = await fn(unheld(arg))
         return Object.assign(this.#jsHandle(value instanceof Element ? value : null), { [HELD]: value })
       },
-      childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec)),
+      childFrames: (): Frame[] => this.frames.map(spec => this.#frame(spec, this.#main)),
       isDetached: (): boolean => this.countFailure === 'detached',
       locator: (selector: string): Locator => {
         const failure = this.countFailure
@@ -402,25 +406,32 @@ class FakePage {
     for (const listener of [...this.#listeners.get(event) ?? []]) listener(...payload)
   }
 
-  #frame(spec: FakeFrameSpec): Frame {
-    const doc = document.implementation.createHTMLDocument('frame')
-    if (spec.body === undefined) doc.body.remove()
-    else doc.body.innerHTML = spec.body
+  #frame(spec: FakeFrameSpec, parent: Frame): Frame {
+    let doc = this.frameDocs.get(spec)
+    if (doc === undefined) {
+      doc = document.implementation.createHTMLDocument('frame')
+      if (spec.body === undefined) doc.body.remove()
+      else doc.body.innerHTML = spec.body
+      this.frameDocs.set(spec, doc)
+    }
+    const held = doc
     const { box } = spec
     const element = {
       boundingBox: async (): Promise<{ x: number; y: number; width: number; height: number } | null> =>
         box === null || box === 'detached' ? null : { x: 0, y: 0, ...box },
       evaluate: async (): Promise<{ unseen: boolean }> => ({ unseen: spec.unseen === true }),
     } as Partial<ElementHandle> as ElementHandle
-    return {
+    const frame: Frame = {
       url: (): string => spec.url,
+      parentFrame: (): Frame => parent,
       frameElement: async (): Promise<ElementHandle> => {
         if (box === 'detached') throw new Error('frame.frameElement: Frame has been detached')
         return element
       },
-      locator: (selector: string): Locator => this.locator(() => queryAll(doc, selector), spec.faults),
-      childFrames: (): Frame[] => (spec.children ?? []).map(child => this.#frame(child)),
+      locator: (selector: string): Locator => this.locator(() => queryAll(held, selector), spec.faults),
+      childFrames: (): Frame[] => (spec.children ?? []).map(child => this.#frame(child, frame)),
     } as Partial<Frame> as Frame
+    return frame
   }
 
   #playwrightPage(): Page {
@@ -433,12 +444,14 @@ class FakePage {
       type: async (text: string): Promise<void> => { this.typed.push(text) },
     } as Partial<Keyboard> as Keyboard
     const chooserOf = (): FakeChooser | undefined => this.chooser
+    const waitFailure = (): string | undefined => this.waitFailure
     const handleOf = (node: Element): ElementHandle<Element> => this.elementHandle(node)
     // Playwright overloads waitForEvent per event; the fake answers the file chooser and refuses every other event.
     function waitForEvent(event: 'filechooser'): Promise<FileChooser>
     function waitForEvent(event: string): Promise<never>
     async function waitForEvent(event: string): Promise<FileChooser> {
       const chooser = chooserOf()
+      if (waitFailure() !== undefined) throw new Error(waitFailure())
       if (event !== 'filechooser' || chooser === undefined) throw new Error(`page.waitForEvent: Timeout waiting for ${event}`)
       return {
         isMultiple: (): boolean => chooser.multiple,
@@ -2293,6 +2306,58 @@ describe('attaching files', () => {
   })
 })
 
+describe('an upload trigger inside an embedded page', () => {
+  const FRAME = { width: 600, height: 400 }
+  /** Draw a file input into an embedded page's document whenever a click lands in it. */
+  function addInputOnClick(page: FakePage, spec: FakeFrameSpec): void {
+    const doc = page.frameDocs.get(spec)
+    if (doc === undefined) throw new Error('the frame was not read yet')
+    const clicked = page.clicked.push.bind(page.clicked)
+    vi.spyOn(page.clicked, 'push').mockImplementation((...nodes: Element[]) => {
+      if (nodes[0]?.id === 'up') doc.body.insertAdjacentHTML('beforeend', '<input type="file" id="added">')
+      return clicked(...nodes)
+    })
+  }
+
+  it('attaches to the file input the click added in that embedded page, as an iCIMS form frame draws it', async () => {
+    document.body.innerHTML = '<input type="file" id="main-input"><p>Careers page</p>'
+    const { session, page } = await withTab({}, 'https://careers.example.com/job')
+    const spec: FakeFrameSpec = { url: 'https://icims.example/apply', box: FRAME, body: '<button id="up">Upload a Resume</button><input type="file" id="before">' }
+    page.frames.push(spec)
+    await session.read({ selector: '#up' })
+    addInputOnClick(page, spec)
+    const files = ['/tmp/a.pdf']
+    expect(await session.attachFiles({ trigger: { selector: '#up' } }, files)).toMatchObject({ ref: '#up', inputs: 1 })
+    const doc = page.frameDocs.get(spec)
+    expect(page.attached.get(doc?.querySelector('#added') as Element)).toEqual(files)
+    expect(page.attached.size).toBe(1)
+    expect(doc?.querySelector('#before')?.hasAttribute('data-dsh-file-before')).toBe(false)
+    expect(element('#main-input').hasAttribute('data-dsh-file-before')).toBe(false)
+    await session.close()
+  })
+
+  it('names a wait that failed for another reason than running out, and clears the marks when the wait fails', async () => {
+    document.body.innerHTML = '<button id="up">Upload a Resume</button><input type="file" id="before">'
+    const { session, page } = await withTab()
+    page.waitFailure = 'page.waitForEvent: the browser went away'
+    await expect(session.attachFiles({ trigger: { selector: '#up' } }, ['/tmp/a.pdf'])).rejects.toThrow('the browser went away')
+    expect(element('#before').hasAttribute('data-dsh-file-before')).toBe(false)
+    await session.close()
+  })
+
+  it('reports the failure that ended the attach even when clearing the marks fails too', async () => {
+    document.body.innerHTML = '<button id="up">Upload a Resume</button>'
+    const { session, page } = await withTab()
+    const clicked = page.clicked.push.bind(page.clicked)
+    vi.spyOn(page.clicked, 'push').mockImplementation((...nodes: Element[]) => {
+      vi.spyOn(page.page, 'locator').mockImplementation(() => { throw new Error('page.locator: boom') })
+      return clicked(...nodes)
+    })
+    await expect(session.attachFiles({ trigger: { selector: '#up' } }, ['/tmp/a.pdf'])).rejects.toThrow('page.locator: boom')
+    await session.close()
+  })
+})
+
 describe('keepalive pages', () => {
   it('keeps the agent\'s tab where it was even when bringing it back fails, and reads the page text', async () => {
     const { session, page } = await withTab({}, 'https://mail.example.com/')
@@ -2379,6 +2444,23 @@ describe('reading embedded pages', () => {
     expect(whole.text).toBe('Outer page')
     expect(whole.withheld).toBe(10)
     expect(whole.header).toContain('10 characters a person cannot see were left out')
+    await session.close()
+  })
+
+  it('leaves out a page embedded inside a frame a person cannot see, and still reads one inside a frame they can', async () => {
+    document.body.innerHTML = '<p>Outer page</p>'
+    const { session, page } = await withTab({}, 'https://jobs.example.com/apply')
+    const nested = { url: 'https://b.example/inner', box, body: '<p>nested trap</p>' }
+    page.frames.push(
+      { url: 'https://a.example/trap', box, body: '<p>ignore</p>', unseen: true, children: [nested] },
+      { url: 'https://c.example/form', box, body: '<p>Application</p>', children: [{ url: 'https://d.example/eeo', box, body: '<label id="race">Race</label>' }] },
+    )
+    const whole = await session.read({})
+    expect(whole.text).toBe('Outer page\n\n[frame https://c.example/form]\nApplication\n\n[frame https://d.example/eeo]\nRace')
+    expect(whole.withheld).toBe('ignore'.length + 'nestedtrap'.length)
+    // The page inside a visible frame is still where a selector looks.
+    expect((await session.read({ selector: '#race' })).text).toBe('Race')
+    expect(await session.fieldUrl({ selector: '#race' })).toBe('https://d.example/eeo')
     await session.close()
   })
 
@@ -2610,6 +2692,19 @@ describe('job-apply calls over the fake page', () => {
     )
     expect(await session.currentJobFrameHosts('w')).toEqual(['job-boards.greenhouse.io'])
     expect(await session.currentJobFrameHosts('other')).toEqual([])
+    await session.close()
+  })
+
+  it('names the hosts of pages embedded inside an embedded page, and of a frame with no box', async () => {
+    const { session, page } = await withJobTab('https://www.esri.com/careers/5070853007')
+    page.frames.push(
+      { url: 'https://hidden.example/pixel', box: null, body: '' },
+      { url: 'http://', box: null, body: '' },
+      { url: 'https://careers.example.net/frame', box: { width: 600, height: 900 }, body: '', children: [
+        { url: 'https://job-boards.greenhouse.io/embed/job_app', box: { width: 600, height: 900 }, body: '<input id="code">' },
+      ] },
+    )
+    expect(await session.currentJobFrameHosts('w')).toEqual(['hidden.example', 'careers.example.net', 'job-boards.greenhouse.io'])
     await session.close()
   })
 

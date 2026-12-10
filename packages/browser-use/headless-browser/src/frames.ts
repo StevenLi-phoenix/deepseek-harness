@@ -19,6 +19,25 @@ export interface EmbeddedFrame {
 const MAX_FRAME_DEPTH = 3
 
 /**
+ * The http(s) pages a page embeds, down to {@link MAX_FRAME_DEPTH} levels, whether or not they have a box.
+ * @param page - the tab's page.
+ * Nested pages are walked as a point is followed (#65), so Garmin's page inside an iCIMS frame is reached.
+ * @returns each embedded frame, in document order, a frame before the pages inside it.
+ */
+export function embeddedFrames(page: Page): Frame[] {
+  const found: Frame[] = []
+  const visit = (parent: Frame, depth: number): void => {
+    for (const frame of parent.childFrames()) {
+      if (!/^https?:/iu.test(frame.url())) continue
+      found.push(frame)
+      if (depth < MAX_FRAME_DEPTH) visit(frame, depth + 1)
+    }
+  }
+  visit(page.mainFrame(), 1)
+  return found
+}
+
+/**
  * The http(s) pages a page embeds, down to {@link MAX_FRAME_DEPTH} levels, with their box on screen; a frame that
  * detached while it was listed is left out. Garmin's legacy iCIMS shows its EEO disclosures in a garmin.icims.com
  * page inside the careers-garmin.icims.com application page, so a selector for those selects matched nothing when
@@ -28,20 +47,14 @@ const MAX_FRAME_DEPTH = 3
  */
 export async function childFrames(page: Page): Promise<EmbeddedFrame[]> {
   const found: EmbeddedFrame[] = []
-  const visit = async (parent: Frame, depth: number): Promise<void> => {
-    for (const frame of parent.childFrames()) {
-      const url = frame.url()
-      if (!/^https?:/iu.test(url)) continue
-      try {
-        const box = await (await frame.frameElement()).boundingBox()
-        if (box !== null) found.push({ frame, ref: { url, width: Math.round(box.width), height: Math.round(box.height) } })
-      } catch (error: unknown) {
-        void firstLine(error)
-      }
-      if (depth < MAX_FRAME_DEPTH) await visit(frame, depth + 1)
+  for (const frame of embeddedFrames(page)) {
+    try {
+      const box = await (await frame.frameElement()).boundingBox()
+      if (box !== null) found.push({ frame, ref: { url: frame.url(), width: Math.round(box.width), height: Math.round(box.height) } })
+    } catch (error: unknown) {
+      void firstLine(error)
     }
   }
-  await visit(page.mainFrame(), 1)
   return found
 }
 
