@@ -1,0 +1,2 @@
+### Fixed
+- A `job_repo` read of a bare `references/<name>.md` names the skill file it meant (2026-12-09): the skill's own text tells a worker to read `references/candidate.md`, which is not a file at the clone root, so 34 reads in a day were refused with `references/ does not exist` and each was followed by another call in the same Session. The refusal now ends `Did you mean .agents/skills/job-apply/references/candidate.md?` when that file exists; nothing else is suggested, and the allowlist is unchanged.
