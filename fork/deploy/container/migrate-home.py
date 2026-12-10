@@ -50,7 +50,8 @@ INCLUDE = [
     '.config/git',
     '.gitconfig',
     '.ssh',
-    'logs/self-improve.md',      # ledgers the self-improve and ams-repair skills append to
+    'logs/self-improve.jsonl',   # ledgers the self-improve and ams-repair skills append to
+    'logs/self-improve.md',
     'logs/.self-improve-triage.json',
     'logs/repair-queue.md',
     'logs/repair-queue-done.md',

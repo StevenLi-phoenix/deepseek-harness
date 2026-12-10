@@ -456,3 +456,8 @@ jobs:
           fork/courses-collector/run-bs-tests.sh
           node fork/ci/changelog.mjs self-test
           node fork/ci/changelog.mjs check
+
+      # The self-improvement loop's measurement scripts keep their offline tests green.
+      - name: Run the self-improvement scripts' tests
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s fork/skills/self-improve/scripts -p 'test_*.py'

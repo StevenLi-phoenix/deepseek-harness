@@ -1,0 +1,8 @@
+### Changed
+- The daily self-improvement task follows a rewritten `self-improve` skill grounded in a review of 491 papers on recursive self-improvement, 26 read in full (2026-12-10): targets come from the owner's and operators' words, failed work and reliability before waste; each round diagnoses by contrasting failing and succeeding runs, writes a change contract, has the plan reviewed by a fresh subagent, reproduces before fixing, checks skill text against evidence that did not shape it, edits experience item by item, ships reliability and knowledge fixes itself and leaves owner-visible and cost changes to the owner, and rolls back what the owner objects to. The old skill measured only cost, and the round chose its own measurement commands.
+
+### Added
+- `fork/skills/self-improve/scripts/outcomes.py` reports per task family, from the Session logs, the week's failed turns, tool-error clusters, repeated-call warnings, scheduled-run results and the owner's and operators' words against the week before, with a stable id per failure class and a fixed diagnose/verify split of the evidence.
+- `fork/skills/self-improve/scripts/ledger.py` keeps the append-only ledger `logs/self-improve.jsonl`: change contracts with parents and closing causes, measurement of the target and the work-volume guards before and after deployment, fixed keep/rollback/no-effect/inconclusive rules, one unfinished change per family, and closed unmerged pull requests recorded as rejections. `token-report.py` moved into the same directory from the service home.
+- Fork CI runs the self-improvement scripts' tests.
+- `fork/skills/self-improve/references/` holds the research behind the rules (`research.md`) and the paper catalog (`papers.md`).
