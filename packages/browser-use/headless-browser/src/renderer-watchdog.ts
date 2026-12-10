@@ -192,8 +192,8 @@ export class RendererWatchdog {
       if (busySince !== undefined && now - busySince >= limit) {
         const seconds = Math.round((now - busySince) / 1000)
         const sent = (this.#deps.kill ?? killRenderer)(row.pid)
-        this.#options.log.warn('headless-browser: renderer %d ran a full core for %ds without yielding; %s', row.pid, seconds,
-          sent ? 'killed it, so the calls waiting on its pages fail as crashed instead of waiting without end' : 'it exited before the kill')
+        const outcome = sent ? 'killed it, so the calls waiting on its pages fail as crashed instead of waiting' : 'it exited before the kill'
+        this.#options.log.warn('headless-browser: renderer %d ran a full core for %ds without yielding; %s', row.pid, seconds, outcome)
         this.#seen.delete(row.pid)
         if (sent) killed.push(row.pid)
         continue

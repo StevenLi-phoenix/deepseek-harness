@@ -1,6 +1,7 @@
+import { spawn } from 'node:child_process'
 import { format } from 'node:util'
-import { describe, expect, it } from 'vitest'
-import { parseCpuTime, parseRendererCpu, RendererWatchdog, type RendererCpu } from '../src/renderer-watchdog.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { parseCpuTime, parseRendererCpu, RENDERER_SAMPLE_MS, RendererWatchdog, type RendererCpu } from '../src/renderer-watchdog.ts'
 
 const PROFILE = '/home/dsh/.dsh/data/headless-browser/profile'
 
@@ -50,9 +51,10 @@ describe('parseRendererCpu', () => {
   it('keeps only the renderers of this profile', () => {
     const listing = [
       `  422 00:00:31 /opt/google/chrome/chrome --user-data-dir=${PROFILE} --remote-debugging-pipe`,
-      `  592 00:22:31 /opt/google/chrome/chrome --type=renderer --crashpad-handler-pid=424 --user-data-dir=${PROFILE} --renderer-client-id=9`,
+      `  592 00:22:31 /opt/google/chrome/chrome --type=renderer --user-data-dir=${PROFILE} --renderer-client-id=9`,
       '  700 00:01:00 /opt/google/chrome/chrome --type=renderer --user-data-dir=/tmp/other-profile',
       '  800 00:00:02 node server.js',
+      `  900 ?? /opt/google/chrome/chrome --type=renderer --user-data-dir=${PROFILE}`,
     ].join('\n')
     expect(parseRendererCpu(listing, PROFILE)).toEqual([{ pid: 592, cpuSeconds: 22 * 60 + 31 }])
   })
@@ -101,10 +103,108 @@ describe('RendererWatchdog', () => {
 
   it('logs and skips a sample when the process list cannot be read', async () => {
     const warnings: string[] = []
-    const watchdog = new RendererWatchdog({ profileDir: PROFILE, log: { info: () => {}, warn: (text: string, ...args: unknown[]) => { warnings.push(format(text, ...args)) } } }, {
+    const watchdog = new RendererWatchdog({ profileDir: PROFILE, log: logTo(warnings) }, {
       list: async () => { throw new Error('ps: not found') },
     })
     expect(await watchdog.sample()).toEqual([])
     expect(warnings.join('\n')).toMatch(/listing the renderer processes failed: ps: not found/u)
   })
+
+  it('says so when the renderer exited before the kill, and forgets renderers that are gone', async () => {
+    const warnings: string[] = []
+    let clock = 0
+    let rows: RendererCpu[] = [{ pid: 592, cpuSeconds: 0 }, { pid: 600, cpuSeconds: 0 }]
+    const watchdog = new RendererWatchdog({ profileDir: PROFILE, limitMs: 30_000, log: logTo(warnings) }, {
+      list: async () => rows,
+      kill: () => false,
+      now: () => clock,
+    })
+    await watchdog.sample()
+    clock = 30_000
+    rows = [{ pid: 592, cpuSeconds: 30 }]
+    expect(await watchdog.sample()).toEqual([])
+    expect(warnings.join('\n')).toMatch(/renderer 592 ran a full core for 30s without yielding; it exited before the kill/u)
+  })
+
+  it('skips a sample while the previous one is still listing', async () => {
+    let release: (rows: RendererCpu[]) => void = () => {}
+    const watchdog = new RendererWatchdog({ profileDir: PROFILE, log: logTo([]) }, {
+      list: async () => await new Promise<RendererCpu[]>((resolve) => { release = resolve }),
+    })
+    const first = watchdog.sample()
+    expect(await watchdog.sample()).toEqual([])
+    release([])
+    expect(await first).toEqual([])
+  })
+
+  it('samples on its timer from start until stop', async () => {
+    vi.useFakeTimers()
+    try {
+      let listed = 0
+      const watchdog = new RendererWatchdog({ profileDir: PROFILE, intervalMs: 1_000, log: logTo([]) }, {
+        list: async () => { listed += 1; return [] },
+      })
+      watchdog.start()
+      watchdog.start()
+      await vi.advanceTimersByTimeAsync(2_500)
+      expect(listed).toBe(2)
+      watchdog.stop()
+      watchdog.stop()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(listed).toBe(2)
+
+      // Without an interval it samples every 30 seconds.
+      const standard = new RendererWatchdog({ profileDir: PROFILE, log: logTo([]) }, {
+        list: async () => { listed += 1; return [] },
+      })
+      standard.start()
+      await vi.advanceTimersByTimeAsync(RENDERER_SAMPLE_MS)
+      expect(listed).toBe(3)
+      standard.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lists with ps and kills with SIGKILL by default', async () => {
+    // Nothing on the machine runs with this profile, so the real listing finds no renderer.
+    const idle = new RendererWatchdog({ profileDir: `/nonexistent/${String(process.pid)}/profile`, log: logTo([]) })
+    expect(await idle.sample()).toEqual([])
+
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    const exited = new Promise<NodeJS.Signals | null>((resolve) => { child.once('exit', (_code, signal) => { resolve(signal) }) })
+    const pid = child.pid ?? 0
+    let clock = 0
+    let cpuSeconds = 0
+    const watchdog = new RendererWatchdog({ profileDir: PROFILE, limitMs: 30_000, log: logTo([]) }, {
+      list: async () => [{ pid, cpuSeconds }],
+      now: () => clock,
+    })
+    await watchdog.sample()
+    clock = 30_000
+    cpuSeconds = 30
+    expect(await watchdog.sample()).toEqual([pid])
+    expect(await exited).toBe('SIGKILL')
+
+    // The same pid again, now gone: the default kill reports that no signal was sent.
+    clock = 0
+    cpuSeconds = 0
+    const late = new RendererWatchdog({ profileDir: PROFILE, limitMs: 30_000, log: logTo([]) }, {
+      list: async () => [{ pid, cpuSeconds }],
+      now: () => clock,
+    })
+    await late.sample()
+    clock = 30_000
+    cpuSeconds = 30
+    expect(await late.sample()).toEqual([])
+  })
 })
+
+/**
+ * A logger that keeps its warnings.
+ * @param warnings - where the formatted warnings go.
+ * @returns the logger.
+ */
+function logTo(warnings: string[]): { info: () => void; warn: (text: string, ...args: unknown[]) => void } {
+  return { info: () => {}, warn: (text: string, ...args: unknown[]) => { warnings.push(format(text, ...args)) } }
+}
