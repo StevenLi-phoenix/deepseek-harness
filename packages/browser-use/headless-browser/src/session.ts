@@ -1185,7 +1185,8 @@ export class HeadlessBrowserSession {
     const page = await this.#currentJobPage(session)
     if (page === null) return []
     const hosts = new Set<string>()
-    // Frames without a box count: a mailed code vouches by the vendor's host, not by where the frame sits (ce76f93041).
+    // Frames without a box count: a mailed code vouches by the vendor's host, not by where the frame sits (Greenhouse mail
+    // for a form an employer page embeds).
     for (const frame of embeddedFrames(page)) {
       const url = URL.parse(frame.url())
       if (url !== null) hosts.add(safeHost(url.href))
@@ -4366,7 +4367,8 @@ function readable(page: Page, whole: 'main' | 'body'): ReadPage {
  * @returns true when any of those elements is unseen.
  */
 async function frameUnseen(frame: Frame): Promise<boolean> {
-  // The page inside a hidden frame is as hidden as the frame, once reads reach nested frames (#65); same rule as 7ae4b5a867.
+  // The page inside a hidden frame is as hidden as the frame, once reads reach nested frames (#65): the rule that reads leave
+  // out text a person cannot see applies up the chain.
   for (let held: Frame | null = frame; held !== null && held.parentFrame() !== null; held = held.parentFrame()) {
     if ((await (await held.frameElement()).evaluate(visibleText)).unseen) return true
   }
