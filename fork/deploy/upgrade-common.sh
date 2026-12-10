@@ -146,7 +146,7 @@ parked = rows(parked_path)
 states = {entry["sessionId"]: str(entry.get("state")) for entry in entries(value.get("entries"))}
 # A recorded Session that a later restart of the run (a rollback) cut while it ran had already been continued, so that
 # restart cut the continuation: it is prompted with text like any cut turn and not counted as continued (PR #70 follow-up;
-# cut turns are prompted after a rollback since 5527d98f0f).
+# a container restart prompts the turns it cut, on the new or the rolled-back revision, as RUNBOOK "Upgrades" says).
 recorded = set(states) | {row[0] for row in parked}
 recut = [row for row in rows(recut_path) if row[0] in recorded]
 recut_ids = {row[0] for row in recut}
