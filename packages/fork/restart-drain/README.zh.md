@@ -68,7 +68,7 @@ kind: "package-reference"
 
 **状态。** 一个跟踪器把每个 Session 的实时事件（`step/start`、`assistant/message`、`tool/call`、`tool/result`、`step/end`、回合边界）折叠成它当前这一步的阶段：等模型、跑工具（带未返回的调用）或在两步之间。没停住的运行中 Session 算 `busy`，除非它未返回的调用全是 `delegationTools` 里的工具，并且每个运行中的子会话（按 `parentSession`）都已停住或在等待；这时它算 `waiting`，因为排空结束前它下面不会再有进展。
 
-**commit 与记录。** `commit` 为每个停住的 Session 在 storage domain `restart_drain`（表 `entries`，按 Session id 作键）写一行：run id、种类、父会话、树根、preset、回合和步、停住时的日志长度、续跑消息的请求 id `untrusted:dsh-upgrade:<uuid>` 和状态。写好之后才用 `{ kind: 'hook', reason: 'restart-drain' }` 和 `keepInbox` 取消回合：回合在 `step/start` 之前以 `aborted` 结束，日志里没有半截的助手输出，也没有没回结果的工具调用；被认领的输入回到队首，排着的输入原样保留。写记录前就继续往下走的回合标为 `superseded`，不去动它。commit 之后，凡是走到边界的回合（被子会话结束唤醒的父会话、主人发来的消息）都照样记下并结束，每次 run 只记一次。
+**commit 与记录。** `commit` 为每个停住的 Session 在 storage domain `restart_drain`（表 `entries`，按 Session id 作键）写一行：run id、种类、父会话、树根、preset、回合和步、停住时的日志长度、续跑消息的请求 id `untrusted:dsh-upgrade:<uuid>` 和状态。写好之后才用 `{ kind: 'hook', reason: 'restart-drain' }` 和 `keepInbox` 取消回合：回合在 `step/start` 之前以 `aborted` 结束，日志里没有半截的助手输出，也没有没回结果的工具调用；被认领的输入回到队首，排着的输入原样保留。写记录前就继续往下走的回合标为 `superseded`，不去动它。commit 之后，凡是走到边界的回合（被子会话结束唤醒的父会话、主人发来的消息）都照样记下并结束，每次 run 只记一次。commit 之后插件停止（重启时进程退出）不会 release 这次 drain：每个停住的回合照上面那样记下并在边界结束，记录保持 `pending` 留给下次启动，而不是发出一个会被退出打断的模型请求。
 
 **子 agent。** 停住的子 agent 记为 `left-to-parent`，和其他回合一样结束。它的父会话随后得知它停了：前台调用返回，或后台父会话收到结束通知，父会话自己也走到边界并被记下。重启后只有根会话续跑；它看到子会话停了，自己决定是给子会话发后续（可续接的子会话保留着日志）还是重新派发。连子会话也续跑可能让同一份工作做两遍。父会话在等一个忙着的子会话时保持 `busy`，两者都由部署脚本的兜底处理。
 

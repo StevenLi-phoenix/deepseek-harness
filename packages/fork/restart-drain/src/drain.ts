@@ -82,6 +82,11 @@ export class Drain {
     return [...this.held.values()]
   }
 
+  /** End the timer and keep every hold: the process stops, and a held turn ends at its boundary instead of going on. */
+  disarm(): void {
+    clearTimeout(this.timer)
+  }
+
   /** End every hold and the timer: the held turns go on to their model request. */
   release(): void {
     clearTimeout(this.timer)

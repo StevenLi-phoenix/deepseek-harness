@@ -152,10 +152,19 @@ export class RestartDrainService extends TypertRemoteService {
       return async () => {
         this.lifetime.abort()
         const drain = this.drain
+        if (drain?.committed === true) {
+          // A committed drain is not released on stop: a released turn sends a model request the exit cuts, and its queued
+          // record then reads `superseded`, which the deploy reports as continued (PR #70 follow-up). Each held turn is
+          // recorded `pending` and ended at its boundary, so the next start continues it.
+          drain.disarm()
+          await Promise.all(drain.parked().map(held => this.end(drain, held)))
+          ctx.logger.info(`restart-drain: the plugin stops; committed drain of run ${drain.runId} ended its held turns at their boundary`)
+        } else if (drain !== undefined) {
+          ctx.logger.info(`restart-drain: the plugin stops; drain of run ${drain.runId} released`)
+        }
         if (drain !== undefined) {
           this.drain = undefined
           drain.release()
-          ctx.logger.info(`restart-drain: the plugin stops; drain of run ${drain.runId} released`)
         }
         await this.work.drain()
         await domain.close()

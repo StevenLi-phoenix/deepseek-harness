@@ -269,6 +269,32 @@ describe('commit', () => {
     expect(turnEnds(await eventsOf(agent))).toEqual([{ kind: 'aborted', reason: { kind: 'user' } }])
   })
 
+  it('keeps a committed drain\'s held turn from its model request when the process stops, and leaves its record pending', async () => {
+    const stopping: { process?: Bench; done?: Promise<void> } = {}
+    const first = await start({
+      script: [textResponse('earlier'), textResponse('cut by the exit')],
+      onLog: (line) => { if (line.startsWith('info restart-drain: root-a parked') && stopping.process !== undefined) stopping.done = restart(stopping.process) },
+    })
+    const agent = await first.create('root-a')
+    agent.followup(prompt('earlier'))
+    await agent.whenIdle()
+    await first.drain.begin({ runId: run('run-1') })
+    await first.drain.commit({ runId: run('run-1') })
+    stopping.process = first
+    agent.followup(prompt('hello'))
+    await vi.waitFor(() => { expect(stopping.done).toBeDefined() })
+    await stopping.done
+    expect(first.adapter.requests).toHaveLength(1)
+    expect(first.logs).toContain('info restart-drain: the plugin stops; committed drain of run run-1 ended its held turns at their boundary')
+    console.log('FILES', JSON.stringify(await (await import('node:fs/promises')).readdir(root, { recursive: true })))
+    console.log('FIRSTLOG', first.logs.slice(-15).join('\n'))
+
+    const second = await start({ script: [textResponse('finished')] })
+    await vi.waitFor(async () => { expect((await second.drain.outcome({ runId: run('run-1') })).entries).toMatchObject([{ sessionId: 'root-a', state: 'resumed' }]) })
+    await second.ctx.agents.get('root-a' as never)!.whenIdle()
+    expect(second.adapter.requests).toHaveLength(1)
+  })
+
   it('ends an already recorded Session again only while it still holds', async () => {
     const held: { agent?: Agent } = {}
     const process = await start({
