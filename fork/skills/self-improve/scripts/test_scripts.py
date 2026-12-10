@@ -169,6 +169,8 @@ class LedgerTest(unittest.TestCase):
         self.windows.append((since_ms, until_ms))
         turns, target, failed, calls = self.counts[phase]
         days = (until_ms - since_ms) / ledger.DAY_MS
+        if family == "nowhere":  # a family name outcomes.py never prints
+            return {"families": {}, "signatures": {}}
         return {"families": {family: {"current": {"turns": turns, "tool_calls": int(calls * days),
                                                   "scheduled_runs": int(days), "failed": failed,
                                                   "repeat_warnings": target}}},
@@ -369,6 +371,20 @@ class LedgerTest(unittest.TestCase):
         e = ledger.load(self.file)[eid]
         self.assertEqual(e["status"], "shipped")
         self.assertIn("after a torn line", e["notes"][-1])
+
+    def test_family_must_exist_in_the_logs(self):
+        eid = self.open_entry()
+        self.call("close", eid, "--verdict", "abandon", "--cause", "external", "--note", "push killed",
+                  "--blocked-step", "git push --dry-run")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+            self.open_entry("--retry-of", eid, "--new-evidence", "push passes", family="nowhere")
+        self.assertIn("'jobs'", str(cm.exception.code))
+        # an entry opened before this check, in a family with no sessions, is reopened rather than left unmeasurable
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"op": "open", "id": "si-old-1", "family": "nowhere", "target": "t", "artifacts": [],
+                                "signatures": [], "metrics": [], "before": {"present": False}}) + "\n")
+        self.assertIn("can never be measured", self.call("report"))
 
     def test_undeployed_change_asks_to_wait_for_checks_and_merge(self):
         eid = self.open_entry()

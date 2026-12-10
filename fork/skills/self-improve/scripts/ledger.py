@@ -268,6 +268,10 @@ def last_measure(e):
 def todo(e, now):
     """What the next round must do with an entry, or None."""
     m = last_measure(e)
+    if e["status"] in ("open", "shipped") and not (e.get("before") or {}).get("present", True):
+        return ("opened in family %r, which had no sessions, so it can never be measured: close it `abandon --cause "
+                "superseded`, then open it again with the family as outcomes.py prints it and `--retry-of %s`; its "
+                "work and pull request carry over" % (e.get("family"), e["id"]))
     if e["status"] == "open":
         return "no change recorded: ship it (`change`) or close it"
     if e["status"] == "shipped":
@@ -425,6 +429,12 @@ def cmd_open(args, entries):
                  "only with --retry-of <id> and --new-evidence saying what is different (mechanism or evidence)." % ids)
     now = now_ms()
     before = snapshot(dict(fields), now - BEFORE_DAYS * DAY_MS, now)
+    if not before["present"]:
+        origin = entries.get(args.retry_of) or entries.get(args.parent) or {}
+        sys.exit("ledger: family %r has no sessions in outcomes.py over the last %d days, so the change could never "
+                 "be measured; use the family name as outcomes.py prints it%s"
+                 % (args.family, BEFORE_DAYS, " (%s is in %r)" % (origin["id"], origin.get("family"))
+                    if origin else ""))
     with Locked(args.file):
         fresh = load(args.file)
         if any(x["family"] == args.family for x in unfinished(fresh)) or len(unfinished(fresh)) >= MAX_UNFINISHED:
