@@ -24,7 +24,7 @@ description: 自改进的方向和做法：每日自改进任务开始时用；�
 ## 一轮怎么走
 
 0. **主人反对就先回滚。** `outcomes.py` 里主人或操作方对某个已上线改动表示反对（说它不对、要撤），先撤掉那个改动（revert、部署），`ledger.py close --verdict rollback --cause owner-rejected`，再做别的。
-1. **结账。** `ledger.py refresh`，再 `ledger.py report`，照 DO FIRST 一条条做：被驳回的读理由；该量的 `measure`；量出 keep 的 `close --verdict keep`；量出 rollback 或 no-effect 的先撤改动再 `close`（写 `--cause`）；该复审的 `measure`。另看最近放弃的条目：只因外部障碍放弃的（推不出去、部署通道坏了、服务暂时不可用），障碍已经解除就先把它做完，用 `--retry-of` 开账，新证据写障碍怎么解除的；它的诊断和测试已经做过，本地分支上的提交还在。
+1. **结账。** `ledger.py refresh`，再 `ledger.py report`，照 DO FIRST 一条条做：被驳回的读理由；该量的 `measure`；量出 keep 的 `close --verdict keep`；量出 rollback 或 no-effect 的先撤改动再 `close`（写 `--cause`）；该复审的 `measure`。另看最近放弃的条目：只因外部障碍放弃的（推不出去、部署通道坏了、服务暂时不可用），障碍已经解除就先把它做完，用 `--retry-of` 开账，新证据写障碍怎么解除的；它的诊断和测试已经做过，本地分支上的提交还在。障碍是否解除，要重试被挡住的那一步来确认（推送被挡过，就 `git push --dry-run` 一次；服务不可用过，就查一次它的 health），不凭账本里的旧备注下结论：备注写的是当时的状态。
 2. **取信号。** 运行 `outcomes.py`。
 3. **选目标。** 按下面的先后，前一档有合格目标就不看后一档：
    1. 主人和操作方的话：纠正、抱怨、催促（“又是零线”“判断不对”“没投出去”）、中途停下的回合、被关掉的 PR。
