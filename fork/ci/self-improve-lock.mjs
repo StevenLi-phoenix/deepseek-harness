@@ -74,13 +74,25 @@ function isSymlink(path) {
 }
 
 /**
+ * Order two strings by UTF-16 code units, independent of locale.
+ * @param {string} a - the first string.
+ * @param {string} b - the second string.
+ * @returns {number} negative, zero, or positive.
+ */
+function compareCodeUnits(a, b) {
+  if (a < b) return -1
+  if (a > b) return 1
+  return 0
+}
+
+/**
  * The content digest of a set of entries; the order of `entries` does not matter.
  * @param {{ path: string, mode: string, sha256: string }[]} entries - from {@link lockEntries}.
  * @returns {string} lowercase sha256 hex.
  */
 export function lockDigest(entries) {
   const hash = createHash('sha256')
-  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const sorted = [...entries].sort((a, b) => compareCodeUnits(a.path, b.path))
   for (const { path, mode, sha256 } of sorted) hash.update(`${path}\0${mode}\0${sha256}\n`)
   return hash.digest('hex')
 }
@@ -138,11 +150,9 @@ function describe(envelopes, digest) {
  * @returns {string} the message.
  */
 export function failureMessage(digest, judgement, present) {
-  const state = !present
-    ? `  ${LOCKED_DIR}/${LOCK_FILE} does not exist`
-    : judgement.envelopes.length === 0
-      ? `  ${LOCKED_DIR}/${LOCK_FILE} holds no signed envelope`
-      : describe(judgement.envelopes, digest).join('\n')
+  let state = describe(judgement.envelopes, digest).join('\n')
+  if (!present) state = `  ${LOCKED_DIR}/${LOCK_FILE} does not exist`
+  else if (judgement.envelopes.length === 0) state = `  ${LOCKED_DIR}/${LOCK_FILE} holds no signed envelope`
   return [
     `self-improve-lock: FAIL: the owner has not signed the current content of ${LOCKED_PATHS.join(', ')}.`,
     `  current digest: ${digest}`,
