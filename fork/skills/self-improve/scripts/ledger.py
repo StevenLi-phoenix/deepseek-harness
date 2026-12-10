@@ -39,8 +39,8 @@ waits until its first is judged, so each verdict belongs to one change.
 Work that is done but cannot ship for an outside reason (a push the host cannot run, a broken deploy path, a service
 that is down) is closed `abandon --cause external` with the command that failed (`--blocked-step`) and where the work
 waits (`--work`); an entry abandoned for another cause may be closed again that way once the round learns the reason
-was outside. `report` lists such an entry under DO FIRST until a later entry retries it (`open --retry-of`) or it is
-21 days old, so the next round reruns the failed command instead of judging the obstacle from an old note.
+was outside. `report` lists such an entry under DO FIRST until a later entry retries it (`open --retry-of`) or targets the same
+failure in the same family, or it is 21 days old, so the next round reruns the failed command instead of judging the obstacle from an old note.
 """
 import argparse
 import fcntl
@@ -299,12 +299,21 @@ def todo(e, now):
     return None
 
 
+def same_failure(a, b):
+    """Whether two entries target the same failure class in the same family."""
+    return a.get("family") == b.get("family") and bool(
+        set(a.get("signatures") or []) & set(b.get("signatures") or [])
+        or set(a.get("metrics") or []) & set(b.get("metrics") or []))
+
+
 def waiting(entries, now):
-    """Entries abandoned for an outside obstacle that no later entry retried, from the last STALE_DAYS days."""
+    """Entries abandoned for an outside obstacle from the last STALE_DAYS days that no later entry took over: none
+    retried it, and none opened after it targets the same failure (a retry may name an older entry of the chain)."""
     retried = {e.get("retry_of") for e in entries.values()}
     return [e for e in entries.values()
             if e["status"] == "abandoned" and e.get("cause") == "external" and e.get("blocked_step")
-            and e["id"] not in retried and now - (e.get("closed_ms") or 0) < STALE_DAYS * DAY_MS]
+            and e["id"] not in retried and now - (e.get("closed_ms") or 0) < STALE_DAYS * DAY_MS
+            and not any(x.get("ms", 0) > e.get("ms", 0) and same_failure(x, e) for x in entries.values())]
 
 
 def line(e):

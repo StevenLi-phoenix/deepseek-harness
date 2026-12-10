@@ -306,6 +306,18 @@ class LedgerTest(unittest.TestCase):
         self.open_entry("--retry-of", eid, "--new-evidence", "dry-run push passes now")
         self.assertNotIn("blocked by an outside obstacle", self.call("report"))
 
+    def test_blocked_work_is_dropped_once_a_later_entry_takes_over_the_failure(self):
+        first = self.open_entry()
+        self.call("close", first, "--verdict", "abandon", "--cause", "no-effect", "--note", "wrong file")
+        self.clock += 1000
+        blocked = self.open_entry("--retry-of", first, "--new-evidence", "the leash is the cause")
+        self.call("close", blocked, "--verdict", "abandon", "--cause", "external", "--note", "push killed",
+                  "--blocked-step", "git push --dry-run")
+        self.assertIn("blocked by an outside obstacle", self.call("report"))
+        self.clock += 1000
+        self.open_entry("--retry-of", first, "--new-evidence", "push passes now")  # names the older entry
+        self.assertNotIn("blocked by an outside obstacle", self.call("report"))
+
     def test_abandoned_entry_can_be_closed_again_as_external(self):
         eid = self.open_entry()
         self.call("close", eid, "--verdict", "abandon", "--cause", "insufficient-evidence", "--note", "push killed")
