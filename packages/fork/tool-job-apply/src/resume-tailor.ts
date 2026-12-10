@@ -98,13 +98,17 @@ export function checkedTailorSettings(settings: TailorSettings): TailorSettings 
 const COUNTRY_CODE = /^[A-Za-z]{2}$/u
 
 /**
- * The upper-cased country code, `undefined` when none was given, or `null` when the given value is not two letters.
+ * The upper-cased country code, `undefined` when none was given or the value is blank, or `null` when the given value
+ * is not two letters.
  * @param country - the model's `country` argument, as passed.
  * @returns the code, `undefined` or `null`.
  */
 export function normalizedCountry(country: string | undefined): string | null | undefined {
   if (country === undefined) return undefined
   const code = country.trim()
+  // Blank means not given: models send "" for an omitted optional argument, and every country refusal in
+  // production (5, 2026-12-09/10) was "" (same reading as courses_run_collector, 0e85c91113).
+  if (code === '') return undefined
   return COUNTRY_CODE.test(code) ? code.toUpperCase() : null
 }
 

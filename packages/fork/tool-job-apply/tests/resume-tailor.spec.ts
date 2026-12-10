@@ -109,9 +109,14 @@ describe('job_resume_tailor', () => {
     const explicitlyUndefined = service()
     await run(explicitlyUndefined, { ...posting, country: undefined })
     expect(sentBody(explicitlyUndefined)).not.toHaveProperty('country')
+    for (const blank of ['', '  ']) {
+      const request = service()
+      await run(request, { ...posting, country: blank })
+      expect(sentBody(request)).not.toHaveProperty('country')
+    }
   })
 
-  it.each(['USA', '1A', '', '  ', 'D', 'D\u00c9', 'U.S.'])('rejects the country %j with a clear answer and no request', async (country) => {
+  it.each(['USA', '1A', 'D', 'D\u00c9', 'U.S.'])('rejects the country %j with a clear answer and no request', async (country) => {
     const request = service()
     const result = await run(request, { ...posting, country })
     expect(result).toMatch(/^Résumé tailoring was not run: country must be a two-letter ISO 3166-1 alpha-2 code/u)
