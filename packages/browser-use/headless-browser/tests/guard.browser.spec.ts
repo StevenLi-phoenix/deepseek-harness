@@ -647,6 +647,28 @@ describe.skipIf(!AVAILABLE)('action guard in a real page', () => {
     expect(blocked.failing).toContain('opacity')
   }, 120_000)
 
+  it('clicks the label of a styled radio named by accessibility id, as for a selector', async () => {
+    // Live Oracle Candidate Experience (Tradeweb, 2026-12-10): read_page handed out the disability radio, an
+    // input-row__hidden-control at opacity 0 and no size, and a click by that ref was refused at score 0.
+    const app = await boot()
+    await load(app, [
+      '<div class="input-row__control-container" style="position:relative;width:420px">',
+      '<input type="radio" id="no-disability" name="disability" class="input-row__hidden-control"',
+      ' style="position:absolute;width:0;height:0;margin:0;opacity:0">',
+      '<label for="no-disability" style="display:block;padding:8px">No, I do not have a disability</label></div>',
+    ].join(''))
+    app.browser.setAxResolver({
+      async resolve(page, axId) {
+        if (axId !== 'ref_478') return undefined
+        const handle = await page.evaluateHandle(() => document.querySelector('#no-disability'))
+        return handle.asElement() ?? undefined
+      },
+    })
+    const outcome = await app.browser.click({ axId: 'ref_478' })
+    expect(outcome.target).toMatchObject({ ref: 'ref_478', index: 1, name: 'No, I do not have a disability' })
+    expect(await (await app.browser.page()).locator('#no-disability').isChecked()).toBe(true)
+  }, 120_000)
+
   it('refuses a ref no element tree handed out instead of guessing an element', async () => {
     const app = await boot()
     await load(app, '<button id="real">Continue</button>')

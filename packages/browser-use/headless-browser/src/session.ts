@@ -421,6 +421,7 @@ interface TitleChoices {
 type Actionable = (Locator | ElementHandle<Element>) & {
   evaluate<R>(probe: (node: Element) => R): Promise<R>
   evaluate<R, A>(probe: (node: Element, arg: A) => R, arg: A): Promise<R>
+  evaluateHandle<R>(probe: (node: Element) => R): Promise<JSHandle<R>>
 }
 
 /** Untrusted page text cut to one short line for an error. */
@@ -840,6 +841,16 @@ function hostOf(url: string): string {
   }
 }
 
+/** An element scored in place of a candidate the page hides: what a person's click reaches for it. */
+interface StandIn {
+  readonly facts: ElementFacts
+  readonly element: Actionable
+  /** Where inside it a click lands, when not at its centre. */
+  readonly aim?: ClickPoint
+  /** The hidden select this stand-in is the drawn dropdown of. */
+  readonly select?: Actionable
+}
+
 /** The elements one target request resolved to, before the guard chose among them. */
 interface Resolution {
   /** The selector, accessibility id, or point, as the model wrote it. */
@@ -860,6 +871,33 @@ interface Resolution {
   readonly matches: number
   /** The hidden native select a candidate is the drawn dropdown of (select2), which a type chooses its option in. */
   readonly select?: (index: number) => Actionable | undefined
+}
+
+/**
+ * The candidates a resolution offers the guard: the elements the target itself named, then what stands in for them.
+ * @param ref - the selector or accessibility id, for the error when an index is out of range.
+ * @param named - facts for each element the target named.
+ * @param nth - the named element at one index.
+ * @param aims - click points inside named elements, by index, when not their centres.
+ * @param covers - the stand-ins, scored after the named elements.
+ * @returns the facts, and the element, click point and hidden select at each index.
+ */
+function candidatesOf(
+  ref: string, named: readonly ElementFacts[], nth: (index: number) => Actionable, aims: ReadonlyMap<number, ClickPoint | undefined>,
+  covers: readonly StandIn[],
+): Pick<Resolution, 'facts' | 'element' | 'aim' | 'select'> {
+  const count = named.length
+  return {
+    facts: [...named, ...covers.map(cover => cover.facts)],
+    element: (index) => {
+      if (index < count) return nth(index)
+      const cover = covers[index - count]
+      if (cover === undefined) throw new Error(`${ref} has no candidate ${String(index)}`)
+      return cover.element
+    },
+    aim: index => index < count ? aims.get(index) : covers[index - count]?.aim,
+    select: index => (index < count ? undefined : covers[index - count]?.select),
+  }
 }
 
 /**
@@ -3608,8 +3646,11 @@ export class HeadlessBrowserSession {
       const url = frame?.url() ?? page.url()
       this.#assertJobUrl(url)
       const facts = readElementFacts(await handle.evaluate(probeElement))
-      // An accessibility id names one element, not a selector's matches.
-      return { ref: request.axId, facts: [facts], element: () => handle, url, scope: frame ?? page, matches: 0 }
+      // An accessibility id names one element, not a selector's matches; what stands in for a hidden one is scored after it,
+      // as for a selector: Oracle's styled disability radio, named by ref from read_page, was refused at opacity 0 (Tradeweb).
+      const { aim, covers } = await this.#standInsOf(handle, facts, request.axId, 0)
+      const candidates = candidatesOf(request.axId, [facts], () => handle, new Map([[0, aim]]), covers)
+      return { ref: request.axId, url, scope: frame ?? page, matches: 0, ...candidates }
     }
     const selector = request.selector
     if (selector === undefined) throw new Error('a guarded action needs a selector, an accessibility id, or a point')
@@ -3624,82 +3665,90 @@ export class HeadlessBrowserSession {
       this.#log.info('headless-browser: %s acts in the embedded page %s of %s', selector, pageOrigin(frame.url()), pageOrigin(page.url()))
     }
     const facts: ElementFacts[] = []
-    const covers: {
-      readonly facts: ElementFacts
-      readonly element: Actionable
-      readonly aim?: ClickPoint
-      /** The hidden select this candidate is the drawn dropdown of. */
-      readonly select?: Actionable
-    }[] = []
-    const aims = new Map<number, ClickPoint>()
+    const covers: StandIn[] = []
+    const aims = new Map<number, ClickPoint | undefined>()
     for (let index = 0; index < count; index += 1) {
       const candidate = readElementFacts(await locator.nth(index).evaluate(probeElement))
       facts.push(candidate)
-      if (candidate.tag === 'select' && scoreVisibility(candidate).score < VISIBILITY_THRESHOLD) {
-        // A select the page hides behind the dropdown it draws (select2) is chosen through that dropdown.
-        const trigger = (await locator.nth(index).evaluateHandle(findSelectStandIn)).asElement()
-        if (trigger !== null) {
-          const triggerFacts = readElementFacts(await trigger.evaluate(probeElement))
-          this.#log.info('headless-browser: %s match %d is a hidden select; scoring the %s named %s the page draws for it',
-            selector, index, triggerFacts.role ?? triggerFacts.tag, JSON.stringify(triggerFacts.name))
-          covers.push({ facts: triggerFacts, element: trigger, select: locator.nth(index) })
-          continue
-        }
-      }
-      if (candidate.labelAim !== undefined) {
-        // Label text partly under its own transparent input is clicked where the text is on top.
-        aims.set(index, candidate.labelAim)
-        this.#log.info('headless-browser: %s match %d: its label\'s own input covers its centre; clicking the text beside it', selector, index)
-      }
-      if ((candidate.tag === 'input' || candidate.tag === 'label') && scoreVisibility(candidate).score < VISIBILITY_THRESHOLD) {
-        // A checkbox or radio the page draws itself hides the native input; its label or same-name box is what a person clicks.
-        const standIn = (await locator.nth(index).evaluateHandle(findToggleStandIn)).asElement()
-        if (standIn !== null) {
-          const standInFacts = readElementFacts(await standIn.evaluate(probeElement))
-          // A part of a click-through label is clicked where the box is, clear of any link inside it.
-          const aim = await locator.nth(index).evaluate(findToggleAim) ?? undefined
-          this.#log.info('headless-browser: %s match %d is a hidden %s; scoring the %s named %s that stands in for it',
-            selector, index, candidate.role ?? 'toggle', standInFacts.tag, JSON.stringify(standInFacts.name))
-          if (aim !== undefined) this.#log.info('headless-browser: %s match %d: its stand-in is clicked over the native box', selector, index)
-          covers.push({ facts: standInFacts, element: standIn, ...aim === undefined ? {} : { aim } })
-          continue
-        }
-      }
-      if (candidate.ariaHidden && scoreVisibility({ ...candidate, ariaHidden: false, occlusion: 1 }).score >= VISIBILITY_THRESHOLD) {
-        // Painted text marked aria-hidden (LinkedIn's card titles) is clicked through the element that reads exactly like it;
-        // a same-name overlay found below competes with it on score, so Workday's covered buttons still reach theirs.
-        const holder = (await locator.nth(index).evaluateHandle(findHiddenTextHolder)).asElement()
-        if (holder !== null) {
-          const holderFacts = readElementFacts(await holder.evaluate(probeElement))
-          this.#log.info('headless-browser: %s match %d is aria-hidden text; scoring the %s named %s that holds it',
-            selector, index, holderFacts.role ?? holderFacts.tag, JSON.stringify(holderFacts.name))
-          covers.push({ facts: holderFacts, element: holder })
-        }
-      }
-      if (!candidate.ariaHidden && candidate.occlusion >= 1) continue
-      // A same-name overlay on top is what a person's click reaches; it is scored after the matches.
-      const cover = (await locator.nth(index).evaluateHandle(findSameNameCover)).asElement()
-      if (cover === null) continue
-      const coverFacts = readElementFacts(await cover.evaluate(probeElement))
-      this.#log.info('headless-browser: %s match %d is covered by a %s named %s; scoring the cover too',
-        selector, index, coverFacts.role ?? coverFacts.tag, JSON.stringify(coverFacts.name))
-      covers.push({ facts: coverFacts, element: cover })
+      const found = await this.#standInsOf(locator.nth(index), candidate, selector, index)
+      aims.set(index, found.aim)
+      covers.push(...found.covers)
     }
     return {
       ref: selector,
       url: frame?.url() ?? page.url(),
       scope: frame ?? page,
       matches: count,
-      select: index => (index < count ? undefined : covers[index - count]?.select),
-      facts: [...facts, ...covers.map(cover => cover.facts)],
-      element: (index) => {
-        if (index < count) return locator.nth(index)
-        const cover = covers[index - count]
-        if (cover === undefined) throw new Error(`${selector} has no candidate ${String(index)}`)
-        return cover.element
-      },
-      aim: index => index < count ? aims.get(index) : covers[index - count]?.aim,
+      ...candidatesOf(selector, facts, index => locator.nth(index), aims, covers),
     }
+  }
+
+  /**
+   * What stands in for one candidate the page hides or covers: the dropdown it draws for a hidden select, the label or
+   * row of a styled checkbox or radio, the holder of aria-hidden text, or a same-name overlay. Each is scored after the
+   * candidates, so the guard picks whichever a person would actually click.
+   * @param candidate - the element a selector matched or an accessibility id named.
+   * @param candidateFacts - its probed facts.
+   * @param ref - the selector or accessibility id, for the log.
+   * @param index - the candidate's index, for the log.
+   * @returns a click point inside the candidate itself, when not its centre, and the stand-ins to score.
+   */
+  async #standInsOf(
+    candidate: Actionable, candidateFacts: ElementFacts, ref: string, index: number,
+  ): Promise<{ readonly aim?: ClickPoint; readonly covers: StandIn[] }> {
+    const covers: StandIn[] = []
+    const aim = candidateFacts.labelAim
+    const done = (): { readonly aim?: ClickPoint; readonly covers: StandIn[] } => (aim === undefined ? { covers } : { aim, covers })
+    if (candidateFacts.tag === 'select' && scoreVisibility(candidateFacts).score < VISIBILITY_THRESHOLD) {
+      // A select the page hides behind the dropdown it draws (select2) is chosen through that dropdown.
+      const trigger = (await candidate.evaluateHandle(findSelectStandIn)).asElement()
+      if (trigger !== null) {
+        const triggerFacts = readElementFacts(await trigger.evaluate(probeElement))
+        this.#log.info('headless-browser: %s match %d is a hidden select; scoring the %s named %s the page draws for it',
+          ref, index, triggerFacts.role ?? triggerFacts.tag, JSON.stringify(triggerFacts.name))
+        covers.push({ facts: triggerFacts, element: trigger, select: candidate })
+        return done()
+      }
+    }
+    if (aim !== undefined) {
+      // Label text partly under its own transparent input is clicked where the text is on top.
+      this.#log.info('headless-browser: %s match %d: its label\'s own input covers its centre; clicking the text beside it', ref, index)
+    }
+    if ((candidateFacts.tag === 'input' || candidateFacts.tag === 'label') && scoreVisibility(candidateFacts).score < VISIBILITY_THRESHOLD) {
+      // A checkbox or radio the page draws itself hides the native input; its label or same-name box is what a person clicks.
+      const standIn = (await candidate.evaluateHandle(findToggleStandIn)).asElement()
+      if (standIn !== null) {
+        const standInFacts = readElementFacts(await standIn.evaluate(probeElement))
+        // A part of a click-through label is clicked where the box is, clear of any link inside it.
+        const toggleAim = await candidate.evaluate(findToggleAim) ?? undefined
+        this.#log.info('headless-browser: %s match %d is a hidden %s; scoring the %s named %s that stands in for it',
+          ref, index, candidateFacts.role ?? 'toggle', standInFacts.tag, JSON.stringify(standInFacts.name))
+        if (toggleAim !== undefined) this.#log.info('headless-browser: %s match %d: its stand-in is clicked over the native box', ref, index)
+        covers.push({ facts: standInFacts, element: standIn, ...toggleAim === undefined ? {} : { aim: toggleAim } })
+        return done()
+      }
+    }
+    const paintedText = scoreVisibility({ ...candidateFacts, ariaHidden: false, occlusion: 1 }).score >= VISIBILITY_THRESHOLD
+    if (candidateFacts.ariaHidden && paintedText) {
+      // Painted text marked aria-hidden (LinkedIn's card titles) is clicked through the element that reads exactly like it;
+      // a same-name overlay found below competes with it on score, so Workday's covered buttons still reach theirs.
+      const holder = (await candidate.evaluateHandle(findHiddenTextHolder)).asElement()
+      if (holder !== null) {
+        const holderFacts = readElementFacts(await holder.evaluate(probeElement))
+        this.#log.info('headless-browser: %s match %d is aria-hidden text; scoring the %s named %s that holds it',
+          ref, index, holderFacts.role ?? holderFacts.tag, JSON.stringify(holderFacts.name))
+        covers.push({ facts: holderFacts, element: holder })
+      }
+    }
+    if (!candidateFacts.ariaHidden && candidateFacts.occlusion >= 1) return done()
+    // A same-name overlay on top is what a person's click reaches; it is scored after the matches.
+    const cover = (await candidate.evaluateHandle(findSameNameCover)).asElement()
+    if (cover === null) return done()
+    const coverFacts = readElementFacts(await cover.evaluate(probeElement))
+    this.#log.info('headless-browser: %s match %d is covered by a %s named %s; scoring the cover too',
+      ref, index, coverFacts.role ?? coverFacts.tag, JSON.stringify(coverFacts.name))
+    covers.push({ facts: coverFacts, element: cover })
+    return done()
   }
 
   /**
