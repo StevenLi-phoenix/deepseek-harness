@@ -21,7 +21,7 @@ const read = (path: string): Row[] => parse(readFileSync(join(import.meta.dirnam
 const inserted = forkPatchFiles().flatMap(read).flatMap(row => row.insert ?? [])
 
 /** Plugin names of a preset row, with groups flattened. */
-function pluginNames(preset: Row): string[] {
+function pluginNames(preset: Pick<Row, 'config'>): string[] {
   const config = Array.isArray(preset.config) ? undefined : preset.config
   return (config?.plugins ?? []).flatMap((plugin) => {
     if (plugin.name !== 'cordis:group') return [plugin.name]
@@ -86,7 +86,7 @@ describe('voice-call bundle', () => {
     const patch = parse(documented!.replace(/<the app's bundle identifier>/u, 'com.example.dshcall').replace(/<this Mac's Tailscale IPv4[^>]*>/u, '100.64.0.1'), { logLevel: 'error' }) as PatchOptions[]
     const rows = inserted.filter(entry => entry.id === 'voice-call' || entry.id === 'preset-voice-call')
     expect(rows.map(row => row.disabled)).toEqual([true, true])
-    const composed = applyEntryPatches(rows as never, patch, (message) => { throw new Error(message) }).data as unknown as Row[]
+    const composed = applyEntryPatches(rows as never, patch, (message) => { throw new Error(message) }).data
     // Both rows mount: neither is disabled.
     expect(composed.map(row => [row.id, row.disabled === true])).toEqual([['voice-call', false], ['preset-voice-call', false]])
     // The service row's configuration loads as written; the preset row keeps its shipped configuration.
