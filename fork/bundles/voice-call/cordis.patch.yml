@@ -11,18 +11,21 @@
     # can call from the app; a picked-up call is a WebRTC leg over Tailscale and a call Session of its own
     # (preset `voice-call`, below) whose answers owner-relay's `voice-call` channel speaks back. To enable it, put
     # VOICE_CALL_TOKEN (the app's bearer token) and the APNs key (VOICE_CALL_APNS_KEY_ID, VOICE_CALL_APNS_TEAM_ID,
-    # VOICE_CALL_APNS_KEY: the .p8 path or its PEM text) in $DSH_HOME/.env, then in the profile patch
-    # ($DSH_HOME/profiles/event/cordis.patch.yml) add `- id: voice-call` with `disabled: false` and
-    # `config.apns.bundleId` set to the app's bundle identifier. See packages/fork/voice-call/README.md.
+    # VOICE_CALL_APNS_KEY: the .p8 path or its PEM text) in $DSH_HOME/.env (the token at least 32 random
+    # characters), then in the profile patch ($DSH_HOME/profiles/event/cordis.patch.yml) add `- id: voice-call`
+    # with `disabled: false` and `config.apns.bundleId` (the app's bundle identifier) and `config.ice.bindAddress`
+    # (the host's Tailscale IPv4; required) set, and `- id: preset-voice-call` with `disabled: false` (no config:
+    # the row's own config stays). See packages/fork/voice-call/README.md and RUNBOOK step 32.
     - id: voice-call
       name: '@deepseek-ai/dsh-voice-call'
       disabled: true
 
-    # Voice-call preset (used only when `voice-call` is enabled): one Session per phone call. Its answers are
+    # Voice-call preset, DISABLED with the line (`disabled: true`; enable both rows together): one Session per phone call. Its answers are
     # spoken, so it gets its persona, the time, and compaction and nothing else; what the owner asks for in an
     # owner's call goes to the main agent with the transcript when the call ends.
     - id: preset-voice-call
       name: '@deepseek-ai/dsh-agent-preset'
+      disabled: true
       config:
         id: voice-call
         order: 11

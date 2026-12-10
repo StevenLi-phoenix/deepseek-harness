@@ -25,7 +25,7 @@ Let the agent phone you, and phone it back. When something cannot wait, the agen
 <a id="use-this-package"></a>
 ## Use this package
 
-**This line is disabled by default.** The [`voice-call` bundle](../../../fork/bundles/voice-call/README.md) carries its row with `disabled: true` and defines the `voice-call` agent preset of the call Sessions. Mount it in a Web profile next to [`@deepseek-ai/dsh-owner-relay`](../owner-relay/README.md) (`ctx.ownerRelay`), whose `voice-call` channel this plugin registers; without the relay a call connects but hears no answers. It needs the Host Session Controller, permission presets, Session titles, the credential store, the storage domain facility, and the Web server. It reads `ctx.presence` (sleep), `ctx.voice` (server-side speech), and `ctx.ownerNotifier` (the hand-off to the main agent) when they are mounted. The agent's side is the `call_owner` tool of [`@deepseek-ai/dsh-tool-voice-call`](../tool-voice-call/README.md); the phone's side is the [DSH Call iOS app](../../../fork/apps/voice-call-ios/README.md).
+**This line is disabled by default.** The [`voice-call` bundle](../../../fork/bundles/voice-call/README.md) carries its row with `disabled: true`, and the `voice-call` agent preset of the call Sessions with `disabled: true` too; enable both rows together. Mount it in a Web profile next to [`@deepseek-ai/dsh-owner-relay`](../owner-relay/README.md) (`ctx.ownerRelay`), whose `voice-call` channel this plugin registers; without the relay a call connects but hears no answers. It needs the Host Session Controller, permission presets, Session titles, the credential store, the storage domain facility, and the Web server. It reads `ctx.presence` (sleep), `ctx.voice` (server-side speech), and `ctx.ownerNotifier` (the hand-off to the main agent) when they are mounted. The agent's side is the `call_owner` tool of [`@deepseek-ai/dsh-tool-voice-call`](../tool-voice-call/README.md); the phone's side is the [DSH Call iOS app](../../../fork/apps/voice-call-ios/README.md).
 
 ### When to choose it
 
@@ -37,12 +37,12 @@ You need an Apple Developer account, the app installed on your phone, and an APN
 
 | Credential | Holds |
 |---|---|
-| `VOICE_CALL_TOKEN` | A long random bearer token; enter the same value in the app |
+| `VOICE_CALL_TOKEN` | A random bearer token of at least 32 characters (`openssl rand -hex 32`); enter the same value in the app. A shorter one counts as unset |
 | `VOICE_CALL_APNS_KEY_ID` | The auth key's ten-character Key ID |
 | `VOICE_CALL_APNS_TEAM_ID` | The Apple Developer Team ID |
 | `VOICE_CALL_APNS_KEY` | The `.p8` key's PEM text, or the absolute path of the file |
 
-Then enable the row in the profile patch with the app's bundle identifier and, optionally, the Host's Tailscale address for the media sockets:
+Then enable the row in the profile patch with the app's bundle identifier and the Host's Tailscale address for the media sockets, and enable the `preset-voice-call` row with it:
 
 ```yaml
 - id: voice-call
@@ -52,13 +52,15 @@ Then enable the row in the profile patch with the app's bundle identifier and, o
       bundleId: com.example.dshcall
     ice:
       bindAddress: 100.64.0.1
+- id: preset-voice-call
+  disabled: false
 ```
 
 Restart the service after changing `.env`, because it is read at launch. In the app, enter the Host's URL on the tailnet and the token; the app registers its VoIP token with `PUT /voice-call/v1/devices/<id>`, and `GET /voice-call/v1/health` answers once the token matches.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `tokenEnv` | `VOICE_CALL_TOKEN` | Credential holding the app's bearer token; every request gets 503 while it is unset |
+| `tokenEnv` | `VOICE_CALL_TOKEN` | Credential holding the app's bearer token; every request gets 503 while it is unset or shorter than 32 characters |
 | `apns.keyIdEnv`, `apns.teamIdEnv`, `apns.keyEnv` | `VOICE_CALL_APNS_KEY_ID`, `VOICE_CALL_APNS_TEAM_ID`, `VOICE_CALL_APNS_KEY` | Credentials of the APNs signing key; the agent's calls are refused while one is missing |
 | `apns.bundleId` | `com.example.dshcall` | The app's bundle identifier; pushes go to `<bundleId>.voip` |
 | `apns.caller` | `DSH` | Name CallKit shows for the agent's calls |
@@ -71,7 +73,7 @@ Restart the service after changing `.env`, because it is read at launch. In the 
 | `limits.ringTimeoutMs`, `limits.maxCallMs` | `45000`, `900000` | How long a call rings before it is missed, and the longest call |
 | `limits.bargeIn` | `true` | Stop the agent's speech when the owner starts talking |
 | `handOff` | `true` | Give the transcript of the owner's own calls to the main agent when they end |
-| `ice.bindAddress`, `ice.minPort`, `ice.maxPort` | empty, `0`, `0` | Address and UDP port range of the media sockets; empty gathers every interface |
+| `ice.bindAddress`, `ice.minPort`, `ice.maxPort` | none (required), `0`, `0` | Address and UDP port range of the media sockets; the Host's Tailscale IPv4 address, and an empty one fails at load |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-voice-call) is the exhaustive source for every accepted field, including voice-activity detection.
 

@@ -27,7 +27,7 @@ In your developer account, open Certificates, Identifiers & Profiles, then Keys,
 
 Follow the server's [minimal configuration](../../../packages/fork/voice-call/README.md#use-this-package). The app depends on these parts of it:
 
-- `VOICE_CALL_TOKEN` holds a long random token. You enter the same value in the app.
+- `VOICE_CALL_TOKEN` holds a random token of at least 32 characters (the server treats a shorter one as unset). You enter the same value in the app.
 - `VOICE_CALL_APNS_KEY_ID`, `VOICE_CALL_APNS_TEAM_ID`, and `VOICE_CALL_APNS_KEY` hold the key from step 1.
 - `apns.bundleId` is your bundle identifier. The server sends pushes to the topic `<bundle identifier>.voip`, so a mismatch means the phone never rings.
 - `ice.bindAddress` is the Mac's Tailscale address (`tailscale ip -4`), so the server offers only candidates the phone can reach.

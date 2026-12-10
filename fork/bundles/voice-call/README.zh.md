@@ -32,13 +32,13 @@ kind: "package-bundle"
 | 行 | 包 | 挂载什么 |
 |---|---|---|
 | `voice-call` | `@deepseek-ai/dsh-voice-call` | 语音线路，owner 打开之前不挂 |
-| `preset-voice-call` | `@deepseek-ai/dsh-agent-preset` | `voice-call` 预置：口语人格、时间、压缩 |
+| `preset-voice-call` | `@deepseek-ai/dsh-agent-preset` | `voice-call` 预置：口语人格、时间、压缩；owner 随语音线路一起打开之前不挂 |
 
 event bundle 的 `unattended` 预置挂载 `call_owner`（`@deepseek-ai/dsh-tool-voice-call`）；只有语音线路在跑时这个工具才出现。
 
 ### 它依赖什么
 
-`voice-call` 频道要的 `owner-relay`；`$DSH_HOME/.env` 里的 `VOICE_CALL_TOKEN` 和 APNs 密钥（`VOICE_CALL_APNS_KEY_ID`、`VOICE_CALL_APNS_TEAM_ID`、`VOICE_CALL_APNS_KEY`）；profile patch 里 app 的 bundle identifier；以及装在 owner iPhone 上的 DSH Call app。
+`voice-call` 频道要的 `owner-relay`；`$DSH_HOME/.env` 里的 `VOICE_CALL_TOKEN` 和 APNs 密钥（`VOICE_CALL_APNS_KEY_ID`、`VOICE_CALL_APNS_TEAM_ID`、`VOICE_CALL_APNS_KEY`）；profile patch 里 app 的 bundle identifier 和 Host 的 Tailscale 地址（`ice.bindAddress`）；以及装在 owner iPhone 上的 DSH Call app。
 
 -----
 
@@ -64,5 +64,5 @@ profile 按 `dsh.profile.bundles` 的顺序把所有层拼成一个 patch 列表
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作
 
-- 这里是 `disabled: true`：部署时在 profile patch 里打开，并填上 app 的 bundle identifier。
+- 两行都是 `disabled: true`：部署时在 profile patch 里一起打开，并填上 app 的 bundle identifier 和 Tailscale 的 `ice.bindAddress`。
 - 通话 Session 没有工具；通话里 owner 交代的事在挂断后交给主 agent。

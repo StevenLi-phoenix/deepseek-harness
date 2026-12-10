@@ -170,10 +170,10 @@ async function harness(options: {
   ctx.provide('sessionTitle', titles as never)
   const credentials = options.credentials ?? { VOICE_CALL_TOKEN: TOKEN }
   /** Credential reads wait for this while it is set. */
-  const gate: { current: Promise<void> | undefined } = { current: undefined }
+  const gate: { current: Promise<void> | undefined; only?: string } = { current: undefined }
   ctx.provide('credentials', {
     resolve: async (ref: string) => {
-      await gate.current
+      if (gate.only === undefined || gate.only === ref) await gate.current
       return credentials[ref] === undefined ? undefined : { value: credentials[ref] }
     },
   } as never)
@@ -210,7 +210,10 @@ async function harness(options: {
       return register(channel)
     })
   }
-  const config = Config({ session: { workspacePath: join(dir, 'calls') }, dataDir: join(dir, 'data'), ...options.config } as never)
+  const config = Config({
+    session: { workspacePath: join(dir, 'calls') }, dataDir: join(dir, 'data'), ...options.config,
+    ice: { bindAddress: '100.64.0.1', ...(options.config?.['ice'] as object | undefined) },
+  } as never)
   await ctx.plugin(VoiceCall, config)
   await vi.advanceTimersByTimeAsync(0)
   const settle = async (ms = 0): Promise<void> => { await vi.advanceTimersByTimeAsync(ms) }
@@ -297,15 +300,18 @@ afterEach(async () => {
 
 describe('VoiceCall configuration', () => {
   it('fails at load on values that cannot work', () => {
-    const make = (overrides: Record<string, unknown>) => () => new VoiceCall(new Context(), Config({ session: { workspacePath: '/srv/calls' }, ...overrides } as never))
+    const make = (overrides: Record<string, unknown>) => () => new VoiceCall(new Context(), Config({ session: { workspacePath: '/srv/calls' }, ice: { bindAddress: '100.64.0.1' }, ...overrides } as never))
     expect(make({ session: { workspacePath: 'calls' } })).toThrow('session.workspacePath must be an absolute path')
     expect(make({ dataDir: 'data' })).toThrow('dataDir must be an absolute path')
     expect(make({ session: { workspacePath: '/srv/calls', titlePrefix: ' ' } })).toThrow('session.titlePrefix must be non-empty')
     expect(make({ session: { workspacePath: '/srv/calls', timeZone: 'Mars/Olympus' } })).toThrow('session.timeZone "Mars/Olympus" is not a valid IANA time zone')
     expect(make({ apns: { bundleId: 'com example' } })).toThrow('apns.bundleId must be a bundle identifier')
-    expect(make({ ice: { minPort: 40000 } })).toThrow('ice.minPort and ice.maxPort must both be 0 or form a range')
-    expect(make({ ice: { minPort: 41000, maxPort: 40000 } })).toThrow('ice.minPort and ice.maxPort must both be 0 or form a range')
+    expect(make({ ice: { bindAddress: '100.64.0.1', minPort: 40000 } })).toThrow('ice.minPort and ice.maxPort must both be 0 or form a range')
+    expect(make({ ice: { bindAddress: '100.64.0.1', minPort: 41000, maxPort: 40000 } })).toThrow('ice.minPort and ice.maxPort must both be 0 or form a range')
     expect(make({ ice: { bindAddress: 'tailnet' } })).toThrow('ice.bindAddress must be an IPv4 address')
+    // No address means the wildcard bind; it fails at load and names the field and the RUNBOOK step.
+    expect(make({ ice: { bindAddress: '' } })).toThrow('ice.bindAddress is not set')
+    expect(make({ ice: { bindAddress: '' } })).toThrow('RUNBOOK.md section 32 step 4')
     expect(make({ speech: { provider: ' ' } })).toThrow('speech.provider must be non-empty')
   })
 
@@ -323,6 +329,13 @@ describe('VoiceCall devices and health', () => {
     expect(await blank.http('GET', 'health')).toEqual({ status: 503, body: { error: 'no voice-call token is configured' } })
     const unset = await harness({ credentials: {} })
     expect((await unset.http('GET', 'health')).status).toBe(503)
+    // A token under 32 characters counts as unset, and the log says so once.
+    const short = await harness({ credentials: { VOICE_CALL_TOKEN: 'x'.repeat(31) } })
+    expect(await short.http('GET', 'health', undefined, 'x'.repeat(31))).toEqual({ status: 503, body: { error: 'no voice-call token is configured' } })
+    expect((await short.http('GET', 'health', undefined, 'x'.repeat(31))).status).toBe(503)
+    expect(short.logs.filter(line => line.text.includes('VOICE_CALL_TOKEN is shorter than 32 characters') && line.text.includes('RUNBOOK.md section 32 step 3'))).toHaveLength(1)
+    const exact = await harness({ credentials: { VOICE_CALL_TOKEN: 'x'.repeat(32) } })
+    expect((await exact.http('GET', 'health', undefined, 'x'.repeat(32))).status).toBe(200)
     const h = await harness()
     expect(await h.http('GET', 'health', undefined, 'wrong-token')).toEqual({ status: 401, body: { error: 'bearer token required' } })
     expect(h.logs).toContainEqual({ type: 'warn', text: 'voice-call: refused a request without the right token' })
@@ -369,7 +382,7 @@ describe('VoiceCall owner calls', () => {
     expect(await h.http('POST', `calls/${callId}/connect`, { deviceId: PHONE, sdp: 'v=0 offer sdp' })).toEqual({ status: 200, body: { sdp: 'v=0 answer' } })
     const media = h.medias[0]!
     expect(media.network).toEqual({
-      bindAddress: undefined, portRange: undefined, ipv6: false, connectTimeoutMs: 20_000, disconnectGraceMs: 5000,
+      bindAddress: '100.64.0.1', portRange: undefined, ipv6: false, connectTimeoutMs: 20_000, disconnectGraceMs: 5000,
     })
     expect(media.offers).toEqual(['v=0 offer sdp'])
     expect(await h.http('GET', `calls/${callId}`)).toMatchObject({ body: { call: { state: 'connecting' } } })
@@ -602,6 +615,26 @@ describe('VoiceCall owner calls', () => {
     expect(h.sessions.prompts).toEqual([])
   })
 
+  it('does not claim a call Session that was created after the owner hung up', async () => {
+    const sessions = fakeSessions()
+    const h = await harness({ sessions })
+    await h.register()
+    const claim = vi.spyOn(h.ctx.ownerRelay, 'claim')
+    let release!: () => void
+    sessions.state.createGate = new Promise<void>((resolve) => { release = resolve })
+    const { callId } = await h.ownerCall()
+    await h.http('POST', `calls/${callId}/hangup`, { deviceId: PHONE })
+    release()
+    await h.settle()
+    expect(sessions.state.created).toHaveLength(1)
+    expect(claim).not.toHaveBeenCalled()
+    expect(h.logs.map(line => line.text)).toContain(`voice-call: call ${callId} ended while its Session call-1 was created; the Session is not claimed`)
+    // A call that stays up claims its Session.
+    sessions.state.createGate = undefined
+    await h.ownerCall()
+    expect(claim).toHaveBeenCalledWith('call-2', 'voice-call')
+  })
+
   it('logs a failed opening prompt and keeps the call', async () => {
     const sessions = fakeSessions()
     sessions.state.promptError = new Error('prompt refused')
@@ -674,6 +707,12 @@ describe('VoiceCall owner calls', () => {
   })
 })
 
+/** Credentials for a real APNs client; its key is a path-less PEM, so building the client works and nothing is sent. */
+function apnsCredentials(): Record<string, string> {
+  const key = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  return { VOICE_CALL_TOKEN: TOKEN, VOICE_CALL_APNS_KEY_ID: 'ABCDE12345', VOICE_CALL_APNS_TEAM_ID: 'TEAM123456', VOICE_CALL_APNS_KEY: key }
+}
+
 describe('VoiceCall agent calls', () => {
   it('rings every device, opens with the untrusted reason, and returns the transcript', async () => {
     const h = await harness()
@@ -704,6 +743,49 @@ describe('VoiceCall agent calls', () => {
     expect(pusher.close).not.toHaveBeenCalled()
     // An agent call's transcript goes back to its caller, not the main agent.
     expect(h.notifier?.['tellMainAgent']).not.toHaveBeenCalled()
+  })
+
+  it('lets one ring through when two race, and leaves the first call to end normally', async () => {
+    const h = await harness()
+    await h.register()
+    const first = h.voice.ring({ reason: '第一', urgent: false })
+    const second = h.voice.ring({ reason: '第二', urgent: false })
+    expect(await second).toEqual({ status: 'refused', reason: 'another call is in progress' })
+    await h.settle(45_000)
+    expect(await first).toMatchObject({ status: 'ended', call: { outcome: 'missed' }, detail: 'nobody picked up' })
+    expect((h.pusher as ReturnType<typeof fakePusher>).send).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses a ring when the owner\'s own call takes the line while it awaits its push credentials', async () => {
+    const h = await harness({ pusher: false, credentials: apnsCredentials(), config: { limits: { callsPerHour: 4 } } })
+    await h.register()
+    let release!: () => void
+    h.gate.current = new Promise<void>((resolve) => { release = resolve })
+    h.gate.only = 'VOICE_CALL_APNS_KEY'
+    const ring = h.voice.ring({ reason: '提醒', urgent: false })
+    await h.settle()
+    const placed = await h.http('POST', 'calls', { deviceId: PHONE })
+    expect(placed.status).toBe(201)
+    const callId = (placed.body?.['call'] as { callId: string }).callId
+    release()
+    expect(await ring).toEqual({ status: 'refused', reason: 'another call is in progress' })
+    // The owner's call is untouched and still rings.
+    expect((await h.http('GET', `calls/${callId}`)).body?.['call']).toMatchObject({ state: 'ringing', initiator: 'owner' })
+    await h.settle(45_000)
+    expect((await h.http('GET', `calls/${callId}`)).body?.['call']).toMatchObject({ state: 'ended', outcome: 'cancelled' })
+  })
+
+  it('refuses a ring when the service stops while it awaits its push credentials', async () => {
+    const h = await harness({ pusher: false, credentials: apnsCredentials() })
+    await h.register()
+    let release!: () => void
+    h.gate.current = new Promise<void>((resolve) => { release = resolve })
+    h.gate.only = 'VOICE_CALL_APNS_KEY'
+    const ring = h.voice.ring({ reason: '提醒', urgent: false })
+    await h.settle()
+    await h.ctx.fiber.dispose()
+    release()
+    expect(await ring).toEqual({ status: 'refused', reason: 'the voice-call service is stopping' })
   })
 
   it('refuses calls without a reason, beyond the hourly limit, and while the owner sleeps', async () => {

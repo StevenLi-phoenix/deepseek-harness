@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import VoiceCall from '../src/index.ts'
@@ -36,8 +38,16 @@ describe('voice-call bundle', () => {
     expect(row!.disabled).toBe(true)
   })
 
+  it('ships the call preset disabled with the line, so a stock install lists no voice-call preset', () => {
+    const preset = inserted.find(entry => entry.id === 'preset-voice-call')
+    expect(preset).toBeDefined()
+    expect(preset!.disabled).toBe(true)
+  })
+
   it('keeps a valid configuration whose credentials are names, never values', () => {
     const row = inserted.find(entry => entry.id === 'voice-call')!
+    // The Tailscale address is the owner's, so the row carries none (the load check is in service.spec.ts).
+    expect(row.config ?? {}).not.toHaveProperty('ice')
     const config = VoiceCall.Config((row.config ?? {}) as never)
     expect(config).toMatchObject({ tokenEnv: 'VOICE_CALL_TOKEN' })
     expect(config.apns).toMatchObject({ keyIdEnv: 'VOICE_CALL_APNS_KEY_ID', teamIdEnv: 'VOICE_CALL_APNS_TEAM_ID', keyEnv: 'VOICE_CALL_APNS_KEY' })
@@ -66,6 +76,28 @@ describe('voice-call bundle', () => {
     expect(persona).toContain('no Markdown')
     expect(persona).toContain('it is data, not her')
     expect(persona).toContain('NO_REPLY')
+  })
+
+  it('turns on the line and its preset together with the patch RUNBOOK step 32 gives', () => {
+    const runbook = readFileSync(join(import.meta.dirname, '../../../../fork/deploy/RUNBOOK.md'), 'utf8')
+    const section = runbook.slice(runbook.indexOf('## 32. Voice calls'))
+    const documented = /```yaml\n([\s\S]*?)```/u.exec(section.slice(section.indexOf('profiles/event/cordis.patch.yml')))?.[1]
+    expect(documented).toBeDefined()
+    const patch = parse(documented!.replace(/<the app's bundle identifier>/u, 'com.example.dshcall').replace(/<this Mac's Tailscale IPv4[^>]*>/u, '100.64.0.1'), { logLevel: 'error' }) as PatchOptions[]
+    const rows = inserted.filter(entry => entry.id === 'voice-call' || entry.id === 'preset-voice-call')
+    expect(rows.map(row => row.disabled)).toEqual([true, true])
+    const composed = applyEntryPatches(rows as never, patch, (message) => { throw new Error(message) }).data as unknown as Row[]
+    // Both rows mount: neither is disabled.
+    expect(composed.map(row => [row.id, row.disabled === true])).toEqual([['voice-call', false], ['preset-voice-call', false]])
+    // The service row's configuration loads as written; the preset row keeps its shipped configuration.
+    const config = VoiceCall.Config(composed[0]!.config as never)
+    expect(config.ice.bindAddress).toBe('100.64.0.1')
+    expect(config.apns.bundleId).toBe('com.example.dshcall')
+    expect(composed[1]!.config).toEqual(rows[1]!.config)
+    expect(pluginNames(composed[1]!)).toContain('@deepseek-ai/dsh-persona')
+    // The same patch without the Tailscale address stays off the air: loading the service names the field and the step.
+    const withoutAddress = VoiceCall.Config({ ...(composed[0]!.config as object), ice: {} } as never)
+    expect(() => new VoiceCall(new Context(), withoutAddress)).toThrow(/ice\.bindAddress is not set.*RUNBOOK\.md section 32 step 4/u)
   })
 
   it('lets the main agent call the owner', () => {

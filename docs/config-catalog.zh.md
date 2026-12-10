@@ -8241,7 +8241,7 @@ export type TtsProviderName = 'feiyu' | 'mac-mini'
 ```ts config-catalog
 /** Service configuration. */
 export interface Config {
-  /** Credential holding the bearer token the app sends; every request gets 503 while it is unset. */
+  /** Credential holding the bearer token the app sends (at least 32 characters); every request gets 503 while it is unset or shorter. */
   tokenEnv: string
   /** Absolute directory for scratch audio; empty means `<DSH_HOME>/voice-call`. */
   dataDir: string
@@ -8352,7 +8352,7 @@ export interface VadConfig {
 
 /** Media network settings. */
 export interface IceConfig {
-  /** IPv4 address the media sockets bind to, e.g. the host's Tailscale address; empty gathers every interface. */
+  /** IPv4 address the media sockets bind to: the host's Tailscale address. Empty fails at load, not a wildcard bind. */
   bindAddress: string
   /** Lowest UDP port of the media sockets; 0 with {@link maxPort} 0 for any port. */
   minPort: number

@@ -32,13 +32,13 @@ The layer ships with this repository: `fork/deploy/setup-profile.sh` links every
 | Row | Package | What it mounts |
 |---|---|---|
 | `voice-call` | `@deepseek-ai/dsh-voice-call` | the voice line, disabled until the owner enables it |
-| `preset-voice-call` | `@deepseek-ai/dsh-agent-preset` | the `voice-call` preset: a spoken persona, time, and compaction |
+| `preset-voice-call` | `@deepseek-ai/dsh-agent-preset` | the `voice-call` preset: a spoken persona, time, and compaction; disabled until the owner enables it with the line |
 
 The `unattended` preset of the event bundle mounts `call_owner` (`@deepseek-ai/dsh-tool-voice-call`); the tool appears only while the voice line runs.
 
 ### What it needs
 
-`owner-relay` for the `voice-call` channel; `VOICE_CALL_TOKEN` and the APNs key (`VOICE_CALL_APNS_KEY_ID`, `VOICE_CALL_APNS_TEAM_ID`, `VOICE_CALL_APNS_KEY`) in `$DSH_HOME/.env`; the app's bundle identifier in the profile patch; and the DSH Call app installed on the owner's iPhone.
+`owner-relay` for the `voice-call` channel; `VOICE_CALL_TOKEN` and the APNs key (`VOICE_CALL_APNS_KEY_ID`, `VOICE_CALL_APNS_TEAM_ID`, `VOICE_CALL_APNS_KEY`) in `$DSH_HOME/.env`; the app's bundle identifier and the host's Tailscale address (`ice.bindAddress`) in the profile patch; and the DSH Call app installed on the owner's iPhone.
 
 -----
 
@@ -64,5 +64,5 @@ The profile applies every layer as one flattened patch list in `dsh.profile.bund
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
-- `disabled: true` here: a deployment enables it and sets the app's bundle identifier in the profile patch.
+- `disabled: true` on both rows: a deployment enables both and sets the app's bundle identifier and the Tailscale `ice.bindAddress` in the profile patch.
 - The call Session has no tools; what the owner asks for during a call reaches the main agent after it ends.

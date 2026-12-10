@@ -124,7 +124,7 @@ export interface LimitsConfig {
 
 /** Media network settings. */
 export interface IceConfig {
-  /** IPv4 address the media sockets bind to, e.g. the host's Tailscale address; empty gathers every interface. */
+  /** IPv4 address the media sockets bind to: the host's Tailscale address. Empty fails at load, not a wildcard bind. */
   bindAddress: string
   /** Lowest UDP port of the media sockets; 0 with {@link maxPort} 0 for any port. */
   minPort: number
@@ -138,7 +138,7 @@ export interface IceConfig {
 
 /** Service configuration. */
 export interface Config {
-  /** Credential holding the bearer token the app sends; every request gets 503 while it is unset. */
+  /** Credential holding the bearer token the app sends (at least 32 characters); every request gets 503 while it is unset or shorter. */
   tokenEnv: string
   /** Absolute directory for scratch audio; empty means `<DSH_HOME>/voice-call`. */
   dataDir: string
@@ -187,6 +187,8 @@ export interface CallPusher {
 const RELAY_CHANNEL = 'voice-call'
 /** Who the main agent is told sent a call's transcript. */
 const HAND_OFF_FROM = 'the voice-call line (a phone call between the owner and a call Session; the owner\'s lines are what they said)'
+/** Shortest bearer token the routes accept; the routes are anonymous to the web server, so the token is their only guard. */
+const MIN_TOKEN_CHARS = 32
 /** Grace between the server's hangup frame and closing the leg, so the frame arrives. */
 const HANGUP_FLUSH_MS = 300
 
@@ -204,8 +206,11 @@ function assertConfig(config: Config): void {
   if ((config.ice.minPort === 0) !== (config.ice.maxPort === 0) || config.ice.minPort > config.ice.maxPort) {
     throw new Error('voice-call: ice.minPort and ice.maxPort must both be 0 or form a range')
   }
-  if (config.ice.bindAddress !== '' && !/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(config.ice.bindAddress)) {
-    throw new Error('voice-call: ice.bindAddress must be an IPv4 address')
+  if (config.ice.bindAddress === '') {
+    throw new Error('voice-call: ice.bindAddress is not set; set it to this host\'s Tailscale IPv4 address (`tailscale ip -4`) in the profile patch, as fork/deploy/RUNBOOK.md section 32 step 4 says')
+  }
+  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(config.ice.bindAddress)) {
+    throw new Error('voice-call: ice.bindAddress must be an IPv4 address (the host\'s Tailscale address, `tailscale ip -4`)')
   }
   if (config.speech.provider.trim() === '') throw new Error('voice-call: speech.provider must be non-empty')
 }
@@ -339,6 +344,7 @@ export class VoiceCall extends Service {
   private readonly dataDir: string
   private live: LiveCall | undefined
   private stopping = false
+  private weakTokenLogged = false
 
   /**
    * @param ctx - Host services owning storage, Sessions, presets, titles, credentials, and the web server.
@@ -406,6 +412,13 @@ export class VoiceCall extends Service {
     }
     const pusher = await this.pusher()
     if (typeof pusher === 'string') return { status: 'refused', reason: pusher }
+    // The awaits above let another ring or the app's own call take the line, or the service stop; only one call may be live.
+    const lost = this.lineRefusal()
+    if (lost !== undefined) {
+      pusher.close()
+      this.ctx.logger.info(`voice-call: a call was refused after its checks: ${lost}`)
+      return { status: 'refused', reason: lost }
+    }
 
     const live = this.open('agent', reason, now)
     this.ctx.logger.info(`voice-call: ringing ${devices.length} device(s) for call ${live.id}${request.urgent ? ' (urgent)' : ''}`)
@@ -424,11 +437,25 @@ export class VoiceCall extends Service {
     }
   }
 
+  /** Why no call may start now, or undefined when the line is free; read after awaits, which can change both. */
+  private lineRefusal(): string | undefined {
+    if (this.stopping) return 'the voice-call service is stopping'
+    if (this.live !== undefined) return 'another call is in progress'
+    return undefined
+  }
+
   /** The HTTP routes' view of the service. */
   private api(): Parameters<typeof callRoutes>[0] {
     return {
       token: async () => {
         const value = (await this.ctx.credentials.resolve(credentialRef(this.config.tokenEnv)))?.value.trim() ?? ''
+        if (value.length > 0 && value.length < MIN_TOKEN_CHARS) {
+          if (!this.weakTokenLogged) {
+            this.weakTokenLogged = true
+            this.ctx.logger.warn(`voice-call: ${this.config.tokenEnv} is shorter than ${MIN_TOKEN_CHARS} characters, so every request is refused; generate at least ${MIN_TOKEN_CHARS} random characters, as fork/deploy/RUNBOOK.md section 32 step 3 says`)
+          }
+          return undefined
+        }
         return value === '' ? undefined : value
       },
       health: async (): Promise<HealthView> => ({
@@ -607,7 +634,7 @@ export class VoiceCall extends Service {
     live.record.deviceId = deviceId
     this.save(live)
     const media = this.mediaFactory()({
-      bindAddress: this.config.ice.bindAddress === '' ? undefined : this.config.ice.bindAddress,
+      bindAddress: this.config.ice.bindAddress,
       portRange: this.config.ice.minPort === 0 ? undefined : [this.config.ice.minPort, this.config.ice.maxPort],
       ipv6: this.config.ice.ipv6,
       connectTimeoutMs: this.config.limits.connectTimeoutMs,
@@ -656,7 +683,7 @@ export class VoiceCall extends Service {
     this.save(live)
     this.ctx.logger.info(`voice-call: call ${live.id} is active`)
     live.timers.push(setTimeout(() => { this.hangUpFromServer(live, 'completed', '通话时间到了') }, this.config.limits.maxCallMs))
-    let sessionId: SessionId
+    let sessionId: SessionId | undefined
     try {
       sessionId = await this.callSession(live, answeredAt)
     } catch (error: unknown) {
@@ -664,7 +691,7 @@ export class VoiceCall extends Service {
       this.hangUpFromServer(live, 'failed', '现在接不通 agent，稍后再试')
       return
     }
-    if (this.live !== live) return
+    if (sessionId === undefined || this.live !== live) return
     const conversation = new Conversation({
       media,
       modes: { stt: this.config.speech.stt, tts: this.config.speech.tts },
@@ -686,12 +713,19 @@ export class VoiceCall extends Service {
     if (this.ctx.get('ownerRelay') === undefined) this.ctx.logger.warn('voice-call: no ownerRelay is mounted, so the call hears no answers')
   }
 
-  /** Create the call's Session and claim it with the relay before its first prompt. */
-  private async callSession(live: LiveCall, answeredAt: number): Promise<SessionId> {
+  /**
+   * Create the call's Session and claim it with the relay before its first prompt.
+   * @returns the Session, or undefined when the call ended while it was being created; that Session is left unclaimed.
+   */
+  private async callSession(live: LiveCall, answeredAt: number): Promise<SessionId | undefined> {
     const session = this.config.session
     mkdirSync(session.workspacePath, { recursive: true })
     const time = new Intl.DateTimeFormat('zh-CN', { timeZone: session.timeZone, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).format(answeredAt)
     const sessionId = await openPresetSession(this.ctx, session, `${session.titlePrefix} ${live.record.initiator === 'owner' ? '主人来电' : '打给主人'} ${time}`)
+    if (this.live !== live) {
+      this.ctx.logger.info(`voice-call: call ${live.id} ended while its Session ${sessionId} was created; the Session is not claimed`)
+      return undefined
+    }
     this.ctx.get('ownerRelay')?.claim(sessionId, RELAY_CHANNEL)
     live.sessionId = sessionId
     live.record.sessionId = sessionId

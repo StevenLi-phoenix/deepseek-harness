@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用这个包
 
-**这条线路默认禁用。**[`voice-call` bundle](../../../fork/bundles/voice-call/README.zh.md) 里它的那一行带着 `disabled: true`，并定义了通话 Session 用的 `voice-call` agent preset。在 Web profile 里把它挂在 [`@deepseek-ai/dsh-owner-relay`](../owner-relay/README.zh.md)（`ctx.ownerRelay`）旁边，本插件注册它的 `voice-call` 通道；没有 relay 时电话能接通，但听不到回答。它依赖 Host 的 Session Controller、permission preset、Session 标题、凭据存储、storage domain facility 和 Web server。挂载了 `ctx.presence`（睡眠）、`ctx.voice`（服务端语音）和 `ctx.ownerNotifier`（交给主 agent）时会用到它们。agent 一侧是 [`@deepseek-ai/dsh-tool-voice-call`](../tool-voice-call/README.zh.md) 的 `call_owner` 工具；手机一侧是 [DSH Call iOS app](../../../fork/apps/voice-call-ios/README.zh.md)。
+**这条线路默认禁用。**[`voice-call` bundle](../../../fork/bundles/voice-call/README.zh.md) 里它的那一行带着 `disabled: true`，通话 Session 用的 `voice-call` agent preset 也带着 `disabled: true`，两行要一起启用。在 Web profile 里把它挂在 [`@deepseek-ai/dsh-owner-relay`](../owner-relay/README.zh.md)（`ctx.ownerRelay`）旁边，本插件注册它的 `voice-call` 通道；没有 relay 时电话能接通，但听不到回答。它依赖 Host 的 Session Controller、permission preset、Session 标题、凭据存储、storage domain facility 和 Web server。挂载了 `ctx.presence`（睡眠）、`ctx.voice`（服务端语音）和 `ctx.ownerNotifier`（交给主 agent）时会用到它们。agent 一侧是 [`@deepseek-ai/dsh-tool-voice-call`](../tool-voice-call/README.zh.md) 的 `call_owner` 工具；手机一侧是 [DSH Call iOS app](../../../fork/apps/voice-call-ios/README.zh.md)。
 
 ### 何时选用
 
@@ -37,12 +37,12 @@ kind: "package-reference"
 
 | 凭据 | 内容 |
 |---|---|
-| `VOICE_CALL_TOKEN` | 一个很长的随机 bearer token；在 app 里填同一个值 |
+| `VOICE_CALL_TOKEN` | 至少 32 个字符的随机 bearer token（`openssl rand -hex 32`）；在 app 里填同一个值。更短的按未设置处理 |
 | `VOICE_CALL_APNS_KEY_ID` | 认证密钥的十位 Key ID |
 | `VOICE_CALL_APNS_TEAM_ID` | Apple Developer Team ID |
 | `VOICE_CALL_APNS_KEY` | `.p8` 密钥的 PEM 文本，或这个文件的绝对路径 |
 
-然后在 profile patch 里启用这一行，填上 app 的 bundle identifier，媒体 socket 也可以绑到 Host 的 Tailscale 地址：
+然后在 profile patch 里启用这一行，填上 app 的 bundle identifier 和媒体 socket 要绑的 Host 的 Tailscale 地址，并同时启用 `preset-voice-call` 这一行：
 
 ```yaml
 - id: voice-call
@@ -52,13 +52,15 @@ kind: "package-reference"
       bundleId: com.example.dshcall
     ice:
       bindAddress: 100.64.0.1
+- id: preset-voice-call
+  disabled: false
 ```
 
 改了 `.env` 要重启服务，因为它只在启动时读取。在 app 里填 Host 在 tailnet 上的 URL 和 token；app 用 `PUT /voice-call/v1/devices/<id>` 登记它的 VoIP token，token 对上之后 `GET /voice-call/v1/health` 才会回答。
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `tokenEnv` | `VOICE_CALL_TOKEN` | 存 app bearer token 的凭据名；没设置时所有请求都返回 503 |
+| `tokenEnv` | `VOICE_CALL_TOKEN` | 存 app bearer token 的凭据名；没设置或短于 32 个字符时所有请求都返回 503 |
 | `apns.keyIdEnv`、`apns.teamIdEnv`、`apns.keyEnv` | `VOICE_CALL_APNS_KEY_ID`、`VOICE_CALL_APNS_TEAM_ID`、`VOICE_CALL_APNS_KEY` | APNs 签名密钥的凭据名；缺一项时 agent 的来电会被拒绝 |
 | `apns.bundleId` | `com.example.dshcall` | app 的 bundle identifier；推送发往 `<bundleId>.voip` |
 | `apns.caller` | `DSH` | CallKit 给 agent 来电显示的名字 |
@@ -71,7 +73,7 @@ kind: "package-reference"
 | `limits.ringTimeoutMs`、`limits.maxCallMs` | `45000`、`900000` | 响多久算未接，以及一通电话最长多久 |
 | `limits.bargeIn` | `true` | owner 一开口就停下 agent 的语音 |
 | `handOff` | `true` | owner 自己打来的电话结束后，把通话记录交给主 agent |
-| `ice.bindAddress`、`ice.minPort`、`ice.maxPort` | 空、`0`、`0` | 媒体 socket 的地址和 UDP 端口范围；为空时收集所有网卡 |
+| `ice.bindAddress`、`ice.minPort`、`ice.maxPort` | 无（必填）、`0`、`0` | 媒体 socket 的地址和 UDP 端口范围；地址是 Host 的 Tailscale IPv4，为空时加载失败 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-voice-call)列出所有可用字段，包括语音活动检测。
 

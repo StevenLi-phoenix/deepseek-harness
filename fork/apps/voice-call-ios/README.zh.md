@@ -27,7 +27,7 @@ DSH Call 是一个 iPhone app，给 DSH 一条电话线路。DSH 可以像普通
 
 按服务端的[最小配置](../../../packages/fork/voice-call/README.zh.md#use-this-package)操作。app 依赖其中这几项：
 
-- `VOICE_CALL_TOKEN` 保存一个足够长的随机令牌，在 app 里填入同一个值。
+- `VOICE_CALL_TOKEN` 保存一个至少 32 个字符的随机令牌（更短的服务端按未设置处理），在 app 里填入同一个值。
 - `VOICE_CALL_APNS_KEY_ID`、`VOICE_CALL_APNS_TEAM_ID` 和 `VOICE_CALL_APNS_KEY` 保存第 1 步得到的密钥信息。
 - `apns.bundleId` 是你的 bundle identifier。服务端把推送发往主题 `<bundle identifier>.voip`，两者不一致时手机永远不会响铃。
 - `ice.bindAddress` 是 Mac 的 Tailscale 地址（`tailscale ip -4`），这样服务端只提供手机能连到的候选地址。
