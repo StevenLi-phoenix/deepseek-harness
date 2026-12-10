@@ -127,12 +127,28 @@ class OutcomesTest(unittest.TestCase):
 
 
 class LedgerTest(unittest.TestCase):
+    """The ledger judges by fixed rules over outcomes.py counts; outcomes.py is replaced by fixed snapshots here."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.file = os.path.join(self.tmp.name, "logs", "self-improve.jsonl")
+        self.windows = []
+        self.counts = {"before": (40, 70, 2), "after": (40, 70, 2)}  # (turns, target count, failed) per window
+        self.original = ledger.run_outcomes
+        ledger.run_outcomes = self.fake_outcomes
 
     def tearDown(self):
+        ledger.run_outcomes = self.original
         self.tmp.cleanup()
+
+    def fake_outcomes(self, family, since_ms, until_ms):
+        phase = "before" if not self.windows else "after"
+        self.windows.append((since_ms, until_ms))
+        turns, target, failed = self.counts[phase]
+        days = (until_ms - since_ms) / ledger.DAY_MS
+        return {"families": {family: {"current": {"turns": turns, "tool_calls": int(10 * days),
+                                                  "scheduled_runs": int(days), "failed": failed}}},
+                "signatures": {"e0000000a": {}, "e1a2b3c4d": {"families": {family: {"current": target}}}}}
 
     def call(self, *argv):
         out = io.StringIO()
@@ -140,35 +156,76 @@ class LedgerTest(unittest.TestCase):
             ledger.main(["--file", self.file] + list(argv))
         return out.getvalue().strip()
 
-    def open_entry(self, *extra):
-        return self.call("open", "--family", "jobs", "--target", "bare references/ path", "--evidence", "s@1",
-                         "--artifact", "tool-job-apply/repo.ts", "--hypothesis", "h", "--metric", "outcomes.py",
-                         "--before", "34", "--guard", "outcomes.py --family jobs", "--guard-before", "turns=10", *extra)
+    def open_entry(self, *extra, family="jobs"):
+        out = self.call("open", "--family", family, "--target", "bare references/ path", "--signatures", "e1a2b3c4d",
+                        "--artifacts", "tool-job-apply/repo.ts", "--root-cause", "skill names a relative path",
+                        "--expected", "refusals near 0", "--invariants", "allowlist unchanged",
+                        "--falsifier", "refusals stay", "--tier", "reliability", "--evidence", "D@s@1", *extra)
+        return out.splitlines()[0]
 
-    def test_lifecycle(self):
-        eid = self.open_entry()
+    def ship(self, eid, days_ago=7):
         self.call("change", eid, "https://github.com/o/r/pull/7")
-        self.assertEqual(ledger.load(self.file)[eid]["status"], "shipped")
-        with self.assertRaises(SystemExit):
-            self.call("close", eid, "--verdict", "keep", "--note", "no numbers")
-        self.call("close", eid, "--verdict", "keep", "--after", "0", "--guard-after", "turns=11", "--note", "ok")
-        e = ledger.load(self.file)[eid]
-        self.assertEqual((e["status"], e["after"]), ("kept", "0"))
-        self.assertIn(eid, self.call("search", "references"))
+        at = ledger.iso(ledger.now_ms() - days_ago * ledger.DAY_MS)
+        self.call("deployed", eid, "--at", at)
 
-    def test_open_needs_every_field(self):
+    def test_keep_needs_a_measured_keep(self):
+        eid = self.open_entry()
+        self.ship(eid)
         with self.assertRaises(SystemExit):
-            self.call("open", "--family", "jobs", "--target", "t", "--evidence", " ", "--artifact", "a",
-                      "--hypothesis", "h", "--metric", "m", "--before", "b", "--guard", "g", "--guard-before", "gb")
+            self.call("close", eid, "--verdict", "keep", "--note", "looks fixed")
+        self.counts["after"] = (40, 5, 2)
+        self.assertIn("keep", self.call("measure", eid))
+        self.call("close", eid, "--verdict", "keep", "--note", "refusals gone")
+        e = ledger.load(self.file)[eid]
+        self.assertEqual((e["status"], e["cause"]), ("kept", "kept"))
+        before_window, after_window = self.windows
+        self.assertAlmostEqual((before_window[1] - before_window[0]) / ledger.DAY_MS, 7, places=3)
+
+    def test_volume_drop_rolls_back_even_when_target_falls(self):
+        eid = self.open_entry()
+        self.ship(eid)
+        self.counts["after"] = (8, 0, 0)  # far fewer turns: the family did less work
+        out = self.call("measure", eid)
+        self.assertIn("rollback", out)
+        self.assertIn("turns", out)
+
+    def test_judge_rules(self):
+        def snap(turns, target, failed, days=7, calls=70, runs=7):
+            return {"days": days, "target": {"x": target},
+                    "family": {"turns": turns, "tool_calls": calls, "scheduled_runs": runs, "failed": failed}}
+        self.assertEqual(ledger.judge(snap(100, 2, 1), snap(100, 0, 1))[0], "inconclusive")
+        self.assertEqual(ledger.judge(snap(100, 30, 1), snap(100, 14, 1))[0], "keep")
+        self.assertEqual(ledger.judge(snap(100, 30, 1), snap(100, 25, 1))[0], "no-effect")
+        self.assertEqual(ledger.judge(snap(100, 30, 1), snap(100, 20, 1))[0], "inconclusive")
+        self.assertEqual(ledger.judge(snap(100, 30, 2), snap(100, 0, 12))[0], "rollback")
+        self.assertEqual(ledger.judge(snap(100, 30, 1), snap(100, 0, 1, calls=30))[0], "rollback")
+
+    def test_open_rules(self):
+        with self.assertRaises(SystemExit):
+            self.call("open", "--family", "jobs", "--target", "t", "--signatures", "not-an-id", "--artifacts", "a",
+                      "--root-cause", "r", "--expected", "e", "--invariants", "i", "--falsifier", "f",
+                      "--tier", "reliability", "--evidence", "D@s@1")
+        self.open_entry()
+        with self.assertRaises(SystemExit):
+            self.open_entry()  # the family already has an unfinished change
+        for i in range(4):
+            self.open_entry(family="f%d" % i)
+        with self.assertRaises(SystemExit):
+            self.open_entry(family="f9")  # five unfinished in total
 
     def test_rolled_back_target_needs_new_evidence(self):
         eid = self.open_entry()
-        self.call("close", eid, "--verdict", "rollback", "--note", "guard fell")
+        self.call("close", eid, "--verdict", "rollback", "--cause", "guard-regressed", "--note", "guard fell")
         with self.assertRaises(SystemExit):
             self.open_entry()
         with self.assertRaises(SystemExit):
             self.open_entry("--retry-of", eid)
-        self.assertTrue(self.open_entry("--retry-of", eid, "--new-evidence", "new failure family"))
+        self.assertTrue(self.open_entry("--retry-of", eid, "--new-evidence", "different mechanism: fix the skill text"))
+
+    def test_rollback_needs_a_cause(self):
+        eid = self.open_entry()
+        with self.assertRaises(SystemExit):
+            self.call("close", eid, "--verdict", "rollback", "--note", "no")
 
     def test_rejected_pull_request_closes_entry(self):
         eid = self.open_entry()
@@ -180,14 +237,16 @@ class LedgerTest(unittest.TestCase):
         finally:
             ledger.pr_state = original
         e = ledger.load(self.file)[eid]
-        self.assertEqual(e["status"], "rejected")
+        self.assertEqual((e["status"], e["cause"]), ("rejected", "owner-rejected"))
         self.assertIn("only saves a disk read", e["notes"][-1])
+        self.assertIn("rejected by the owner", self.call("report"))
 
-    def test_list_shows_unfinished_first(self):
+    def test_report_names_what_to_do(self):
         eid = self.open_entry()
-        out = self.call("list")
-        self.assertTrue(out.startswith("UNFINISHED"))
-        self.assertIn(eid, out.split("CLOSED")[0])
+        self.ship(eid)
+        out = self.call("report")
+        self.assertIn("measure after the change has run", out)
+        self.assertIn("jobs", out.split("UNFINISHED CHANGE")[1].splitlines()[0])
 
 
 if __name__ == "__main__":

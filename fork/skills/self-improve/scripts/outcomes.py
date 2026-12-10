@@ -6,7 +6,8 @@ family, what happened in the window against the window before it:
 
     outcomes.py                       # last 7 days against the 7 before
     outcomes.py --days 3 --family 投递  # one family, shorter window
-    outcomes.py --json                # numbers only, for ledger before/after
+    outcomes.py --json                # numbers only (ledger.py measures through this)
+    outcomes.py --json --since-ms A --until-ms B   # an exact window, against the one before it
     outcomes.py show <session-id> <seq> [--before 15] [--after 15]
 
 Sections: family table (work volume and failures), failed turns, tool-error
@@ -18,11 +19,16 @@ A family is the scheduled task's title for Sessions whose first message came
 from that schedule,
 "subagent: <preset> @ <dir>" for delegated Sessions, and otherwise the Session
 title. Trusted messages are user messages whose rpcId is not marked untrusted.
+Every failure class has a stable id (`e` tool error, `t` failed turn, `r`
+repeated call) that ledger entries name as their target, and every occurrence
+falls in a fixed half by a hash of its position: D to diagnose from, V to check
+a change against cases that did not shape it.
 A seeded Session counts only the records written after its creation.
 """
 import argparse
 import collections
 import glob
+import hashlib
 import json
 import os
 import re
@@ -137,9 +143,20 @@ def ts(ms):
     return datetime.fromtimestamp(ms / 1000).strftime("%m-%d %H:%M") if ms else "?"
 
 
+def sig_id(prefix, *parts):
+    """Stable id of one failure class: `e` tool error, `t` failed turn, `r` repeated call."""
+    return prefix + hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:8]
+
+
+def split(sid, seq):
+    """Fixed half of the evidence an occurrence belongs to: D to diagnose from, V to check a change against."""
+    return "D" if int(hashlib.sha256(("%s@%s" % (sid, seq)).encode()).hexdigest()[:2], 16) % 2 == 0 else "V"
+
+
 class Metrics:
     FIELDS = ("sessions", "turns", "failed", "aborted_restart", "steps", "tool_calls", "tool_errors",
-              "repeat_warnings", "llm_retries", "compactions", "owner_messages")
+              "repeat_warnings", "llm_retries", "compactions", "owner_messages", "scheduled_runs",
+              "scheduled_failed")
 
     def __init__(self):
         self.ids = set()
@@ -154,16 +171,21 @@ class Metrics:
 class Scan:
     """Everything the report needs, gathered in one pass over the logs."""
 
-    def __init__(self, since, prev_since, titles, family_filter):
+    def __init__(self, since, prev_since, titles, family_filter, until=None):
         self.since = since
         self.prev_since = prev_since
+        self.until = until if until is not None else float("inf")
         self.titles = titles
         self.family_filter = family_filter
         self.cur = collections.defaultdict(Metrics)
         self.prev = collections.defaultdict(Metrics)
-        self.failed_turns = []  # (time, family, sid, seq, kind, detail)
-        self.errors = collections.defaultdict(lambda: {"n": 0, "sessions": set(), "families": set(), "ex": None})
-        self.repeats = collections.Counter()  # (family, summary)
+        self.failed_turns = []  # (time, family, sid, seq, kind, detail, signature id)
+        self.errors = collections.defaultdict(
+            lambda: {"n": 0, "sessions": set(), "families": set(), "ex": {}, "id": ""})
+        self.repeats = collections.Counter()  # (family, summary, signature id)
+        # signature id -> family -> [current count, previous count]
+        self.sigs = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, 0]))
+        self.sig_labels = {}
         self.owner = []  # (time, family, sid, seq, before, text)
         self.runs = collections.defaultdict(list)  # family -> [(time, sid, seq, end, steps, final)]
 
@@ -212,6 +234,8 @@ class Scan:
             when = r.get("time") or 0
             seq = r.get("seq")
             data = r.get("data") or {}
+            if when > self.until:
+                break
             if when >= self.since:
                 bucket = self.cur[family]
             elif when >= self.prev_since:
@@ -221,6 +245,11 @@ class Scan:
             if bucket is not None and t not in ("session", "session/title"):
                 bucket.ids.add(sid)
             current = when >= self.since
+
+            def count(sid_, label):
+                self.sig_labels[sid_] = label
+                if bucket is not None:
+                    self.sigs[sid_][family][0 if current else 1] += 1
 
             if t == "tool/call":
                 call_names[data.get("callId")] = data.get("name") or "?"
@@ -241,14 +270,17 @@ class Scan:
                 if msg.get("isError"):
                     if bucket is not None:
                         bucket.c["tool_errors"] += 1
+                    name = call_names.get(msg.get("toolCallId"), "?")
+                    sig = error_signature(text_blocks(msg))
+                    eid = sig_id("e", name, sig)
+                    count(eid, "%s: %s" % (name, sig))
                     if current:
-                        name = call_names.get(msg.get("toolCallId"), "?")
-                        sig = error_signature(text_blocks(msg))
                         e = self.errors[(name, sig)]
+                        e["id"] = eid
                         e["n"] += 1
                         e["sessions"].add(sid)
                         e["families"].add(family)
-                        e["ex"] = "%s@%s" % (sid, seq)
+                        e["ex"][split(sid, seq)] = "%s@%s" % (sid, seq)
             elif t == "turn/start":
                 if bucket is not None:
                     bucket.c["turns"] += 1
@@ -263,24 +295,38 @@ class Scan:
                         bucket.c["failed"] += 1
                     elif kind == "aborted:restart":
                         bucket.c["aborted_restart"] += 1
+                if kind in FAILED_KINDS:
+                    err = reason.get("error") or {}
+                    tid = sig_id("t", kind, str(err.get("code") or ""), error_signature(err.get("message") or "")[:80])
+                    count(tid, "turn %s %s" % (kind, one_line(str(err.get("code") or ""), 40)))
                 if current and kind != "completed":
                     err = reason.get("error") or {}
                     detail = one_line("%s %s" % (err.get("code") or "", err.get("message") or ""), 140) or one_line(last_text, 140)
-                    self.failed_turns.append((when, family, sid, seq, kind, detail))
+                    tid = sig_id("t", kind, str(err.get("code") or ""), error_signature(err.get("message") or "")[:80])
+                    self.failed_turns.append((when, family, sid, seq, kind, detail, tid))
                 if run is not None:
-                    self.runs[family].append((run[0], sid, run[1], kind, run[2], run[3]))
+                    if bucket is not None:
+                        bucket.c["scheduled_runs"] += 1
+                        if kind in FAILED_KINDS:
+                            bucket.c["scheduled_failed"] += 1
+                    if current:
+                        self.runs[family].append((run[0], sid, run[1], kind, run[2], run[3]))
                     run = None
             elif t == "user/message":
                 src = data.get("source") or {}
                 kind = src.get("kind")
                 txt = text_blocks(data)
-                if kind == "schedule" and current:
+                if kind == "schedule" and bucket is not None:
                     run = [when, seq, 0, ""]
                 elif kind == "repeat-tool-reminder":
                     if bucket is not None:
                         bucket.c["repeat_warnings"] += 1
+                    summary = src.get("summary") or "?"
+                    tool = re.sub(r"\s*×\s*\d+\s*$", "", summary)
+                    rid = sig_id("r", tool)
+                    count(rid, "repeated call: %s" % tool)
                     if current:
-                        self.repeats[(family, src.get("summary") or "?")] += 1
+                        self.repeats[(family, summary, rid)] += 1
                 elif kind == "user" and not str(src.get("rpcId") or "").startswith("untrusted:") and not txt.startswith("[SCHEDULE"):
                     if bucket is not None:
                         bucket.c["owner_messages"] += 1
@@ -317,25 +363,28 @@ def report(s, args):
             delta(c["repeat_warnings"], p["repeat_warnings"]), delta(c["llm_retries"], p["llm_retries"]),
             delta(c["owner_messages"], p["owner_messages"])))
     print("  failed = turns that ended in error, were stopped by the owner, or were interrupted; restarts are listed apart.")
+    print("  [id] is a failure class's stable id for the ledger; D@/V@ are its diagnose and verify examples.")
 
     print()
     failed = [x for x in s.failed_turns if x[4] in FAILED_KINDS]
     print("FAILED TURNS — %d (newest first; restarts omitted)" % len(failed))
-    for when, fam, sid, seq, kind, detail in sorted(failed, reverse=True)[: args.top]:
-        print("  %s  %-14s %-30s %s@%s  %s" % (ts(when), kind, one_line(fam, 30), sid, seq, detail))
+    for when, fam, sid, seq, kind, detail, tid in sorted(failed, reverse=True)[: args.top]:
+        print("  %s  [%s] %-14s %-28s %s %s@%s  %s" % (
+            ts(when), tid, kind, one_line(fam, 28), split(sid, seq), sid, seq, detail))
 
     print()
     errs = sorted(s.errors.items(), key=lambda kv: -(kv[1]["n"] * len(kv[1]["sessions"])))
     print("TOOL-ERROR CLUSTERS — %d clusters (count × sessions first)" % len(errs))
     for (name, sig), e in errs[: args.top]:
-        print("  %4d× in %3d sessions  %-24s %s" % (e["n"], len(e["sessions"]), one_line(name, 24), sig))
-        print("        families: %s  e.g. %s" % (one_line(", ".join(sorted(e["families"])), 90), e["ex"]))
+        print("  [%s] %4d× in %3d sessions  %-24s %s" % (e["id"], e["n"], len(e["sessions"]), one_line(name, 24), sig))
+        ex = "  ".join("%s@ %s" % (k, v) for k, v in sorted(e["ex"].items()))
+        print("        families: %s  %s" % (one_line(", ".join(sorted(e["families"])), 80), ex))
 
     if s.repeats:
         print()
         print("REPEATED-CALL WARNINGS (the loop guard saw the same call again)")
-        for (fam, summary), n in s.repeats.most_common(args.top):
-            print("  %4d× %-36s %s" % (n, one_line(fam, 36), summary))
+        for (fam, summary, rid), n in s.repeats.most_common(args.top):
+            print("  [%s] %4d× %-36s %s" % (rid, n, one_line(fam, 36), summary))
 
     print()
     owner = sorted(s.owner, key=lambda o: (0 if CORRECTION_RE.search(o[5]) else 1, -o[0]))
@@ -360,10 +409,16 @@ def report(s, args):
 def as_json(s):
     fams = set(s.cur) | set(s.prev)
     return {
-        "since": s.since,
+        "window": {"previous_since": s.prev_since, "since": s.since,
+                   "until": None if s.until == float("inf") else s.until},
         "families": {f: {"current": s.cur[f].as_dict(), "previous": s.prev[f].as_dict()} for f in sorted(fams)},
+        "signatures": {
+            sid_: {"label": s.sig_labels.get(sid_, ""),
+                   "families": {f: {"current": c[0], "previous": c[1]} for f, c in sorted(by_fam.items())}}
+            for sid_, by_fam in sorted(s.sigs.items())
+        },
         "tool_error_clusters": [
-            {"tool": name, "error": sig, "count": e["n"], "sessions": len(e["sessions"])}
+            {"id": e["id"], "tool": name, "error": sig, "count": e["n"], "sessions": len(e["sessions"])}
             for (name, sig), e in sorted(s.errors.items(), key=lambda kv: -kv[1]["n"])
         ],
     }
@@ -422,15 +477,20 @@ def main(argv=None):
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", type=float, default=None, help=argparse.SUPPRESS)
+    ap.add_argument("--since-ms", type=float, default=None,
+                    help="window start (epoch ms); with --until-ms it replaces --days, and the previous window has the same length")
+    ap.add_argument("--until-ms", type=float, default=None, help="window end (epoch ms)")
     args = ap.parse_args(argv)
     if args.cmd == "show":
         show(args)
         return
     now = args.now if args.now is not None else time.time() * 1000
-    since = now - args.days * 86400 * 1000
-    prev_since = since - args.days * 86400 * 1000
+    until = args.until_ms if args.until_ms is not None else now
+    since = args.since_ms if args.since_ms is not None else until - args.days * 86400 * 1000
+    prev_since = since - (until - since)
     t0 = time.time()
-    s = Scan(since, prev_since, schedule_titles(args.schedules), args.family)
+    s = Scan(since, prev_since, schedule_titles(args.schedules), args.family,
+             until=args.until_ms)
     logs = find_logs(args.root, prev_since)
     for p in logs:
         s.scan(p)

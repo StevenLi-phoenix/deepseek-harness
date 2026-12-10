@@ -1,0 +1,7 @@
+# Owner approval of the content of fork/skills/self-improve/: the self-improvement loop's rules and measurement scripts.
+# Fork CI runs `node fork/ci/self-improve-lock.mjs check`, which passes only when this file holds a DSH-OWNER-MESSAGE
+# envelope that packages/fork/owner-signature verifies as `owner` and whose body has the line
+# `self-improve-lock <digest>` for the directory's current content (`node fork/ci/self-improve-lock.mjs digest`).
+# Any change to the directory changes the digest and needs a new owner signature; an agent cannot make one.
+# Put the whole envelope, from its BEGIN DSH OWNER MESSAGE line through its END SSH SIGNATURE line, below these lines.
+# Text outside envelopes is ignored.

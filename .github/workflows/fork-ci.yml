@@ -437,7 +437,8 @@ jobs:
         run: pnpm run check:ci:build
 
       # The fork's own script checks: the public repository names no owner, and the deploy scripts, the upstream
-      # sync's finish step and the courses collector keep their offline regression checks green between deploys.
+      # sync's finish step and the courses collector keep their offline regression checks green between deploys, and the
+      # content of fork/skills/self-improve/ carries the owner's signature (fork/skills/self-improve/LOCK).
       - name: Run the fork's script checks
         if: ${{ !cancelled() }}
         run: |
@@ -456,3 +457,10 @@ jobs:
           fork/courses-collector/run-bs-tests.sh
           node fork/ci/changelog.mjs self-test
           node fork/ci/changelog.mjs check
+          node fork/ci/self-improve-lock.mjs self-test
+          node fork/ci/self-improve-lock.mjs check
+
+      # The self-improvement loop's measurement scripts keep their offline tests green.
+      - name: Run the self-improvement scripts' tests
+        if: ${{ !cancelled() }}
+        run: python3 -m unittest discover -s fork/skills/self-improve/scripts -p 'test_*.py'
