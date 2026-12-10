@@ -126,7 +126,7 @@ describe('fork bundle layers', () => {
     }
   })
 
-  it('keeps apply_patch off for PTC and unattended without replacing the PTC tool roster', () => {
+  it('keeps apply_patch off and the clock in New York for PTC and unattended without replacing the PTC tool roster', () => {
     const event = entries('fork/bundles/event/cordis.patch.yml')
     const unattended = event.flatMap(row => row.insert ?? []).find(row => row.id === 'preset-unattended')
     expect(unattended?.config?.plugins?.find(row => row.id === 'tool-fs')?.config).toMatchObject({ applyPatch: false })
@@ -135,10 +135,13 @@ describe('fork bundle layers', () => {
     expect(ptc?.config?.plugins).toBeDefined()
     expect(override?.config).toEqual({
       ...ptc?.config,
-      plugins: ptc?.config?.plugins?.map(row => row.id === 'tool-fs'
-        ? { ...row, config: { ...row.config, applyPatch: false } }
-        : row),
+      plugins: ptc?.config?.plugins?.map((row) => {
+        if (row.id === 'tool-fs') return { ...row, config: { ...row.config, applyPatch: false } }
+        if (row.id === 'time-context') return { ...row, config: { ...row.config, timeZone: 'America/New_York' } }
+        return row
+      }),
     })
+    expect(unattended?.config?.plugins?.find(row => row.id === 'time-context')?.config).toEqual({ timeZone: 'America/New_York' })
   })
 
   it('ships a translated README pair for every bundle', () => {
