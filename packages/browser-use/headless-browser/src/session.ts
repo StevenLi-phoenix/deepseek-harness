@@ -66,6 +66,7 @@ import { chordName, keyRole, typedText, type KeyChord } from './keys.ts'
 import { dropAt } from './drop.ts'
 import { LeaveRefusedError, wouldPromptOnLeave } from './leave.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
+import { RendererWatchdog, type RendererWatchdogDeps } from './renderer-watchdog.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
@@ -160,6 +161,8 @@ export interface SessionDeps {
   readonly onExit?: (run: () => void) => () => void
   /** Kill one browser pid; a synchronous `SIGKILL` by default. */
   readonly kill?: (pid: number) => boolean
+  /** How the renderer watchdog lists, kills, and times renderers; `ps`, `SIGKILL`, and `Date.now` by default. */
+  readonly renderers?: RendererWatchdogDeps
   /** Plugin-owned metadata journal; direct callers can construct an ephemeral browser. */
   readonly tabStore?: TabStore
   /** How long a job-apply Session must make no browser call before another may take over its tabs. */
@@ -930,6 +933,8 @@ export class HeadlessBrowserSession {
   #evictedTabs = 0
   #sessionId: string | undefined
   #browserPid: number | undefined
+  /** Kills a renderer that runs a full core for minutes; runs while a context is up. */
+  #watchdog: RendererWatchdog | undefined
   #detachExit: (() => void) | undefined
   #tabs: BrowserTabs<Page> | undefined
   /** Stops watching for pages once the context is gone. */
@@ -3964,6 +3969,7 @@ export class HeadlessBrowserSession {
     const pid = this.#browserPid
     this.#context = undefined
     this.#browserPid = undefined
+    this.#stopWatchdog()
     this.#stopStealth?.()
     this.#stopStealth = undefined
     this.#tabs?.dispose()
@@ -4035,6 +4041,7 @@ export class HeadlessBrowserSession {
     this.#context = undefined
     this.#launching = undefined
     this.#browserPid = undefined
+    this.#stopWatchdog()
     this.#stopStealth?.()
     this.#stopStealth = undefined
     this.#tabs?.dispose()
@@ -4085,6 +4092,9 @@ export class HeadlessBrowserSession {
     this.#sessionId = randomUUID()
     this.#browserPid = await this.#findBrowserPid()
     this.#installExitHook()
+    this.#watchdog?.stop()
+    this.#watchdog = new RendererWatchdog({ profileDir: this.#config.profileDir, log: this.#log }, this.#deps.renderers)
+    this.#watchdog.start()
     if (this.#browserPid !== undefined) {
       await writeBrowserOwner(this.#config.profileDir, {
         pid: this.#browserPid,
@@ -4096,6 +4106,7 @@ export class HeadlessBrowserSession {
     }
     context.on('close', () => {
       if (this.#context !== context) return
+      this.#stopWatchdog()
       this.#stopStealth?.()
       this.#stopStealth = undefined
       this.#context = undefined
@@ -4221,6 +4232,12 @@ export class HeadlessBrowserSession {
       this.#log.warn('headless-browser: finding the chromium pid failed: %s', firstLine(error))
       return undefined
     }
+  }
+
+  /** Stop the renderer watchdog of the context that is going away. */
+  #stopWatchdog(): void {
+    this.#watchdog?.stop()
+    this.#watchdog = undefined
   }
 
   /**
