@@ -264,9 +264,9 @@ export async function loginWithQr(options: LoginOptions): Promise<LoginResult> {
         qr = await root.getBotQrcode(signal)
         poller = root
         scanned = false
-        progress(status.status === 'expired'
-          ? lostScan ? '扫码后没在二维码过期前确认，已刷新：扫新码，扫完马上在手机上确认。' : '二维码已过期，已刷新。'
-          : '验证数字错误次数过多，已换新二维码。')
+        if (status.status === 'verify_code_blocked') progress('验证数字错误次数过多，已换新二维码。')
+        else if (lostScan) progress('扫码后没在二维码过期前确认，已刷新：扫新码，扫完马上在手机上确认。')
+        else progress('二维码已过期，已刷新。')
         options.showQrCode(qr.url, attempt)
         break
       }

@@ -200,6 +200,11 @@ function CodeForm({ login, busy, submit, t }: CodeFormProps): ReactNode {
   )
 }
 
+/** A fresh code while the login waits for a scan, so a screenshot sent to someone far away gets a code's whole life. */
+function RenewButton({ busy, startLogin, t }: { busy: boolean; startLogin: () => void; t: Translate }): ReactNode {
+  return <button type="button" className={css.secondary} disabled={busy} onClick={startLogin}>{busy ? t('bind.starting') : t('qr.renew')}</button>
+}
+
 /** The inline panel's props; `now` dates the code on screen. */
 interface LoginPanelProps {
   login: LoginSnapshot
@@ -256,9 +261,7 @@ function LoginPanel({ login, busy, actions, now, t }: LoginPanelProps): ReactNod
         {link === null ? null : <a className={css.link} href={link} target="_blank" rel="noreferrer noopener">{t('qr.link')}</a>}
         {phase === 'needs-code' ? <CodeForm login={login} busy={busy.code} submit={actions.submitCode} t={t} /> : null}
         <div className={css.actions}>
-          {phase === 'waiting'
-            ? <button type="button" className={css.secondary} disabled={busy.login} onClick={actions.startLogin}>{busy.login ? t('bind.starting') : t('qr.renew')}</button>
-            : null}
+          {phase === 'waiting' ? <RenewButton busy={busy.login} startLogin={actions.startLogin} t={t} /> : null}
           <button type="button" className={css.secondary} onClick={actions.cancelLogin}>{t('bind.cancel')}</button>
         </div>
       </div>
@@ -284,6 +287,10 @@ interface BindCardProps {
 
 function BindCard({ view, login, busy, actions, now, t }: BindCardProps): ReactNode {
   const bound = view.binding.state !== 'unbound'
+  let startLabel: string
+  if (busy.login) startLabel = t('bind.starting')
+  else if (bound) startLabel = t('bind.restart')
+  else startLabel = t('bind.start')
   return (
     <Card css={css} title={bound ? t('bind.rebind') : t('bind.title')}>
       <span className={css.hint}>{bound ? t('bind.rebindHint') : t('bind.hint')}</span>
@@ -291,7 +298,7 @@ function BindCard({ view, login, busy, actions, now, t }: BindCardProps): ReactN
         ? (
           <div className={css.actions}>
             <button type="button" className={css.primary} disabled={busy.login} onClick={actions.startLogin}>
-              {busy.login ? t('bind.starting') : bound ? t('bind.restart') : t('bind.start')}
+              {startLabel}
             </button>
           </div>
         )
