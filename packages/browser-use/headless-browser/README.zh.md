@@ -127,7 +127,7 @@ Playwright 还会在每个页面、子框架和 worker 上发 CDP 命令 `Runtim
 
 ### 验证码
 
-点击、拖拽、截图和元素读取会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。Turnstile 画在封闭的 shadow root 里，所以元素树本身从不列出它；Workable 会在点击 Submit 几秒后显示它的验证，在它的方框内点一下即可作答。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载里截图返回一个标识（`job-snapshot:<uuid>.png`），`read_image` 带不带 `.png` 后缀都能打开；每个会话各自保留最新的 16 张，一个 worker 的截图不会挤掉另一个的。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。
+点击、拖拽、截图和元素读取会在 `captcha` 下报告页面上的 hCaptcha、reCAPTCHA 或 Cloudflare Turnstile，依据是各服务自己绘制的框架：`showing` 带上要作答部分在视口中的方框（`[x0, y0, x1, y1]`，与截图 region 取的角点相同）以及自某次调用首次看到它起的秒数；页面拿到该服务的令牌后为 `passed`；曾经显示、却在没有令牌时消失的为 `closed`。从未显示过的隐形组件不报告，因为 iCIMS 在每个登录页上都放着一个。Turnstile 画在封闭的 shadow root 里，所以元素树本身从不列出它；Workable 会在点击 Submit 几秒后显示它的验证，在它的方框内点一下即可作答。`closed` 是页面无法自行恢复的情况：hCaptcha 会在挑战约 120 秒无人作答后关闭它，iCIMS 随后让 Next 一直保持禁用并转圈，所以必须重新打开页面。`headless_browser_drag` 可以伸进挑战框架拖动图块。`jobApply` 挂载里截图返回一个标识（`job-snapshot:<uuid>.png`），`read_image` 带不带 `.png` 后缀都能打开；每个会话各自保留最新的 16 张，一个 worker 的截图不会挤掉另一个的。`jobApply` 挂载还提供 `headless_browser_drag`，以及只运行本作用域工具的 `headless_browser_batch`，一次调用就能点完一轮的图块和 Verify；每一步都保留各自的所有者、标签页和参数检查。它也提供不带 `allowOrigin` 的 `headless_browser_key` 和 `headless_browser_hover`：在弹出层上按 Escape、在展开的列表里按 ArrowDown 和 Enter、按 Tab 到下一个字段、悬停打开菜单，守卫照常逐一判断。
 
 ### 接管页
 
