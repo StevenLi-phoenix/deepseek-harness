@@ -147,13 +147,15 @@ export function parseSignature(armored: string): ParsedSignature {
  * Check a parsed signature over a message.
  * @param parsed - the signature from {@link parseSignature}.
  * @param message - the signed bytes.
- * @param namespace - the namespace the verifier requires.
- * @throws {SshSigError} when the namespace differs or the ed25519 signature does not verify.
+ * @param namespaces - the namespaces the verifier accepts; the signature must carry one of them.
+ * @throws {SshSigError} when the signature's namespace is not accepted or the ed25519 signature does not verify.
  */
-export function verifySignature(parsed: ParsedSignature, message: Buffer, namespace: string): void {
-  if (parsed.namespace !== namespace) throw new SshSigError('namespace', `the signature is for namespace ${JSON.stringify(parsed.namespace.slice(0, 60))}, not ${JSON.stringify(namespace)}`)
+export function verifySignature(parsed: ParsedSignature, message: Buffer, namespaces: ReadonlySet<string>): void {
+  if (!namespaces.has(parsed.namespace)) {
+    throw new SshSigError('namespace', `the signature is for namespace ${JSON.stringify(parsed.namespace.slice(0, 60))}, not one of ${JSON.stringify([...namespaces])}`)
+  }
   const digest = createHash(parsed.hash).update(message).digest()
-  const data = Buffer.concat([MAGIC, wireString(namespace), wireString(''), wireString(parsed.hash), wireString(digest)])
+  const data = Buffer.concat([MAGIC, wireString(parsed.namespace), wireString(''), wireString(parsed.hash), wireString(digest)])
   const publicKey = createPublicKey({ key: Buffer.concat([SPKI_PREFIX, parsed.key.raw]), format: 'der', type: 'spki' })
   if (!verify(null, data, publicKey, parsed.signature)) throw new SshSigError('bad-signature', 'the ed25519 signature does not match the signed bytes')
 }

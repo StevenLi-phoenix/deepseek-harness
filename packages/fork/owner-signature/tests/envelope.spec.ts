@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { scanEnvelopes, signatureDigests } from '../src/envelope.ts'
 import { declarationEn, declarationZh } from '../src/terms.ts'
-import { OPTIONS, fixture } from './support.ts'
+import { NAMESPACE, OPTIONS, fixture } from './support.ts'
 
 const BODY = '把 deploy 推迟到明天。\n第二行 with "quotes" and 汉字。'
 const verdictOf = (name: string) => {
@@ -114,25 +114,53 @@ describe('finding envelopes in text', () => {
     const text = `${prefix}${first}\nand then\n${second}trailing`
     const verdicts = scanEnvelopes(text, OPTIONS)
     expect(verdicts.map(verdict => verdict.class)).toEqual(['owner', 'agent-declared'])
-    expect(verdicts.map(verdict => verdict.offset)).toEqual([prefix.length, text.indexOf('-----BEGIN DSH OWNER MESSAGE-----', prefix.length + 10)])
+    expect(verdicts.map(verdict => verdict.offset)).toEqual([prefix.length, text.indexOf('-----BEGIN OWNER MESSAGE-----', prefix.length + 10)])
   })
 
   it('reports an envelope cut short and keeps scanning after it', () => {
-    const noEnd = '-----BEGIN DSH OWNER MESSAGE-----\nDSH-OWNER-MESSAGE v1\nsigner: owner\n'
-    const trailing = '-----BEGIN DSH OWNER MESSAGE----- extra\nx'
+    const noEnd = '-----BEGIN OWNER MESSAGE-----\nOWNER-MESSAGE v1\nsigner: owner\n'
+    const trailing = '-----BEGIN OWNER MESSAGE----- extra\nx'
     const noSignature = fixture('owner.txt').split('-----BEGIN SSH SIGNATURE-----')[0]!
     const noSignatureEnd = fixture('owner.txt').replace('-----END SSH SIGNATURE-----', '')
     const verdicts = scanEnvelopes(`${trailing}\n${noSignature}\n${fixture('owner.txt')}`, OPTIONS)
     expect(verdicts.map(verdict => [verdict.class, verdict.reason])).toEqual([['invalid', 'malformed'], ['invalid', 'malformed'], ['owner', undefined]])
     expect(verdicts[0]!.detail).toContain('follows the BEGIN line')
     expect(verdicts[1]!.detail).toContain('no SSH SIGNATURE block')
-    expect(scanEnvelopes(noEnd, OPTIONS)[0]!.detail).toContain('no END DSH OWNER MESSAGE line')
+    expect(scanEnvelopes(noEnd, OPTIONS)[0]!.detail).toContain('no -----END OWNER MESSAGE----- line')
     expect(scanEnvelopes(noSignatureEnd, OPTIONS)[0]!.detail).toContain('no SSH SIGNATURE block')
   })
 
   it('reads a repeated envelope once per copy', () => {
     const quoted = fixture('owner.txt')
     expect(scanEnvelopes(`${quoted}${quoted}`, OPTIONS)).toHaveLength(2)
+  })
+})
+
+describe('envelopes signed before the rename', () => {
+  it('reads DSH OWNER MESSAGE armor, the DSH-OWNER-MESSAGE v1 line and the old namespace like a current envelope', () => {
+    expect(verdictOf('legacy.txt')).toEqual({
+      class: 'owner', signer: 'owner', time: '2026-12-08T04:00:03Z', channel: 'claude-code session test-1', body: BODY, offset: 0,
+    })
+  })
+
+  it('stops verifying them once the old namespace is no longer accepted', () => {
+    const options = { ...OPTIONS, namespaces: new Set([NAMESPACE]) }
+    expect(scanEnvelopes(fixture('legacy.txt'), options)[0]).toMatchObject({ class: 'invalid', reason: 'namespace', body: '' })
+    expect(scanEnvelopes(fixture('owner.txt'), options)[0]).toMatchObject({ class: 'owner' })
+  })
+
+  it('finds both forms in text order, whichever comes first', () => {
+    for (const [first, second] of [['legacy.txt', 'owner.txt'], ['owner.txt', 'legacy.txt']] as const) {
+      const text = `${fixture(first)}between\n${fixture(second)}`
+      const verdicts = scanEnvelopes(text, OPTIONS)
+      expect(verdicts.map(verdict => verdict.class)).toEqual(['owner', 'owner'])
+      expect(verdicts.map(verdict => verdict.offset)).toEqual([0, fixture(first).length + 'between\n'.length])
+    }
+  })
+
+  it('ends an envelope only at the END line of its own form', () => {
+    const crossed = fixture('legacy.txt').replace('-----END DSH OWNER MESSAGE-----', '-----END OWNER MESSAGE-----')
+    expect(scanEnvelopes(crossed, OPTIONS)[0]).toMatchObject({ class: 'invalid', reason: 'malformed', detail: 'no -----END DSH OWNER MESSAGE----- line' })
   })
 })
 
