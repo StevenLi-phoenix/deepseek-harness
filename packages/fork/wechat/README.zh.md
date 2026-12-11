@@ -33,7 +33,7 @@ kind: "package-reference"
 
 ### 最小配置
 
-先绑定 bot。常规做法是在 Web UI 的 **设置 → 微信** 里点「扫码绑定」，用手机微信扫二维码；微信要求输入数字时，把它填进页面给出的输入框。页面会写好账号文件，运行中的服务立刻读到。同一页还显示 bot 是否已绑定（id 做了遮挡）、长连接是否健康（最近一次错误一直显示到同类调用再次成功：收消息成功会清掉收消息的错误，发消息成功会清掉发消息的错误）、你和 bot 各自最后一次说话的时间、回复窗口还剩几条、发件箱里排着几条，也可以解绑。没有浏览器时，以服务运行的用户身份、从已安装的构建里运行登录命令，在终端扫二维码；微信显示数字时把它输进终端：
+先绑定 bot。常规做法是在 Web UI 的 **设置 → 微信** 里点「扫码绑定」，用手机微信扫二维码；微信要求输入数字时，把它填进页面给出的输入框。iLink 在每张码出现约两分钟后让它失效，扫没扫过都一样，所以扫完要马上在微信里确认：页面显示当前这张码已经显示了多久，等扫码时可以换一张新码，过期的码自动换新、最多三张，扫过的码在确认前失效时页面会说明（这时什么都没绑定，但微信里已经出现了 bot 的对话）。页面会写好账号文件，运行中的服务立刻读到。同一页还显示 bot 是否已绑定（id 做了遮挡）、长连接是否健康（最近一次错误一直显示到同类调用再次成功：收消息成功会清掉收消息的错误，发消息成功会清掉发消息的错误）、你和 bot 各自最后一次说话的时间、回复窗口还剩几条、发件箱里排着几条，也可以解绑。没有浏览器时，以服务运行的用户身份、从已安装的构建里运行登录命令，在终端扫二维码；微信显示数字时把它输进终端：
 
 ```sh
 sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node /Users/Shared/dsh/current/fork/deploy/wechat-login.mjs
@@ -130,7 +130,7 @@ sudo -u dsh-runtime env DSH_HOME=/Users/dsh-runtime/.dsh /opt/homebrew/bin/node 
 | [`src/errors.ts`](src/errors.ts) | bot token 的遮挡 |
 | [`src/api.ts`](src/api.ts) | 最小的 iLink 客户端，每个请求有独立时限；错误信息从不包含 token |
 | [`src/login.ts`](src/login.ts) | 二维码登录状态机、终端登录命令、`saveLogin()`（两种登录共同写入的账号文件）、账号文件 |
-| [`src/login-session.ts`](src/login-session.ts) | 设置页驱动的那一个二维码登录：`waiting`、`scanned`、`needs-code`、`expired`、`done`、`failed`；转交验证数字；经 `saveLogin()` 写账号，并通知通道重读 |
+| [`src/login-session.ts`](src/login-session.ts) | 设置页驱动的那一个二维码登录：`waiting`、`scanned`、`needs-code`、`expired`、`done`、`failed`；每张码的生成时间，以及扫过的码是否在确认前失效（`scanExpired`），日志记下每张码显示了几秒；转交验证数字；经 `saveLogin()` 写账号，并通知通道重读 |
 | [`src/view.ts`](src/view.ts) | 设置路由的线上类型和常量；`./view` 子路径，设置页从这里导入 |
 | [`src/settings.ts`](src/settings.ts) | 路由 `/api/wechat`：视图（绑定、通道健康、回复窗口、发件箱），经 schema 校验的 `login.start`、`login.poll`、`login.code`、`login.cancel`、`unbind`，每个都记录结果和耗时 |
 | [`src/split.ts`](src/split.ts) | 按字节和码点上限裁剪文本、按 Markdown 结构拆分消息，以及答案引用的图片 |

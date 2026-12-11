@@ -33,7 +33,7 @@ Choose it when someone who is not the owner, usually a parent, should talk to an
 
 ### Minimal configuration
 
-Bind a bot in **Settings → 家人微信** in the Web UI: choose "扫码绑定" and have the family member scan the code with WeChat on their own phone. If they are not with you, send them a screenshot of the code or the link under it to open in WeChat; when WeChat shows them a number, ask them for it and type it into the field the page offers. The page writes `<DSH_HOME>/wechat-guest/account.json` (mode 600), the running channel reads it at once, and the page then shows the binding with its ids masked, the long-poll's health, when they and the assistant last wrote, the reply window, and the outbox. "解绑" moves the file to `account.json.bak.<timestamp>` beside it and the channel goes idle.
+Bind a bot in **Settings → 家人微信** in the Web UI: choose "扫码绑定" and have the family member scan the code with WeChat on their own phone. If they are not with you, send them a screenshot of the code or the link under it to open in WeChat. A code ends about two minutes after it appears, even once scanned, so send a fresh one ("换一张新码" gives one) and have them confirm right after scanning; when a scanned code expired first, nothing is bound although WeChat already shows them the ClawBot chat, and the page says so; when WeChat shows them a number, ask them for it and type it into the field the page offers. The page writes `<DSH_HOME>/wechat-guest/account.json` (mode 600), the running channel reads it at once, and the page then shows the binding with its ids masked, the long-poll's health, when they and the assistant last wrote, the reply window, and the outbox. "解绑" moves the file to `account.json.bak.<timestamp>` beside it and the channel goes idle.
 
 ```yaml
 - insert:
@@ -142,7 +142,7 @@ Messages are appended to one Session, so each turn reuses the cached prefix of t
 
 This Dev Note is non-authoritative working context: undecided directions and notes for maintainers. Shipped behavior and accepted rationale live in the sections above, the package code, and the linked Agent Notes.
 
-- Whether a family member can bind by long-pressing a screenshot of the code, rather than scanning it with the camera, has not been tried; the link under the code is the other way.
+- A family member far from the owner's screen has had a scan registered, presumably from a screenshot sent over WeChat; whether a long-pressed screenshot always works is untested, and the two minutes a code lasts leave little time for sending it and confirming.
 - A tool that tells the owner when the family member asks for it, or when the assistant sees an emergency, is undecided.
 
 </details>

@@ -116,6 +116,8 @@ export interface LoginQr {
   readonly url: string
   /** 1 for the first code, up one per refresh. */
   readonly attempt: number
+  /** Epoch milliseconds the Host received this code; iLink ends a code about two minutes later, scanned or not. */
+  readonly issuedAt: number
   /** Modules per side. */
   readonly size: number
   /** One string per row, `'1'` for a dark module and `'0'` for a light one. */
@@ -131,6 +133,8 @@ export interface LoginSnapshot {
   readonly qr: LoginQr | null
   /** The last number entered did not match, so WeChat asks again. */
   readonly codeRetry: boolean
+  /** A code of this login was scanned but expired before the scan was confirmed, so nothing was bound; cleared by a later scan. */
+  readonly scanExpired: boolean
   /** Why the login failed, for `failed`. */
   readonly failure: LoginFailureView | null
 }
