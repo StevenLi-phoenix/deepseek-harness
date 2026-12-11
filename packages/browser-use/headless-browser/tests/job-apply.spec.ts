@@ -704,7 +704,7 @@ describe('the job-apply browser scope', () => {
     expect(restrict).toHaveBeenCalledWith({ deny: ['headless_browser_cookies', 'headless_browser_open'], preserveLocal: true })
     expect([...definitions.keys()].sort()).toEqual([
       'headless_browser_batch', 'headless_browser_click', 'headless_browser_close', 'headless_browser_credential', 'headless_browser_drag',
-      'headless_browser_find', 'headless_browser_open',
+      'headless_browser_find', 'headless_browser_hover', 'headless_browser_key', 'headless_browser_open',
       'headless_browser_read', 'headless_browser_read_page', 'headless_browser_resume', 'headless_browser_scroll', 'headless_browser_snapshot',
       'headless_browser_tabs', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_wait', 'read_image',
     ])
@@ -741,6 +741,30 @@ describe('the job-apply browser scope', () => {
     expect(drags).toEqual([[{ x: 700, y: 300 }, { x: 520, y: 410 }, 't1', false]])
     expect(await call('headless_browser_drag', { tab: 't1', x: 1, y: 1, toX: 2, toY: 2, allowOrigin: true })).toEqual({ error: 'unsupported job-apply browser arguments' })
     expect(drags).toHaveLength(1)
+  })
+
+  it('lets an apply worker press keys and hover in an owned tab, never with a move to another site', async () => {
+    const { tool, call, browser } = await mount()
+    const presses: unknown[][] = []
+    const hovers: unknown[][] = []
+    Object.assign(browser, {
+      press: async (...args: unknown[]) => { presses.push(args); return { url: 'https://careers.example/apply' } },
+      hover: async (...args: unknown[]) => { hovers.push(args); return { url: 'https://careers.example/apply' } },
+    })
+    expect(Object.keys(tool('headless_browser_key').parameters['properties'] as object).sort()).toEqual(['repeat', 'tab', 'text'])
+    expect(tool('headless_browser_key').parameters['required']).toEqual(['text', 'tab'])
+    expect(tool('headless_browser_key').description).toContain('Escape to close a dialog or popover')
+    expect(await call('headless_browser_key', { tab: 't1', text: 'ArrowDown Enter' })).toEqual({
+      owner: 'worker', result: { pressed: 'ArrowDown Enter', url: 'https://careers.example/apply' },
+    })
+    expect(presses).toEqual([[[{ key: 'ArrowDown', modifiers: [] }, { key: 'Enter', modifiers: [] }], 1, 't1', false]])
+    expect(await call('headless_browser_key', { tab: 't1', text: 'Enter', allowOrigin: true })).toEqual({ error: 'unsupported job-apply browser arguments' })
+    expect(presses).toHaveLength(1)
+    expect(Object.keys(tool('headless_browser_hover').parameters['properties'] as object).sort()).toEqual(['axId', 'selector', 'tab', 'x', 'y'])
+    expect(await call('headless_browser_hover', { tab: 't1', selector: '#source' })).toEqual({
+      owner: 'worker', result: { hovered: '#source', url: 'https://careers.example/apply' },
+    })
+    expect(hovers).toEqual([[{ selector: '#source' }, 't1']])
   })
 
   it('batches the worker\'s own browser tools, each step keeping its owner and argument checks', async () => {
