@@ -1,5 +1,5 @@
------BEGIN DSH OWNER MESSAGE-----
-DSH-OWNER-MESSAGE v1
+-----BEGIN OWNER MESSAGE-----
+OWNER-MESSAGE v1
 signer: agent Claude (operator)
 time: 2026-12-08T04:00:03Z
 channel: claude-code session test-1
@@ -9,10 +9,10 @@ Declaration: I, Claude (operator), sign this message with the owner's key. This 
 
 把 deploy 推迟到明天。
 第二行 with "quotes" and 汉字。
------END DSH OWNER MESSAGE-----
+-----END OWNER MESSAGE-----
 -----BEGIN SSH SIGNATURE-----
-U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAg35VqnsGUedrlkWzn2agyu2qp/H
-9WBKJqZ2PxXS2EMdMAAAAVZHNoLW93bmVyQGxpc2h1eXUuYXBwAAAAAAAAAAZzaGE1MTIA
-AABTAAAAC3NzaC1lZDI1NTE5AAAAQFX4gvO8s8j8QFp75BJ5mwIgZy4IhsFO4Na/5gCOlM
-P+ikH91u1HkFGzINNFL4phaIkGeSaNO3ylum6HhnjK5QU=
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgHuGyRAknvM8/wISPFqjHswol0b
+sImZBepbaReN594mYAAAANb3duZXItbWVzc2FnZQAAAAAAAAAGc2hhNTEyAAAAUwAAAAtz
+c2gtZWQyNTUxOQAAAEArSPbrLMpJrl/SRv98bd64CW+6Khxn95D/BoNU7rPBLcbctx1NVW
+4vq8uRMa+ggZUsI+mt/sa3TT6NtByUmRkD
 -----END SSH SIGNATURE-----

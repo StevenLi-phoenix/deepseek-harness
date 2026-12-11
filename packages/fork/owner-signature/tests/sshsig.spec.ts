@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SshSigError, parsePublicKey, parseSignature, verifySignature } from '../src/sshsig.ts'
-import { NAMESPACE, OWNER_KEY, fixture } from './support.ts'
+import { LEGACY_NAMESPACE, NAMESPACE, OWNER_KEY, fixture } from './support.ts'
 
 const str = (value: Buffer | string): Buffer => {
   const data = typeof value === 'string' ? Buffer.from(value) : value
@@ -58,7 +58,7 @@ function failure(run: () => unknown): SshSigError {
 const signatureOf = (name: string): string => fixture(name).slice(fixture(name).indexOf('-----BEGIN SSH SIGNATURE-----')).trim()
 const signedOf = (name: string): Buffer => {
   const text = fixture(name)
-  return Buffer.from(text.slice(text.indexOf('\n') + 1, text.indexOf('\n-----END DSH OWNER MESSAGE-----')))
+  return Buffer.from(text.slice(text.indexOf('\n') + 1, text.search(/\n-----END (?:DSH )?OWNER MESSAGE-----/u)))
 }
 
 describe('parsePublicKey', () => {
@@ -113,28 +113,37 @@ describe('parseSignature', () => {
 
 describe('verifySignature', () => {
   it('accepts the signed bytes under the namespace, for sha512 and sha256 alike', () => {
-    expect(() => { verifySignature(parseSignature(signatureOf('owner.txt')), signedOf('owner.txt'), NAMESPACE) }).not.toThrow()
-    expect(() => { verifySignature(parseSignature(signatureOf('owner-sha256.txt')), signedOf('owner-sha256.txt'), NAMESPACE) }).not.toThrow()
+    expect(() => { verifySignature(parseSignature(signatureOf('owner.txt')), signedOf('owner.txt'), new Set([NAMESPACE])) }).not.toThrow()
+    expect(() => { verifySignature(parseSignature(signatureOf('owner-sha256.txt')), signedOf('owner-sha256.txt'), new Set([NAMESPACE])) }).not.toThrow()
+  })
+
+  it('accepts any namespace in the set and signs over the one the signature carries', () => {
+    const both = new Set([NAMESPACE, LEGACY_NAMESPACE])
+    expect(() => { verifySignature(parseSignature(signatureOf('legacy.txt')), signedOf('legacy.txt'), both) }).not.toThrow()
+    expect(() => { verifySignature(parseSignature(signatureOf('owner.txt')), signedOf('owner.txt'), both) }).not.toThrow()
+    expect(failure(() => { verifySignature(parseSignature(signatureOf('legacy.txt')), signedOf('legacy.txt'), new Set([NAMESPACE])) })).toMatchObject({ reason: 'namespace' })
   })
 
   it('refuses another namespace, a changed byte, and a signature of another message', () => {
     const parsed = parseSignature(signatureOf('owner.txt'))
-    expect(failure(() => { verifySignature(parsed, signedOf('owner.txt'), 'other@example.test') })).toMatchObject({ reason: 'namespace' })
-    expect(failure(() => { verifySignature(parsed, Buffer.concat([signedOf('owner.txt'), Buffer.from('!')]), NAMESPACE) })).toMatchObject({ reason: 'bad-signature' })
-    expect(failure(() => { verifySignature(parsed, signedOf('agent-zh.txt'), NAMESPACE) })).toMatchObject({ reason: 'bad-signature' })
+    expect(failure(() => { verifySignature(parsed, signedOf('owner.txt'), new Set(['other@example.test'])) })).toMatchObject({ reason: 'namespace' })
+    expect(failure(() => { verifySignature(parsed, Buffer.concat([signedOf('owner.txt'), Buffer.from('!')]), new Set([NAMESPACE])) })).toMatchObject({ reason: 'bad-signature' })
+    expect(failure(() => { verifySignature(parsed, signedOf('agent-zh.txt'), new Set([NAMESPACE])) })).toMatchObject({ reason: 'bad-signature' })
   })
 })
 
 describe('agreement with ssh-keygen', () => {
   const available = spawnSync('ssh-keygen', ['-Y', 'check-novalidate', '-h']).error === undefined
 
-  it.skipIf(!available).each(['owner.txt', 'owner-sha256.txt', 'agent-zh.txt'])('ssh-keygen also verifies %s, so the two implementations read one format', (name) => {
+  it.skipIf(!available).each([
+    ['owner.txt', NAMESPACE], ['owner-sha256.txt', NAMESPACE], ['agent-zh.txt', NAMESPACE], ['legacy.txt', LEGACY_NAMESPACE],
+  ])('ssh-keygen also verifies %s under %s, so the two implementations read one format', (name, namespace) => {
     const work = mkdtempSync(join(tmpdir(), 'owner-sig-'))
     try {
-      writeFileSync(join(work, 'allowed'), `owner namespaces="${NAMESPACE}" ${OWNER_KEY}\n`)
+      writeFileSync(join(work, 'allowed'), `owner namespaces="${namespace}" ${OWNER_KEY}\n`)
       writeFileSync(join(work, 'sig'), `${signatureOf(name)}\n`)
-      const output = execFileSync('ssh-keygen', ['-Y', 'verify', '-f', join(work, 'allowed'), '-I', 'owner', '-n', NAMESPACE, '-s', join(work, 'sig')], { input: signedOf(name), encoding: 'utf8' })
-      expect(output).toContain('Good "dsh-owner@lishuyu.app" signature')
+      const output = execFileSync('ssh-keygen', ['-Y', 'verify', '-f', join(work, 'allowed'), '-I', 'owner', '-n', namespace, '-s', join(work, 'sig')], { input: signedOf(name), encoding: 'utf8' })
+      expect(output).toContain(`Good "${namespace}" signature`)
     } finally {
       rmSync(work, { recursive: true, force: true })
     }

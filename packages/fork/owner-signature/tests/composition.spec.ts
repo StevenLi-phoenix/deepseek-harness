@@ -81,7 +81,7 @@ describe('owner-signature through the real Loader', () => {
 
     // Settings saves rewrite the row and reload the plugin: with another namespace the same envelope no longer verifies.
     const entry = [...context.loader.entries()].find(item => item.options.name === '@deepseek-ai/dsh-owner-signature')!
-    await context.loader.update(entry.id, { config: { allowedSigners: [OWNER_KEY], namespace: 'other-namespace' } })
+    await context.loader.update(entry.id, { config: { allowedSigners: [OWNER_KEY], namespaces: ['other-namespace'] } })
     await context.loader.await()
     agent.followup(createUserMessage({ content: [{ type: 'text', text: 'and now?' }], source: { kind: 'user' } }))
     await agent.whenIdle()

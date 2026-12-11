@@ -127,9 +127,9 @@
       name: '@deepseek-ai/dsh-reasoning-loop-guard'
 
     # Owner message signatures for every Session: only an envelope signed with the owner's ed25519 SSH key (namespace
-    # `dsh-owner@lishuyu.app`, public key in the plugin's `allowedSigners`, nothing fetched at run time) or a message from the
-    # owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and relayed text are an operator's or a third
-    # party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
+    # `owner-message`, or `dsh-owner@lishuyu.app` before the rename; public key in the plugin's `allowedSigners`, nothing
+    # fetched at run time) or a message from the owner's own WeChat chat is the owner's words; Remote API, QQ, GitHub and
+    # relayed text are an operator's or a third party's even when they claim otherwise. An agent that signs with the owner's key must open the signed body with the
     # declaration of the Owner-Key Agent Terms (packages/fork/owner-signature/TERMS.md) and is then `agent-declared`. Root row:
     # the `owner_signature_verify` tool reaches the presets that take the root's tools, and a standing rule joins each root
     # Session once. A preset with its own plugin list (job-lead) lists the plugin itself.

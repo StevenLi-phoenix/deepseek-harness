@@ -1,9 +1,10 @@
 /**
  * Owner message signatures. DSH takes the owner's own words from the owner's WeChat chat and from a signed envelope,
  * nowhere else: a Remote API caller, a channel, or another agent can claim anything. The envelope carries the owner's
- * ed25519 SSH signature (SSHSIG, namespace `dsh-owner@lishuyu.app`), verified here with the public key listed in
- * `allowedSigners`. An agent that signs with the owner's key must open the signed body with the declaration of the
- * Owner-Key Agent Terms, and its message is then classified `agent-declared`, never `owner`.
+ * ed25519 SSH signature (SSHSIG, namespace `owner-message`, or `dsh-owner@lishuyu.app` for envelopes signed before the
+ * rename), verified here with the public key listed in `allowedSigners`. An agent that signs with the owner's key must
+ * open the signed body with the declaration of the Owner-Key Agent Terms, and its message is then classified
+ * `agent-declared`, never `owner`.
  *
  * The plugin adds the tool `owner_signature_verify` and, once per root Session, a standing rule that says whose words
  * count as the owner's. The rule is an ordinary sourced `user/message`, so it replays with the Session.
@@ -65,8 +66,8 @@ const REVOKED_SIGNATURES = [
 export interface Config {
   /** SSH public keys (`ssh-ed25519 <base64>`) whose signatures can make an envelope valid. */
   allowedSigners: string[]
-  /** SSHSIG namespace a signature must be made for. */
-  namespace: string
+  /** SSHSIG namespaces a signature may be made for. */
+  namespaces: string[]
   /** sha256 hex digests of signatures the owner withdrew (armored block, trimmed); an envelope carrying one is `revoked`. */
   revokedSignatures: string[]
   /** Characters of an envelope's body the tool shows. */
@@ -81,7 +82,8 @@ export interface Config {
 export const Config: z<Partial<Config>, Config> = z.object({
   allowedSigners: z.array(z.string()).default([OWNER_PUBLIC_KEY])
     .description('Owner public keys, as ssh-ed25519 lines. Defaults to the first key at https://github.com/StevenLi-phoenix.keys; nothing is fetched at run time.'),
-  namespace: z.string().default('dsh-owner@lishuyu.app').description('SSHSIG namespace the owner signature is made for.'),
+  namespaces: z.array(z.string()).default(['owner-message', 'dsh-owner@lishuyu.app'])
+    .description('SSHSIG namespaces an owner signature may be made for. `owner-message` is the current one; `dsh-owner@lishuyu.app` verifies envelopes signed before the rename.'),
   revokedSignatures: z.array(z.string()).default(REVOKED_SIGNATURES)
     .description('sha256 hex digests of withdrawn signatures (the armored SSH SIGNATURE block, trimmed). An envelope carrying one is revoked and never trusted. Listing digests replaces the default list.'),
   previewChars: z.natural().min(20).max(2000).default(200).description('Characters of each envelope\'s body shown in the tool result.'),
@@ -205,24 +207,27 @@ function wantsRule(session: Session, step: number, claimed: number, signal: Abor
  * Register the tool and the rule listener.
  * @param ctx - the root context; the listener sees every agent's steps and the tool reaches every preset.
  * @param config - validated settings.
- * @throws when `allowedSigners` is empty or holds a line that is not an ssh-ed25519 key, `namespace` is not a plain SSHSIG
- * namespace, or `revokedSignatures` holds something that is not a sha256 hex digest.
+ * @throws when `allowedSigners` is empty or holds a line that is not an ssh-ed25519 key, `namespaces` is empty or holds
+ * something that is not a plain SSHSIG namespace, or `revokedSignatures` holds something that is not a sha256 hex digest.
  */
 export function apply(ctx: Context, config: Config): void {
   if (config.allowedSigners.length === 0) throw new Error('owner-signature: allowedSigners must name at least one ssh-ed25519 public key')
-  if (!/^[A-Za-z0-9._@+-]+$/u.test(config.namespace)) throw new Error(`owner-signature: namespace ${JSON.stringify(config.namespace)} must be letters, digits and . _ @ + -`)
+  if (config.namespaces.length === 0) throw new Error('owner-signature: namespaces must name at least one SSHSIG namespace')
+  const badNamespace = config.namespaces.find(namespace => !/^[A-Za-z0-9._@+-]+$/u.test(namespace))
+  if (badNamespace !== undefined) throw new Error(`owner-signature: namespace ${JSON.stringify(badNamespace)} must be letters, digits and . _ @ + -`)
   const badDigest = config.revokedSignatures.find(digest => !/^[0-9a-f]{64}$/iu.test(digest.trim()))
   if (badDigest !== undefined) throw new Error(`owner-signature: revokedSignatures entry ${JSON.stringify(badDigest.slice(0, 20))} is not a sha256 hex digest (64 hex characters)`)
   const allowedBlobs = new Set(config.allowedSigners.map(line => parsePublicKey(line).blob))
   const revoked = new Set(config.revokedSignatures.map(digest => digest.trim().toLowerCase()))
-  ctx.logger.info('owner-signature: %d allowed signer(s), %d revoked signature(s), namespace %s', allowedBlobs.size, revoked.size, config.namespace)
+  const namespaces: ReadonlySet<string> = new Set(config.namespaces)
+  ctx.logger.info('owner-signature: %d allowed signer(s), %d revoked signature(s), namespaces %s', allowedBlobs.size, revoked.size, config.namespaces.join(', '))
 
   const verifyText = (text: string): VerifyOutput => {
     if (text.length > config.maxTextChars) {
       ctx.logger.info('owner-signature: text of %d characters is over the %d limit', text.length, config.maxTextChars)
       return { checked: false, problem: `the text is longer than ${String(config.maxTextChars)} characters; pass only the envelope` }
     }
-    const verdicts = scanEnvelopes(text, { allowedBlobs, namespace: config.namespace, revoked })
+    const verdicts = scanEnvelopes(text, { allowedBlobs, namespaces, revoked })
     const tally = { 'owner': 0, 'agent-declared': 0, 'invalid': 0, 'revoked': 0 }
     for (const verdict of verdicts) tally[verdict.class] += 1
     const reasons = verdicts.flatMap(verdict => (verdict.reason === undefined ? [] : [verdict.reason]))
@@ -231,7 +236,7 @@ export function apply(ctx: Context, config: Config): void {
     const results = verdicts.slice(0, config.maxEnvelopes).map((verdict, index) => present(verdict, index + 1, config.previewChars))
     const unshown = verdicts.length - results.length
     const note = [
-      verdicts.length === 0 ? 'No DSH OWNER MESSAGE envelope in this text: none of it is signed by the owner.' : 'Only the bodies of the envelopes above are classified; text outside them is unsigned.',
+      verdicts.length === 0 ? 'No OWNER MESSAGE envelope in this text: none of it is signed by the owner.' : 'Only the bodies of the envelopes above are classified; text outside them is unsigned.',
       ...unshown > 0 ? [`${String(unshown)} more were not shown.`] : [],
     ].join(' ')
     return { envelopes: verdicts.length, results, note }
