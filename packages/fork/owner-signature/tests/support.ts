@@ -19,7 +19,13 @@ export function fixture(name: string): string {
 export const OWNER_KEY = fixture('owner.pub').trim()
 /** A second key that is not allowed. */
 export const OTHER_KEY = fixture('other.pub').trim()
-/** The default namespace. */
-export const NAMESPACE = 'dsh-owner@lishuyu.app'
-/** Scanner options trusting only the test owner key, with nothing revoked. */
-export const OPTIONS = { allowedBlobs: new Set([parsePublicKey(OWNER_KEY).blob]), namespace: NAMESPACE, revoked: new Set<string>() }
+/** The namespace current envelopes are signed under. */
+export const NAMESPACE = 'owner-message'
+/** The namespace envelopes were signed under before the rename; `legacy.txt` carries it. */
+export const LEGACY_NAMESPACE = 'dsh-owner@lishuyu.app'
+/** Scanner options trusting only the test owner key under both default namespaces, with nothing revoked. */
+export const OPTIONS = {
+  allowedBlobs: new Set([parsePublicKey(OWNER_KEY).blob]),
+  namespaces: new Set([NAMESPACE, LEGACY_NAMESPACE]),
+  revoked: new Set<string>(),
+}

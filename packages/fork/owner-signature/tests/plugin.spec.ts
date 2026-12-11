@@ -14,7 +14,7 @@ import { signatureDigests } from '../src/envelope.ts'
 import * as OwnerSignature from '../src/index.ts'
 import { OWNER_SIGNATURE_RULES } from '../src/rules.ts'
 import { parsePublicKey } from '../src/sshsig.ts'
-import { NAMESPACE, OTHER_KEY, OWNER_KEY, fixture } from './support.ts'
+import { LEGACY_NAMESPACE, NAMESPACE, OTHER_KEY, OWNER_KEY, fixture } from './support.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -161,7 +161,7 @@ describe('owner_signature_verify', () => {
     expect(JSON.stringify(revoked)).toContain('the owner withdrew this signature')
     for (const key of ['bodyPreview', 'bodyChars', 'reason', 'signer', 'time']) expect(revoked).not.toHaveProperty(key)
     expect(agent).toMatchObject({ index: 2, class: 'agent-declared' })
-    expect(b.logs).toContain('info owner-signature: 1 allowed signer(s), 1 revoked signature(s), namespace dsh-owner@lishuyu.app')
+    expect(b.logs).toContain('info owner-signature: 1 allowed signer(s), 1 revoked signature(s), namespaces owner-message, dsh-owner@lishuyu.app')
     expect(b.logs).toContain('info owner-signature: 2 envelope(s): owner 0, agent-declared 1, invalid 0, revoked 1')
   })
 
@@ -211,9 +211,9 @@ describe('start-up validation', () => {
     await ctx.plugin(OwnerSignature, OwnerSignature.Config(config))
   }
 
-  it('defaults to the owner\'s published key and namespace', () => {
+  it('defaults to the owner\'s published key, the current namespace, and the one signed under before the rename', () => {
     const defaults = OwnerSignature.Config({})
-    expect(defaults.namespace).toBe(NAMESPACE)
+    expect(defaults.namespaces).toEqual([NAMESPACE, LEGACY_NAMESPACE])
     expect(defaults.allowedSigners).toEqual(['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+7Zt37lF18s+bbEM7fXIdkn9KWEeA3Kri+R1YXOC3p'])
     expect(parsePublicKey(OwnerSignature.Config({}).allowedSigners[0]!).blob).toHaveLength(68)
   })
@@ -227,10 +227,11 @@ describe('start-up validation', () => {
     expect(revokedSignatures[8]).toBe('7c71fe2e9b184912a05976a6aa6398e7da4fd0a87e1d9e49ef51b7b72d244190')
   })
 
-  it('fails the load on an empty signer list, a line that is not an ed25519 key, or an unusable namespace', async () => {
+  it('fails the load on an empty signer list, a line that is not an ed25519 key, or an empty or unusable namespace list', async () => {
     await expect(load({ allowedSigners: [] })).rejects.toThrow('owner-signature: allowedSigners must name at least one ssh-ed25519 public key')
     await expect(load({ allowedSigners: ['ssh-rsa AAAA'] })).rejects.toThrow('not an ssh-ed25519 public key line')
-    await expect(load({ allowedSigners: [OWNER_KEY], namespace: 'has space' })).rejects.toThrow('owner-signature: namespace "has space" must be')
+    await expect(load({ allowedSigners: [OWNER_KEY], namespaces: [] })).rejects.toThrow('owner-signature: namespaces must name at least one SSHSIG namespace')
+    await expect(load({ allowedSigners: [OWNER_KEY], namespaces: [NAMESPACE, 'has space'] })).rejects.toThrow('owner-signature: namespace "has space" must be')
     await expect(load({ allowedSigners: [OWNER_KEY], previewChars: 5 })).rejects.toThrow()
     await expect(load({ allowedSigners: [OWNER_KEY], revokedSignatures: ['abc123'] })).rejects.toThrow('owner-signature: revokedSignatures entry "abc123" is not a sha256 hex digest')
   })

@@ -9,7 +9,7 @@ export type InvalidReason =
   | 'malformed'
   /** The signature blob is not an OpenSSH SSHSIG of a supported key, hash, and size. */
   | 'bad-signature-format'
-  /** The signature was made for another namespace than the configured one. */
+  /** The signature was made for a namespace that is not among the configured ones. */
   | 'namespace'
   /** The signing key is not in `allowedSigners`. */
   | 'signer-not-allowed'

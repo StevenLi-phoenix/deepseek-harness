@@ -1,0 +1,2 @@
+### Changed
+- `owner-signature` reads the generic owner message format (2026-12-11): envelopes are `-----BEGIN OWNER MESSAGE-----` with the first line `OWNER-MESSAGE v1`, signed under the SSHSIG namespace `owner-message`; the config field `namespace` becomes the list `namespaces` (default `owner-message`, `dsh-owner@lishuyu.app`), so envelopes signed earlier in the `DSH OWNER MESSAGE` form still verify. `scripts/owner-sign` verifies both forms and signs in the new one.
