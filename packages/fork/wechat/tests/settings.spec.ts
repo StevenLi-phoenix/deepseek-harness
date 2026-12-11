@@ -245,6 +245,35 @@ describe('Settings route: login', () => {
     expect((await call({ action: 'login.poll', key: login.key })).status).toBe(404)
   })
 
+  it('says a scanned code expired before the scan was confirmed until a later scan, and logs how long each code was shown', async () => {
+    const { call, ilink, logs } = mount()
+    const before = Date.now()
+    const login = (await call({ action: 'login.start' })).json.login!
+    expect(login.scanExpired).toBe(false)
+    expect(login.qr!.issuedAt).toBeGreaterThanOrEqual(before)
+    ilink.statuses({ status: 'scaned' }, { status: 'expired' })
+    await vi.waitFor(async () => {
+      expect((await call({ action: 'login.poll', key: login.key })).json.login).toMatchObject({ phase: 'waiting', scanExpired: true, qr: { attempt: 2 } })
+    })
+    ilink.statuses({ status: 'scaned' })
+    const rescanned = await until(call, login.key, phase => phase === 'scanned')
+    expect(rescanned.json.login!.scanExpired).toBe(false)
+    ilink.statuses({ status: 'expired' }, { status: 'expired' })
+    const expired = await until(call, login.key, phase => phase === 'expired')
+    expect(expired.json.login).toMatchObject({ phase: 'expired', scanExpired: true, qr: null })
+    const lines = logs.filter(line => line.includes('settings login: QR code'))
+    expect(lines.map(line => line.replace(/\d+ s after/u, 'N s after'))).toEqual([
+      'info wechat: settings login: QR code 1 ready',
+      'info wechat: settings login: QR code 1 scanned N s after it was shown',
+      'warn wechat: settings login: QR code 1 expired N s after it was shown, scanned but not confirmed in WeChat before that',
+      'info wechat: settings login: QR code 2 ready',
+      'info wechat: settings login: QR code 2 scanned N s after it was shown',
+      'warn wechat: settings login: QR code 2 expired N s after it was shown, scanned but not confirmed in WeChat before that',
+      'info wechat: settings login: QR code 3 ready',
+      'info wechat: settings login: QR code 3 expired N s after it was shown, unscanned',
+    ])
+  })
+
   it('reports why a login failed', async () => {
     const { call, ilink } = mount()
     const key = (await call({ action: 'login.start' })).json.login!.key

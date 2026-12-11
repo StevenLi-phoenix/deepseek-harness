@@ -39,6 +39,7 @@ interface Entry {
   phase: LoginPhase
   qr: LoginQr | null
   codeRetry: boolean
+  scanExpired: boolean
   failure: LoginFailureView | null
   /** The number the login is waiting for, while the phase is `needs-code`. */
   waiter: { resolve(code: string): void; reject(reason: unknown): void } | undefined
@@ -56,9 +57,9 @@ function abortError(signal: AbortSignal): Error {
 }
 
 /** The modules of a QR code for a link, as the page draws them. */
-function qrModules(url: string, attempt: number): LoginQr {
+function qrModules(url: string, attempt: number, issuedAt: number): LoginQr {
   const { size, data } = encode(url, { border: 0 })
-  return { url, attempt, size, rows: data.map(row => row.map(dark => (dark ? '1' : '0')).join('')) }
+  return { url, attempt, issuedAt, size, rows: data.map(row => row.map(dark => (dark ? '1' : '0')).join('')) }
 }
 
 /** Login endings the page words itself; every other ending reads as `other`. */
@@ -94,7 +95,7 @@ export class LoginSessions {
     const now = this.options.now ?? Date.now
     const entry: Entry = {
       key: randomUUID(), controller: new AbortController(), startedAt: now(),
-      phase: 'waiting', qr: null, codeRetry: false, failure: null, waiter: undefined, timer: undefined,
+      phase: 'waiting', qr: null, codeRetry: false, scanExpired: false, failure: null, waiter: undefined, timer: undefined,
     }
     this.current = entry
     const timeoutMs = this.options.timeoutMs ?? 480_000
@@ -164,7 +165,8 @@ export class LoginSessions {
 
   /** The login in the shape the page reads. */
   private snapshot(entry: Entry): LoginSnapshot {
-    return { key: entry.key, phase: entry.phase, qr: entry.qr, codeRetry: entry.codeRetry, failure: entry.failure }
+    const { key, phase, qr, codeRetry, scanExpired, failure } = entry
+    return { key, phase, qr, codeRetry, scanExpired, failure }
   }
 
   /** Abort the open login; its run settles itself as cancelled. */
@@ -190,14 +192,19 @@ export class LoginSessions {
   /** Drive one login to its end. */
   private async run(entry: Entry, firstCode: () => void): Promise<void> {
     const { signal } = entry.controller
-    const started = (this.options.now ?? Date.now)()
+    const now = this.options.now ?? Date.now
+    const started = now()
+    // The code on the page; the status polls that report a scan or an expiry start only after the first one is shown.
+    let shown: Pick<LoginQr, 'attempt' | 'issuedAt'> = { attempt: 0, issuedAt: started }
+    const age = (): number => Math.round((now() - shown.issuedAt) / 1000)
     try {
       const result = await loginWithQr({
         ...this.options.login,
         signal,
         ...this.options.timeoutMs === undefined ? {} : { timeoutMs: this.options.timeoutMs },
         showQrCode: (url, attempt) => {
-          entry.qr = qrModules(url, attempt)
+          entry.qr = qrModules(url, attempt, now())
+          shown = entry.qr
           entry.phase = 'waiting'
           entry.codeRetry = false
           this.options.logger.info(`${this.options.label}: settings login: QR code ${attempt} ready`)
@@ -205,7 +212,18 @@ export class LoginSessions {
         },
         onScanned: () => {
           entry.phase = 'scanned'
-          this.options.logger.info(`${this.options.label}: settings login: QR code scanned`)
+          entry.scanExpired = false
+          this.options.logger.info(`${this.options.label}: settings login: QR code ${shown.attempt} scanned ${age()} s after it was shown`)
+        },
+        onExpired: (scanned) => {
+          const line = `${this.options.label}: settings login: QR code ${shown.attempt} expired ${age()} s after it was shown`
+          if (scanned) {
+            // Nothing was bound, yet the person who scanned sees WeChat's bot chat and may think it worked.
+            entry.scanExpired = true
+            this.options.logger.warn(`${line}, scanned but not confirmed in WeChat before that`)
+          } else {
+            this.options.logger.info(`${line}, unscanned`)
+          }
         },
         readVerifyCode: retry => new Promise<string>((resolve, reject) => {
           entry.phase = 'needs-code'
@@ -227,7 +245,7 @@ export class LoginSessions {
         return
       }
       this.settle(entry, 'done', null)
-      this.options.logger.info(`${this.options.label}: settings login bound bot ${account.botId} (${(this.options.now ?? Date.now)() - started} ms)`)
+      this.options.logger.info(`${this.options.label}: settings login bound bot ${account.botId} (${now() - started} ms)`)
       // The login is done and saved: a hook that fails afterwards does not turn it into a failed one.
       try {
         this.options.onBound(account)

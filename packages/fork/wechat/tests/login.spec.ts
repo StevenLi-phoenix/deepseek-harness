@@ -124,10 +124,13 @@ describe('loginWithQr', () => {
   it('refreshes an expired QR code and gives up after three', async () => {
     const ilink = new FakeIlink()
     ilink.statuses({ status: 'expired' }, { status: 'scaned' }, { status: 'expired' }, { status: 'expired' })
-    const { opts, shown, progress } = options(ilink)
+    const expired: boolean[] = []
+    const { opts, shown, progress } = options(ilink, { onExpired: (scanned) => { expired.push(scanned) } })
     await expect(loginWithQr(opts)).rejects.toThrow(new LoginError('the QR code expired 3 times; run the login again', 'expired'))
     expect(shown.map(([, attempt]) => attempt)).toEqual([1, 2, 3])
-    expect(progress).toEqual(['二维码已过期，已刷新。', '已扫码，请在手机微信上确认。', '二维码已过期，已刷新。'])
+    // The second code was scanned and expired before the scan was confirmed; the third was never scanned.
+    expect(expired).toEqual([false, true, false])
+    expect(progress).toEqual(['二维码已过期，已刷新。', '已扫码，请在手机微信上确认。', '扫码后没在二维码过期前确认，已刷新：扫新码，扫完马上在手机上确认。'])
     expect(ilink.requestsTo('ilink/bot/get_qrcode_status').map(request => request.query['qrcode'])).toEqual(['qr-1', 'qr-2', 'qr-2', 'qr-3'])
   })
 

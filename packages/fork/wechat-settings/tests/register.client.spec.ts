@@ -19,7 +19,7 @@ const WECHAT: WechatView = {
   loginActive: false,
   timeZone: 'America/New_York',
 }
-const LOGIN: LoginSnapshot = { key: 'k1', phase: 'waiting', qr: null, codeRetry: false, failure: null }
+const LOGIN: LoginSnapshot = { key: 'k1', phase: 'waiting', qr: null, codeRetry: false, scanExpired: false, failure: null }
 const PRESENCE: PresenceView = {
   asleep: false,
   source: 'window',

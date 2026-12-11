@@ -33,8 +33,8 @@ const UNBOUND: WechatView = {
 }
 
 /** A 4x4 stand-in for a code: one dark module in each corner but the last. */
-const QR = { url: 'https://liteapp.weixin.qq.com/q/1?qrcode=qr-1&bot_type=3', attempt: 1, size: 4, rows: ['1001', '0000', '0000', '1000'] }
-const LOGIN: LoginSnapshot = { key: 'k1', phase: 'waiting', qr: QR, codeRetry: false, failure: null }
+const QR = { url: 'https://liteapp.weixin.qq.com/q/1?qrcode=qr-1&bot_type=3', attempt: 1, issuedAt: NOW - 85_000, size: 4, rows: ['1001', '0000', '0000', '1000'] }
+const LOGIN: LoginSnapshot = { key: 'k1', phase: 'waiting', qr: QR, codeRetry: false, scanExpired: false, failure: null }
 
 function mount(state: Partial<WechatState>) {
   const store = createWechatStore()
@@ -226,6 +226,37 @@ describe('WechatSection bind', () => {
     view.unmount()
     mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, qr: { ...QR, url: 'javascript:alert(1)' } } })
     expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('shows how long the code has been up and offers a fresh one while it waits for a scan', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    const waiting = mount({ view: UNBOUND, checkedAt: NOW, login: LOGIN })
+    expect(screen.getByText('第 1 张二维码，已显示 85 秒；每张约 2 分钟失效，失效后自动换新')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '换一张新码' }))
+    expect(waiting.calls.startLogin).toHaveBeenCalledTimes(1)
+    cleanup()
+    mount({ view: UNBOUND, checkedAt: NOW, login: LOGIN, busy: 'login.start' })
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '正在获取二维码…' }).disabled).toBe(true)
+    cleanup()
+    // A code the Host clock dates a little after the page's reads as just shown.
+    mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, phase: 'scanned', qr: { ...QR, issuedAt: NOW + 3_000 } } })
+    expect(screen.getByText('第 1 张二维码，已显示 0 秒；每张约 2 分钟失效，失效后自动换新')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '换一张新码' })).toBeNull()
+  })
+
+  it('says a scanned code expired before the scan was confirmed, while waiting and after the codes ran out', () => {
+    mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, scanExpired: true, qr: { ...QR, attempt: 2 } } })
+    expect(screen.getByText('扫过的那张码在确认前就失效了，没有绑定成功。扫这张新码，扫完马上在手机上确认。')).toBeTruthy()
+    cleanup()
+    mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, phase: 'scanned', scanExpired: true } })
+    expect(screen.queryByText(/确认前就失效了/u)).toBeNull()
+    cleanup()
+    mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, phase: 'expired', qr: null, scanExpired: true } })
+    expect(screen.getByText('扫过的码在确认前就失效了，没有绑定成功。换一个新二维码，扫完马上在手机上确认。')).toBeTruthy()
+    cleanup()
+    mount({ view: UNBOUND, checkedAt: NOW, login: { ...LOGIN, phase: 'expired', qr: null } })
+    expect(screen.queryByText(/确认前就失效了/u)).toBeNull()
   })
 
   it('tells a scan from a wait, and cancels', () => {

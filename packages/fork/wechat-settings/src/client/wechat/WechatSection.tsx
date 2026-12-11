@@ -200,8 +200,17 @@ function CodeForm({ login, busy, submit, t }: CodeFormProps): ReactNode {
   )
 }
 
+/** The inline panel's props; `now` dates the code on screen. */
+interface LoginPanelProps {
+  login: LoginSnapshot
+  busy: ActionBusy
+  actions: Actions
+  now: number
+  t: Translate
+}
+
 /** The inline panel of the open or just-ended login. */
-function LoginPanel({ login, busy, actions, t }: { login: LoginSnapshot; busy: ActionBusy; actions: Actions; t: Translate }): ReactNode {
+function LoginPanel({ login, busy, actions, now, t }: LoginPanelProps): ReactNode {
   const { phase } = login
   if (phase === 'done') {
     return (
@@ -216,6 +225,7 @@ function LoginPanel({ login, busy, actions, t }: { login: LoginSnapshot; busy: A
     return (
       <div className={css.panel} role="status" data-phase={phase}>
         <span className={css.panelTitle}>{t('expired.title')}</span>
+        {login.scanExpired ? <span className={css.reason}>{t('expired.scanExpired')}</span> : null}
         <div className={css.actions}>
           <button type="button" className={css.primary} disabled={busy.login} onClick={actions.startLogin}>{busy.login ? t('bind.starting') : t('expired.retry')}</button>
           <button type="button" className={css.secondary} onClick={actions.dismissLogin}>{t('bind.cancel')}</button>
@@ -241,10 +251,16 @@ function LoginPanel({ login, busy, actions, t }: { login: LoginSnapshot; busy: A
       {login.qr === null ? null : <div className={css.qrFrame} data-dim={phase === 'needs-code' || phase === 'scanned' ? '' : undefined}><QrCode qr={login.qr} t={t} /></div>}
       <div className={css.panelText}>
         <span className={css.panelTitle}>{phase === 'waiting' ? t('qr.waiting') : t('qr.scanned')}</span>
-        {login.qr === null ? null : <span className={css.hint}>{t('qr.attempt', { n: login.qr.attempt })}</span>}
+        {login.scanExpired && phase === 'waiting' ? <span className={css.reason}>{t('qr.scanExpired')}</span> : null}
+        {login.qr === null ? null : <span className={css.hint}>{t('qr.attempt', { n: login.qr.attempt, s: Math.floor(Math.max(0, now - login.qr.issuedAt) / 1000) })}</span>}
         {link === null ? null : <a className={css.link} href={link} target="_blank" rel="noreferrer noopener">{t('qr.link')}</a>}
         {phase === 'needs-code' ? <CodeForm login={login} busy={busy.code} submit={actions.submitCode} t={t} /> : null}
-        <div className={css.actions}><button type="button" className={css.secondary} onClick={actions.cancelLogin}>{t('bind.cancel')}</button></div>
+        <div className={css.actions}>
+          {phase === 'waiting'
+            ? <button type="button" className={css.secondary} disabled={busy.login} onClick={actions.startLogin}>{busy.login ? t('bind.starting') : t('qr.renew')}</button>
+            : null}
+          <button type="button" className={css.secondary} onClick={actions.cancelLogin}>{t('bind.cancel')}</button>
+        </div>
       </div>
     </div>
   )
@@ -262,10 +278,11 @@ interface BindCardProps {
   login: LoginSnapshot | null
   busy: ActionBusy
   actions: Actions
+  now: number
   t: Translate
 }
 
-function BindCard({ view, login, busy, actions, t }: BindCardProps): ReactNode {
+function BindCard({ view, login, busy, actions, now, t }: BindCardProps): ReactNode {
   const bound = view.binding.state !== 'unbound'
   return (
     <Card css={css} title={bound ? t('bind.rebind') : t('bind.title')}>
@@ -278,7 +295,7 @@ function BindCard({ view, login, busy, actions, t }: BindCardProps): ReactNode {
             </button>
           </div>
         )
-        : <LoginPanel login={login} busy={busy} actions={actions} t={t} />}
+        : <LoginPanel login={login} busy={busy} actions={actions} now={now} t={t} />}
     </Card>
   )
 }
@@ -321,7 +338,7 @@ export function WechatSection(props: WechatProps): ReactNode {
     <>
       <StatusCard view={shown} now={now} t={translate} />
       <WindowCard view={shown} now={now} t={translate} />
-      <BindCard view={shown} login={state.login} busy={busy} actions={actions} t={translate} />
+      <BindCard view={shown} login={state.login} busy={busy} actions={actions} now={now} t={translate} />
       {shown.binding.state === 'bound' ? <UnbindCard busy={busy.unbind} actions={actions} t={translate} /> : null}
     </>
   ), [now, translate, state.login, busy, actions])

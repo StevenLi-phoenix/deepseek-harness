@@ -116,6 +116,11 @@ export interface LoginOptions {
   onProgress?(message: string): void
   /** The owner scanned the current QR code (once per code); a refreshed code starts unscanned again. */
   onScanned?(): void
+  /**
+   * The current QR code expired, before a refreshed one is shown or the login gives up.
+   * `scanned` is true when it was scanned and the scan was not confirmed before the code expired.
+   */
+  onExpired?(scanned: boolean): void
   /** `fetch` replacement. */
   fetch?: typeof fetch
   /** Login API origin; defaults to {@link ILINK_BASE_URL}. */
@@ -247,6 +252,9 @@ export async function loginWithQr(options: LoginOptions): Promise<LoginResult> {
       case 'expired':
       case 'verify_code_blocked': {
         verifyCode = undefined
+        // iLink ends a code a fixed time after issuing it, scanned or not, so a late scan can expire before it is confirmed.
+        const lostScan = status.status === 'expired' && scanned
+        if (status.status === 'expired') options.onExpired?.(lostScan)
         if (attempt >= maxQrCodes) {
           throw new LoginError(status.status === 'expired'
             ? `the QR code expired ${attempt} times; run the login again`
@@ -256,7 +264,9 @@ export async function loginWithQr(options: LoginOptions): Promise<LoginResult> {
         qr = await root.getBotQrcode(signal)
         poller = root
         scanned = false
-        progress(status.status === 'expired' ? '二维码已过期，已刷新。' : '验证数字错误次数过多，已换新二维码。')
+        progress(status.status === 'expired'
+          ? lostScan ? '扫码后没在二维码过期前确认，已刷新：扫新码，扫完马上在手机上确认。' : '二维码已过期，已刷新。'
+          : '验证数字错误次数过多，已换新二维码。')
         options.showQrCode(qr.url, attempt)
         break
       }
