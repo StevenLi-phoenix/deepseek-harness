@@ -288,6 +288,16 @@ async function writeLog(persistence: SessionPersistence, m: SessionHeader, event
   }
 }
 
+/** The backend's private cold-log memo. */
+function coldLogMemoOf(persistence: object): Map<SessionId, unknown> {
+  return Reflect.get(persistence, 'coldLogMemo') as Map<SessionId, unknown>
+}
+
+/** A handle's private storage state, as far as these tests read it. */
+function handleStateOf(handle: object): { readonly primed?: unknown } {
+  return Reflect.get(handle, 'state') as { readonly primed?: unknown }
+}
+
 /** Open a read handle, read the whole log, and close. */
 async function readAll(persistence: SessionPersistence, id: SessionId): Promise<{ meta: SessionHeader; events: readonly SessionEvent[] }> {
   const handle = await persistence.open(id, 'read')
@@ -1646,6 +1656,54 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect(readTally.bySuffix.get(rawLogPath(root, '/work', third.id))).toBe(1)
   })
 
+  it('a resume takes its log out of the memo, and the write handle drops it after the opening read', async () => {
+    const m = meta('memo-release', '/work')
+    await writeLog(ctx.sessionPersistence, m, oneTurnLog())
+    const path = rawLogPath(root, '/work', m.id)
+    const memo = coldLogMemoOf(ctx.sessionPersistence)
+    readTally.enabled = true
+    await readAll(ctx.sessionPersistence, m.id)
+    expect(memo.has(m.id)).toBe(true)
+
+    const writer = await ctx.sessionPersistence.open(m.id, 'write')
+    expect(memo.has(m.id)).toBe(false)
+    const state = handleStateOf(writer)
+    // A partial read keeps the prefix for the opening read still to come.
+    expect((await writer.read(0, 2)).events.map(e => e.seq)).toEqual([0, 1])
+    expect((await writer.read(2)).events.map(e => e.seq)).toEqual([2, 3, 4, 5])
+    expect(state.primed).toBeDefined()
+    // The whole-log read hands the prefix over and drops it; nothing re-read the file so far.
+    expect((await writer.read()).events.length).toBe(oneTurnLog().length)
+    expect(state.primed).toBeUndefined()
+    expect(readTally.bySuffix.get(path)).toBe(1)
+    // A later read scans the artifact and sees the same log.
+    expect((await writer.read(4)).events.map(e => e.seq)).toEqual([4, 5])
+    expect(readTally.bySuffix.get(path)).toBe(2)
+    await writer.close()
+  })
+
+  it('a memoized log nothing resumes leaves the memo after 30 seconds', async () => {
+    const kept = meta('memo-ttl', '/work')
+    const again = meta('memo-ttl-again', '/work')
+    for (const m of [kept, again]) await writeLog(ctx.sessionPersistence, m, oneTurnLog())
+    const memo = coldLogMemoOf(ctx.sessionPersistence)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await readAll(ctx.sessionPersistence, kept.id)
+      await readAll(ctx.sessionPersistence, again.id)
+      vi.advanceTimersByTime(20_000)
+      // Memoizing an id again restarts its expiry.
+      memo.clear()
+      await readAll(ctx.sessionPersistence, again.id)
+      vi.advanceTimersByTime(10_000)
+      expect([...memo.keys()]).toEqual([again.id])
+      vi.advanceTimersByTime(20_000)
+      expect(memo.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('a handle read retries once when the file revision changes during the read', async () => {
     const m = meta('read-revision-race', '/work')
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
@@ -1787,6 +1845,24 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect(repaired).not.toContain('assistant/chunk')
     const reloaded = await readAll(ctx.sessionPersistence, m.id)
     expect(reloaded.events.map(e => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  })
+
+  it('a write handle keeps a torn tail primed until its first append repairs it', async () => {
+    const m = meta('torn-primed', '/proj')
+    await writeLog(ctx.sessionPersistence, m, oneTurnLog())
+    await writeFile(rawLogPath(root, '/proj', m.id), [
+      JSON.stringify({ type: 'turn/start', seq: SessionSeq(6), time: 8, data: { turn: 2 } }),
+      '{"type":"assistant/chunk","seq":7,"ti',
+    ].join('\n'), { flag: 'a' })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
+    const writer = await ctx.sessionPersistence.open(m.id, 'write')
+    const state = handleStateOf(writer)
+    expect((await writer.read()).events.map(e => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(state.primed).toBeDefined()
+    await writer.append([{ type: 'step/start', seq: SessionSeq(7), time: 9, data: { turn: 2, step: 1 } }] as SessionEvent[])
+    expect(state.primed).toBeUndefined()
+    await writer.close()
+    warn.mockRestore()
   })
 
   it('a stored open turn is served as stored, with no synthetic closers', async () => {
