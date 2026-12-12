@@ -746,6 +746,19 @@ describe('dsh-tool-skill', () => {
       .rejects.toThrow('skill catalog cannot read seq 1 below the current Session length')
   })
 
+  it('rejects a missing event while looking for an earlier catalog off the surface', async () => {
+    const home = await tempDir('tool-catalog-missing-history')
+    const ctx = await setup(home)
+    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('catalog-missing-history') })
+    const agent = sessionAgent(session)
+    openMessageTurn(session)
+    Object.defineProperty(session, 'surface', { value: { nodes: [] } })
+    Object.defineProperty(session, 'eventAt', { value: () => undefined })
+
+    await expect(fireStep(ctx, agent, 1, 1))
+      .rejects.toThrow('skill catalog cannot read seq 0 below the current Session length')
+  })
+
   it('re-establishes the current catalog after compaction hides its durable message', async () => {
     const home = await tempDir('tool-catalog-compaction')
     const ctx = await setup(home)

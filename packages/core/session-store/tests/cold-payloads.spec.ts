@@ -94,6 +94,23 @@ describe('Session cold payloads', () => {
     expect(session.deriveMessages().at(-1)).toMatchObject({ content: [{ text: 'm0' }] })
   })
 
+  it('swaps only entries that still hold the original, and survives a failed scheduled pass', async () => {
+    vi.useFakeTimers()
+    const { data, session } = restore(storedLog(2100, 2000))
+    const stranger = Object.freeze({ ...session.snapshotEvents()[0] }) as SessionEvent
+    const original = session.snapshotEvents()[0] as SessionEvent
+    const release = data.releaseColdPayloads.bind(data)
+    data.releaseColdPayloads = (request) => {
+      request.swap([[stranger, original]])
+      return Promise.reject(new Error('pass failed'))
+    }
+    await expect(session.releaseColdPayloads()).rejects.toThrow('pass failed')
+    expect(session.eventAt(SessionSeq(0))).toBe(original)
+    await vi.advanceTimersByTimeAsync(60_000)
+    data.releaseColdPayloads = release
+    expect((await session.releaseColdPayloads())?.released).toBe(1102)
+  })
+
   it('returns undefined and schedules nothing when the data keeps no cold payloads', async () => {
     vi.useFakeTimers()
     const session = Session.fromData(new ArraySessionData(checkSessionLog(id, undefined, storedLog(2100, 2000), undefined, 'snapshot')), { mode: 'restore' })
