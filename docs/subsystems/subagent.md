@@ -604,6 +604,29 @@ async sendMessage( sender: Agent, targetId: SessionId, content: ContentBlock[], 
 interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void
 
 /**
+ * Stop one live local child's turn so a trusted host can continue it later: its pending input stays, and this
+ * residency's settlement reaches no parent. The next accepted message, such as one {@link deliverPrompt} sends, ends
+ * the suspension, so the residency that runs it reports to the parent as usual.
+ * @param targetSessionId - the durable child session id.
+ * @param cause - the cancel cause the child's turn ends with.
+ * @returns whether a live local child was suspended; false, with nothing changed, for an absent or external target,
+ *   and in a composition without an activation manager.
+ */
+suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean
+
+/**
+ * Deliver one host-authored message to a continuable child through its live subagent tree root, restoring a cold
+ * child under that root; the residency that runs it reports its settlement to the child's parent. Callers are
+ * trusted for the target; the Remote {@link prompt} is the browser's authorized form.
+ * @param childId - durable continuable child Session id.
+ * @param content - model-visible message blocks; empty for a message that only wakes the child.
+ * @param options - inbox destination, durable attribution, and cancellation before inbox acceptance.
+ * @returns the accepted message's inbox id.
+ * @throws {SubagentError} when the tree root is not live, the child cannot be restored, or capacity is full.
+ */
+async deliverPrompt( childId: SessionId, content: ContentBlock[], options: { readonly delivery: 'queue' | 'steer'; readonly source: MessageSource; readonly signal: AbortSignal }, ): Promise<MessageId>
+
+/**
  * Record a local child's complete model choice for future steps without
  * adding a message or changing user defaults. Selection and image admission
  * share the child's operation order; an already prepared step retains its model.
@@ -709,7 +732,7 @@ registerProvider(provider: SubagentProvider): () => void
 getProvider(name: string): SubagentProvider | undefined
 ```
 
-Types: [Agent](core.md) · [ContentBlock](llm-streaming.md) · [MessageId](llm-streaming.md) · [ModelSelection](core.md) · [SessionId](core.md)
+Types: [Agent](core.md) · [AgentCancelCause](core.md) · [ContentBlock](llm-streaming.md) · [MessageId](llm-streaming.md) · [MessageSource](llm-streaming.md) · [ModelSelection](core.md) · [SessionId](core.md)
 
 Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
 

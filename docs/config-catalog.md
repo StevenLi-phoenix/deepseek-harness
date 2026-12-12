@@ -5355,7 +5355,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-restart-drain`
 
 - `inject`: `agents` · `sessionController` · `storageDomain`
-- `source`: [`packages/fork/restart-drain/src/index.ts:52`](../packages/fork/restart-drain/src/index.ts)
+- `source`: [`packages/fork/restart-drain/src/index.ts:55`](../packages/fork/restart-drain/src/index.ts)
 
 ```ts config-catalog
 /** Settings of the drain and the resume. */
@@ -5366,6 +5366,11 @@ export interface Config {
   settleMs: number
   /** Tools whose call waits on a subagent: a parent with only these in flight on parked children is `waiting`. */
   delegationTools: string[]
+  /**
+   * Tools whose call waits for inbox input such as a child's result: a parent in one counts as delegating, and after
+   * the commit it gets an empty message, so the call returns and the turn reaches its boundary.
+   */
+  waitTools: string[]
   /** Pause after the start before recorded Sessions are continued, so the rest of the profile finishes mounting. */
   resumeDelayMs: number
   /** Attempts to continue one recorded Session while the process cannot load it yet. */

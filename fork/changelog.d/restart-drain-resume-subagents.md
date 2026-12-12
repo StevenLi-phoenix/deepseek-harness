@@ -1,0 +1,5 @@
+### Fixed
+
+- `restart-drain` continues parked subagents after a restart (2026-12-12): a held child is suspended through the new `ctx.subagents.suspend()`, so its parent is not told it "was stopped before it finished", and the next start continues it under its tree root through `ctx.subagents.deliverPrompt()` after the roots and its recorded ancestors, its result reaching the parent like any background child's; on the 2026-12-12 deploy the job lead's four parked workers (12-52 steps each) were never continued.
+- `restart-drain` gives a parent waiting in `wait_agent` an empty message after the commit (`waitTools`, default `['wait_agent']`), so its turn reaches a boundary and is recorded instead of waiting out its timeout and being cut; `wait_agent` counts as a delegation tool for `waiting`.
+- The deploy outcome (`upgrade-common.sh`) counts a continued subagent as continued exactly and prompts a subagent the plugin failed through the subagent route; only a subagent recorded `left-to-parent` is left to its parent.

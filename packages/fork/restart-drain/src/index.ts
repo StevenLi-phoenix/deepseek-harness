@@ -2,9 +2,10 @@
  * Restart drain: lets a deploy stop every turn at a step boundary before it restarts the process, and continues each
  * of them from that boundary afterwards. While a drain lasts, every turn holds before its next model request (a new
  * turn before its first); a cancel still ends a held turn. `commit` writes the held Sessions to the `restart_drain`
- * storage domain and ends their turns there; the next start continues each recorded root Session with an empty retry
- * message, so its next model request is the one the drain held back. The deploy scripts call it through the Remote API
- * namespace `restartDrain` (fork/deploy/upgrade-common.sh).
+ * storage domain and ends their turns there (a subagent is suspended through the subagent runtime, so its parent is not
+ * told it stopped); the next start continues each recorded Session with an empty retry message, a subagent through the
+ * subagent runtime under its tree root, so its next model request is the one the drain held back. The deploy scripts
+ * call it through the Remote API namespace `restartDrain` (fork/deploy/upgrade-common.sh).
  * @module @deepseek-ai/dsh-restart-drain
  */
 
@@ -16,6 +17,8 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import { BackgroundWork, errorText, pause, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import type {} from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-subagent'
 import { untrustedRequestId } from '@deepseek-ai/dsh-turn-taint/origin'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
@@ -56,6 +59,11 @@ export interface Config {
   settleMs: number
   /** Tools whose call waits on a subagent: a parent with only these in flight on parked children is `waiting`. */
   delegationTools: string[]
+  /**
+   * Tools whose call waits for inbox input such as a child's result: a parent in one counts as delegating, and after
+   * the commit it gets an empty message, so the call returns and the turn reaches its boundary.
+   */
+  waitTools: string[]
   /** Pause after the start before recorded Sessions are continued, so the rest of the profile finishes mounting. */
   resumeDelayMs: number
   /** Attempts to continue one recorded Session while the process cannot load it yet. */
@@ -70,6 +78,8 @@ const RUN_ID = /^[\w.:-]{1,128}$/u
 /** Answers of the Session lookup that mean the process cannot load the Session yet. */
 const NOT_READY: ReadonlySet<string> = new Set(['gateway/internal', 'session/writer-held'])
 const ORIGIN = 'dsh-upgrade'
+/** The cancel that ends a held turn at its boundary. */
+const CAUSE = { kind: 'hook', reason: 'restart-drain' } as const
 
 /** What one attempt to continue a recorded Session came to. */
 type Attempt = { readonly done: true } | { readonly done: false; readonly reason: string }
@@ -113,6 +123,7 @@ export class RestartDrainService extends TypertRemoteService {
     ttlMs: z.natural().min(60_000).default(1_200_000).description('Longest a drain lasts before it releases itself (ms); must exceed the deploy\'s wait for turns (DRAIN_S).'),
     settleMs: z.natural().default(30_000).description('Longest commit waits for the parents of ended subagents to reach a step boundary (ms).'),
     delegationTools: z.array(z.string()).default(['subagent']).description('Tools whose call waits on a subagent.'),
+    waitTools: z.array(z.string()).default(['wait_agent']).description('Tools whose call waits for inbox input, such as a child\'s result; after the commit they are woken so the turn reaches its boundary.'),
     resumeDelayMs: z.natural().default(5_000).description('Pause after the start before recorded Sessions are continued (ms).'),
     resumeAttempts: z.natural().min(1).default(5).description('Attempts to continue one recorded Session while the process cannot load it.'),
     resumeRetryMs: z.natural().default(15_000).description('Pause between those attempts (ms).'),
@@ -121,7 +132,9 @@ export class RestartDrainService extends TypertRemoteService {
 
   private drain: Drain | undefined
   private readonly steps = new StepTracker()
+  /** Tools a `waiting` Session may have in flight: the delegation tools and the wait tools. */
   private readonly delegation: ReadonlySet<string>
+  private readonly waits: ReadonlySet<string>
   private readonly work: BackgroundWork
   private readonly lifetime = new AbortController()
   private readonly waiters = new Set<WakeSlot>()
@@ -133,7 +146,8 @@ export class RestartDrainService extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'restartDrain')
-    this.delegation = new Set(config.delegationTools)
+    this.delegation = new Set([...config.delegationTools, ...config.waitTools])
+    this.waits = new Set(config.waitTools)
     this.work = new BackgroundWork((error: unknown) => { ctx.logger.warn(`restart-drain: background work failed: ${errorText(error)}`) })
     this.ready = ctx.storageDomain.open(restartDrainDomain)
     ctx.on('session/event', (session, event) => { this.steps.observe(session.id, event) }, { global: true })
@@ -310,7 +324,9 @@ export class RestartDrainService extends TypertRemoteService {
 
   /**
    * Record one parked turn, then end it at its boundary: the cancel keeps the inbox, and the loop returns the input the
-   * turn had claimed to the queue. A turn that went on before the record was written is marked `superseded`.
+   * turn had claimed to the queue. A turn that went on before the record was written is marked `superseded`. A subagent
+   * is suspended through the subagent runtime, so its parent hears nothing and the next start continues it; one the
+   * runtime cannot suspend is recorded `left-to-parent` before its plain cancel tells the parent it stopped.
    */
   private end(drain: Drain, held: Held): Promise<void> {
     return this.work.serialize(async () => {
@@ -319,7 +335,10 @@ export class RestartDrainService extends TypertRemoteService {
       const id = held.agent.id
       const existing = table.get(id)
       if (existing?.runId === drain.runId && existing.state !== 'superseded') {
-        if (this.drain === drain && drain.heldBy(id) === held) held.agent.cancel({ kind: 'hook', reason: 'restart-drain' }, { keepInbox: true })
+        if (this.drain !== drain || drain.heldBy(id) !== held) return
+        // A suspended child that took input since (its parent's message) is suspended again, so its parent still hears nothing.
+        if (existing.kind === 'subagent' && existing.state !== 'left-to-parent' && this.suspend(held.agent)) return
+        held.agent.cancel(CAUSE, { keepInbox: true })
         return
       }
       const record = this.recordOf(drain, held)
@@ -329,9 +348,25 @@ export class RestartDrainService extends TypertRemoteService {
         this.ctx.logger.info(`restart-drain: ${id} went on before its record was written; not ending it`)
         return
       }
-      held.agent.cancel({ kind: 'hook', reason: 'restart-drain' }, { keepInbox: true })
-      this.ctx.logger.info(`restart-drain: recorded ${id} (${record.kind}${record.preset === null ? '' : `, ${record.preset}`}) and ended turn ${String(held.turn)} before step ${String(held.step)}${record.kind === 'subagent' ? '; its parent decides whether to continue it' : ''}`)
+      const label = `${record.kind}${record.preset === null ? '' : `, ${record.preset}`}`
+      if (record.kind === 'subagent' && this.suspend(held.agent)) {
+        this.ctx.logger.info(`restart-drain: recorded ${id} (${label}) and suspended it before step ${String(held.step)} of turn ${String(held.turn)}; its parent is not told, and the next start continues it`)
+        return
+      }
+      if (record.kind === 'subagent') await table.put(id, { ...record, state: 'left-to-parent', updatedAt: Date.now() })
+      held.agent.cancel(CAUSE, { keepInbox: true })
+      this.ctx.logger.info(`restart-drain: recorded ${id} (${label}) and ended turn ${String(held.turn)} before step ${String(held.step)}${record.kind === 'subagent' ? '; the subagent runtime could not suspend it, so its parent decides whether to continue it' : ''}`)
     })
+  }
+
+  /**
+   * Suspend a held subagent through the subagent runtime: its turn ends like a cancel, and its parent gets no notice
+   * that it stopped. A notice saying the child "was stopped before it finished" made the job lead dispatch its four
+   * parked workers again after the 2026-12-12 deploy and lose their 12-52 steps each (restart-drain README).
+   * @returns false, with nothing changed, when the runtime is absent or does not own a live local child of that id.
+   */
+  private suspend(agent: Agent): boolean {
+    return this.ctx.get('subagents')?.suspend(agent.id, CAUSE) ?? false
   }
 
   private recordOf(drain: Drain, held: Held): WalRecord {
@@ -349,7 +384,7 @@ export class RestartDrainService extends TypertRemoteService {
       step: held.step,
       recordedSeq: held.parkedSeq,
       recordedAt: now,
-      state: subagent ? 'left-to-parent' : 'pending',
+      state: 'pending',
       requestId: untrustedRequestId(ORIGIN),
       error: null,
       updatedAt: now,
@@ -371,6 +406,7 @@ export class RestartDrainService extends TypertRemoteService {
   private async settle(drain: Drain): Promise<void> {
     const deadline = Date.now() + this.config.settleMs
     while (this.drain === drain && !this.lifetime.signal.aborted) {
+      this.wakeWaits(drain)
       const moving = [...this.activities(drain).activity].filter(([, activity]) => converging(activity))
       if (moving.length === 0) return
       const left = deadline - Date.now()
@@ -382,6 +418,26 @@ export class RestartDrainService extends TypertRemoteService {
       this.waiters.add(slot)
       await pause(left, this.lifetime.signal, slot)
       this.waiters.delete(slot)
+    }
+  }
+
+  /**
+   * Give every running Session that waits in a wait tool, with nothing else in flight, one empty message at its next
+   * step, so the wait returns and the turn reaches a boundary the commit records. A suspended child sends its parent no
+   * result, so without this a job lead in `wait_agent` would wait out its timeout and be cut by the restart.
+   */
+  private wakeWaits(drain: Drain): void {
+    for (const agent of this.ctx.agents.list()) {
+      if (agent.status !== 'running' || drain.heldBy(agent.id) !== undefined) continue
+      const phase = this.steps.phaseOf(agent.id)
+      if (phase?.kind !== 'tools') continue
+      const open = [...phase.open]
+      if (!open.every(([, name]) => this.delegation.has(name))) continue
+      const waiting = open.filter(([callId, name]) => this.waits.has(name) && !drain.woken.has(`${agent.id} ${callId}`))
+      if (waiting.length === 0) continue
+      for (const [callId] of waiting) drain.woken.add(`${agent.id} ${callId}`)
+      agent.send(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>(untrustedRequestId(ORIGIN)) } }), 'next-step', false)
+      this.ctx.logger.info(`restart-drain: ${agent.id} waits in ${waiting.map(([, name]) => name).join(', ')}; sent it an empty message so the wait returns and the turn reaches a boundary`)
     }
   }
 
@@ -401,7 +457,7 @@ export class RestartDrainService extends TypertRemoteService {
       const domain = await this.ready
       const open = [...domain.table('entries').entries()].flatMap(([, record]) => (record.runId === drain.runId && isOpen(record) ? [record] : []))
       this.ctx.logger.info(`restart-drain: drain of run ${drain.runId} released (${why})${drain.committed ? `; continuing ${String(open.length)} recorded Session(s) in this process` : ''}`)
-      for (const record of open) this.work.track(this.resume(record))
+      this.work.track(this.resumeAll(open))
       return open.length
     })
   }
@@ -418,11 +474,28 @@ export class RestartDrainService extends TypertRemoteService {
     this.ctx.logger.info(`restart-drain: ${String(open.length)} recorded Session(s) to continue after the restart (${open.map(record => record.sessionId).join(', ')}); starting in ${String(this.config.resumeDelayMs)} ms`)
     this.work.track((async () => {
       await pause(this.config.resumeDelayMs, this.lifetime.signal)
-      for (const record of open) this.work.track(this.resume(record))
+      await this.resumeAll(open)
     })())
   }
 
-  /** Continue one recorded root Session, trying again while the process cannot load it. */
+  /**
+   * Continue recorded Sessions: the roots together, then each subagent after its recorded ancestors, so a child's tree
+   * root is loaded and a nested child's parent is live again to receive its result.
+   */
+  private async resumeAll(open: readonly WalRecord[]): Promise<void> {
+    await Promise.all(open.filter(record => record.kind === 'root').map(record => this.resume(record)))
+    const children = new Map(open.filter(record => record.kind === 'subagent').map(record => [record.sessionId, record]))
+    // A subagent record always names its parent; parents form no cycle.
+    const depth = (record: WalRecord): number => {
+      let count = 0
+      const parentOf = (child: WalRecord): WalRecord | undefined => children.get(child.parentSessionId as string)
+      for (let parent = parentOf(record); parent !== undefined; parent = parentOf(parent)) count += 1
+      return count
+    }
+    for (const record of [...children.values()].toSorted((a, b) => depth(a) - depth(b))) await this.resume(record)
+  }
+
+  /** Continue one recorded Session, trying again while the process cannot load it. */
   private async resume(record: WalRecord): Promise<void> {
     for (let attempt = 1; !this.lifetime.signal.aborted; attempt += 1) {
       const result = await this.resumeOnce(record)
@@ -438,21 +511,10 @@ export class RestartDrainService extends TypertRemoteService {
   }
 
   private async resumeOnce(record: WalRecord): Promise<Attempt> {
+    if (record.kind === 'subagent') return this.resumeChild(record)
     const id = record.sessionId as SessionId
-    let found: Awaited<ReturnType<Context['sessionController']['resolveAgent']>>
-    try {
-      found = await this.ctx.sessionController.resolveAgent(id)
-    } catch (error: unknown) {
-      return { done: false, reason: errorText(error) }
-    }
-    if ('error' in found) {
-      const code: string = found.error.code
-      if (NOT_READY.has(code)) return { done: false, reason: code }
-      await this.mark(record, 'failed', code)
-      this.ctx.logger.warn(`restart-drain: ${id} cannot be continued: ${code}`)
-      return DONE
-    }
-    const agent = found.agent
+    const agent = await this.load(record, id, '')
+    if ('done' in agent) return agent
     const events = await agent.session.readEvents(SessionLogOffset(record.recordedSeq))
     if (record.state === 'resuming' && delivered(events, record.requestId)) {
       await this.mark(record, 'resumed', null)
@@ -468,6 +530,71 @@ export class RestartDrainService extends TypertRemoteService {
     agent.send(createUserMessage({ content: [], source: { kind: 'retry', rpcId: brandString<SessionRequestId>(record.requestId) } }), 'next-step', true)
     await this.mark(record, 'resumed', null)
     this.ctx.logger.info(`restart-drain: continued ${id} from turn ${String(record.turn)} step ${String(record.step)}'s boundary (request ${record.requestId})`)
+    return DONE
+  }
+
+  /**
+   * Continue one suspended subagent through the subagent runtime: load its tree root (which starts no turn), then send
+   * the empty continuation, which restores the child under that root; the child's result then reaches its parent as
+   * any background child's does. A child that ran a model step since its record (its parent messaged it) is superseded.
+   */
+  private async resumeChild(record: WalRecord): Promise<Attempt> {
+    const id = record.sessionId as SessionId
+    const subagents = this.ctx.get('subagents')
+    const query = this.ctx.get('sessionQuery')
+    if (subagents === undefined || query === undefined) return { done: false, reason: 'the subagent runtime or the session query is not mounted' }
+    // A subagent record always names its tree root (recordOf).
+    const rootId = record.rootSessionId as SessionId
+    const root = await this.load(record, rootId, `tree root ${rootId}: `)
+    if ('done' in root) return root
+    let events: readonly SessionEvent[]
+    try {
+      using observation = await query.observeSession(id, { projectionMode: 'none', signal: this.lifetime.signal })
+      events = observation.events.slice(record.recordedSeq)
+    } catch (error: unknown) {
+      return { done: false, reason: errorText(error) }
+    }
+    // The request id is this record's own, so a log that carries it was continued by an attempt that failed after sending.
+    if (delivered(events, record.requestId)) {
+      await this.mark(record, 'resumed', null)
+      this.ctx.logger.info(`restart-drain: ${id} had already been continued (its log carries the continuation)`)
+      return DONE
+    }
+    if (this.ctx.agents.get(id)?.status === 'running' || events.some(event => event.type === 'step/start')) {
+      await this.mark(record, 'superseded', null)
+      this.ctx.logger.info(`restart-drain: ${id} went on without the resume (it ran a model step since it was recorded); not continuing it`)
+      return DONE
+    }
+    await this.mark(record, 'resuming', null)
+    try {
+      await subagents.deliverPrompt(id, [], { delivery: 'steer', source: { kind: 'retry', rpcId: brandString<SessionRequestId>(record.requestId) }, signal: this.lifetime.signal })
+    } catch (error: unknown) {
+      return { done: false, reason: errorText(error) }
+    }
+    await this.mark(record, 'resumed', null)
+    this.ctx.logger.info(`restart-drain: continued subagent ${id} from turn ${String(record.turn)} step ${String(record.step)}'s boundary under its tree root ${rootId} (request ${record.requestId})`)
+    return DONE
+  }
+
+  /**
+   * Load a Session through the Session controller, which starts no turn.
+   * @param record - the record being continued; it is marked `failed` when the Session cannot be loaded at all.
+   * @param id - the Session to load: the record's own, or a subagent's tree root.
+   * @param failure - prefix of the failure reason, naming the Session when it is not the record's.
+   * @returns its Agent, or the attempt's outcome: not done while the process is not ready, done once marked `failed`.
+   */
+  private async load(record: WalRecord, id: SessionId, failure: string): Promise<Agent | Attempt> {
+    let found: Awaited<ReturnType<Context['sessionController']['resolveAgent']>>
+    try {
+      found = await this.ctx.sessionController.resolveAgent(id)
+    } catch (error: unknown) {
+      return { done: false, reason: errorText(error) }
+    }
+    if ('agent' in found) return found.agent
+    const code: string = found.error.code
+    if (NOT_READY.has(code)) return { done: false, reason: code }
+    await this.mark(record, 'failed', `${failure}${code}`)
+    this.ctx.logger.warn(`restart-drain: ${record.sessionId} cannot be continued: ${failure}${code}`)
     return DONE
   }
 

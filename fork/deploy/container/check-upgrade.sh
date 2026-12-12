@@ -762,6 +762,26 @@ titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个子会
 [ "$(cat "$WORK/state/parked")" = "$(cat "$FAKE/drain-parked")" ] || fail "the drain must keep its recorded Sessions in the state directory"
 no_secrets drain-quiesced
 
+# A subagent the plugin suspended counts as continued exactly when the plugin continued it; one the plugin failed is prompted
+# through the subagent route after its tree root is loaded, since its parent was never told it stopped.
+reset
+drain_setup quiesced
+printf 'root-a resumed\nchild-b resumed\n' >"$FAKE/drain-outcome"
+write_request "$NEW"
+serve drain-subagent-resumed
+[ "$(result outcome)" = deployed ] && ! called '^prompt ' && ! called '^subprompt ' && [ "$(result drained)" = root-a,child-b ] \
+  || fail "a subagent the plugin continued must count as continued and get no text prompt (drained '$(result drained)')"
+titles | grep -q '停在步骤边界的回合已原样续上 2 个。' || fail "the report must count the continued subagent: $(titles)"
+reset
+drain_setup quiesced
+printf 'root-a resumed\nchild-b failed\n' >"$FAKE/drain-outcome"
+printf 'child-b root-a job-worker\n' >"$FAKE/sessions"
+write_request "$NEW"
+serve drain-subagent-failed
+[ "$(count '^subprompt child-b untrusted:dsh-upgrade:')" = 1 ] && ! called '^prompt ' \
+  || fail "a subagent the plugin could not continue must be prompted once through the subagent route: $(grep -E '^(prompt|subprompt|activate)' "$FAKE/calls" | tr '\n' ';')"
+titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个没续上、改用文字提示' || fail "the report must say the subagent was not continued: $(titles)"
+
 # Busy at the deadline: what still runs is cut and prompted with text; a recorded Session the plugin failed is prompted too.
 reset
 drain_setup busy
