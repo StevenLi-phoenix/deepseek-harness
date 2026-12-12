@@ -37,9 +37,9 @@ export interface LiveHeap {
   readonly at: number
 }
 
-/** A `gc` performance entry; its `detail` names the kind of collection. */
-interface GcEntry {
-  readonly detail: { readonly kind: number }
+/** The `detail` of a `gc` performance entry: the kind of collection. */
+interface GcDetail {
+  readonly kind: number
 }
 
 /** A running watch of full collections. */
@@ -61,7 +61,7 @@ export function watchFullCollections(
 ): LiveHeapWatch {
   let last: LiveHeap | undefined
   const observer = new PerformanceObserver((list) => {
-    const full = list.getEntries().some(entry => (entry as unknown as GcEntry).detail.kind === constants.NODE_PERFORMANCE_GC_MAJOR)
+    const full = list.getEntries().some(entry => (Reflect.get(entry, 'detail') as GcDetail).kind === constants.NODE_PERFORMANCE_GC_MAJOR)
     if (full) last = { used: read(), at: now() }
   })
   observer.observe({ entryTypes: ['gc'] })
