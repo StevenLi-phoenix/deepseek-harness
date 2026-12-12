@@ -97,10 +97,13 @@ export function heapLine(
   const { rss, external, arrayBuffers } = probes.memory()
   const mb = (bytes: number): string => (bytes / 1048576).toFixed(0)
   const share = limit > 0 ? used / limit : 0
-  const last = live?.last()
-  const after = live === undefined ? ''
-    : last === undefined ? '; no full collection yet'
+  let after = ''
+  if (live !== undefined) {
+    const last = live.last()
+    after = last === undefined
+      ? '; no full collection yet'
       : `; ${mb(last.used)} MB live after the last full collection (${Math.round((now - last.at) / 1000)} s ago)`
+  }
   return {
     level: share >= HEAP_WARN_RATIO ? 'warn' : 'info',
     message: `sysmon: service heap ${mb(used)} MB used of ${mb(limit)} MB limit (${Math.round(share * 100)}%)${after}; `
