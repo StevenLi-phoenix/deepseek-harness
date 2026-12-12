@@ -283,21 +283,18 @@ describe('a turn that relays a job-lead report', () => {
     expect(logs).toContain('tool-wechat: ended a response of Session report at a tool call after its text: the turn relays a job-lead report')
   })
 
-  it('cuts off a tool call even when there was no preceding answer text', async () => {
-    const chunks = [...text(0, '  '), ...tool(1), STOP]
-    const { run, adapter, logs } = await bench(chunks)
-    expect(await run('report')).toEqual([...text(0, '  '), { type: 'finish', reason: { kind: 'stop' } }])
-    expect(adapter.closedEarly).toBe(true)
-    expect(logs).toContain('tool-wechat: ended a response of Session report at a tool call after its text: the turn relays a job-lead report')
-  })
-
-  it('passes a tool-free answer whole and leaves ordinary turns unchanged', async () => {
+  it('leaves the response alone in any other turn, outside the agent loop, and for an unknown Session', async () => {
     const all = [...text(0, 'on it'), ...tool(1), STOP]
     for (const [sessionId, loop] of [['owner', true], ['report', false], [undefined, true], ['gone', true]] as const) {
       const { run, logs } = await bench(all)
       expect(await run(sessionId, loop)).toEqual(all)
       expect(logs.filter(line => line.startsWith('tool-wechat: ended'))).toEqual([])
     }
+  })
+
+  it('lets a tool call with no text before it reach the refusal, and passes a text-only answer whole', async () => {
+    const toolFirst = [...text(0, '  '), ...tool(1), STOP]
+    expect(await (await bench(toolFirst)).run('report')).toEqual(toolFirst)
     const textOnly = [...text(0, 'Two applications need you today.'), { type: 'finish', reason: { kind: 'stop' } } as StreamChunk]
     const answer = await bench(textOnly)
     expect(await answer.run('report')).toEqual(textOnly)
