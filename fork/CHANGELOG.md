@@ -5,6 +5,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 ## [Unreleased]
 
 ### Changed
+- The headless browser stops service workers that have controlled no open tab for a minute (2026-12-12): Playwright's DevTools attachment keeps Chrome from stopping them on idle, so every job site's worker kept a renderer after its tab closed; after five hours on the container host 33 such renderers held 777 MB (PSS) and the count grew with each new site. The log line is `stopped N service worker(s) no open tab used`.
 - The Session Controller unloads the idle Sessions it loaded (2026-12-12): `idleUnloadMinutes` (30, 0 = off) after the last event, with an empty inbox, no loaded descendant, no armed goal and no resume in flight; 40 Agents had stayed loaded at once, every webhook Session of the last hours among them.
 - V8 heap-limit stops of dsh-event are reported (2026-12-12): the health check reads `dsh-event.service`'s journal for `Reached heap limit` and queues a `host.memory.finding` with the heap limit and the last `sysmon: service heap` line, and the restart watch names the cause instead of “not a deployment”.
 - The first cold-payload pass runs five seconds after a Session loads instead of a minute (2026-12-12): opening the job lead takes 410 MB of heap until that pass and 87 MB after, so Sessions that open together at a restart no longer hold their whole logs side by side for a minute.
