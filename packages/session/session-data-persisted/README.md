@@ -118,7 +118,7 @@ None of its own; closers append after the stored history, so the reusable reques
 These limits define what the service does not yet own. They are current package constraints, not a task backlog.
 
 - **Live events reach storage through the backend, not through the data** — after the Session enters the store, the persistence backend's `session/event` listener stores each committed event; `flush()` writes only events appended before that point.
-- **Each open Session holds its complete log in memory** — both open modes read the whole stored log before returning. A long writable Session later moves the payloads outside its active context into compressed blocks (the Session store schedules the passes: a minute after load, after a compaction, every 1,000 appended events); the peak at open is still the whole log, and reading old history costs a block decode (about 1.6 s for the job lead's 124,000 events).
+- **Each open Session holds its complete log in memory** — both open modes read the whole stored log before returning. A long writable Session later moves the payloads outside its active context into compressed blocks (the Session store schedules the passes: five seconds after load, after a compaction, every 1,000 appended events); the peak at open is still the whole log (410 MB of heap for the job lead's 126,000 events, against 87 MB after the first pass), and reading old history costs a block decode (about 1.6 s for the job lead's 124,000 events).
 - **Memory-only data cannot be reopened** — without a backend, `open` reports `SessionPersistenceNotFoundError` even for a Session this service created.
 
 <a id="dev-note"></a>

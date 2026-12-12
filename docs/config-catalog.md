@@ -283,6 +283,11 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Minutes after its last event an idle Session this controller loaded is unloaded, so its log leaves memory; the next
+   * request resumes it from storage. 0 keeps every loaded Session until the Host stops.
+   */
+  readonly idleUnloadMinutes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->

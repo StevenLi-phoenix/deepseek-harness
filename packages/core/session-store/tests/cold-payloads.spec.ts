@@ -118,11 +118,11 @@ describe('Session cold payloads', () => {
     expect(await session.releaseColdPayloads()).toBeUndefined()
   })
 
-  it('runs a pass a minute after load, after a compaction, and after a thousand appends', async () => {
+  it('runs a pass five seconds after load, after a compaction, and after a thousand appends', async () => {
     vi.useFakeTimers()
     const { data, session } = restore(storedLog(2100, 2000))
     expect(data.requests).toHaveLength(0)
-    await vi.advanceTimersByTimeAsync(59_000)
+    await vi.advanceTimersByTimeAsync(4_000)
     expect(data.requests).toHaveLength(0)
     await vi.advanceTimersByTimeAsync(1_000)
     expect(data.requests).toHaveLength(1)
