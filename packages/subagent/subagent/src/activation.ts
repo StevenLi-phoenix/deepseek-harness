@@ -100,6 +100,11 @@ export type ActivationResource =
      * no input was claimed since.
      */
     omitClosingText: boolean
+    /**
+     * Whether a host stopped this epoch to continue it later (`SubagentManager.suspend`): its settlement reaches
+     * no parent until the epoch accepts new input.
+     */
+    suspended: boolean
   }
   | {
     readonly kind: 'external'

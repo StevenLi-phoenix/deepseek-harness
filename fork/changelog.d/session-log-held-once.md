@@ -1,0 +1,2 @@
+### Fixed
+- A reopened Session's log is held once, by its data (2026-12-12): the JSONL write handle kept the whole parsed log until the Session's first append and the cold-log memo kept up to two parsed logs until their next write, so cold-payload passes freed nothing for a Session that had not written yet and idle unloading left logs in memory. Profiled locally on the job lead and WeChat logs (193,000 events): 579 MB of heap after the cold pass and 548 MB after unloading before, 138 MB and 62 MB after.

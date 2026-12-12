@@ -1,0 +1,2 @@
+### Changed
+- The headless browser stops service workers that have controlled no open tab for a minute (2026-12-12): Playwright's DevTools attachment keeps Chrome from stopping them on idle, so every job site's worker kept a renderer after its tab closed; after five hours on the container host 33 such renderers held 777 MB (PSS) and the count grew with each new site. The log line is `stopped N service worker(s) no open tab used`.

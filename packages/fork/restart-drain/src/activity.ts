@@ -90,15 +90,15 @@ export interface RunningSession {
 
 /**
  * The drain state of one running Session. Beside the wire states, `stepping` is on its way to the next boundary (its
- * step ended, or all its tool calls returned), and `delegating` has only subagent tool calls in flight on descendants
- * that are not all parked or waiting.
+ * step ended, or all its tool calls returned), and `delegating` has only delegation or wait tool calls in flight on
+ * descendants that are not all parked or waiting.
  */
 export type Activity = 'parked' | 'waiting' | 'delegating' | 'stepping' | 'busy'
 
 /**
  * The activity of a Session on its own, before its descendants are read.
  * @param session - the running Session.
- * @param delegation - names of the tools that wait on a subagent.
+ * @param delegation - names of the tools that wait on a subagent or on inbox input.
  * @returns `parked`, `stepping`, `delegating`, or `busy`.
  */
 function ownActivity(session: RunningSession, delegation: ReadonlySet<string>): Activity {
@@ -113,7 +113,7 @@ function ownActivity(session: RunningSession, delegation: ReadonlySet<string>): 
  * Classify every running Session. A delegating Session is `waiting` when it has running children and each of them is
  * parked or waiting: then nothing below it makes progress until the drain ends.
  * @param sessions - every running Session.
- * @param delegation - names of the tools that wait on a subagent.
+ * @param delegation - names of the tools that wait on a subagent or on inbox input.
  * @returns the activity of each Session, by id.
  */
 export function classify(sessions: readonly RunningSession[], delegation: ReadonlySet<string>): Map<SessionId, Activity> {

@@ -11,9 +11,15 @@ import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import Storage from '@deepseek-ai/dsh-storage'
 import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SubagentRuntime from '@deepseek-ai/dsh-subagent'
+import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
+import * as SubagentControl from '@deepseek-ai/dsh-tool-subagent-control'
 import { vi } from 'vitest'
 import { MockAdapter } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import { TestSessionQuery } from '../../../subagent/subagent/tests/test-session-query.ts'
+import { mountWorkingDirectoryFixture } from '../../../subagent/subagent/tests/working-directory-fixture.ts'
 import RestartDrain, { type Config, type RestartDrainRunId } from '../src/index.ts'
 
 /** What the fake Session controller answers for one Session id; the default loads the stored Session. */
@@ -33,6 +39,12 @@ export interface BenchOptions {
   readonly resolve?: Resolve
   /** Called with each log line as it is written. */
   readonly onLog?: (line: string) => void
+  /** Mount the subagent runtime, the in-process `spawn` provider, and the `wait_agent` tool, as the event profile does. */
+  readonly subagents?: boolean
+  /** With `subagents`, leave the session query out, as a composition without it would. */
+  readonly withoutSessionQuery?: boolean
+  /** Called after the Host is mounted and before the drain mounts and starts its resume, as tools are registered. */
+  readonly prepare?: (ctx: Context) => void
 }
 
 /** One running process. */
@@ -86,6 +98,14 @@ export async function mountHost(ctx: Context, options: Omit<BenchOptions, 'confi
   await ctx.plugin(AgentLoop, { agents: [] })
   const adapter = new MockAdapter(options.script ?? [])
   ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
+  if (options.subagents === true) {
+    if (options.withoutSessionQuery !== true) await ctx.plugin(TestSessionQuery)
+    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    await mountWorkingDirectoryFixture(ctx)
+    await ctx.plugin(SubagentRuntime)
+    await ctx.plugin(Spawn, { providerName: 'spawn' })
+    await ctx.plugin(SubagentControl, { wait: true })
+  }
   await ctx.plugin(Storage)
   await ctx.plugin({
     name: 'fixture-storage-domain',
@@ -142,6 +162,7 @@ export async function createSession(
 export async function bench(options: BenchOptions): Promise<Bench> {
   const ctx = new Context()
   const { adapter, logs } = await mountHost(ctx, options)
+  options.prepare?.(ctx)
   await ctx.plugin(RestartDrain, RestartDrain.Config(options.config ?? {}))
   await vi.waitFor(() => { if (ctx.get('restartDrain') === undefined) throw new Error('not mounted') })
   return {
