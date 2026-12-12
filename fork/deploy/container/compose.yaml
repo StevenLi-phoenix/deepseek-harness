@@ -42,10 +42,11 @@ services:
     # The service is the last process the kernel kills in this container: Chromium's renderers (300) and the agents'
     # commands (1000, bash-sandbox oomScoreAdj) go first. Killing it cuts every running turn.
     oom_score_adj: -500
-    # V8's heap limit in MiB (entrypoint.sh --max-old-space-size): the live heap measured 1.15-1.7 GB, so the collector
-    # works at 2 GiB instead of letting the heap float to where the container's limit is (fork/deploy/RUNBOOK.md, "Memory").
+    # V8's heap limit in MiB (entrypoint.sh --max-old-space-size): the live heap grows with the logs of the loaded Sessions
+    # (the job lead's alone is over 400 MB of JSON), and at 2048 V8 stopped the service with "Reached heap limit"; at 3 GiB
+    # the collector still works well before the container's limit (fork/deploy/RUNBOOK.md, "Memory").
     environment:
-      DSH_HEAP_MB: ${DSH_HEAP_MB:-2048}
+      DSH_HEAP_MB: ${DSH_HEAP_MB:-3072}
     cpus: ${DSH_CPUS:-6}
     pids_limit: ${DSH_PIDS_LIMIT:-2048}
     # Chromium's shared memory; it counts against mem_limit.
