@@ -50,6 +50,15 @@ export interface LiveHeapWatch {
 }
 
 /**
+ * Whether a batch of `gc` performance entries includes a full (mark-compact) collection.
+ * @param entries - the entries one observer callback received.
+ * @returns true when one of them is a major collection.
+ */
+export function includesFullCollection(entries: readonly object[]): boolean {
+  return entries.some(entry => (Reflect.get(entry, 'detail') as GcDetail).kind === constants.NODE_PERFORMANCE_GC_MAJOR)
+}
+
+/**
  * Read the used heap after every full (mark-compact) collection.
  * @param read - the used heap in bytes; V8's by default.
  * @param now - the clock in milliseconds.
@@ -61,8 +70,7 @@ export function watchFullCollections(
 ): LiveHeapWatch {
   let last: LiveHeap | undefined
   const observer = new PerformanceObserver((list) => {
-    const full = list.getEntries().some(entry => (Reflect.get(entry, 'detail') as GcDetail).kind === constants.NODE_PERFORMANCE_GC_MAJOR)
-    if (full) last = { used: read(), at: now() }
+    if (includesFullCollection(list.getEntries())) last = { used: read(), at: now() }
   })
   observer.observe({ entryTypes: ['gc'] })
   return { last: () => last, stop: () => { observer.disconnect() } }

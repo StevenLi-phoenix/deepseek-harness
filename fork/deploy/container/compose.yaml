@@ -46,8 +46,13 @@ services:
     # V8's heap limit in MiB (entrypoint.sh --max-old-space-size): the live heap grows with the logs of the loaded Sessions
     # (the job lead's alone is over 400 MB of JSON), and at 2048 V8 stopped the service with "Reached heap limit"; at 3 GiB
     # the collector still works well before the container's limit (fork/deploy/RUNBOOK.md, "Memory").
+    # MALLOC_MMAP_THRESHOLD_: glibc serves allocations from 128 KiB up (file reads, zstd frames, cold-payload blocks) with
+    # their own mappings, returned to the system on free. By default glibc raises that threshold after each large free, up
+    # to 32 MiB, and the freed space stays in its main heap: on the container host it held 321 MB for 161 MB of array
+    # buffers; with the fixed threshold a Linux replay of the pattern kept 7 MB instead of 128 MB (RUNBOOK, "Memory").
     environment:
       DSH_HEAP_MB: ${DSH_HEAP_MB:-3072}
+      MALLOC_MMAP_THRESHOLD_: ${DSH_MALLOC_MMAP_THRESHOLD:-131072}
     cpus: ${DSH_CPUS:-6}
     pids_limit: ${DSH_PIDS_LIMIT:-2048}
     # Chromium's shared memory; it counts against mem_limit.
