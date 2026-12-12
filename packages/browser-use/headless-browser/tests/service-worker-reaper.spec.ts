@@ -4,6 +4,7 @@ import {
   SERVICE_WORKER_IDLE_MS,
   SERVICE_WORKER_SWEEP_DEADLINE_MS,
   SERVICE_WORKER_SWEEP_MS,
+  pageSessions,
   ServiceWorkerReaper,
   workerOrigin,
   type ReaperSession,
@@ -76,6 +77,24 @@ describe('workerOrigin', () => {
   it('keeps the origin and drops the path and query', () => {
     expect(workerOrigin('https://app.joinhandshake.com/sw.js?v=3')).toBe('https://app.joinhandshake.com')
     expect(workerOrigin('not a url?token=1')).toBe('not a url')
+    expect(workerOrigin('plain')).toBe('plain')
+  })
+})
+
+describe('pageSessions', () => {
+  it('opens the session on the first open page, and none while every page is closed', async () => {
+    const opened: string[] = []
+    const fake = { send: async () => ({}), on: () => fake, detach: async () => {} }
+    const pages = [{ name: 'gone', isClosed: () => true }, { name: 'live', isClosed: () => false }]
+    const open = pageSessions({
+      pages: () => pages,
+      newCDPSession: async (page: { name: string }) => { opened.push(page.name); return fake },
+    })
+    expect(await open()).toBe(fake)
+    expect(opened).toEqual(['live'])
+    pages.pop()
+    expect(await open()).toBeUndefined()
+    expect(opened).toEqual(['live'])
   })
 })
 
@@ -109,6 +128,53 @@ describe('ServiceWorkerReaper', () => {
     expect(await step()).toEqual([])
     expect(await step()).toEqual(['back'])
     expect(stops).toEqual(['back'])
+  })
+
+  it('waits out a longer idle limit and treats a version without a client list as controlling none', async () => {
+    const { versions, step } = harness(150_000)
+    versions.set('1', { versionId: '1', scriptURL: 'https://a.example.com/sw.js', runningStatus: 'running' })
+    expect(await step()).toEqual([])
+    expect(await step()).toEqual([])
+    expect(await step()).toEqual([])
+    expect(await step()).toEqual(['1'])
+  })
+
+  it('uses its own clock, settle wait and idle limit when none are given', async () => {
+    const infos: string[] = []
+    let sweeps = 0
+    const session: ReaperSession = {
+      send: async () => ({}),
+      on: (_event: string, handler: (event: { versions: readonly ServiceWorkerVersion[] }) => void) => {
+        sweeps++
+        handler({ versions: [version('1', 'running')] })
+      },
+      detach: async () => {},
+    }
+    const log = { info: (text: string) => { infos.push(text) }, warn: () => {} }
+    const reaper = new ServiceWorkerReaper({ log }, { session: async () => session })
+    expect(await reaper.sweep()).toEqual([])
+    expect(await reaper.sweep()).toEqual([])
+    expect(sweeps).toBe(2)
+    expect(infos).toEqual([])
+  })
+
+  it('logs a failed enable and survives a disable and detach that fail', async () => {
+    const warnings: string[] = []
+    const session: ReaperSession = {
+      send: async (method: string) => { throw new Error(`${method} failed`) },
+      on: () => session,
+      detach: async () => { throw new Error('detach failed') },
+    }
+    const log = { info: () => {}, warn: (text: string, ...args: unknown[]) => { warnings.push(format(text, ...args)) } }
+    const reaper = new ServiceWorkerReaper({ log }, { session: async () => session, settle: async () => {} })
+    expect(await reaper.sweep()).toEqual([])
+    expect(warnings).toEqual(['headless-browser: the service-worker sweep failed: ServiceWorker.enable failed'])
+  })
+
+  it('stops cleanly without having started', () => {
+    const reaper = new ServiceWorkerReaper({ log: { info: () => {}, warn: () => {} } }, { session: async () => undefined })
+    reaper.stop()
+    expect(reaper.stoppedCount).toBe(0)
   })
 
   it('forgets a version Chrome no longer reports', async () => {

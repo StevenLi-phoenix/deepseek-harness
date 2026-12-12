@@ -68,7 +68,22 @@ export function workerOrigin(url: string): string {
     return new URL(url).origin
   } catch (error: unknown) {
     void error
-    return url.split('?')[0] ?? url
+    return url.replace(/\?.*$/su, '')
+  }
+}
+
+/**
+ * Open the reaper's DevTools sessions on the first open page of a context.
+ * @param context - the browser context; a Playwright `BrowserContext` satisfies it.
+ * @returns the reaper's `session` dependency: a session on an open page, or nothing while no page is open.
+ */
+export function pageSessions<Page extends { isClosed(): boolean }>(context: {
+  pages(): readonly Page[]
+  newCDPSession(page: NoInfer<Page>): Promise<ReaperSession>
+}): () => Promise<ReaperSession | undefined> {
+  return async () => {
+    const page = context.pages().find(open => !open.isClosed())
+    return page === undefined ? undefined : await context.newCDPSession(page)
   }
 }
 

@@ -67,7 +67,7 @@ import { dropAt } from './drop.ts'
 import { LeaveRefusedError, wouldPromptOnLeave } from './leave.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 import { RendererWatchdog, type RendererWatchdogDeps } from './renderer-watchdog.ts'
-import { ServiceWorkerReaper, type ServiceWorkerReaperDeps } from './service-worker-reaper.ts'
+import { pageSessions, ServiceWorkerReaper, type ServiceWorkerReaperDeps } from './service-worker-reaper.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
@@ -4149,13 +4149,7 @@ export class HeadlessBrowserSession {
     this.#watchdog = new RendererWatchdog({ profileDir: this.#config.profileDir, log: this.#log }, this.#deps.renderers)
     this.#watchdog.start()
     this.#reaper?.stop()
-    this.#reaper = new ServiceWorkerReaper({ log: this.#log }, {
-      session: async () => {
-        const page = context.pages().find(open => !open.isClosed())
-        return page === undefined ? undefined : await context.newCDPSession(page)
-      },
-      ...this.#deps.serviceWorkers,
-    })
+    this.#reaper = new ServiceWorkerReaper({ log: this.#log }, { session: pageSessions(context), ...this.#deps.serviceWorkers })
     this.#reaper.start()
     if (this.#browserPid !== undefined) {
       await writeBrowserOwner(this.#config.profileDir, {
