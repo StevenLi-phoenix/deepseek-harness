@@ -108,6 +108,7 @@ A successful `selectModel` response acknowledges the recorded Session selection 
 | Field | Default | Meaning |
 |---|---:|---|
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
+| `idleUnloadMinutes` | `30` | Minutes after its last event an idle Session the controller loaded is unloaded (checked every minute), so its log leaves memory; the next request resumes it from storage. A Session that runs, has queued input, a loaded descendant, an armed goal, or a resume in flight stays. `0` keeps every loaded Session until the Host stops |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-api-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 

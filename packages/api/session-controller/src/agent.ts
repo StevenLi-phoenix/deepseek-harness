@@ -4,11 +4,13 @@ import type {} from '@deepseek-ai/dsh-fs'
 import { randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import { installModelSelection } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type {} from '@deepseek-ai/dsh-goal'
+import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { Session, SessionId } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
@@ -118,15 +120,85 @@ export class ApiSessionAgentController {
   private readonly resumes = new Map<SessionId, Promise<Agent>>()
   private readonly claims = new Map<SessionId, Promise<void>>()
   private readonly imageAdmissionChains = new WeakMap<Agent, Promise<void>>()
+  /** Handles of the Agents this controller created or resumed, kept so an idle one can be unloaded. */
+  private readonly owned = new Map<SessionId, AgentHandle>()
+  /** The idle sweep running now, so sweeps never overlap. */
+  private sweeping: Promise<number> | undefined
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {}
+
+  /**
+   * Unload the idle Agents this controller owns, so the logs of Sessions nobody uses leave memory; the next request for
+   * one resumes it from storage as after a restart. An Agent is unloaded when it is the live one for its Session, idle
+   * with an empty inbox, has no loaded descendant (a child's result goes to its live parent), no armed goal, no resume or
+   * claim in flight, and its last event is at least `idleMs` old. Sweeps never overlap.
+   * @param idleMs - how long the last event must be past.
+   * @param now - the current time in epoch milliseconds.
+   * @returns how many Agents the sweep unloaded.
+   */
+  sweepIdle(idleMs: number, now: number = Date.now()): Promise<number> {
+    this.sweeping ??= this.unloadIdle(idleMs, now).finally(() => { this.sweeping = undefined })
+    return this.sweeping
+  }
+
+  private async unloadIdle(idleMs: number, now: number): Promise<number> {
+    const loaded = this.ctx.agents.list()
+    const parentOf = new Map(loaded.map(agent => [agent.id, agent.session.header.parentSession]))
+    // Every loaded ancestor of a loaded child, walking parents while they are loaded.
+    const ancestors = new Set<SessionId>()
+    for (const agent of loaded) {
+      let parent = agent.session.header.parentSession
+      while (parent !== undefined && !ancestors.has(parent)) {
+        ancestors.add(parent)
+        parent = parentOf.get(parent)
+      }
+    }
+    const goals = this.ctx.get('goals')
+    let unloaded = 0
+    for (const [sessionId, handle] of [...this.owned]) {
+      const agent = handle.agent
+      if (this.ctx.agents.get(sessionId) !== agent) {
+        this.owned.delete(sessionId)
+        continue
+      }
+      if (agent.status !== 'idle' || agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) continue
+      if (ancestors.has(sessionId) || this.resumes.has(sessionId) || this.claims.has(sessionId)) continue
+      if (goals !== undefined && goals.get(agent)?.activation === 'armed') continue
+      const session = agent.session
+      // A Session without events counts as idle since the epoch; the newest event of a loaded Session is always resident.
+      const newest = session.seq === 0 ? [] : await session.readEvents(SessionLogOffset(session.seq - 1))
+      const last = newest.at(-1)?.time ?? 0
+      if (now - last < idleMs) continue
+      this.owned.delete(sessionId)
+      try {
+        await handle.dispose()
+        unloaded += 1
+        this.ctx.logger.info(
+          `session-controller: unloaded idle session "${sessionId}" (${session.seq} events, last event ${Math.round((now - last) / 60000)} min ago)`,
+        )
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`session-controller: unloading idle session "${sessionId}" failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return unloaded
+  }
+
+  /** Keep `handle` for idle unloading and return its Agent. */
+  private own(handle: AgentHandle): Agent {
+    this.owned.set(handle.agent.id, handle)
+    return handle.agent
+  }
 
   /**
    * Configure Session and Agent lookups for Typert.
    */
   initialize(): void {
     const ctx = this.ctx
+    // An Agent disposed any other way (archive, owner teardown) releases its handle here, not at the next sweep.
+    ctx.on('agent/disposed', ({ agent }) => {
+      if (this.owned.get(agent.id)?.agent === agent) this.owned.delete(agent.id)
+    })
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
       const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
@@ -312,11 +384,11 @@ export class ApiSessionAgentController {
     if (published !== undefined && hasApiSessionSubagentOwner(published)) {
       throw new ApiSessionSubagentOwnership(sessionId)
     }
-    return (await this.ctx.agents.resume({
+    return this.own(await this.ctx.agents.resume({
       resumeSessionId: sessionId,
       agentOptions: this.agentOptions(),
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   private async inOrder<Value>(sessionId: SessionId, operation: () => Promise<Value>): Promise<Value> {
@@ -366,11 +438,11 @@ export class ApiSessionAgentController {
     if (!reusable) return this.createMinted(request.cwd, composition)
     this.assertPresetApplicable(sessionId, request.agentPreset)
     try {
-      return (await this.ctx.agents.resume({
+      return this.own(await this.ctx.agents.resume({
         resumeSessionId: sessionId,
         agentOptions: this.agentOptions(),
         setup: this.reuseSetup(composition),
-      })).agent
+      }))
     } catch (error: unknown) {
       if (error instanceof ApiSessionStartedSinceObserved) return this.createMinted(request.cwd, composition)
       if (!(error instanceof Error) || error.name !== 'SessionAlreadyOwnedError') throw error
@@ -441,7 +513,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       throw new Error(`failed to ensure project directory "${cwd}": ${String(error)}`, { cause: error })
     }
-    return (await this.ctx.agents.create({
+    return this.own(await this.ctx.agents.create({
       sessionId,
       agentOptions: this.agentOptions(),
       meta: {
@@ -449,7 +521,7 @@ export class ApiSessionAgentController {
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
       },
       setup: composition.setup,
-    })).agent
+    }))
   }
 
   /** The canonical spelling of a project directory, which new headers record; see SessionHeader.cwd. */

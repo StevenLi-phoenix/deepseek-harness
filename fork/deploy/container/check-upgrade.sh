@@ -282,7 +282,8 @@ esac
 FAKECURL
 
 # The kernel log is $FAKE/kernel.
-printf '#!/bin/sh\ncat "$FAKE/kernel" 2>/dev/null || true\n' >"$WORK/bin/journalctl"
+# journalctl prints $FAKE/unit for a unit's journal (-u) and $FAKE/kernel otherwise.
+printf '#!/bin/sh\ncase " $* " in *" -u "*) cat "$FAKE/unit" 2>/dev/null || true ;; *) cat "$FAKE/kernel" 2>/dev/null || true ;; esac\n' >"$WORK/bin/journalctl"
 command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/flock"
 chmod +x "$WORK"/bin/*
 
@@ -872,6 +873,19 @@ watch_run watch-after-crash
 [ "$(cut -d' ' -f2 "$WORK/state/turns.container")" = '2026-12-04T09:00:00.000000000Z' ] && ! called 'prompt ' \
   || fail "the next watch must list the new process's turns and prompt nothing"
 rm -f "$FAKE/kernel"
+
+# The same container started again after V8 stopped the main process at its heap limit: the service's own log names it.
+cut_sessions
+watch_run watch-before-heap
+echo '2026-12-04T10:00:00.000000000Z' >"$FAKE/started"
+printf 'dsh-event-1  | FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n' >"$FAKE/unit"
+: >"$FAKE/events"
+watch_run watch-heap
+[ "$RC" = 0 ] && restart_result cause | grep -q 'V8 堆用到了上限' && titles | grep -q 'DSH 意外重启（DSH 主进程的 V8 堆用到了上限' \
+  || fail "a heap-limit stop must be named as such: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null) $(titles)"
+rm -f "$FAKE/unit"
+: >"$FAKE/calls"
+watch_run watch-after-heap
 
 # A restart of another kind (a new container, a docker or host restart) resumes the same way and says it was no deployment.
 echo 2 >"$FAKE/gen"

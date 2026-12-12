@@ -1227,15 +1227,19 @@ serve() {
 # --- Restarts this unit did not make ---------------------------------------------------------------------------------------
 
 # What a Session whose turn a restart this unit did not make cut is told; the rest as RESUME_TEXT.
-CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
+CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、V8 堆用到上限、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
 CRASH_CUT_FILE=$STATE_DIR/crash-cut
 
 # Why the container <id> stopped, in the report's words: an out-of-memory kill of its main process the kernel logged since
-# <epoch> (less a minute), or a restart of another kind. usage: restart_cause <container id> <epoch>
+# <epoch> (less a minute), V8 stopping the main process at its heap limit (the service's own log, COMPOSE_UNIT's journal,
+# says "Reached heap limit"), or a restart of another kind. usage: restart_cause <container id> <epoch>
 restart_cause() {
   if journalctl -k --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
       | grep -F "oom-kill:" | grep -F "docker-$1" | grep -qF "task=MainThread,"; then
     printf '内核因内存不足杀掉了 DSH 主进程'
+  elif journalctl -u "$COMPOSE_UNIT" --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
+      | grep -qF "Reached heap limit"; then
+    printf 'DSH 主进程的 V8 堆用到了上限（Reached heap limit），进程退出后重启'
   else
     printf '不是部署：进程退出，或 docker、主机重启'
   fi

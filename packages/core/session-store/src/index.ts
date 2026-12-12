@@ -205,8 +205,12 @@ const COLD_MIN_EVENTS = 2000
 const COLD_RESIDENT_TAIL = 1000
 /** Appended events after which another release pass runs even without a compaction. */
 const COLD_APPEND_INTERVAL = 1000
-/** Delay of the first pass after load, so the folds and projections built right after it read resident events. */
-const COLD_FIRST_DELAY_MS = 60_000
+/**
+ * Delay of the first pass after load: long enough for the folds and projections built while the Session is announced to
+ * read resident events, short enough that the whole opened log (about 400 MB of heap for the job lead) does not stay
+ * resident while the other Sessions of a restart open beside it.
+ */
+const COLD_FIRST_DELAY_MS = 5_000
 /** Delay of later passes, so a burst of appends or a compaction settles first. */
 const COLD_LATER_DELAY_MS = 30_000
 
