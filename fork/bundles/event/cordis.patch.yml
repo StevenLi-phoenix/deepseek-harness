@@ -1177,7 +1177,10 @@
                 Keep four job-apply Sessions running, each on different rows, while any queued row is actionable: one
                 never attempted, or at [attempt N] without held. When a worker finishes, start the next one before you
                 report or wait; one worker at a time leaves the queue for days. Only rows that wait on an open owner
-                issue or are [attempt N, held] with no new approach are not actionable.
+                issue or are [attempt N, held] with no new approach are not actionable. The queue is jobtracker's
+                queued rows, not what a board sweep finds: before you report that nothing is left to apply to, list the
+                queued rows and give the count of actionable ones by this rule; while that count is above zero, start
+                workers on them instead.
                 A row is applied only when the employer's side shows nothing pending; a confirmation page with a
                 questionnaire, an assessment or a verification still open leaves the row queued with that step named.
                 Review every worker result against that and against the owner's stored answers in answers.md: an
