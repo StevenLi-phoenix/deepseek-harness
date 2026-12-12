@@ -37,9 +37,9 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
-import type { ContentBlock, MessageId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, MessageSource, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { AgentCancelCause, SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { Remote, RemoteError, TypertRemoteService, principalOf, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import {
@@ -444,6 +444,37 @@ export class SubagentRuntime extends TypertRemoteService {
    */
   interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void {
     this.manager?.interrupt(targetSessionId, authority)
+  }
+
+  /**
+   * Stop one live local child's turn so a trusted host can continue it later: its pending input stays, and this
+   * residency's settlement reaches no parent. The next accepted message, such as one {@link deliverPrompt} sends, ends
+   * the suspension, so the residency that runs it reports to the parent as usual.
+   * @param targetSessionId - the durable child session id.
+   * @param cause - the cancel cause the child's turn ends with.
+   * @returns whether a live local child was suspended; false, with nothing changed, for an absent or external target,
+   *   and in a composition without an activation manager.
+   */
+  suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean {
+    return this.manager?.suspend(targetSessionId, cause) ?? false
+  }
+
+  /**
+   * Deliver one host-authored message to a continuable child through its live subagent tree root, restoring a cold
+   * child under that root; the residency that runs it reports its settlement to the child's parent. Callers are
+   * trusted for the target; the Remote {@link prompt} is the browser's authorized form.
+   * @param childId - durable continuable child Session id.
+   * @param content - model-visible message blocks; empty for a message that only wakes the child.
+   * @param options - inbox destination, durable attribution, and cancellation before inbox acceptance.
+   * @returns the accepted message's inbox id.
+   * @throws {SubagentError} when the tree root is not live, the child cannot be restored, or capacity is full.
+   */
+  async deliverPrompt(
+    childId: SessionId,
+    content: ContentBlock[],
+    options: { readonly delivery: 'queue' | 'steer'; readonly source: MessageSource; readonly signal: AbortSignal },
+  ): Promise<MessageId> {
+    return this.requireManager().deliverPrompt(childId, content, options)
   }
 
   /**
