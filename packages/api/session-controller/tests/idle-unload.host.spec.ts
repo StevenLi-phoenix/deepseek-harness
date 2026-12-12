@@ -70,7 +70,7 @@ async function load(ctx: Context, agents: ApiSessionAgentController, meta: Sessi
   const session = await createLiveSession(ctx, { id: meta.id, meta })
   if (!empty) session.append('turn/start', { turn: 1 })
   const inbox: Loaded['inbox'] = { nextTurn: [], nextStep: [] }
-  const agent = { id: meta.id, session, status: 'idle', ctx, inbox } as Agent
+  const agent: Agent = Object.assign({ id: meta.id, session, status: 'idle', ctx } as Agent, { inbox })
   let unregister = (): void => {}
   const dispose = vi.fn<() => Promise<void>>(() => { unregister(); return Promise.resolve() })
   // The loop's resume publishes the Agent before it hands back the handle.
@@ -127,7 +127,7 @@ describe('idle unloading', () => {
     const parent = await load(ctx, agents, header('parent', 'grandparent'))
     // A loaded grandchild keeps both its loaded ancestors.
     const grandchild = await createLiveSession(ctx, { id: brandString<SessionId>('grandchild'), meta: header('grandchild', 'parent') })
-    const child = { id: grandchild.id, session: grandchild, status: 'running', ctx, inbox: { nextTurn: [], nextStep: [] } } as Agent
+    const child: Agent = Object.assign({ id: grandchild.id, session: grandchild, status: 'running', ctx } as Agent, { inbox: { nextTurn: [], nextStep: [] } })
     ctx.agents.enter(child)
     await ctx.agents.announce(child, 'resume')
 
