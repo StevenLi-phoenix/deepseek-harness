@@ -6629,7 +6629,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:24`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts:25`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */

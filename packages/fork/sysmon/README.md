@@ -44,6 +44,8 @@ To check what the page shows, read the route it polls: `GET /api/sysmon` (`?fres
 
 The page ends with the [All settings](../plugin-config/README.md) card for this plugin's `sysmon` entry, so the fields above can be changed from the page.
 
+The Host also writes its own memory to the service log when the plugin loads and every five minutes: `sysmon: service heap <used> MB used of <limit> MB limit (<share>%); outside the heap <external> MB (array buffers <n> MB); resident <rss> MB`. The line is a warning from 85% of V8's heap limit, so heap pressure shows before V8 stops the process with `Reached heap limit`.
+
 -----
 
 <a id="understand-the-implementation"></a>
