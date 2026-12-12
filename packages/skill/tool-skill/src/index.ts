@@ -400,9 +400,9 @@ const publishedScans = new WeakMap<object, { scanned: number; published: boolean
  */
 function catalogHistory(agent: Agent): { visibleDigest?: string; published: boolean } {
   const session = agent.session
-  let visible: { seq: number; digest: string } | undefined
-  for (const seq of session.surface.nodes) {
-    if (visible !== undefined && seq < visible.seq) continue
+  // Catalog messages enter the surface by append, so surface order is seq order among them:
+  // the last readable one on the surface is the newest visible catalog.
+  for (const seq of [...session.surface.nodes].reverse()) {
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     const event = session.eventAt(seq)
     if (event === undefined) {
@@ -411,9 +411,8 @@ function catalogHistory(agent: Agent): { visibleDigest?: string; published: bool
     if (event.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') continue
     const entries = readCatalogEntries(event.data.source)
     if (entries === undefined) continue
-    visible = { seq, digest: digestCatalogEntries(entries, event.data.source.incomplete === true) }
+    return { visibleDigest: digestCatalogEntries(entries, event.data.source.incomplete === true), published: true }
   }
-  if (visible !== undefined) return { visibleDigest: visible.digest, published: true }
   const scan = publishedScans.get(session) ?? { scanned: 0, published: false }
   publishedScans.set(session, scan)
   for (let index = scan.scanned; !scan.published && index < session.seq; index += 1) {

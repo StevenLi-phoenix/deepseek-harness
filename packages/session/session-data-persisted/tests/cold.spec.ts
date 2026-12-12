@@ -114,6 +114,15 @@ describe('ColdPayloadStore', () => {
     expect(log[1]).toBe(other)
   })
 
+  it('swaps nothing when every entry of a block changed while it was compressed', async () => {
+    const log = [record(0, 500)]
+    const other = record(0, 500)
+    const pass = new ColdPayloadStore(options()).release(log, request(1).value, () => {})
+    log[0] = other
+    expect((await pass).released).toBe(0)
+    expect(log[0]).toBe(other)
+  })
+
   it('splits blocks by count and keeps only the most recent decoded blocks', async () => {
     const log = Array.from({ length: 6 }, (_, seq) => record(seq, 500))
     const store = new ColdPayloadStore(options({ blockEvents: 2, decodedBlocks: 1 }))
@@ -178,6 +187,30 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
     // A definition first evaluated after the pass reads cold payloads.
     expect(persisted.evaluateState({ ...count })).toBe(total)
     expect(info).toHaveBeenCalledWith(expect.stringContaining('moved 23 event payloads outside the active context'))
+  })
+
+  it('logs a failed pass and returns zero counts', async () => {
+    for (const failure of [new Error('swap broke'), 'swap broke']) {
+      const { data: persisted } = await data(Array.from({ length: 4 }, (_, seq) => record(seq, 2000)))
+      const warn = vi.spyOn(persisted['ctx'].logger, 'warn').mockImplementation(() => {})
+      const result = await persisted.releaseColdPayloads({
+        ...request(4).value,
+        swap: () => { throw failure },
+      })
+      expect(result).toEqual({ released: 0, jsonBytes: 0, storedBytes: 0 })
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('cold payload pass failed: swap broke'))
+    }
+  })
+
+  it('logs decodes without releases and stays quiet when nothing happened', async () => {
+    const { data: persisted, info } = await data(Array.from({ length: 6 }, (_, seq) => record(seq, 2000)))
+    await persisted.releaseColdPayloads(request(6).value)
+    info.mockClear()
+    expect((await persisted.releaseColdPayloads(request(6).value)).released).toBe(0)
+    expect(info).not.toHaveBeenCalled()
+    void persisted.eventAt(SessionSeq(0))?.data
+    await persisted.releaseColdPayloads(request(6).value)
+    expect(info).toHaveBeenCalledWith(expect.stringContaining('1 cold blocks decoded for reads since the previous pass'))
   })
 
   it('does nothing once closed', async () => {

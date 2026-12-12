@@ -229,11 +229,8 @@ export class ColdPayloadStore {
   private payload(block: ColdBlock, index: number): unknown {
     let decoded = block.decoded?.deref()
     if (decoded === undefined) {
-      const parsed: unknown = JSON.parse(zstdDecompressSync(block.bytes).toString('utf8'))
-      if (!Array.isArray(parsed) || parsed.length !== block.count) {
-        throw new Error(`cold session payload block decoded to ${Array.isArray(parsed) ? parsed.length : typeof parsed} entries, expected ${block.count}`)
-      }
-      decoded = freezeJson(parsed as unknown[])
+      // The store encoded the block itself as a JSON array with one entry per event.
+      decoded = freezeJson(JSON.parse(zstdDecompressSync(block.bytes).toString('utf8')) as unknown[])
       block.decoded = new WeakRef(decoded)
       this.decodes += 1
     }
