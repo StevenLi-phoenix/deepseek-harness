@@ -16,7 +16,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { contentHasImage, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
-import type { Session, SessionId, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
+import type { AgentCancelCause, Session, SessionId, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
@@ -254,6 +254,23 @@ export class SubagentManager {
       // The settlement observer reports teardown failures.
       void this.dispose(activation).catch(() => undefined)
     }
+  }
+
+  /**
+   * Stop one live local child's turn so a host can continue it later, keeping its pending input, and report this
+   * epoch's settlement to no parent. A later accepted message (`deliverPrompt`, `sendMessage`, a descendant's notice)
+   * ends the suspension, so the epoch that runs it reports to its parent as usual; a cold restoration starts unsuspended.
+   * @param targetSessionId - the durable child session id.
+   * @param cause - the cancel cause the child's turn ends with.
+   * @returns whether a live local child was suspended; false, with nothing changed, for an absent, external,
+   *   maintenance, or closing target.
+   */
+  suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean {
+    const activation = this.resident.get(targetSessionId)
+    if (activation?.kind !== 'local' || activation.maintenance || activation.closing !== undefined) return false
+    activation.suspended = true
+    activation.handle.agent.cancel(cause, { keepInbox: true })
+    return true
   }
 
   /**
@@ -840,6 +857,7 @@ export class SubagentManager {
     }
     if (delivery === 'steer') local.handle.agent.steer(message)
     else local.handle.agent.followup(message)
+    local.suspended = false
   }
 
   /**
@@ -1080,6 +1098,7 @@ export class SubagentManager {
         failureAt: undefined,
         poke: Promise.withResolvers<void>(),
         omitClosingText: false,
+        suspended: false,
       }
     }
     const childId = resource.kind === 'local' ? resource.handle.agent.id : resource.run.id
@@ -1329,6 +1348,10 @@ export class SubagentManager {
   /** Deliver the captured execution result to the durable direct parent after cleanup. */
   private notifySettlement(activation: Activation, terminal: SubagentResult): void {
     if (!activation.accepted || activation.delivery === 'caller') return
+    if (activation.kind === 'local' && activation.suspended) {
+      this.ctx.logger.info(`subagent "${activation.childId}" was suspended; its parent gets no settlement notice for this epoch`)
+      return
+    }
     try {
       const parentId = activation.ancestors.at(-1) as SessionId
       const parent = this.ctx.agents.get(parentId)

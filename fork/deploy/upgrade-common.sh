@@ -150,8 +150,11 @@ states = {entry["sessionId"]: str(entry.get("state")) for entry in entries(value
 recorded = set(states) | {row[0] for row in parked}
 recut = [row for row in rows(recut_path) if row[0] in recorded]
 recut_ids = {row[0] for row in recut}
-failed = [row for row in parked if row[3] == "root" and row[0] not in recut_ids and states.get(row[0], "failed") == "failed"]
-owned = ({sid for sid, state in states.items() if state != "failed"} | {row[0] for row in parked if row[3] != "root"}) - recut_ids
+# The plugin suspends a parked subagent and continues it itself, so its parent was never told it stopped: one the plugin
+# failed, or that a process without the plugin never answered for, is prompted with text like a root. Only a subagent the
+# plugin recorded `left-to-parent` (it could not suspend it) is left to the parent.
+failed = [row for row in parked if row[0] not in recut_ids and states.get(row[0], "failed") == "failed"]
+owned = {sid for sid, state in states.items() if state != "failed"} - recut_ids
 try:
     with open(cut_path) as handle:
         cut = [row for row in handle if row.strip()]
@@ -166,7 +169,7 @@ for row in failed + recut:
 with open(cut_path, "w") as out:
     out.writelines(kept)
 exact = [sid for sid, state in states.items() if state in ("resumed", "superseded") and sid not in recut_ids]
-left = sum(1 for row in parked if row[3] != "root" and row[0] not in recut_ids)
+left = sum(1 for row in parked if row[0] not in recut_ids and states.get(row[0]) == "left-to-parent")
 unsettled = sum(1 for state in states.values() if state in ("pending", "resuming"))
 print("%d|%d|%d|%d|%d|%d|%s" % (len(exact), left, len(failed), len(recut), unsettled, 0 if ok else 1, ",".join(exact)))
 '

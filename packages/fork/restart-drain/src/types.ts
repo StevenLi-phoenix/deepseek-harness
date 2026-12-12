@@ -16,8 +16,8 @@ export interface RestartDrainRunRequest {
 
 /**
  * Where a running Session stands during a drain: `parked` holds at a step boundary (its last model response and that
- * step's tool calls are complete, and no model request is in flight); `waiting` has only subagent tool calls in flight,
- * on descendants that are all parked or waiting themselves; `busy` has a model request or another tool call in flight,
+ * step's tool calls are complete, and no model request is in flight); `waiting` has only delegation or wait tool calls
+ * in flight, on descendants that are all parked or waiting themselves; `busy` has a model request or another tool call in flight,
  * or is between a step's end and its next boundary.
  */
 export type RestartDrainSessionState = 'parked' | 'waiting' | 'busy'
@@ -49,7 +49,8 @@ export interface RestartDrainStatus {
  * The state of one recorded Session: `pending` waits for the next start (or a release) to continue it; `resuming` has
  * been asked to continue and is confirmed from its log on the next look; `resumed` continues from its step boundary;
  * `superseded` took a model step again before the resume (another prompt continued it); `left-to-parent` is a subagent
- * whose parent was told it stopped and decides whether to continue it; `failed` could not be continued.
+ * the subagent runtime could not suspend, whose parent was told it stopped and decides whether to continue it; `failed`
+ * could not be continued. A suspended subagent is `pending` like a root and is continued under its tree root.
  */
 export type RestartDrainEntryState = 'pending' | 'resuming' | 'resumed' | 'superseded' | 'left-to-parent' | 'failed'
 

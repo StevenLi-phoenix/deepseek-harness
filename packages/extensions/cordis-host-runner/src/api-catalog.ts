@@ -6229,6 +6229,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['{SubagentError} `UNAUTHORIZED` when the authority does not own the live target.'],
       },
       {
+        signature: 'suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean',
+        description: 'Stop one live local child\'s turn so a trusted host can continue it later: its pending input stays, and this residency\'s settlement reaches no parent. The next accepted message, such as one deliverPrompt sends, ends the suspension, so the residency that runs it reports to the parent as usual.',
+        parameters: [{ name: 'targetSessionId', description: 'the durable child session id.' }, { name: 'cause', description: 'the cancel cause the child\'s turn ends with.' }],
+        returns: 'whether a live local child was suspended; false, with nothing changed, for an absent or external target, and in a composition without an activation manager.',
+      },
+      {
+        signature: 'async deliverPrompt( childId: SessionId, content: ContentBlock[], options: { readonly delivery: \'queue\' | \'steer\'; readonly source: MessageSource; readonly signal: AbortSignal }, ): Promise<MessageId>',
+        description: 'Deliver one host-authored message to a continuable child through its live subagent tree root, restoring a cold child under that root; the residency that runs it reports its settlement to the child\'s parent. Callers are trusted for the target; the Remote prompt is the browser\'s authorized form.',
+        parameters: [{ name: 'childId', description: 'durable continuable child Session id.' }, { name: 'content', description: 'model-visible message blocks; empty for a message that only wakes the child.' }, { name: 'options', description: 'inbox destination, durable attribution, and cancellation before inbox acceptance.' }],
+        returns: 'the accepted message\'s inbox id.',
+        throws: ['{SubagentError} when the tree root is not live, the child cannot be restored, or capacity is full.'],
+      },
+      {
         signature: 'async selectModel( childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal, ): Promise<ModelSelection>',
         description: 'Record a local child\'s complete model choice for future steps without adding a message or changing user defaults. Selection and image admission share the child\'s operation order; an already prepared step retains its model.',
         parameters: [{ name: 'childId', description: 'durable continuable child Session id.' }, { name: 'selection', description: 'complete choice; omitted effort follows adapter defaults.' }, { name: 'authority', description: 'trusted user operation or exact live creation ancestor.' }, { name: 'signal', description: 'cancellation before selection is recorded.' }],
@@ -11686,6 +11699,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MessageRow = Message;',
   },
   {
+    name: 'MessageSource',
+    declaration: 'export type MessageSource = MessageSourceMap[keyof MessageSourceMap];',
+  },
+  {
     name: 'MessageSourceMap',
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
   },
@@ -14387,7 +14404,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    rootNameOf(root: Agent): string;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal): Promise<ModelSelection>;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    @Remote({ name: \'prompt\', resources: { session: request => request.childSes /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    rootNameOf(root: Agent): string;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean;\n    async deliverPrompt(childId: SessionId, content: ContentBlock[], options: {\n        readonly delivery: \'queue\' | \'steer\';\n        readonly source: MessageSource;\n        readonly signal: AbortSignal;\n    }): Promise<MessageId>;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSelectModelReceipt',
