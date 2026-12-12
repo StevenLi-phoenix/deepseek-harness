@@ -124,7 +124,11 @@ for raw in sys.stdin:
         pages = int(fields[4]) if len(fields) == 11 else int(fields[3])
         block["rows"].append((pages * page, fields[-1], int(fields[-2])))
     elif text.startswith("oom-kill:"):
-        m = re.search(r"oom_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text)
+        # A kill at the container limit names the container in oom_memcg. With DSH_MEM_LIMIT above the memory of the host
+        # (the whole host serves DSH) the host runs out first, and a global kill has no oom_memcg, only the task_memcg of
+        # the victim; without this fallback such kills were logged as outside the project and never reported.
+        m = re.search(r"oom_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text) or re.search(
+            r"task_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text)
         block["memcg"] = m[1] if m else None
     elif m := KILLED.search(text):
         cid = block["memcg"]

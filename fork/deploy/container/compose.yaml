@@ -6,8 +6,9 @@
 # (remote-services.env.example). compose.drill.yaml on top of this file runs the same project with no outside network.
 # Names: the project network's DNS (127.0.0.11) forwards to the host's resolver, so with systemd-resolved and Tailscale
 # the containers resolve *.ts.net names the way the host does; a `dns:` entry would bypass that.
-# The defaults fit an 8 GB host with 8 GB of swap that also runs other services: about 5.6 GB of memory for the three
-# services, and up to 3 GiB of swap for dsh-event beyond it.
+# The defaults give dsh-event the whole of an 8 GB host with 8 GB of swap, which runs nothing but this project: 8 GiB of memory and
+# 8 GiB of swap beyond it. On the 7.3 GB container host that limit sits above the physical memory, so the host runs out
+# first and the kernel's global out-of-memory killer applies the same oom_score_adj order as the container limit would.
 name: dsh-event
 
 # Settings every service shares: a non-root user, a read-only root, no capabilities, no privilege gain, init as PID 1,
@@ -35,10 +36,10 @@ services:
       - no-new-privileges:true
       # Docker's default profile plus clone, unshare and chroot, so Chromium's own sandbox can start (see the file).
       - seccomp=./seccomp-chromium.json
-    mem_limit: ${DSH_MEM_LIMIT:-5g}
-    # Memory plus swap: past mem_limit the container swaps (3 GiB by default, of the host's 8 GB swap) before the kernel kills
+    mem_limit: ${DSH_MEM_LIMIT:-8g}
+    # Memory plus swap: past mem_limit the container swaps (8 GiB by default, all of the host's swap) before the kernel kills
     # a process in it.
-    memswap_limit: ${DSH_MEMSWAP_LIMIT:-8g}
+    memswap_limit: ${DSH_MEMSWAP_LIMIT:-16g}
     # The service is the last process the kernel kills in this container: Chromium's renderers (300) and the agents'
     # commands (1000, bash-sandbox oomScoreAdj) go first. Killing it cuts every running turn.
     oom_score_adj: -500

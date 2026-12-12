@@ -156,6 +156,24 @@ health sent alert
 health again check
 [ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "each kill must be reported once (rc $RC)"
 
+# The host runs out before the container's limit (DSH_MEM_LIMIT above the host's memory): a global kill names the victim's
+# container only in task_memcg. A kill in the project's container is reported; a host process stays outside the project.
+p='2026-12-13T02:00:00+00:00 server kernel:'
+cat >"$FAKE/kernel" <<EOF
+$p chrome invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=300
+$p oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=docker-$DSH_ID.scope,mems_allowed=0,global_oom,task_memcg=/system.slice/docker-$DSH_ID.scope,task=chrome,pid=902,uid=10001
+$p Out of memory: Killed process 902 (chrome) total-vm:1519016316kB, anon-rss:933872kB, file-rss:126684kB, shmem-rss:34916kB, UID:10001 pgtables:4488kB oom_score_adj:300
+$p snapd invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+$p oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/system.slice/snapd.service,task=snapd,pid=903,uid=0
+$p Out of memory: Killed process 903 (snapd) total-vm:1kB, anon-rss:100000kB, file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:1kB oom_score_adj:0
+EOF
+health global check
+[ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name '*.json' | wc -l | tr -d ' ')" = 1 ] && grep -q '"title": "\[内存不足\] server 上 dsh-event 容器里的 chrome 被内核杀掉"' "$STATE"/oom/*.json \
+  && grep -q 'snapd (pid 903.*outside the project' "$OUT" || fail "a global kill in the project's container must queue one event (rc $RC)"
+health global-sent alert
+[ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "the global kill's event must be sent (rc $RC)"
+: >"$FAKE/kernel"
+
 # V8 stops the main process at its heap limit: the heap line comes in one read and the stop in the next, and the event
 # still names both; each stop is reported once.
 p='2026-12-11T17:43:08+0000 server docker[3541542]: dsh-event-1   |'
