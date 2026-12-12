@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`dsh-session-data-persisted` 让 agent（智能体）创建新 Session、以写入方式恢复已存储 Session、以快照方式读取已存储 Session，并以完整继承日志启动 fork 子会话。每个打开的 Session 都把事件保留在内存中，由已挂载的会话持久化后端存储。没有后端时，创建的 Session 仅留在内存中，每次打开都报告 `SessionPersistenceNotFoundError`。每个创建或恢复 agent 的组合都应选择本包；随产品交付的 base 与 SDK bundle 会挂载它。主要代价是每个打开的 Session 在内存中持有一份完整日志。
+`dsh-session-data-persisted` 让 agent（智能体）创建新 Session、以写入方式恢复已存储 Session、以快照方式读取已存储 Session，并以完整继承日志启动 fork 子会话。每个打开的 Session 都把事件保留在内存中，由已挂载的会话持久化后端存储。没有后端时，创建的 Session 仅留在内存中，每次打开都报告 `SessionPersistenceNotFoundError`。每个创建或恢复 agent 的组合都应选择本包；随产品交付的 base 与 SDK bundle 会挂载它。主要代价是每个打开的 Session 在内存中持有一份日志；长 Session 会把当前上下文之外的载荷压缩存放。
 
 ## 目录
 
@@ -41,7 +41,7 @@ kind: "package-reference"
 - name: '@deepseek-ai/dsh-session-data-persisted'
 ```
 
-本服务没有配置字段。它不注入 `sessionPersistence`：每次 `create` 与 `open` 调用都在调用时于服务所在的隔离域中解析 `ctx.sessionPersistence`。因此后端可以加载、卸载或重载而无需重载本服务；没有挂载后端时创建的数据仅留在内存中。
+本服务没有配置字段；冷载荷由两个环境变量调节：`DSH_COLD_PAYLOADS=0` 让所有载荷常驻内存，`DSH_COLD_PAYLOAD_MIN_BYTES`（默认 1024）是会被移出的最小载荷 JSON 大小。它不注入 `sessionPersistence`：每次 `create` 与 `open` 调用都在调用时于服务所在的隔离域中解析 `ctx.sessionPersistence`。因此后端可以加载、卸载或重载而无需重载本服务；没有挂载后端时创建的数据仅留在内存中。
 
 ### 创建 Session 数据
 
@@ -82,7 +82,8 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`PersistedSessionDataService`、创建与两种打开模式 |
-| [`src/data.ts`](src/data.ts) | `ReadonlyPersistedSessionData` 及其可写子类 `PersistedSessionData`：内存日志，支持 fork，带一个可选的自有写句柄，按序 flush 与 close |
+| [`src/data.ts`](src/data.ts) | `ReadonlyPersistedSessionData` 及其可写子类 `PersistedSessionData`：内存日志，支持 fork，带一个可选的自有写句柄，按序 flush 与 close；可写子类提供 `releaseColdPayloads` |
+| [`src/cold.ts`](src/cold.ts) | `ColdPayloadStore`：把不在当前上下文中的事件换成字段相同的冻结事件，其 `data` 在读取时从 zstd 块解码（强持有最近 4 个解码块，其余弱持有）；同一时间只跑一轮，压缩在线程池中进行 |
 
 </details>
 
@@ -117,7 +118,7 @@ kind: "package-reference"
 这些限制说明本服务尚未负责的内容。它们是当前包约束，不是任务积压。
 
 - **实时事件经由后端而非数据到达存储**——Session 进入 Store 后，持久化后端的 `session/event` 监听器存储每个已提交事件；`flush()` 只写入该时刻之前追加的事件。
-- **每个打开的 Session 在内存中持有完整日志**——两种打开模式都在返回前读取整个已存储日志。
+- **每个打开的 Session 在内存中持有完整日志**——两种打开模式都在返回前读取整个已存储日志。长的可写 Session 之后会把当前上下文之外的载荷移入压缩块（由 Session store 安排：加载一分钟后、每次压缩后、每追加 1,000 条事件）；打开时的峰值仍是整份日志，读取旧历史要解码压缩块（job lead 的 124,000 条事件全部读一遍约 1.6 秒）。
 - **仅内存数据无法再次打开**——没有后端时，即使是本服务创建的 Session，`open` 也报告 `SessionPersistenceNotFoundError`。
 
 <a id="dev-note"></a>

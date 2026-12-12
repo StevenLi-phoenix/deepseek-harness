@@ -9114,6 +9114,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
   },
   {
+    name: 'ColdPayloadRequest',
+    declaration: 'export interface ColdPayloadRequest {\n    readonly residentFrom: SessionLogOffset;\n    readonly keep: (seq: SessionSeq) => boolean;\n    readonly swap: (pairs: readonly (readonly [\n        original: SessionEvent,\n        replacement: SessionEvent\n    ])[]) => void;\n}',
+  },
+  {
+    name: 'ColdPayloadResult',
+    declaration: 'export interface ColdPayloadResult {\n    readonly released: number;\n    readonly jsonBytes: number;\n    readonly storedBytes: number;\n}',
+  },
+  {
     name: 'CollectedOutput',
     declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n}',
   },
@@ -13279,7 +13287,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionData',
-    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n}',
+    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n    releaseColdPayloads?(request: ColdPayloadRequest): Promise<ColdPayloadResult>;\n}',
   },
   {
     name: 'SessionDataCreateOptions',

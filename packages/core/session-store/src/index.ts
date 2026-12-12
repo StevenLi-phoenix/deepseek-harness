@@ -36,7 +36,7 @@ import type {
   SurfaceIntent,
 } from '@deepseek-ai/dsh-session'
 import type { Session as SessionInterface, SessionStore as SessionStoreInterface } from '@deepseek-ai/dsh-session'
-import type { ReadonlySessionData, SessionData } from '@deepseek-ai/dsh-session-data'
+import type { ColdPayloadResult, ReadonlySessionData, SessionData } from '@deepseek-ai/dsh-session-data'
 import { SurfaceManager } from './surface.ts'
 import { requestContextStateDefinition, requestHeaderStateDefinition } from './request-header.ts'
 import { snapshotToolHistory, toolHistoryStateDefinition } from './tool-history.ts'
@@ -199,6 +199,17 @@ function createAppendEvent(snapshot: ReturnType<typeof snapshotAppend>, seq: Ses
   return event
 }
 
+/** Sessions with fewer events keep every payload resident: a release pass would not pay for itself. */
+const COLD_MIN_EVENTS = 2000
+/** The most recent events always stay resident: the open turn and the last turns that plugins read every step. */
+const COLD_RESIDENT_TAIL = 1000
+/** Appended events after which another release pass runs even without a compaction. */
+const COLD_APPEND_INTERVAL = 1000
+/** Delay of the first pass after load, so the folds and projections built right after it read resident events. */
+const COLD_FIRST_DELAY_MS = 60_000
+/** Delay of later passes, so a burst of appends or a compaction settles first. */
+const COLD_LATER_DELAY_MS = 30_000
+
 /**
  * An event-sourced session: an append-only log of {@link SessionEvent}s.
  *
@@ -217,6 +228,10 @@ export class Session implements SessionInterface {
   private batchPublication: SessionEvent | undefined
   /** Single incremental owner of surface acceptance and projection state. */
   private readonly surfaceManager: SurfaceManager
+  /** Scheduled cold-payload pass; see {@link releaseColdPayloads}. */
+  private coldTimer: ReturnType<typeof setTimeout> | undefined
+  /** Log length and surface replace generation when the last pass was scheduled to run. */
+  private coldMark = { seq: 0, replaceGeneration: 0 }
 
   get surface(): SessionSurface {
     return this.surfaceManager
@@ -259,6 +274,8 @@ export class Session implements SessionInterface {
     this.data = data
     this.surfaceManager = new SurfaceManager(this.log, SessionLogOffset(0), projections)
     replaySurfaceEvents(data.snapshotEvents(), this.log, this.surfaceManager)
+    // The stored log counts as already seen: only appends from here on schedule a later pass.
+    this.coldMark = { seq: this.log.length, replaceGeneration: this.surfaceManager.replaceGeneration }
     this.firstLiveSeq = SessionLogOffset(this.log.length)
     this.header = data.header
     const inheritedEventCount = data.inheritedEventCount
@@ -274,6 +291,55 @@ export class Session implements SessionInterface {
       this.append('session/end-seed', { inherited: true })
     } else if ((mode === 'restore' || (!this.header.isSeeded && !data.isEmpty)) && this.log.at(-1)?.type !== 'session/end-seed') {
       this.append('session/end-seed', {})
+    }
+    if (this.log.length >= COLD_MIN_EVENTS) this.scheduleColdPayloads(COLD_FIRST_DELAY_MS)
+  }
+
+  /**
+   * Keep only the model's active context resident: ask the data to move the
+   * payloads of events that are neither surface nodes nor in the recent tail
+   * into its cold blocks, and swap the same entries of this Session's log.
+   * Readers still see every event's full value; old history is decoded on
+   * access. Runs on its own after load, after a compaction, and every
+   * {@link COLD_APPEND_INTERVAL} appended events once the log is long.
+   * @returns the pass outcome, or undefined when the data keeps no cold payloads.
+   */
+  releaseColdPayloads(): Promise<ColdPayloadResult | undefined> {
+    const data = this.data
+    if (data.releaseColdPayloads === undefined) return Promise.resolve(undefined)
+    const active = new Set<number>(this.surfaceManager.nodes)
+    return data.releaseColdPayloads({
+      residentFrom: SessionLogOffset(Math.max(0, this.log.length - COLD_RESIDENT_TAIL)),
+      keep: seq => active.has(seq),
+      swap: (pairs) => {
+        for (const [original, replacement] of pairs) {
+          if (this.log[original.seq] === original) this.log[original.seq] = replacement
+        }
+      },
+    })
+  }
+
+  /** Schedule one release pass unless one is already scheduled or the data keeps no cold payloads. */
+  private scheduleColdPayloads(delayMs: number): void {
+    if (this.data.releaseColdPayloads === undefined || this.coldTimer !== undefined) return
+    const timer = setTimeout(() => {
+      this.coldTimer = undefined
+      this.coldMark = { seq: this.log.length, replaceGeneration: this.surfaceManager.replaceGeneration }
+      this.releaseColdPayloads().catch((_error: unknown) => {
+        // The data logs its own failures; a failed pass leaves the log as it was.
+      })
+    }, delayMs)
+    // A pending pass never keeps the process alive.
+    ;(timer as { unref?: () => void }).unref?.()
+    this.coldTimer = timer
+  }
+
+  /** After an append: schedule a pass when a compaction replaced surface nodes or enough events arrived since the last one. */
+  private noteAppendForColdPayloads(): void {
+    if (this.log.length < COLD_MIN_EVENTS || this.coldTimer !== undefined) return
+    if (this.surfaceManager.replaceGeneration !== this.coldMark.replaceGeneration
+      || this.log.length - this.coldMark.seq >= COLD_APPEND_INTERVAL) {
+      this.scheduleColdPayloads(COLD_LATER_DELAY_MS)
     }
   }
 
@@ -403,6 +469,7 @@ export class Session implements SessionInterface {
       for (const event of events) this.log.push(event)
       this.data.append(events)
       acceptSurface()
+      this.noteAppendForColdPayloads()
       if (entry !== undefined) {
         for (const { event, args, callbacks } of publications) {
           this.batchPublication = event
@@ -483,6 +550,7 @@ export class Session implements SessionInterface {
         : collectSessionCallbacks(entry.emitCtx, [entry.carrier, 'session/event', ...callbackArgs])
       this.log.push(event)
       this.data.append([event])
+      this.noteAppendForColdPayloads()
       if (entry !== undefined && callbacks !== undefined) {
         invokeContainedSessionObservers(entry.emitCtx, 'session/event', entry.id, callbackArgs, callbacks)
       }

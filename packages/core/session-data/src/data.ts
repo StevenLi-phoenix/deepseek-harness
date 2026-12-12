@@ -142,6 +142,43 @@ export interface SessionData extends ReadonlySessionData {
    * @returns the same object on every call; it shares the events and sees later appends.
    */
   readonlyView(): ReadonlySessionData
+  /**
+   * Move the payloads of events outside the model's active context out of the
+   * in-memory log. Each released event is replaced by an equivalent frozen
+   * event whose `data` is decoded on access, so every reader still sees the
+   * same JSON value; only memory and the cost of reading old history change.
+   * Data that keeps its whole log in memory without this capability omits it.
+   * @param request - which events stay resident and how other holders of the same event objects swap theirs.
+   * @returns what the pass released; zero counts when the data is closed or the capability is switched off.
+   */
+  releaseColdPayloads?(request: ColdPayloadRequest): Promise<ColdPayloadResult>
+}
+
+/** Input of {@link SessionData.releaseColdPayloads}. */
+export interface ColdPayloadRequest {
+  /** Events at or after this offset stay resident: the recent tail the next steps read. */
+  readonly residentFrom: SessionLogOffset
+  /**
+   * Whether an older event stays resident, for example because it is a node of the Session's surface.
+   * @param seq - sequence number of an event before {@link residentFrom}.
+   */
+  readonly keep: (seq: SessionSeq) => boolean
+  /**
+   * Called synchronously after the data swapped one batch, so another array
+   * holding the same event objects swaps the same entries.
+   * @param pairs - each released original with its replacement, in seq order.
+   */
+  readonly swap: (pairs: readonly (readonly [original: SessionEvent, replacement: SessionEvent])[]) => void
+}
+
+/** Outcome of one {@link SessionData.releaseColdPayloads} pass. */
+export interface ColdPayloadResult {
+  /** Events whose payload left the in-memory log in this pass. */
+  readonly released: number
+  /** Serialized JSON size of the released payloads. */
+  readonly jsonBytes: number
+  /** Size the released payloads occupy now. */
+  readonly storedBytes: number
 }
 
 /** `HarnessError` code with which a read open rejects a stored log that fails Session validation; `cause` is the validation error. */

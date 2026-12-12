@@ -713,6 +713,16 @@ declare class Session implements SessionInterface {
       options: SessionConstructionOptions & { readonly projections?: readonly SessionMessageProjection[] },
     ): Session;
   /**
+     * Keep only the model's active context resident: ask the data to move the
+     * payloads of events that are neither surface nodes nor in the recent tail
+     * into its cold blocks, and swap the same entries of this Session's log.
+     * Readers still see every event's full value; old history is decoded on
+     * access. Runs on its own after load, after a compaction, and every
+     * {@link COLD_APPEND_INTERVAL} appended events once the log is long.
+     * @returns the pass outcome, or undefined when the data keeps no cold payloads.
+     */
+  releaseColdPayloads(): Promise<ColdPayloadResult | undefined>;
+  /**
      * Return the immutable event stored at one exact sequence number.
      * @deprecated Existing logic may remain unmigrated for now, but new calls are prohibited.
      * See the [Agent Note](../../../../.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md).
@@ -930,6 +940,16 @@ interface SessionData extends ReadonlySessionData {
    * @returns the same object on every call; it shares the events and sees later appends.
    */
   readonlyView(): ReadonlySessionData
+  /**
+   * Move the payloads of events outside the model's active context out of the
+   * in-memory log. Each released event is replaced by an equivalent frozen
+   * event whose `data` is decoded on access, so every reader still sees the
+   * same JSON value; only memory and the cost of reading old history change.
+   * Data that keeps its whole log in memory without this capability omits it.
+   * @param request - which events stay resident and how other holders of the same event objects swap theirs.
+   * @returns what the pass released; zero counts when the data is closed or the capability is switched off.
+   */
+  releaseColdPayloads?(request: ColdPayloadRequest): Promise<ColdPayloadResult>
 }
 ```
 

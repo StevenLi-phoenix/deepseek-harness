@@ -388,23 +388,45 @@ function readCatalogEntries(source: unknown): SkillCatalogSource['entries'] | un
   return readable
 }
 
+/** Per Session: how far {@link catalogHistory} scanned for an earlier catalog and whether it found one. */
+const publishedScans = new WeakMap<object, { scanned: number; published: boolean }>()
+
+/**
+ * The digest of the newest readable catalog message on the surface, and whether
+ * any readable catalog message was ever published. The surface holds the
+ * active context, so the visible catalog is found there without reading the
+ * Session's old history; the published flag scans the log once, incrementally,
+ * because events are immutable and only appended.
+ */
 function catalogHistory(agent: Agent): { visibleDigest?: string; published: boolean } {
-  const visible = new Set(agent.session.surface.nodes)
-  let published = false
-  for (let index = agent.session.seq - 1; index >= 0; index -= 1) {
+  const session = agent.session
+  let visible: { seq: number; digest: string } | undefined
+  for (const seq of session.surface.nodes) {
+    if (visible !== undefined && seq < visible.seq) continue
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    const event = agent.session.eventAt(SessionSeq(index))
+    const event = session.eventAt(seq)
     if (event === undefined) {
-      throw new Error(`skill catalog cannot read seq ${String(index)} below the current Session length`)
+      throw new Error(`skill catalog cannot read seq ${String(seq)} below the current Session length`)
     }
     if (event.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') continue
     const entries = readCatalogEntries(event.data.source)
     if (entries === undefined) continue
-    const digest = digestCatalogEntries(entries, event.data.source.incomplete === true)
-    published = true
-    if (visible.has(event.seq)) return { visibleDigest: digest, published }
+    visible = { seq, digest: digestCatalogEntries(entries, event.data.source.incomplete === true) }
   }
-  return { published }
+  if (visible !== undefined) return { visibleDigest: visible.digest, published: true }
+  const scan = publishedScans.get(session) ?? { scanned: 0, published: false }
+  publishedScans.set(session, scan)
+  for (let index = scan.scanned; !scan.published && index < session.seq; index += 1) {
+    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+    const event = session.eventAt(SessionSeq(index))
+    if (event === undefined) {
+      throw new Error(`skill catalog cannot read seq ${String(index)} below the current Session length`)
+    }
+    scan.scanned = index + 1
+    if (event.type !== 'user/message' || event.data.source.kind !== 'skill-catalog') continue
+    if (readCatalogEntries(event.data.source) !== undefined) scan.published = true
+  }
+  return { published: scan.published }
 }
 
 function catalogMessage(

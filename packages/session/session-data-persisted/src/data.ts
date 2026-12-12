@@ -1,6 +1,8 @@
 /**
- * Persisted Session data: every event stays in memory; writable data stores
- * them through its persistence write handle when it owns one.
+ * Persisted Session data: every event stays in memory, and writable data can
+ * move the payloads of events outside the active context into compressed
+ * blocks decoded on access ({@link PersistedSessionData.releaseColdPayloads});
+ * writable data stores events through its persistence write handle when it owns one.
  * @module @deepseek-ai/dsh-session-data-persisted/data
  */
 
@@ -9,8 +11,9 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
 import { buildForkCreation, ReadonlyArraySessionData, SESSION_DATA_SERVICE_UNAVAILABLE } from '@deepseek-ai/dsh-session-data'
-import type { SessionData, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
+import type { ColdPayloadRequest, ColdPayloadResult, SessionData, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
+import { ColdPayloadStore } from './cold.ts'
 
 /**
  * Persisted data holding all persisted-data behavior: the creating service's
@@ -31,7 +34,8 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   private readonly handle: SessionHandle | undefined
   private storedCount: number
   private queue: Promise<void> = Promise.resolve()
-  private closing: Promise<void> | undefined
+  /** Set by the first {@link close}; release passes stop once it is. */
+  protected closing: Promise<void> | undefined
 
   /**
    * @param log - validated log; the data takes ownership of `log.events`.
@@ -77,7 +81,7 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
 
   override close(): Promise<void> {
     const handle = this.handle
-    if (handle === undefined) return Promise.resolve()
+    if (handle === undefined) return this.closing ??= Promise.resolve()
     return this.closing ??= this.serial(() => handle.close())
   }
 
@@ -105,9 +109,45 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   }
 }
 
-/** Writable persisted data: {@link ReadonlyPersistedSessionData} with its `writable` flag set. */
+/** Writable persisted data: {@link ReadonlyPersistedSessionData} with its `writable` flag set, and cold payloads. */
 export class PersistedSessionData extends ReadonlyPersistedSessionData implements SessionData {
+  private coldStore: ColdPayloadStore | undefined
+
   protected override get writable(): boolean {
     return true
+  }
+
+  /**
+   * Move the payloads of old events outside `request.keep` into zstd blocks;
+   * see {@link SessionData.releaseColdPayloads}. One pass runs at a time and a
+   * concurrent call joins it. Logs what each pass released and how many old
+   * blocks readers decoded since the previous pass.
+   */
+  async releaseColdPayloads(request: ColdPayloadRequest): Promise<ColdPayloadResult> {
+    if (this.closing !== undefined) return { released: 0, jsonBytes: 0, storedBytes: 0 }
+    const store = this.coldStore ??= new ColdPayloadStore()
+    const started = performance.now()
+    let result: ColdPayloadResult
+    try {
+      result = await store.release(this.events, request, () => {
+        this.eventsSnapshot = undefined
+      })
+    } catch (error: unknown) {
+      // Entries swapped before the failure stay valid replacements; the rest stay resident.
+      this.ctx.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
+      return { released: 0, jsonBytes: 0, storedBytes: 0 }
+    }
+    const decodes = store.takeDecodes()
+    if (result.released > 0 || decodes > 0) {
+      const mb = (bytes: number): string => (bytes / 1048576).toFixed(1)
+      const total = store.stats()
+      this.ctx.logger.info(
+        `session-data: session "${this.header.id}" moved ${result.released} event payloads outside the active context into memory blocks `
+        + `(${mb(result.jsonBytes)} MB JSON -> ${mb(result.storedBytes)} MB) in ${Math.round(performance.now() - started)} ms; `
+        + `${total.events} of ${this.events.length} events cold (${mb(total.jsonBytes)} MB -> ${mb(total.storedBytes)} MB); `
+        + `${decodes} cold blocks decoded for reads since the previous pass`,
+      )
+    }
+    return result
   }
 }
