@@ -468,14 +468,14 @@ export class KeepaliveService implements KeepaliveTools {
     try {
       parsed = JSON.parse(text)
     } catch (error: unknown) {
-      this.#options.log.warn('headless-browser: %s is not valid JSON (%s); keepalives start empty', this.#options.path, firstLine(error))
+      await this.#setAside(`is not valid JSON (${firstLine(error)})`)
       return
     }
     const stored = parsed as { version?: number; entries?: unknown } | null
     const entries = Array.isArray(parsed) ? parsed : stored?.entries
     const legacy = stored?.version !== FILE_VERSION
     if (!Array.isArray(entries)) {
-      this.#options.log.warn('headless-browser: %s has no entries list; keepalives start empty', this.#options.path)
+      await this.#setAside('has no entries list')
       return
     }
     let skipped = 0
@@ -510,6 +510,23 @@ export class KeepaliveService implements KeepaliveTools {
     if (changed) await this.#save()
     for (const record of this.#records.values()) this.#arm(record)
     this.#options.log.info('headless-browser: %d keepalive(s) re-armed from %s', this.#records.size, this.#options.path)
+  }
+
+  /**
+   * Move an unusable file aside so the store starts empty once, not at every start. With no records nothing writes the
+   * file again, so the 0-byte keepalive.json an in-place write left on 2026-12-05 warned at every start for a week (71
+   * times on the Linux host) after the writes became atomic; the moved file keeps what it held for a person to read.
+   * @param problem - what is wrong with the file, for the log.
+   */
+  async #setAside(problem: string): Promise<void> {
+    const path = this.#options.path
+    const aside = `${path}.unreadable-${iso(this.#now()).replaceAll(':', '-')}`
+    try {
+      await rename(path, aside)
+      this.#options.log.warn('headless-browser: %s %s; moved it to %s, keepalives start empty', path, problem, aside)
+    } catch (error: unknown) {
+      this.#options.log.warn('headless-browser: %s %s; keepalives start empty, and moving it aside failed: %s', path, problem, firstLine(error))
+    }
   }
 
   /**

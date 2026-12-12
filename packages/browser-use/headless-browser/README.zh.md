@@ -230,7 +230,7 @@ curl -s -H "Cookie: session=…; theme=dark" https://example.com/inbox
 
 **每次状态变化一条事件。** 每次状态变化都通过插件的事件总线 `headless-browser/keepalive` 恰好发出一条事件，而停在 `needs-human` 的条目最多每小时发一条 `reminder`。想让主人知道的宿主订阅这里；本包自己不发送任何消息。
 
-**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，写入先落到临时文件再改名覆盖，所以写到一半崩溃也不会把它留成空文件；插件加载时重新挂上定时器，所以重启不会忘掉一个会话。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
+**定时器、文件和标签上限。** 间隔是 5 分钟到 24 小时，`add` 拒绝这个范围之外的值、重复的 URL、带凭据的 URL，以及点不出主机的站点。记录保存在 `$DSH_HOME/data/headless-browser/keepalive.json`，写入先落到临时文件再改名覆盖，所以写到一半崩溃也不会把它留成空文件；插件加载时重新挂上定时器，所以重启不会忘掉一个会话。文件不是合法 JSON 或没有条目列表时，改名为同目录的 `keepalive.json.unreadable-<时间>`，只警告一次，保活项从空开始。检查在自己的离屏页面里访问 URL：页面池最多两个，这个页面从不进入标签模型，agent 或主人当前所在的标签仍然是活动标签。因此保活项不计入 `maxTabs`。
 
 ```text
 headless_browser_keepalive {"action":"add","url":"https://example.com/inbox","everyMinutes":30,"label":"inbox"}

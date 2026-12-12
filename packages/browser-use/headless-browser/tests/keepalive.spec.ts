@@ -6,7 +6,7 @@
  * Chromium's own behavior is covered by `browser.spec.ts`.
  */
 
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -393,7 +393,7 @@ describe('persistence', () => {
     const malformed = join(root, 'malformed.json')
     writeFileSync(malformed, '{ not json', 'utf8')
     await expect(boot({ path: malformed }).service.list()).resolves.toEqual([])
-    expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('is not valid JSON'), expect.anything(), expect.anything())
+    expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('moved it to'), malformed, expect.stringContaining('is not valid JSON'), expect.anything())
 
     const unshaped = join(root, 'unshaped.json')
     writeFileSync(unshaped, JSON.stringify({ version: 1 }), 'utf8')
@@ -425,6 +425,50 @@ describe('persistence', () => {
       consecutiveFailures: 0,
     }])
     expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('skipped'), 9, junk)
+  })
+
+  it('moves an empty or unshaped file aside once, so the next start reads no file and the next write starts afresh', async () => {
+    const root = temporaryDir()
+    const path = join(root, 'keepalive.json')
+    writeFileSync(path, '', 'utf8')
+    const first = boot({ path })
+    await expect(first.service.list()).resolves.toEqual([])
+    const aside = join(root, 'keepalive.json.unreadable-2026-01-01T00-00-00.000Z')
+    expect(LOG.warn).toHaveBeenCalledWith(
+      'headless-browser: %s %s; moved it to %s, keepalives start empty', path, 'is not valid JSON (Unexpected end of JSON input)', aside,
+    )
+    expect(readdirSync(root)).toEqual(['keepalive.json.unreadable-2026-01-01T00-00-00.000Z'])
+    expect(readFileSync(aside, 'utf8')).toBe('')
+    await first.service.close()
+
+    vi.clearAllMocks()
+    const second = boot({ path })
+    await expect(second.service.list()).resolves.toEqual([])
+    expect(LOG.warn).not.toHaveBeenCalled()
+    await second.service.add({ url: 'https://example.com/a' })
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ entries: [{ id: 'k1', url: 'https://example.com/a' }] })
+    await second.service.close()
+
+    writeFileSync(path, JSON.stringify({ version: 2 }), 'utf8')
+    await expect(boot({ path }).service.list()).resolves.toEqual([])
+    expect(LOG.warn).toHaveBeenCalledWith(expect.stringContaining('moved it to'), path, 'has no entries list', expect.stringContaining('keepalive.json.unreadable-'))
+  })
+
+  it('still starts empty when an unreadable file cannot be moved aside', async () => {
+    const root = temporaryDir()
+    const directory = join(root, 'locked')
+    mkdirSync(directory)
+    const path = join(directory, 'keepalive.json')
+    writeFileSync(path, '', 'utf8')
+    chmodSync(directory, 0o500)
+    try {
+      await expect(boot({ path }).service.list()).resolves.toEqual([])
+    } finally {
+      chmodSync(directory, 0o700)
+    }
+    expect(LOG.warn).toHaveBeenCalledWith(
+      'headless-browser: %s %s; keepalives start empty, and moving it aside failed: %s', path, expect.stringContaining('is not valid JSON'), expect.stringContaining('EACCES'),
+    )
   })
 
   it('restores a bare list from the oldest file and continues the sequence past ids it did not mint', async () => {
