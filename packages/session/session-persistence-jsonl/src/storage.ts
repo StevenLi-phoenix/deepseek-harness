@@ -73,7 +73,10 @@ export interface StorageHandleState {
   recoveredTail?: SessionEvent[] | undefined
   /** Exact fork-inherited prefix length stored with the log; `0` when unseeded. */
   inheritedEventCount: SessionLogOffset
-  /** The validated stored prefix from a write open, served to reads until the first append. */
+  /**
+   * The validated stored prefix from an open. A read handle serves it until it closes; a write handle serves its
+   * opening read from it and then drops it (or at the first append, while a torn tail awaits repair).
+   */
   primed?: SessionHandleReadResult | undefined
 }
 
@@ -162,7 +165,16 @@ export class JsonlSessionHandle implements SessionHandle {
   /** Read one slice from the prepared historical prefix retained by this handle. */
   private readPrimed(source: SessionHandleReadResult, offset: number, length: number): SessionHandleReadResult {
     this.observedLength = Math.max(this.observedLength, source.events.length)
-    return { eventState: source.eventState, events: source.events.slice(offset, offset + length) }
+    const result = { eventState: source.eventState, events: source.events.slice(offset, offset + length) }
+    // The opening read of a write handle hands the whole prefix to the Session's data, which keeps its own array of
+    // the same events. Keeping the prefix here as well pins every original event until the first append, so the
+    // data's cold-payload passes free nothing and an idle reopened Session holds its whole log twice over. Later
+    // reads scan the artifact; a torn tail stays primed until the first append repairs it on disk.
+    if (this.access === 'write' && offset === 0 && length >= source.events.length
+      && this.state.tornTruncateTo === undefined && (this.state.recoveredTail === undefined || this.state.recoveredTail.length === 0)) {
+      this.state.primed = undefined
+    }
+    return result
   }
 
   /** Read one current physical generation and enforce this handle's monotonic view. */
