@@ -1,0 +1,2 @@
+### Fixed
+- A loaded Session's log is no longer kept a second time by the session-query observation cache (2026-12-12): a production heap snapshot after a restart had 52% of the service's strings in that cache, the read-only logs of the job lead and its four workers, read before the restart drain resumed them; after 22 minutes other reads evicted them and the live heap fell from 860 MB to 520 MB. A read that finds the Session live now drops its unpinned cold entry, and an entry no lease holds expires a minute after its last lease.
