@@ -79,6 +79,12 @@ export type { JsonlCompression } from './format.ts'
  * log, so the memo only needs the sessions in flight between those steps.
  */
 const COLD_LOG_MEMO_MAX_ENTRIES = 2
+/**
+ * How long a memoized log waits for its handoff: an observation and the resume that follows it run within seconds.
+ * A log nothing resumes would otherwise stay parsed in memory until the next local write to that session; on the event
+ * host such logs run to hundreds of megabytes of heap.
+ */
+const COLD_LOG_MEMO_TTL_MS = 30_000
 
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
 /**
@@ -341,6 +347,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * revision guard.
    */
   private readonly coldLogMemo = new Map<SessionId, StoredLog>()
+  /** Expiry timer of each memo entry; see {@link COLD_LOG_MEMO_TTL_MS}. */
+  private readonly coldLogMemoTimers = new Map<SessionId, ReturnType<typeof setTimeout>>()
   /**
    * Generation headers observed by the latest complete listing, keyed by
    * source path and guarded by the stat-derived revision, so a listing reads
@@ -528,6 +536,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
         stored = prepared
       }
       options?.signal?.throwIfAborted()
+      // The write handle owns the parsed log from here and drops it after its opening read; the handoff is complete.
+      this.coldLogMemo.delete(id)
       return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'write', {
         cursor: stored.events.length,
         materialized: true,
@@ -958,6 +968,16 @@ export class JsonlSessionPersistence extends SessionPersistence {
   private memoizeStoredLog(id: SessionId, stored: StoredLog): void {
     this.coldLogMemo.delete(id)
     this.coldLogMemo.set(id, stored)
+    clearTimeout(this.coldLogMemoTimers.get(id))
+    // The timer holds only the id, never the log: a handoff that already took the log frees it at once. Memoizing the
+    // id again replaces this timer, so when it fires the entry is still this log or already gone.
+    const timer = setTimeout(() => {
+      this.coldLogMemoTimers.delete(id)
+      this.coldLogMemo.delete(id)
+    }, COLD_LOG_MEMO_TTL_MS)
+    // A pending expiry never keeps the process alive.
+    timer.unref()
+    this.coldLogMemoTimers.set(id, timer)
     for (const oldest of this.coldLogMemo.keys()) {
       if (this.coldLogMemo.size <= COLD_LOG_MEMO_MAX_ENTRIES) break
       this.coldLogMemo.delete(oldest)
