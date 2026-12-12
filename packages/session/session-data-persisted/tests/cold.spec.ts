@@ -24,13 +24,15 @@ afterEach(async () => {
 
 /** A plugin record carrying `size` characters of text. */
 function record(seq: number, size: number): SessionEvent {
-  return {
+  const value = {
     type: 'plugin:test/blob',
     seq: SessionSeq(seq),
     time: seq,
     data: { index: seq, text: `${seq}:${'x'.repeat(size)}`, nested: { list: [seq, { deep: true }] } },
     ignorable: true,
-  } as unknown as SessionEvent
+  }
+  // A plugin record is not one of the typed event shapes; the JSON round trip gives it the log's element type.
+  return JSON.parse(JSON.stringify(value)) as SessionEvent
 }
 
 /** Every event's JSON, to compare before and after a pass. */
@@ -128,10 +130,12 @@ describe('ColdPayloadStore', () => {
   })
 
   it('keeps a getter-backed event and a payload-less event as they are', async () => {
-    const getter = Object.freeze(Object.defineProperty({ type: 'plugin:test/blob', seq: 0, time: 0 }, 'data', {
+    const getter = Object.freeze(Object.defineProperty({ ...record(0, 500) }, 'data', {
       enumerable: true, get: () => ({ text: 'y'.repeat(500) }),
-    })) as unknown as SessionEvent
-    const bare = Object.freeze({ type: 'plugin:test/blob', seq: 1, time: 1 }) as unknown as SessionEvent
+    }))
+    const bare = { ...record(1, 0) }
+    Reflect.deleteProperty(bare, 'data')
+    Object.freeze(bare)
     const log = [getter, bare]
     expect((await new ColdPayloadStore(options()).release(log, request(2).value, () => {})).released).toBe(0)
     expect(log[0]).toBe(getter)

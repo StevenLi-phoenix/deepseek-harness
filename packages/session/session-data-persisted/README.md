@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-session-data-persisted` lets Agents create new Sessions, resume stored Sessions for writing, read stored Sessions as snapshots, and start fork children with their complete inherited log. Each open Session keeps its events in memory, and the mounted session persistence backend stores them. Without a backend, created Sessions stay in memory and every open reports `SessionPersistenceNotFoundError`. Choose it for every composition that creates or resumes Agents; the shipped base and SDK bundles mount it. The main cost is one in-memory log per open Session; in a long Session (2,000 events or more) the payloads of events outside the model's active context move into compressed blocks and decode on access.
+`dsh-session-data-persisted` lets Agents create new Sessions, resume stored Sessions for writing, read stored Sessions as snapshots, and start fork children with their complete inherited log. Each open Session keeps its events in memory, and the mounted session persistence backend stores them. Without a backend, created Sessions stay in memory and every open reports `SessionPersistenceNotFoundError`. Choose it for every composition that creates or resumes Agents; the shipped base and SDK bundles mount it. The main cost is one in-memory log per open Session; a long Session keeps the payloads outside its active context compressed.
 
 ## Table of Contents
 

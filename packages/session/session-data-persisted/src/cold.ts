@@ -36,7 +36,11 @@ export interface ColdPayloadOptions {
   readonly decodedBlocks: number
 }
 
-/** Defaults, with the environment's overrides. */
+/**
+ * Defaults, with the environment's overrides.
+ * @param env - environment to read `DSH_COLD_PAYLOADS` and `DSH_COLD_PAYLOAD_MIN_BYTES` from.
+ * @returns the options a new store uses.
+ */
 export function coldPayloadOptions(env: NodeJS.ProcessEnv = process.env): ColdPayloadOptions {
   const whole = (value: string | undefined, fallback: number): number => {
     const parsed = value === undefined ? Number.NaN : Number(value)
@@ -96,16 +100,27 @@ export class ColdPayloadStore {
 
   constructor(readonly options: ColdPayloadOptions = coldPayloadOptions()) {}
 
-  /** Whether `event` is a replacement this store made. */
+  /**
+   * Whether `event` is a replacement this store made.
+   * @param event - an event of the data's log.
+   * @returns true for a replacement whose payload lives in a block.
+   */
   isCold(event: SessionEvent): boolean {
     return this.cold.has(event)
   }
 
+  /**
+   * Totals of the payloads this store holds.
+   * @returns counts and sizes since the store was created, and the decodes since the last {@link takeDecodes}.
+   */
   stats(): ColdPayloadStats {
     return { events: this.events, jsonBytes: this.jsonBytes, storedBytes: this.storedBytes, decodes: this.decodes }
   }
 
-  /** Return and reset the number of blocks decoded since the last call. */
+  /**
+   * Return and reset the number of blocks decoded since the last call.
+   * @returns blocks decoded for reads since the previous call.
+   */
   takeDecodes(): number {
     const count = this.decodes
     this.decodes = 0
@@ -117,6 +132,7 @@ export class ColdPayloadStore {
    * @param log - the data's own event array; entries before `request.residentFrom` may be swapped in place.
    * @param request - what stays resident and how other holders swap.
    * @param onSwap - called after each batch swapped in `log`, before `request.swap`.
+   * @returns what the pass released; a concurrent call gets the running pass's outcome.
    */
   release(log: SessionEvent[], request: ColdPayloadRequest, onSwap: () => void): Promise<ColdPayloadResult> {
     this.running ??= this.pass(log, request, onSwap).finally(() => {
@@ -200,7 +216,7 @@ export class ColdPayloadStore {
       } else {
         Object.defineProperty(replacement, key, {
           enumerable: true,
-          value: (original as unknown as Record<string, unknown>)[key],
+          value: Reflect.get(original, key),
         })
       }
     }
