@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-session-data-persisted` lets Agents create new Sessions, resume stored Sessions for writing, read stored Sessions as snapshots, and start fork children with their complete inherited log. Each open Session keeps its events in memory, and the mounted session persistence backend stores them. Without a backend, created Sessions stay in memory and every open reports `SessionPersistenceNotFoundError`. Choose it for every composition that creates or resumes Agents; the shipped base and SDK bundles mount it. The main cost is one complete in-memory log per open Session.
+`dsh-session-data-persisted` lets Agents create new Sessions, resume stored Sessions for writing, read stored Sessions as snapshots, and start fork children with their complete inherited log. Each open Session keeps its events in memory, and the mounted session persistence backend stores them. Without a backend, created Sessions stay in memory and every open reports `SessionPersistenceNotFoundError`. Choose it for every composition that creates or resumes Agents; the shipped base and SDK bundles mount it. The main cost is one in-memory log per open Session; in a long Session (2,000 events or more) the payloads of events outside the model's active context move into compressed blocks and decode on access.
 
 ## Table of Contents
 
@@ -41,7 +41,7 @@ Choose it whenever a composition mounts the Agent loop, which injects `sessionDa
 - name: '@deepseek-ai/dsh-session-data-persisted'
 ```
 
-The service has no configuration fields. It does not inject `sessionPersistence`: every `create` and `open` call resolves `ctx.sessionPersistence` in the service's isolation domain at call time. A backend can therefore load, unload, or reload without reloading this service, and data created while no backend is mounted stays in memory only.
+The service has no configuration fields; two environment variables tune cold payloads: `DSH_COLD_PAYLOADS=0` keeps every payload resident, and `DSH_COLD_PAYLOAD_MIN_BYTES` (default 1024) is the smallest payload JSON that moves. It does not inject `sessionPersistence`: every `create` and `open` call resolves `ctx.sessionPersistence` in the service's isolation domain at call time. A backend can therefore load, unload, or reload without reloading this service, and data created while no backend is mounted stays in memory only.
 
 ### Create Session data
 
@@ -82,7 +82,8 @@ The service builds on the array-backed Session data in `dsh-session-data`. `Read
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `PersistedSessionDataService`, creation, and both open modes |
-| [`src/data.ts`](src/data.ts) | `ReadonlyPersistedSessionData` and its writable subclass `PersistedSessionData`: in-memory logs with forks and an optional owned write handle with ordered flush and close |
+| [`src/data.ts`](src/data.ts) | `ReadonlyPersistedSessionData` and its writable subclass `PersistedSessionData`: in-memory logs with forks and an optional owned write handle with ordered flush and close; `releaseColdPayloads` on the writable subclass |
+| [`src/cold.ts`](src/cold.ts) | `ColdPayloadStore`: replaces an event outside the active context with a frozen event of the same fields whose `data` is decoded from a zstd block on access (four decoded blocks kept, the rest held weakly); one pass at a time, compression in the thread pool |
 
 </details>
 
@@ -117,7 +118,7 @@ None of its own; closers append after the stored history, so the reusable reques
 These limits define what the service does not yet own. They are current package constraints, not a task backlog.
 
 - **Live events reach storage through the backend, not through the data** — after the Session enters the store, the persistence backend's `session/event` listener stores each committed event; `flush()` writes only events appended before that point.
-- **Each open Session holds its complete log in memory** — both open modes read the whole stored log before returning.
+- **Each open Session holds its complete log in memory** — both open modes read the whole stored log before returning. A long writable Session later moves the payloads outside its active context into compressed blocks (the Session store schedules the passes: a minute after load, after a compaction, every 1,000 appended events); the peak at open is still the whole log, and reading old history costs a block decode (about 1.6 s for the job lead's 124,000 events).
 - **Memory-only data cannot be reopened** — without a backend, `open` reports `SessionPersistenceNotFoundError` even for a Session this service created.
 
 <a id="dev-note"></a>
