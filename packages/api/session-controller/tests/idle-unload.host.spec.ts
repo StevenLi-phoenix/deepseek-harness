@@ -13,7 +13,6 @@ import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-r
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
-import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Mock } from 'vitest'
@@ -59,28 +58,19 @@ function header(id: string, parentSession?: string): SessionHeader {
   }
 }
 
-function observationOf(meta: SessionHeader): SessionObservation {
-  return {
-    source: 'prepared',
-    header: meta,
-    events: [],
-    cursor: -1,
-    projections: { asOfSeq: -1, values: {} },
-    retain: vi.fn(),
-    [Symbol.dispose]: vi.fn(),
-  } as unknown as SessionObservation
-}
-
 interface Loaded {
-  readonly agent: Agent & { status: 'idle' | 'running'; inbox: { nextTurn: unknown[]; nextStep: unknown[] } }
+  readonly agent: Agent
+  /** The fake Agent's inbox, which the test fills to make the Agent busy. */
+  readonly inbox: { nextTurn: unknown[]; nextStep: unknown[] }
   readonly dispose: Mock<() => Promise<void>>
 }
 
-/** Resume `id` through the controller onto a live Session with one event at time 0, registered like the loop would. */
+/** Resume a Session the backend stores through the controller onto a live Session with one event, registered like the loop would. */
 async function load(ctx: Context, agents: ApiSessionAgentController, meta: SessionHeader, empty = false): Promise<Loaded> {
   const session = await createLiveSession(ctx, { id: meta.id, meta })
   if (!empty) session.append('turn/start', { turn: 1 })
-  const agent = { id: meta.id, session, status: 'idle', ctx, inbox: { nextTurn: [], nextStep: [] } } as unknown as Loaded['agent']
+  const inbox: Loaded['inbox'] = { nextTurn: [], nextStep: [] }
+  const agent = { id: meta.id, session, status: 'idle', ctx, inbox } as Agent
   let unregister = (): void => {}
   const dispose = vi.fn<() => Promise<void>>(() => { unregister(); return Promise.resolve() })
   // The loop's resume publishes the Agent before it hands back the handle.
@@ -89,8 +79,13 @@ async function load(ctx: Context, agents: ApiSessionAgentController, meta: Sessi
     await ctx.agents.announce(agent, 'resume')
     return { agent, dispose }
   })
-  await expect(agents.resolveObservedAgent(observationOf(meta))).resolves.toEqual({ agent })
-  return { agent, dispose }
+  await expect(agents.resolveAgent(meta.id)).resolves.toEqual({ agent })
+  return { agent, inbox, dispose }
+}
+
+/** Mark a fake Agent as running a turn. */
+function run(agent: Agent): void {
+  Object.assign(agent, { status: 'running' })
 }
 
 const HOUR = 3_600_000
@@ -114,21 +109,25 @@ describe('idle unloading', () => {
   it('leaves running, queued, goal-armed, resuming and ancestor Sessions alone', async () => {
     const { ctx, agents } = await harness()
     const running = await load(ctx, agents, header('running'))
-    running.agent.status = 'running'
+    run(running.agent)
     const queued = await load(ctx, agents, header('queued'))
-    queued.agent.inbox.nextTurn.push({})
+    queued.inbox.nextTurn.push({})
     const stepping = await load(ctx, agents, header('stepping'))
-    stepping.agent.inbox.nextStep.push({})
+    stepping.inbox.nextStep.push({})
     const armed = await load(ctx, agents, header('armed'))
     const disarmed = await load(ctx, agents, header('disarmed'))
+    const activations = new Map([[armed.agent.id, 'armed'], [disarmed.agent.id, 'disarmed']])
     ctx.provide('goals', {
-      get: (agent: Agent) => (agent.id === armed.agent.id ? { activation: 'armed' } : agent.id === disarmed.agent.id ? { activation: 'disarmed' } : undefined),
+      get: (agent: Agent) => {
+        const activation = activations.get(agent.id)
+        return activation === undefined ? undefined : { activation }
+      },
     } as never)
     const grandparent = await load(ctx, agents, header('grandparent'))
     const parent = await load(ctx, agents, header('parent', 'grandparent'))
     // A loaded grandchild keeps both its loaded ancestors.
     const grandchild = await createLiveSession(ctx, { id: brandString<SessionId>('grandchild'), meta: header('grandchild', 'parent') })
-    const child = { id: grandchild.id, session: grandchild, status: 'running', ctx, inbox: { nextTurn: [], nextStep: [] } } as unknown as Agent
+    const child = { id: grandchild.id, session: grandchild, status: 'running', ctx, inbox: { nextTurn: [], nextStep: [] } } as Agent
     ctx.agents.enter(child)
     await ctx.agents.announce(child, 'resume')
 
@@ -153,7 +152,7 @@ describe('idle unloading', () => {
     const pending = Promise.withResolvers<{ agent: Agent; dispose: () => Promise<void> }>()
     vi.spyOn(ctx.agents, 'resume').mockReturnValueOnce(pending.promise)
     vi.spyOn(ctx.agents, 'get').mockReturnValueOnce(undefined)
-    const resolving = agents.resolveObservedAgent(observationOf(header('resuming')))
+    const resolving = agents.resolveAgent(idle.agent.id)
     await Promise.resolve()
     vi.spyOn(ctx.agents, 'get').mockImplementation(id => (id === idle.agent.id ? idle.agent : undefined))
     expect(await agents.sweepIdle(HOUR, Date.now() + 2 * HOUR)).toBe(0)
