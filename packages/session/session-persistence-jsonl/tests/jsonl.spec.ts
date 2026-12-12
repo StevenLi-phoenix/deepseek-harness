@@ -288,6 +288,11 @@ async function writeLog(persistence: SessionPersistence, m: SessionHeader, event
   }
 }
 
+/** One private field of an object under test, read by name. */
+function privateField<T>(owner: object, name: string): T {
+  return Reflect.get(owner, name) as T
+}
+
 /** Open a read handle, read the whole log, and close. */
 async function readAll(persistence: SessionPersistence, id: SessionId): Promise<{ meta: SessionHeader; events: readonly SessionEvent[] }> {
   const handle = await persistence.open(id, 'read')
@@ -1650,14 +1655,14 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     const m = meta('memo-release', '/work')
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
     const path = rawLogPath(root, '/work', m.id)
-    const internals = ctx.sessionPersistence as unknown as { coldLogMemo: Map<SessionId, unknown> }
+    const memo = privateField<Map<SessionId, unknown>>(ctx.sessionPersistence, 'coldLogMemo')
     readTally.enabled = true
     await readAll(ctx.sessionPersistence, m.id)
-    expect(internals.coldLogMemo.has(m.id)).toBe(true)
+    expect(memo.has(m.id)).toBe(true)
 
     const writer = await ctx.sessionPersistence.open(m.id, 'write')
-    expect(internals.coldLogMemo.has(m.id)).toBe(false)
-    const state = (writer as unknown as { state: { primed?: unknown } }).state
+    expect(memo.has(m.id)).toBe(false)
+    const state = privateField<{ primed?: unknown }>(writer, 'state')
     // A partial read keeps the prefix for the opening read still to come.
     expect((await writer.read(0, 2)).events.map(e => e.seq)).toEqual([0, 1])
     expect((await writer.read(2)).events.map(e => e.seq)).toEqual([2, 3, 4, 5])
@@ -1676,19 +1681,19 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     const kept = meta('memo-ttl', '/work')
     const again = meta('memo-ttl-again', '/work')
     for (const m of [kept, again]) await writeLog(ctx.sessionPersistence, m, oneTurnLog())
-    const internals = ctx.sessionPersistence as unknown as { coldLogMemo: Map<SessionId, unknown> }
+    const memo = privateField<Map<SessionId, unknown>>(ctx.sessionPersistence, 'coldLogMemo')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       await readAll(ctx.sessionPersistence, kept.id)
       await readAll(ctx.sessionPersistence, again.id)
       vi.advanceTimersByTime(20_000)
       // Memoizing an id again restarts its expiry.
-      internals.coldLogMemo.clear()
+      memo.clear()
       await readAll(ctx.sessionPersistence, again.id)
       vi.advanceTimersByTime(10_000)
-      expect([...internals.coldLogMemo.keys()]).toEqual([again.id])
+      expect([...memo.keys()]).toEqual([again.id])
       vi.advanceTimersByTime(20_000)
-      expect(internals.coldLogMemo.size).toBe(0)
+      expect(memo.size).toBe(0)
     } finally {
       vi.useRealTimers()
     }
@@ -1846,7 +1851,7 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     ].join('\n'), { flag: 'a' })
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
     const writer = await ctx.sessionPersistence.open(m.id, 'write')
-    const state = (writer as unknown as { state: { primed?: unknown } }).state
+    const state = privateField<{ primed?: unknown }>(writer, 'state')
     expect((await writer.read()).events.map(e => e.seq)).toEqual([0, 1, 2, 3, 4, 5, 6])
     expect(state.primed).toBeDefined()
     await writer.append([{ type: 'step/start', seq: SessionSeq(7), time: 9, data: { turn: 2, step: 1 } }] as SessionEvent[])
