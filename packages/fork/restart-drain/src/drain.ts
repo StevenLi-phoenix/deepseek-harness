@@ -33,6 +33,8 @@ export class Drain {
   committed = false
   /** Whether the drain has been seen quiesced; the first time is logged. */
   quiescedOnce = false
+  /** The wait-tool calls the commit already woke, as `<session id> <call id>`. */
+  readonly woken = new Set<string>()
 
   /**
    * @param runId - the deploy run that owns the drain.

@@ -2,9 +2,25 @@
  * The heap line: V8's used heap against its limit, memory outside the heap and
  * the resident size, every five minutes, as a warning near the limit.
  */
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HEAP_LOG_INTERVAL_MS, heapLine, NODE_HEAP_PROBES, startHeapLog } from '../src/heap-log.ts'
-import type { HeapProbes } from '../src/heap-log.ts'
+import { HEAP_LOG_INTERVAL_MS, heapLine, NODE_HEAP_PROBES, startHeapLog, watchFullCollections } from '../src/heap-log.ts'
+import type { HeapProbes, LiveHeapWatch } from '../src/heap-log.ts'
+
+/** V8's collector for this test file; `--expose-gc` set at run time reaches a new context. */
+function collector(): (options?: { readonly type: 'major' | 'minor' }) => void {
+  setFlagsFromString('--expose-gc')
+  return runInNewContext('gc') as (options?: { readonly type: 'major' | 'minor' }) => void
+}
+
+/**
+ * Wait for the gc performance entries of the collections so far.
+ * @returns after the observers ran.
+ */
+async function settle(): Promise<void> {
+  await new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+}
 
 const MB = 1048576
 
@@ -34,6 +50,17 @@ describe('heapLine', () => {
     expect(empty.message).toContain('(0%)')
   })
 
+  it('names the heap after the latest full collection and its age, or that none ran yet', () => {
+    const at = 1_000_000
+    const after: LiveHeapWatch = { last: () => ({ used: 700 * MB, at }), stop: () => {} }
+    expect(heapLine(probes(1536, 3072), after, at + 42_000).message).toBe(
+      'sysmon: service heap 1536 MB used of 3072 MB limit (50%); 700 MB live after the last full collection (42 s ago); '
+      + 'outside the heap 120 MB (array buffers 106 MB); resident 2000 MB',
+    )
+    const none: LiveHeapWatch = { last: () => undefined, stop: () => {} }
+    expect(heapLine(probes(100, 3072), none).message).toContain('(3%); no full collection yet; outside')
+  })
+
   it('reads the running process', () => {
     const heap = NODE_HEAP_PROBES.heap()
     const memory = NODE_HEAP_PROBES.memory()
@@ -41,6 +68,35 @@ describe('heapLine', () => {
     expect(heap.limit).toBeGreaterThan(heap.used)
     expect(memory.rss).toBeGreaterThan(0)
     expect(memory.arrayBuffers).toBeLessThanOrEqual(memory.external)
+  })
+})
+
+describe('watchFullCollections', () => {
+  it('reads the heap after a full collection and ignores a scavenge', async () => {
+    const gc = collector()
+    let reads = 0
+    const watch = watchFullCollections(() => { reads++; return 123 }, () => 7)
+    gc({ type: 'minor' })
+    await settle()
+    expect(watch.last()).toBeUndefined()
+    gc({ type: 'major' })
+    await settle()
+    expect(watch.last()).toEqual({ used: 123, at: 7 })
+    expect(reads).toBe(1)
+    watch.stop()
+    gc({ type: 'major' })
+    await settle()
+    expect(reads).toBe(1)
+  })
+
+  it('reads V8 and the clock by default', async () => {
+    const gc = collector()
+    const watch = watchFullCollections()
+    gc()
+    await settle()
+    expect(watch.last()?.used).toBeGreaterThan(0)
+    expect(watch.last()?.at).toBeLessThanOrEqual(Date.now())
+    watch.stop()
   })
 })
 
@@ -64,5 +120,14 @@ describe('startHeapLog', () => {
     const stop = startHeapLog(logger)
     expect(logger.info.mock.calls.length + logger.warn.mock.calls.length).toBe(1)
     stop()
+  })
+
+  it('stops the watch of full collections with the lines', () => {
+    const stopWatch = vi.fn()
+    const logger = { info: vi.fn(), warn: vi.fn() }
+    const stop = startHeapLog(logger, { ...probes(100, 3072), live: () => ({ last: () => undefined, stop: stopWatch }) })
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('no full collection yet'))
+    stop()
+    expect(stopWatch).toHaveBeenCalledTimes(1)
   })
 })

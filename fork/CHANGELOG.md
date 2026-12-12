@@ -5,6 +5,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 ## [Unreleased]
 
 ### Changed
+- The `sysmon` heap line names the heap right after the latest full collection (2026-12-12): `used` counts garbage V8 has not collected yet, so the 500-900 MB it showed on the container host could not tell live data from garbage; `<live> MB live after the last full collection (<n> s ago)` can.
 - dsh-event runs with glibc's mmap threshold fixed at 128 KiB (2026-12-12): its main malloc heap held 321 MB beside 161 MB of array buffers, space glibc keeps after large frees; a Linux replay of the pattern went from 128 MB to 7 MB of main heap (`MALLOC_MMAP_THRESHOLD_` in `compose.yaml`, `DSH_MALLOC_MMAP_THRESHOLD`).
 - The headless browser stops service workers that have controlled no open tab for a minute (2026-12-12): Playwright's DevTools attachment keeps Chrome from stopping them on idle, so every job site's worker kept a renderer after its tab closed; after five hours on the container host 33 such renderers held 777 MB (PSS) and the count grew with each new site. The log line is `stopped N service worker(s) no open tab used`.
 - The Session Controller unloads the idle Sessions it loaded (2026-12-12): `idleUnloadMinutes` (30, 0 = off) after the last event, with an empty inbox, no loaded descendant, no armed goal and no resume in flight; 40 Agents had stayed loaded at once, every webhook Session of the last hours among them.
