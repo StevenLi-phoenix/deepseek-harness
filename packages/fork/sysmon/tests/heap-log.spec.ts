@@ -5,7 +5,8 @@
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HEAP_LOG_INTERVAL_MS, heapLine, NODE_HEAP_PROBES, startHeapLog, watchFullCollections } from '../src/heap-log.ts'
+import { constants } from 'node:perf_hooks'
+import { HEAP_LOG_INTERVAL_MS, heapLine, includesFullCollection, NODE_HEAP_PROBES, startHeapLog, watchFullCollections } from '../src/heap-log.ts'
 import type { HeapProbes, LiveHeapWatch } from '../src/heap-log.ts'
 
 /** V8's collector for this test file; `--expose-gc` set at run time reaches a new context. */
@@ -72,21 +73,31 @@ describe('heapLine', () => {
 })
 
 describe('watchFullCollections', () => {
-  it('reads the heap after a full collection and ignores a scavenge', async () => {
+  it('counts only major collections as full', () => {
+    const major = { detail: { kind: constants.NODE_PERFORMANCE_GC_MAJOR } }
+    const minor = { detail: { kind: constants.NODE_PERFORMANCE_GC_MINOR } }
+    expect(includesFullCollection([minor])).toBe(false)
+    expect(includesFullCollection([minor, major])).toBe(true)
+    expect(includesFullCollection([])).toBe(false)
+  })
+
+  it('reads the heap after a full collection until stopped', async () => {
+    // V8 may run its own collections at any time in a shared worker, so only the outcomes that hold either way are checked.
     const gc = collector()
     let reads = 0
     const watch = watchFullCollections(() => { reads++; return 123 }, () => 7)
+    // A scavenge on its own reaches the observer as a batch without a full collection.
     gc({ type: 'minor' })
     await settle()
-    expect(watch.last()).toBeUndefined()
     gc({ type: 'major' })
     await settle()
     expect(watch.last()).toEqual({ used: 123, at: 7 })
-    expect(reads).toBe(1)
+    expect(reads).toBeGreaterThanOrEqual(1)
     watch.stop()
+    const stopped = reads
     gc({ type: 'major' })
     await settle()
-    expect(reads).toBe(1)
+    expect(reads).toBe(stopped)
   })
 
   it('reads V8 and the clock by default', async () => {
