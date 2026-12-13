@@ -293,9 +293,9 @@ export function apply(ctx: Context, config: Config): void {
   const leadRepoOps = [...repoOps, 'read_runbook', 'write_runbook'] as const
   const batchRunbook = mode === 'lead' ? config.batchRunbook : undefined
   ctx.tools.restrict({ allow: [], preserveLocal: true })
+  const reportWay = mode === 'lead' ? 'job_report to report to the main agent.' : 'the final answer to report.'
   ctx.tools.guard(call => allowed.has(call.name) ? undefined : {
-    reason: 'This job preset cannot run that tool. Use job_repo for allowlisted files and Git, job_log for logs, jobtracker for rows, job_issue for issues, and '
-      + (mode === 'lead' ? 'job_report to report to the main agent.' : 'the final answer to report.'),
+    reason: `This job preset cannot run that tool. Use job_repo for allowlisted files and Git, job_log for logs, jobtracker for rows, job_issue for issues, and ${reportWay}`,
     info: { name: 'JobToolNotAllowed', code: 'JOB_TOOL_NOT_ALLOWED' },
   })
   const run = makeRunner(config.root, commandPath)
