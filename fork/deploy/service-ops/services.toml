@@ -180,12 +180,6 @@ health_wait_s = 300
 health = "http://127.0.0.1:8097/healthz"
 health_wait_s = 120
 
-# /health answers 503 while memory is short by design, so a restart counts once the process is running.
-[services.digest-llm]
-health = "running"
-settle_s = 10
-health_wait_s = 60
-
 [services.kaorou-potoken]
 health = "http://127.0.0.1:4416/ping"
 health_wait_s = 60

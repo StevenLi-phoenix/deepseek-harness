@@ -39,7 +39,7 @@ ams ctl restart <id>
 容器里能做完的：
 
 - **改代码、测、推**：有 GitHub 远程的仓库（烤肉 `translate_upload_yt_bilibili`、`autocut`、`agent-managed-services`、`QuotaPulse`、`deepseek-harness`）用 `~/src/<repo>` 里的克隆，没有就从 GitHub 克隆到那里，按“流程”改到推上默认分支。从 mini 带来的克隆，`origin` 若是 `/Users/Shared/ams-src/...` 这类 mini 路径，改用 GitHub 远程推。没有 GitHub 的（`bili-svc`、`asr`）在这里拿不到源码。
-- **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`${VLLM_DIGEST_URL%/v1}/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
+- **看服务活着没有**：经环境里的服务地址查，`$BILI_SVC_URL/healthz`、`$KAOROU_API_URL/system`、`$AUTOCUT_WORKER_URL/health`、`$AMS_INTAKE_URL`、`$VOICE_ASR_URL`。`127.0.0.1` 是容器自己，不是 mini。
 - **在 mini 上查状态、看日志、重启、部署**：用 shell 里的 `service-ops` 命令。mini 上的 service-ops 服务（`https://ams-intake.tailc2559b.ts.net/service-ops`）代你执行，只有这四个动作，输出一个 JSON；token 由命令自己取，你不用碰：
   - `service-ops <服务> status`：AMS 状态、health、在跑的提交（`commit`）、运行时长、最近重启。
   - `service-ops <服务> logs`：最近 200 行日志，密钥形状的值已打码。
@@ -56,7 +56,7 @@ ams ctl restart <id>
   | `kaorou-api` `kaorou-daemon` `kaorou-cookies` | `StevenLi-phoenix/translate_upload_yt_bilibili` · `main`；部署任一个就三个一起装、按序重启，daemon 会等在跑的烧录结束 |
   | `journal-gate` | `StevenLi-phoenix/deepseek-harness` · `main`（mini 上只检出 `fork/deploy`，脚本直接从检出运行） |
   | `openwrt-dsh-watch` | `StevenLi-phoenix/openwrt-dsh-watch` · `main`（直接从检出运行） |
-  | `asr` `bili-svc` `digest-llm` `kaorou-potoken` `orm-tile-cache` `intake` `ams-watch` | 只有 status、logs、restart：还没有 GitHub 远程或 mini 上的部署配方 |
+  | `asr` `bili-svc` `kaorou-potoken` `orm-tile-cache` `intake` `ams-watch` | 只有 status、logs、restart：还没有 GitHub 远程或 mini 上的部署配方 |
   | `dsh-gw`（openwrt-1 上的微信网关容器，不是 AMS 服务） | 没有部署；status 带看门狗最新的全量快照，restart 是 `docker restart dsh-gw`，主人的回合进行中会被拒绝 |
 
   部署和重启前先看在飞任务：烤肉 `$KAOROU_API_URL/jobs`，autocut `$AUTOCUT_WORKER_URL/v1/jobs`。

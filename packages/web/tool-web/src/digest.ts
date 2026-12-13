@@ -20,6 +20,8 @@ export interface FetchDigestConfig {
   maxInputChars?: number
   /** Longest answer, in tokens. Defaults to 1500. */
   maxOutputTokens?: number
+  /** Sampling temperature sent with each request; unset sends none, for models that refuse the parameter (Claude Haiku 5.5). */
+  temperature?: number
   /** Budget for the helper's answer (ms). Defaults to 25000. */
   timeoutMs?: number
   /** After a failure, calls skip the helper for this long (ms) and return the page text. Defaults to 60000. */
@@ -216,7 +218,7 @@ export class PageDigest {
       headers: { 'content-type': 'application/json', ...key === undefined ? {} : { authorization: `Bearer ${key}` } },
       body: JSON.stringify({
         model: this.config.model,
-        temperature: 0,
+        ...this.config.temperature === undefined ? {} : { temperature: this.config.temperature },
         max_tokens: this.config.maxOutputTokens ?? DIGEST_DEFAULTS.maxOutputTokens,
         messages: [
           { role: 'system', content: DIGEST_SYSTEM_PROMPT },
