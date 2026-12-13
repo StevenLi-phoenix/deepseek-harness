@@ -25,7 +25,8 @@ export const NODES: readonly FlowNode[] = [
     gap: '图上连向 AMS 分组；实际由 kaorou 订阅每批起一个 Session，不经 AMS。',
   },
   { id: 'host', cell: [0, 4], tracks: { sources: ['host'] }, role: 'source', via: 'ingest source host · subscriptions host-alerts, notify-funnel' },
-  { id: 'ams', cell: [0, 5], role: 'source', service: 'ams', via: 'AMS escalation journal' },
+  // After the cutover service-manager's hub posts the mini's service alerts as ingest source `service-manager`, in AMS's place.
+  { id: 'ams', cell: [0, 5], tracks: { sources: ['service-manager'] }, role: 'source', service: 'ams', via: 'AMS escalation journal · ingest source service-manager' },
   {
     id: 'operator', cell: [0, 2], tracks: { sources: ['operator'], subscriptions: ['operator'] }, role: 'source', wired: 'partial', via: 'ingest source operator · subscription operator',
     gap: '实际是独立的 Session，答案经 owner-relay 发到微信，不进主聊天 Session。',

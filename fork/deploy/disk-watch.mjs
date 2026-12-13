@@ -2,8 +2,8 @@
 // Disk-usage watcher for the fork event service: every DISK_WATCH_INTERVAL_S seconds it reads each
 // volume with statfs and, while one is above DISK_WATCH_THRESHOLD (default 0.95 = 95 %), pushes
 // `host.disk.full` to dsh's event-ingest route. The key carries the volume and the date, so the
-// bus turns a full disk into at most one warning per volume per day. Runs as an AMS service
-// (dsh-runtime), so no launchd job of its own; push failures are logged at level "error", which AMS
+// bus turns a full disk into at most one warning per volume per day. On a mac it runs as an AMS service,
+// so no launchd job of its own; push failures are logged at level "error", which AMS
 // escalates; on a Linux container host it is a compose service (fork/deploy/container/compose.yaml).
 // No dependencies; nothing is read from the network.
 //   env: EVENT_INGEST_TOKEN (required, the `host` source token), EVENT_INGEST_URL,

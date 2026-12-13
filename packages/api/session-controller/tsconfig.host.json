@@ -75,6 +75,9 @@
       "path": "../../fs/fs"
     },
     {
+      "path": "../../goal/goal"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

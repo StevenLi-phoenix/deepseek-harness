@@ -44,6 +44,8 @@ kind: "package-reference"
 
 页面末尾有这个插件 `sysmon` 条目的[全部设置](../plugin-config/README.zh.md)卡片，上面这些字段可以直接在页面里修改。
 
+Host 还会在插件加载时和之后每五分钟把自身内存写进服务日志：`sysmon: service heap <used> MB used of <limit> MB limit (<share>%); <live> MB live after the last full collection (<n> s ago); outside the heap <external> MB (array buffers <n> MB); resident <rss> MB`（V8 还没做过完整回收时写 `no full collection yet`）。used 包含 V8 尚未回收的垃圾，堆上限有好几 GB 时它可能是实际存活量的两倍；最近一次完整（mark-compact）回收之后的堆才是服务真正持有的内存。用量达到 V8 堆上限的 85% 起这一行记为 warning，这样在 V8 以 `Reached heap limit` 停掉进程之前就能看到堆压力。
+
 -----
 
 <a id="understand-the-implementation"></a>

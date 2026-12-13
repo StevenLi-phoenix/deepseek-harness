@@ -49,6 +49,7 @@ kind: "package-reference"
 |---|---|---|
 | `writeEveryEvents` | 必填 | 在各必写点之间强制一次持久检查点写入的每会话已提交事件数 |
 | `writeIntervalMs` | 必填 | 各必写点之间脏检查点最长可保持未写入的时间 |
+| `coldAfterHours` | `72` | 检查点转入冷存储的时限：Session 创建已超过这么久、本进程也有这么久没写过它，且 Session 未加载。转冷后它在内存里以压缩 JSON 保存（storage-domain `cool`），直到再次写入；读取时解码。缓存打开一分钟后扫一次，之后每小时一次，日志写 `moved N checkpoints older than H h to cold storage`；`0` 表示全部保持普通形式。存储的记录不变 |
 
 本插件注入 `storageDomain`、`sessionData` 与 `sessions`。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-session-projection-cache)是每个受支持字段及其 JSDoc 的穷尽式真源。
 

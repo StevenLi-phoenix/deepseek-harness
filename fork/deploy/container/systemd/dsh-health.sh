@@ -1,40 +1,46 @@
 #!/bin/bash
-# Health check and alert of the dsh-event compose project (fork/deploy/RUNBOOK.md, "Linux container host"). Installed as
-# /usr/local/libexec/dsh-event/health.sh and run as root by two oneshot units:
-#   health.sh check  (dsh-event-health.service, every minute from dsh-event-health.timer)
+# Health check and alert of the dsh compose project (fork/deploy/RUNBOOK.md, "Linux container host"). Installed as
+# /usr/local/libexec/dsh/health.sh and run as root by two oneshot units:
+#   health.sh check  (dsh-health.service, every minute from dsh-health.timer)
 #     Reads each compose service's container state. A service that is not running-and-healthy for DOWN_AFTER_S seconds,
 #     or one that came back after its outage was reported, makes the check fail; OnFailure= then starts the alert unit.
 #     The services are the compose project's current ones (COMPOSE_DIR's compose file) unless HEALTH_SERVICES names them;
 #     the state of a service that is no longer among them is dropped. It also reads the kernel log since its last read
 #     for out-of-memory kills inside the project's containers and queues one host.memory.finding event per container
 #     and read, naming the killed processes and the kernel's memory table; a kill of a process whose oom_score_adj is
-#     OOM_IGNORE_SCORE or more (the agents' commands, killed first on purpose) is only logged.
-#   health.sh alert  (dsh-event-alert.service)
+#     OOM_IGNORE_SCORE or more (the agents' commands, killed first on purpose) is only logged. It reads the service's own
+#     log (DSH_UNIT's journal) the same way for V8 stopping the main process at its heap limit ("Reached heap limit"),
+#     which the kernel never sees, and queues one host.memory.finding per stop with the heap limit and the last
+#     `sysmon: service heap` line before it.
+#   health.sh alert  (dsh-alert.service)
 #     Sends each due notice once: DSH itself (DSH_SERVICE) through NOTIFY_URL, past DSH, since DSH cannot report its own
 #     outage; every other service as a host.container.* event to DSH's /hooks/events. A notice carries an idempotency
 #     key (one per outage), and a recovery notice follows a reported outage. NOTIFY_URL answering 502 means delivery
 #     failed or is unknown: the notice counts as sent and is not retried. Any other failure keeps it due for the next run.
 #     Queued out-of-memory events go to /hooks/events too (the repair route) and stay queued until DSH takes them.
-# Settings come from the environment (EnvironmentFile /etc/dsh-event/health.env); the defaults are below. State lives in
-# STATE_DIRECTORY (/var/lib/dsh-event-health): one file per service with an open outage, the kernel log cursor
-# (oom.cursor) and the queued out-of-memory events (oom/).
+# Settings come from the environment (EnvironmentFile /etc/dsh/health.env); the defaults are below. State lives in
+# STATE_DIRECTORY (/var/lib/dsh-health): one file per service with an open outage, the kernel log cursor
+# (oom.cursor), the service log cursor (heap.cursor) with the last heap limit and heap line read (heap.last), and the
+# queued out-of-memory events (oom/).
 set -euo pipefail
 
-COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh-event}
-COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh-event}
+COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh}
+COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh}
 HEALTH_SERVICES=${HEALTH_SERVICES:-}
 OOM_SCAN=${OOM_SCAN:-1}
 OOM_IGNORE_SCORE=${OOM_IGNORE_SCORE:-1000}
-DSH_SERVICE=${DSH_SERVICE:-dsh-event}
+HEAP_SCAN=${HEAP_SCAN:-1}
+DSH_UNIT=${DSH_UNIT:-dsh.service}
+DSH_SERVICE=${DSH_SERVICE:-dsh}
 DOWN_AFTER_S=${DOWN_AFTER_S:-600}
 NOTIFY_URL=${NOTIFY_URL:-https://api.lishuyu.app/notify/send}
-NOTIFY_CREDENTIALS=${NOTIFY_CREDENTIALS:-/etc/dsh-event/notify.env}
+NOTIFY_CREDENTIALS=${NOTIFY_CREDENTIALS:-/etc/dsh/notify.env}
 NOTIFY_LEVEL_DOWN=${NOTIFY_LEVEL_DOWN:-7}
 NOTIFY_LEVEL_UP=${NOTIFY_LEVEL_UP:-3}
 EVENT_URL=${EVENT_URL:-http://127.0.0.1:3081/hooks/events}
-EVENT_CREDENTIALS=${EVENT_CREDENTIALS:-/srv/dsh-event/host-events.env}
+EVENT_CREDENTIALS=${EVENT_CREDENTIALS:-/srv/dsh/host-events.env}
 HOST_LABEL=${HOST_LABEL:-$(hostname)}
-STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-event-health}
+STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-health}
 
 info() { printf 'health: %s\n' "$*"; }
 error() { printf 'health: %s\n' "$*" >&2; }
@@ -118,7 +124,11 @@ for raw in sys.stdin:
         pages = int(fields[4]) if len(fields) == 11 else int(fields[3])
         block["rows"].append((pages * page, fields[-1], int(fields[-2])))
     elif text.startswith("oom-kill:"):
-        m = re.search(r"oom_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text)
+        # A kill at the container limit names the container in oom_memcg. With DSH_MEM_LIMIT above the memory of the host
+        # (the whole host serves DSH) the host runs out first, and a global kill has no oom_memcg, only the task_memcg of
+        # the victim; without this fallback such kills were logged as outside the project and never reported.
+        m = re.search(r"oom_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text) or re.search(
+            r"task_memcg=[^,]*docker-([0-9a-f]{64})\.scope", text)
         block["memcg"] = m[1] if m else None
     elif m := KILLED.search(text):
         cid = block["memcg"]
@@ -192,11 +202,85 @@ oom_scan() {
   mv "$cursor_file.new" "$cursor_file"
 }
 
+# Reads the service's journal (short-iso) on stdin and writes one event body per heap-limit stop to argv[1] (the oom/
+# queue). argv[2]: host label; argv[3]: service name; argv[4]: the state file with the last heap limit and heap line, read
+# first and rewritten. Prints one log line per stop.
+HEAP_PY='
+import json, os, re, sys
+out_dir, host, service, last_file = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+last = {}
+if os.path.exists(last_file):
+    for line in open(last_file, encoding="utf-8"):
+        key, _, value = line.rstrip("\n").partition("=")
+        if key in ("limit", "heap"):
+            last[key] = value
+for raw in sys.stdin:
+    text = raw.rstrip("\n")
+    when = text.split(" ", 1)[0]
+    limit = re.search(r"heap limit: (\S+) MiB", text)
+    if limit:
+        last["limit"] = "%s MiB" % limit[1]
+    at = text.find("sysmon: service heap")
+    if at >= 0:
+        last["heap"] = "%s %s" % (when, text[at:])
+    if "Reached heap limit" not in text:
+        continue
+    key = "heap-%s-%s" % (host, re.sub(r"[^0-9]", "", when)[:14])
+    lines = ["%s V8 报 Reached heap limit：DSH 主进程的堆用到上限，进程退出，容器随后自动重启，被打断的回合由宿主机续跑。" % when]
+    lines.append("堆上限：%s（compose 的 DSH_HEAP_MB）" % last.get("limit", "未读到"))
+    lines.append("退出前最后一次堆读数：%s" % last.get("heap", "未读到（sysmon 每 5 分钟记一行 sysmon: service heap）"))
+    lines.append("堆里主要是已加载会话的日志；长会话的冷载荷见日志行 session-data: … moved N event payloads，空闲会话的卸载见 session-idle。")
+    body = {"kind": "host.memory.finding", "key": key, "subject": service,
+            "title": "[内存不足] %s 上 %s 的主进程 V8 堆用到上限后退出" % (host, service),
+            "text": "\n".join(lines)}
+    with open(os.path.join(out_dir, key + ".json.new"), "w") as handle:
+        json.dump(body, handle, ensure_ascii=False)
+    os.replace(os.path.join(out_dir, key + ".json.new"), os.path.join(out_dir, key + ".json"))
+    print("heap: queued %s (%s)" % (key, body["title"]))
+with open(last_file + ".new", "w", encoding="utf-8") as handle:
+    for key in ("limit", "heap"):
+        if key in last:
+            handle.write("%s=%s\n" % (key, last[key]))
+os.replace(last_file + ".new", last_file)
+'
+
+# Queue the heap-limit stops the service logged since the last read (one event per stop). The first read only records where
+# the log ends.
+heap_scan() {
+  local cursor_file=$STATE_DIR/heap.cursor log cursor
+  [ "$HEAP_SCAN" = 1 ] || return 0
+  mkdir -p "$STATE_DIR/oom"
+  if [ ! -s "$cursor_file" ]; then
+    cursor=$(journalctl -u "$DSH_UNIT" -n 0 --show-cursor -q --no-pager 2>/dev/null | sed -n 's/^-- cursor: //p' | tail -n 1)
+    [ -z "$cursor" ] || { printf '%s\n' "$cursor" > "$cursor_file"; info "heap: reading the $DSH_UNIT log from now on"; }
+    return 0
+  fi
+  log=$(mktemp)
+  # shellcheck disable=SC2064
+  trap "rm -f '$log'" RETURN
+  if ! journalctl -u "$DSH_UNIT" --after-cursor "$(cat "$cursor_file")" --show-cursor -o short-iso -q --no-pager > "$log" 2>&1; then
+    error "heap: reading the $DSH_UNIT log failed: $(tail -n 1 "$log")"
+    return 0
+  fi
+  cursor=$(sed -n 's/^-- cursor: //p' "$log" | tail -n 1)
+  [ -n "$cursor" ] || return 0
+  if ! sed '/^-- cursor: /d' "$log" | python3 -I -c "$HEAP_PY" "$STATE_DIR/oom" "$HOST_LABEL" "$DSH_SERVICE" "$STATE_DIR/heap.last" > "$log.out" 2>&1; then
+    error "heap: reading the stops failed; the same lines are read again next time: $(tail -n 1 "$log.out")"
+    rm -f "$log.out"
+    return 0
+  fi
+  while IFS= read -r line; do info "$line"; done < "$log.out"
+  rm -f "$log.out"
+  printf '%s\n' "$cursor" > "$cursor_file.new"
+  mv "$cursor_file.new" "$cursor_file"
+}
+
 cmd_check() {
   local now svc file status since down_sent up_pending list
   local -a due=()
   now=$(date +%s)
   oom_scan
+  heap_scan
   for file in "$STATE_DIR"/oom/*.json; do
     if [ -e "$file" ]; then due+=("out-of-memory event $(basename "$file" .json)"); fi
   done

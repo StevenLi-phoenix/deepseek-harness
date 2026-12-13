@@ -24,7 +24,7 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import { createLiveSession, prepareStoredSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionObservationReader } from '../src/observation.ts'
+import { SESSION_QUERY_PREPARED_SESSION_IDLE_MS, SessionObservationReader } from '../src/observation.ts'
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
   interface SessionProjectionMap {
@@ -613,6 +613,62 @@ describe('SessionObservationReader cold path', () => {
     // incomparable, so the cached entry must not be reused.
     expect(SwapPersistence.readCalls).toBe(2)
     await second.dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('drops an unpinned cold copy once the Session is live, and keeps one a lease still holds', async () => {
+    const ctx = await readerContext()
+    const loose = header('cold-then-live')
+    const held = header('cold-then-live-held')
+    const store = new Map([
+      [loose.id, { header: loose, events: [messageEvent(0, 'cold')], revision: 'r1' }],
+      [held.id, { header: held, events: [messageEvent(0, 'cold')], revision: 'r1' }],
+    ])
+    ctx.provide('sessionPersistence', stubPersistence(store, { stat: 0, open: 0, read: 0 }))
+    const reader = new SessionObservationReader(ctx)
+    const cache = Reflect.get(reader, 'cache') as Map<SessionIdType, unknown>
+    ;(await reader.read(loose.id, { projectionMode: 'none' }))[Symbol.dispose]()
+    expect(cache.has(loose.id)).toBe(true)
+    using lease = await reader.read(held.id, { projectionMode: 'none' })
+    const memory = ctx.isolate('sessionData')
+    await memory.plugin(MemorySessionDataService)
+    for (const meta of [loose, held]) {
+      await createLiveSession(memory, {
+        id: meta.id,
+        meta: { createdAt: meta.createdAt, ...meta.cwd === undefined ? {} : { cwd: meta.cwd } },
+      })
+    }
+
+    using liveLoose = await reader.read(loose.id, { projectionMode: 'none' })
+    using liveHeld = await reader.read(held.id, { projectionMode: 'none' })
+
+    expect([liveLoose.source, liveHeld.source]).toEqual(['live', 'live'])
+    expect(cache.has(loose.id)).toBe(false)
+    expect(cache.has(held.id)).toBe(true)
+    expect(lease.source).toBe('prepared')
+    await ctx.fiber.dispose()
+  })
+
+  it('expires an unpinned cold copy a minute after its last lease, and a new lease restarts that minute', async () => {
+    const ctx = await readerContext()
+    const meta = header('cold-idle')
+    const store = new Map([[meta.id, { header: meta, events: [messageEvent(0, 'cold')], revision: 'r1' }]])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      ;(await reader.read(meta.id, { projectionMode: 'none' }))[Symbol.dispose]()
+      vi.advanceTimersByTime(SESSION_QUERY_PREPARED_SESSION_IDLE_MS - 1_000)
+      ;(await reader.read(meta.id, { projectionMode: 'none' }))[Symbol.dispose]()
+      vi.advanceTimersByTime(SESSION_QUERY_PREPARED_SESSION_IDLE_MS - 1_000)
+      expect(counters.open).toBe(1)
+      vi.advanceTimersByTime(1_000)
+      ;(await reader.read(meta.id, { projectionMode: 'none' }))[Symbol.dispose]()
+      expect(counters.open).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
     await ctx.fiber.dispose()
   })
 

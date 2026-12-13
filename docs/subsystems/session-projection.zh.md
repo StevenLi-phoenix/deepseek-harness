@@ -303,12 +303,34 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
 
 ```ts cordis-catalog
 /**
- * The stored rows that may seed the fold of `data`: the record of its
- * session id, accepted only when its bound identity carries the data's
- * lifecycle at the current Session format and its exact inherited cut
- * ({@link recordFor}). Synchronous from the domain's in-memory state.
- * @param data - the opened data whose header and inherited cut witness the identity.
- * @returns the record's rows, or `undefined` when no record exists or its identity differs.
+ * Move every checkpoint older than `ageMs` to cold storage: its Session was created that long ago, this process has
+ * not written it for that long, and the Session is not loaded. Reads decode a cold checkpoint on access; a write
+ * makes it plain again. Yields to the event loop between batches.
+ * @param ageMs - the age in milliseconds.
+ * @param now - the clock in milliseconds.
+ * @returns the number of checkpoints moved by this sweep.
+ */
+async coolOldCheckpoints(ageMs: number, now: number = Date.now()): Promise<number>
+
+/**
+ * The zero-I/O listing read: whole values viewed straight from the stored
+ * rows (version-matching keys only) of the record bound to the caller's
+ * lifecycle. The header is the only identity witness a listing holds, so
+ * this face matches the lifecycle identity (`formatVersion`, `createdAt`,
+ * `cwd`, `isSeeded`) and not the inherited cut: within one format
+ * generation the cut is fixed at fork time, so it distinguishes no
+ * lifecycle the other fields do not, and a viewed value never seeds a fold.
+ * The view is as stale as the last durable checkpoint but never wrong and
+ * never from an unrelated log. Its `asOfSeq` is the lowest watermark among
+ * the served rows: the stored record's own position, which the header
+ * cannot relate to the log the caller later opens. The Session list
+ * therefore labels the block as cached, and the client lets every value the
+ * connected Session produces supersede it whatever this number says.
+ * @param meta - the listed session's header (identity witness; no log read).
+ * @param keys - optional projection keys required by the caller's audience.
+ * @returns the viewed block, or `undefined` when no usable row exists for
+ *   this lifecycle at the current Session format.
+
  */
 checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined
 

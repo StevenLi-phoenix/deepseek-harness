@@ -40,6 +40,7 @@ import {
   apply as storageDomainApply, Config as storageDomainConfig, inject as storageDomainInject, name as storageDomainName,
 } from '@deepseek-ai/dsh-storage-domain'
 import SessionProjectionCache from '../src/index.ts'
+import { COLD_AFTER_HOURS_DEFAULT, COLD_FIRST_SWEEP_MS, COLD_SWEEP_MS, coldAgeMs } from '../src/cold.ts'
 import { checkpointRecord, projectionCacheDomainSpec } from '../src/spec.ts'
 import type { CheckpointRecord } from '../src/spec.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -156,7 +157,7 @@ const rowMeta = (seq: number, stateVersion = 1): ProjectionStateMeta =>
 
 interface HarnessOptions {
   root?: string
-  config?: { writeEveryEvents: number; writeIntervalMs: number }
+  config?: { writeEveryEvents: number; writeIntervalMs: number; coldAfterHours?: number }
   stateVersion?: number
   /** Mount the JSONL persistence backend under `<root>/sessions`, so Sessions can be stored and reopened. */
   persistence?: boolean
@@ -1002,5 +1003,70 @@ describe('SessionProjectionCache summary reads', () => {
     })
     // No record for this id: a key-subset read reports absence like the complete face.
     expect(cachedSnapshot(ctx, headerOf(brandString<SessionId>('summary-absent')), summaryKeys)).toBeUndefined()
+  })
+})
+
+describe('SessionProjectionCache cold storage', () => {
+  const AGE = COLD_AFTER_HOURS_DEFAULT * 3_600_000
+  const rows = (mark: string): CheckpointRecord['rows'] => ({ 'cache-test/marks': { ver: 1, seq: SessionSeq(0), val: { marks: [mark] } } })
+
+  it('cools checkpoints of old, unloaded, unwritten Sessions and still serves them', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    await seedRecord(root, 'old', rows('old'))
+    // A Session created an hour ago, never loaded or written here: too young to move.
+    await seedRecord(root, 'young', rows('young'), {
+      formatVersion: SESSION_FORMAT_VERSION,
+      createdAt: Date.now() - 3_600_000,
+      isSeeded: false,
+      inheritedEventCount: SessionLogOffset(0),
+    })
+    const { ctx, cache } = await harness({ root })
+    const { session } = await ownedSession(ctx, brandString<SessionId>('loaded'))
+    await cache.write(session)
+    const before = cache.cachedSnapshot(headerOf(brandString<SessionId>('old')))
+
+    // Now: the loaded Session's checkpoint was just written; only the old one moves.
+    expect(await cache.coolOldCheckpoints(AGE)).toBe(1)
+    expect(await cache.coolOldCheckpoints(AGE)).toBe(0)
+    expect(cache.cachedSnapshot(headerOf(brandString<SessionId>('old')))).toEqual(before)
+    // Days later the young Session's checkpoint moves; the loaded Session's is old too but stays plain.
+    expect(await cache.coolOldCheckpoints(AGE, Date.now() + AGE + 1)).toBe(1)
+    // A write makes a cold checkpoint plain again, so a later sweep can move it once more.
+    await cache.write(session)
+    expect(ctx.sessions.get(session.id)).toBeDefined()
+  })
+
+  it('reads the age from the config, with the default when the schema filled nothing', () => {
+    expect(coldAgeMs({})).toBe(AGE)
+    expect(coldAgeMs({ coldAfterHours: 1 })).toBe(3_600_000)
+    expect(coldAgeMs({ coldAfterHours: 0 })).toBe(0)
+  })
+
+  it('yields between batches and runs one sweep at a time', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    for (let i = 0; i < 205; i++) await seedRecord(root, `old-${String(i)}`, rows(String(i)))
+    const { cache } = await harness({ root })
+    const [first, second] = await Promise.all([cache.coolOldCheckpoints(AGE), cache.coolOldCheckpoints(AGE)])
+    expect(first).toBe(205)
+    expect(second).toBe(0)
+  })
+
+  it('sweeps a minute after opening and every hour, logs a failed sweep, and keeps everything plain at 0 hours', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] })
+    const { cache } = await harness()
+    const sweep = vi.spyOn(cache, 'coolOldCheckpoints')
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockRejectedValueOnce('bare')
+      .mockResolvedValue(0)
+    await vi.advanceTimersByTimeAsync(COLD_FIRST_SWEEP_MS)
+    await vi.advanceTimersByTimeAsync(COLD_SWEEP_MS)
+    await vi.advanceTimersByTimeAsync(COLD_SWEEP_MS)
+    expect(sweep).toHaveBeenCalledTimes(3)
+    expect(sweep).toHaveBeenCalledWith(AGE)
+
+    const plain = await harness({ config: { writeEveryEvents: 100, writeIntervalMs: 60_000, coldAfterHours: 0 } })
+    const never = vi.spyOn(plain.cache, 'coolOldCheckpoints')
+    await vi.advanceTimersByTimeAsync(COLD_SWEEP_MS * 2)
+    expect(never).not.toHaveBeenCalled()
   })
 })

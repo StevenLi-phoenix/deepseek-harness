@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # Let the service user change the code of the AMS services (RUNBOOK "Service code"). Run on the Mac mini as the
 # owner, no root needed.
 #

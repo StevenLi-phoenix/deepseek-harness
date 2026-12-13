@@ -5489,10 +5489,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves the stored rows of a session id to the `sessionData` provider. Every durable write is fail-soft: failures log a warning and the cache self-heals on the next write.',
     methods: [
       {
-        signature: 'checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined',
-        description: 'The stored rows that may seed the fold of `data`: the record of its session id, accepted only when its bound identity carries the data\'s lifecycle at the current Session format and its exact inherited cut (recordFor). Synchronous from the domain\'s in-memory state.',
-        parameters: [{ name: 'data', description: 'the opened data whose header and inherited cut witness the identity.' }],
-        returns: 'the record\'s rows, or `undefined` when no record exists or its identity differs.',
+        signature: 'async coolOldCheckpoints(ageMs: number, now: number = Date.now()): Promise<number>',
+        description: 'Move every checkpoint older than `ageMs` to cold storage: its Session was created that long ago, this process has not written it for that long, and the Session is not loaded. Reads decode a cold checkpoint on access; a write makes it plain again. Yields to the event loop between batches.',
+        parameters: [{ name: 'ageMs', description: 'the age in milliseconds.' }, { name: 'now', description: 'the clock in milliseconds.' }],
+        returns: 'the number of checkpoints moved by this sweep.',
+      },
+      {
+        signature: 'cachedSnapshot( meta: SessionHeader, keys?: ProjectionKeySelection, ): ProjectionSnapshot | undefined',
+        description: 'The zero-I/O listing read: whole values viewed straight from the stored rows (version-matching keys only) of the record bound to the caller\'s lifecycle. The header is the only identity witness a listing holds, so this face matches the lifecycle identity (`formatVersion`, `createdAt`, `cwd`, `isSeeded`) and not the inherited cut: within one format generation the cut is fixed at fork time, so it distinguishes no lifecycle the other fields do not, and a viewed value never seeds a fold. The view is as stale as the last durable checkpoint but never wrong and never from an unrelated log. Its `asOfSeq` is the lowest watermark among the served rows: the stored record\'s own position, which the header cannot relate to the log the caller later opens. The Session list therefore labels the block as cached, and the client lets every value the connected Session produces supersede it whatever this number says.',
+        parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'keys', description: 'optional projection keys required by the caller\'s audience.' }],
+        returns: 'the viewed block, or `undefined` when no usable row exists for this lifecycle at the current Session format.',
+
       },
       {
         signature: 'checkpointRowsForHeader(header: SessionHeader, options?: CachedSnapshotOptions): CheckpointRows | undefined',
@@ -6413,6 +6420,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Interrupt one live child\'s current execution under a trusted user operation or an exact live ancestor Agent. Fire-and-return: the cancel signal is issued before this returns, but the target may keep running until it observes the signal. Unclaimed pending inbox work, the Activation, and published descendants are preserved; claimed work is not requeued. Once the interrupted Agent is idle, a waking send resumes the parked FIFO queue. External backends stop their single execution. An absent target is an accepted no-op, as is a manager-less composition, which cannot own a live Activation.',
         parameters: [{ name: 'targetSessionId', description: 'the durable child session id to interrupt.' }, { name: 'authority', description: 'a trusted user operation or exact live ancestor Agent.' }],
         throws: ['{SubagentError} `UNAUTHORIZED` when the authority does not own the live target.'],
+      },
+      {
+        signature: 'suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean',
+        description: 'Stop one live local child\'s turn so a trusted host can continue it later: its pending input stays, and this residency\'s settlement reaches no parent. The next accepted message, such as one deliverPrompt sends, ends the suspension, so the residency that runs it reports to the parent as usual.',
+        parameters: [{ name: 'targetSessionId', description: 'the durable child session id.' }, { name: 'cause', description: 'the cancel cause the child\'s turn ends with.' }],
+        returns: 'whether a live local child was suspended; false, with nothing changed, for an absent or external target, and in a composition without an activation manager.',
+      },
+      {
+        signature: 'async deliverPrompt( childId: SessionId, content: ContentBlock[], options: { readonly delivery: \'queue\' | \'steer\'; readonly source: MessageSource; readonly signal: AbortSignal }, ): Promise<MessageId>',
+        description: 'Deliver one host-authored message to a continuable child through its live subagent tree root, restoring a cold child under that root; the residency that runs it reports its settlement to the child\'s parent. Callers are trusted for the target; the Remote prompt is the browser\'s authorized form.',
+        parameters: [{ name: 'childId', description: 'durable continuable child Session id.' }, { name: 'content', description: 'model-visible message blocks; empty for a message that only wakes the child.' }, { name: 'options', description: 'inbox destination, durable attribution, and cancellation before inbox acceptance.' }],
+        returns: 'the accepted message\'s inbox id.',
+        throws: ['{SubagentError} when the tree root is not live, the child cannot be restored, or capacity is full.'],
       },
       {
         signature: 'async selectModel( childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal, ): Promise<ModelSelection>',
@@ -9291,6 +9311,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
   },
   {
+    name: 'ColdPayloadRequest',
+    declaration: 'export interface ColdPayloadRequest {\n    readonly residentFrom: SessionLogOffset;\n    readonly keep: (seq: SessionSeq) => boolean;\n    readonly swap: (pairs: readonly (readonly [\n        original: SessionEvent,\n        replacement: SessionEvent\n    ])[]) => void;\n}',
+  },
+  {
+    name: 'ColdPayloadResult',
+    declaration: 'export interface ColdPayloadResult {\n    readonly released: number;\n    readonly jsonBytes: number;\n    readonly storedBytes: number;\n}',
+  },
+  {
     name: 'CollectedOutput',
     declaration: 'export interface CollectedOutput {\n    text: string;\n    truncated: boolean;\n    spillPath?: string;\n}',
   },
@@ -11584,7 +11612,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KvTable',
-    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    deleteMany(keys: readonly K[]): Promise<number>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n}',
+    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    deleteMany(keys: readonly K[]): Promise<number>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n    cool(key: K): boolean;\n}',
   },
   {
     name: 'KvUnit',
@@ -12029,6 +12057,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MessageRow',
     declaration: 'export type MessageRow = Message;',
+  },
+  {
+    name: 'MessageSource',
+    declaration: 'export type MessageSource = MessageSourceMap[keyof MessageSourceMap];',
   },
   {
     name: 'MessageSourceMap',
@@ -13624,7 +13656,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionData',
-    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n}',
+    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n    releaseColdPayloads?(request: ColdPayloadRequest): Promise<ColdPayloadResult>;\n}',
   },
   {
     name: 'SessionDataCreateOptions',
@@ -14772,7 +14804,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    rootNameOf(root: Agent): string;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal): Promise<ModelSelection>;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    @Remote({ name: \'prompt\', resources: { session: request => request.childSes /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    rootNameOf(root: Agent): string;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean;\n    async deliverPrompt(childId: SessionId, content: ContentBlock[], options: {\n        readonly delivery: \'queue\' | \'steer\';\n        readonly source: MessageSource;\n        readonly signal: AbortSignal;\n    }): Promise<MessageId>;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSelectModelReceipt',

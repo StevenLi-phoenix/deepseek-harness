@@ -1,0 +1,18 @@
+# Keeps the list of running turns of dsh current and resumes them after a restart the upgrade unit did not make (an
+# out-of-memory kill, a crash, a docker or host restart): upgrade.sh watch. Started by dsh-turns.timer. Settings:
+# /etc/dsh/upgrade.env (see fork/deploy/RUNBOOK.md, "Linux container host", "Restarts outside a deployment").
+[Unit]
+Description=Running turns of the dsh service, resumed after an unplanned restart
+After=docker.service dsh.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/dsh/upgrade.env
+ExecStart=/usr/local/libexec/dsh/upgrade.sh watch
+StateDirectory=dsh-upgrade
+StateDirectoryMode=0700
+# A resumption waits for health (HEALTH_WAIT_S and SETTLE_S) and retries each prompt (RESUME_TRIES × RESUME_RETRY_S).
+TimeoutStartSec=30min
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

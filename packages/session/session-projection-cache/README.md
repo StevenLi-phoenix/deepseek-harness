@@ -49,6 +49,7 @@ The cache opens its domain through the storage stack, so base mounts `storage`, 
 |---|---|---|
 | `writeEveryEvents` | required | Committed events per session that force a durable checkpoint write between mandatory points |
 | `writeIntervalMs` | required | Longest time a dirty checkpoint may stay unwritten between mandatory points |
+| `coldAfterHours` | `72` | Age after which a checkpoint moves to cold storage: its Session was created that long ago, this process has not written it for that long, and the Session is not loaded. It then stays in memory as compressed JSON (storage-domain `cool`) until written again; reads decode it. A sweep runs a minute after the cache opens and every hour, logging `moved N checkpoints older than H h to cold storage`; `0` keeps every checkpoint plain. The stored records are unchanged |
 
 The plugin injects `storageDomain`, `sessionData`, and `sessions`. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-session-projection-cache) is the exhaustive source for every accepted field and its JSDoc.
 

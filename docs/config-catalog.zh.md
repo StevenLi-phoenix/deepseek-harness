@@ -279,6 +279,11 @@ export interface Config {
   readonly nativeOpen?: never
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /**
+   * Minutes after its last event an idle Session this controller loaded is unloaded, so its log leaves memory; the next
+   * request resumes it from storage. 0 keeps every loaded Session until the Host stops.
+   */
+  readonly idleUnloadMinutes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->
@@ -5514,7 +5519,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-restart-drain`
 
 - `inject`: `agents` · `sessionController` · `storageDomain`
-- `source`: [`packages/fork/restart-drain/src/index.ts:52`](../packages/fork/restart-drain/src/index.ts)
+- `source`: [`packages/fork/restart-drain/src/index.ts:55`](../packages/fork/restart-drain/src/index.ts)
 
 ```ts config-catalog
 /** Settings of the drain and the resume. */
@@ -5525,6 +5530,11 @@ export interface Config {
   settleMs: number
   /** Tools whose call waits on a subagent: a parent with only these in flight on parked children is `waiting`. */
   delegationTools: string[]
+  /**
+   * Tools whose call waits for inbox input such as a child's result: a parent in one counts as delegating, and after
+   * the commit it gets an empty message, so the call returns and the turn reaches its boundary.
+   */
+  waitTools: string[]
   /** Pause after the start before recorded Sessions are continued, so the rest of the profile finishes mounting. */
   resumeDelayMs: number
   /** Attempts to continue one recorded Session while the process cannot load it yet. */
@@ -5773,7 +5783,7 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:108`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:114`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
@@ -5828,8 +5838,9 @@ export type Recovery = 'replace' | 'report'
 
 ## `@deepseek-ai/dsh-session-projection-cache`
 
-- `inject`: `storageDomain` · `sessionData` · `sessions`
-- `source`: [`packages/session/session-projection-cache/src/index.ts:80`](../packages/session/session-projection-cache/src/index.ts)
+- `inject`: `storageDomain` · `sessionProjections` · `sessions`
+- `source`: [`packages/session/session-projection-cache/src/index.ts:79`](../packages/session/session-projection-cache/src/index.ts)
+
 
 ```ts config-catalog
 /**
@@ -5844,6 +5855,12 @@ export interface Config {
   writeEveryEvents: number
   /** Longest time (milliseconds) a dirty checkpoint may stay unwritten between mandatory points. */
   writeIntervalMs: number
+  /**
+   * Hours after which a checkpoint whose Session was created that long ago, and that this process has not written for
+   * that long, is kept in memory as compressed JSON (cold storage) until it is written again; `0` keeps every
+   * checkpoint plain. The stored records are unchanged.
+   */
+  coldAfterHours?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-projection-cache -->
@@ -6789,7 +6806,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:24`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts:25`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -8127,6 +8144,8 @@ export interface FetchDigestConfig {
   maxInputChars?: number
   /** Longest answer, in tokens. Defaults to 1500. */
   maxOutputTokens?: number
+  /** Sampling temperature sent with each request; unset sends none, for models that refuse the parameter (Claude Haiku 5.5). */
+  temperature?: number
   /** Budget for the helper's answer (ms). Defaults to 25000. */
   timeoutMs?: number
   /** After a failure, calls skip the helper for this long (ms) and return the page text. Defaults to 60000. */

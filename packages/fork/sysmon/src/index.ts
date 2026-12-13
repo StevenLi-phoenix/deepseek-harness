@@ -6,7 +6,7 @@
  * the platform: macmon (run with fixed arguments) on macOS, `/proc` and `/sys`
  * on Linux; nothing from a request reaches a command or a path. Snapshots are
  * cached and shared while in flight, so open pages cost at most one sample per
- * `cacheMs`.
+ * `cacheMs`. The service's own heap goes to the log every five minutes.
  */
 
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,6 +14,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import { NO_STORE } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
+import { startHeapLog } from './heap-log.ts'
 import { createSampler, resolve } from './resolve.ts'
 import type { SysmonMount } from './sampler.ts'
 import { SYSMON_PATH } from './snapshot.ts'
@@ -66,4 +67,5 @@ export function apply(ctx: Context, config: Config): void {
       return Response.json(await sampler.read(fresh), { headers: NO_STORE })
     },
   }), 'sysmon: /api/sysmon')
+  ctx.effect(() => startHeapLog(ctx.logger), 'sysmon: heap log')
 }

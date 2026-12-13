@@ -1,0 +1,3 @@
+### Changed
+- The mini's AMS runs as the owner's single account (2026-12-12): `app.lishuyu.ams.plist` is the LaunchAgent form (gui/501, tcc-host launcher), and service-ops (`service_ops.py` defaults, `services.toml`, `service.toml`, `install.sh`) and `journal-gate/service.toml` use `~/srv` paths written `@OWNER_HOME@`, which `install.sh` fills from `$HOME`; installing needs no `sudo -n -u dsh-runtime`.
+- The RUNBOOK opens with the mini as it is today and a "Mini fallback (retired)" section; the mini-only DSH scripts (`deploy-dsh.sh`, `self-upgrade.sh`, `dsh-upgrade/`, `qq-recorder/`, `napcat.sh`, `claude-dsh/`, `grant-service-code.sh`, the `dsh-events` plist) and `migrate-home.sh` carry the retired note, and the login and memory tools show the container form.

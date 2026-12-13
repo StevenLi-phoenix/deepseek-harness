@@ -10,12 +10,12 @@
 # Every check also needs the process up for settle_s seconds; a restart or deploy waits health_wait_s for it.
 
 [unit]
-ams = "/Users/dsh-runtime/ams/.venv/bin/ams"
-ams_state_dir = "/Users/dsh-runtime/.ams"
-ams_log = "/Users/dsh-runtime/logs/ams.err.log"
-home = "/Users/dsh-runtime"
+ams = "@OWNER_HOME@/srv/ams/.venv/bin/ams"
+ams_state_dir = "@OWNER_HOME@/srv/.ams"
+ams_log = "@OWNER_HOME@/srv/logs/ams.err.log"
+home = "@OWNER_HOME@"
 path = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-work_dir = "/Users/dsh-runtime/opt/service-ops"
+work_dir = "@OWNER_HOME@/srv/opt/service-ops"
 log_lines = 200
 
 # ---------------------------------------------------------------------------------------------------------- repos
@@ -70,7 +70,7 @@ UV_PYTHON_INSTALL_DIR=/Users/Shared/ams-apps/python UV_PYTHON_PREFERENCE=only-ma
 [repos.dsh-helpers]
 url = "https://github.com/StevenLi-phoenix/deepseek-harness.git"
 branch = "main"
-checkout = "/Users/dsh-runtime/opt/dsh-helpers"
+checkout = "@OWNER_HOME@/srv/opt/dsh-helpers"
 services = ["journal-gate"]
 timeout_s = 600
 recipe = ''
@@ -80,7 +80,7 @@ recipe = ''
 [repos.openwrt-dsh-watch]
 url = "https://github.com/StevenLi-phoenix/openwrt-dsh-watch.git"
 branch = "main"
-checkout = "/Users/dsh-runtime/openwrt-dsh-watch"
+checkout = "@OWNER_HOME@/srv/openwrt-dsh-watch"
 services = ["openwrt-dsh-watch"]
 clean = false
 recipe = ''
@@ -133,10 +133,10 @@ health_wait_s = 180
 
 [services.dsh-gw.remote]
 host = "root@openwrt-1"
-ssh_key = "/Users/dsh-runtime/.ssh/id_ed25519"
-known_hosts = "/Users/dsh-runtime/.ssh/known_hosts"
-snapshot_dir = "/Users/dsh-runtime/openwrt-dsh-watch/snapshots"
-peers_file = "/Users/dsh-runtime/openwrt-dsh-watch/state/ilink_peers"
+ssh_key = "@OWNER_HOME@/.ssh/id_ed25519"
+known_hosts = "@OWNER_HOME@/.ssh/known_hosts"
+snapshot_dir = "@OWNER_HOME@/srv/openwrt-dsh-watch/snapshots"
+peers_file = "@OWNER_HOME@/srv/openwrt-dsh-watch/state/ilink_peers"
 probe = '''
 C=dsh-gw
 echo "== STATE"
@@ -179,12 +179,6 @@ health_wait_s = 300
 [services.bili-svc]
 health = "http://127.0.0.1:8097/healthz"
 health_wait_s = 120
-
-# /health answers 503 while memory is short by design, so a restart counts once the process is running.
-[services.digest-llm]
-health = "running"
-settle_s = 10
-health_wait_s = 60
 
 [services.kaorou-potoken]
 health = "http://127.0.0.1:4416/ping"

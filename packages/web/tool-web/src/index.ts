@@ -91,6 +91,7 @@ export const Config: z<Config> = z.object({
     apiKeyEnv: z.string().role('credential-ref'),
     maxInputChars: z.number().default(DIGEST_DEFAULTS.maxInputChars),
     maxOutputTokens: z.number().default(DIGEST_DEFAULTS.maxOutputTokens),
+    temperature: z.number(),
     timeoutMs: z.number().default(DIGEST_DEFAULTS.timeoutMs),
     retryAfterMs: z.number().default(DIGEST_DEFAULTS.retryAfterMs),
     healthURL: z.string(),

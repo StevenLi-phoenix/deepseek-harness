@@ -10,6 +10,7 @@
  * @module @deepseek-ai/dsh-storage-domain/src/domain
  */
 
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import type { Context } from '@deepseek-ai/cordis'
 import { StorageError, type KvUnit } from '@deepseek-ai/dsh-storage'
 import { DomainError } from './error.ts'
@@ -105,6 +106,16 @@ export interface KvTable<K extends string, V> {
    * @returns the stored next record.
    */
   update(key: K, fn: (current: V) => V): Promise<V>
+
+  /**
+   * Keep one record in memory as compressed JSON until it is written again: a memory-only change, nothing is written
+   * and no event fires. Reads decode it on each access and return an equal, fresh value; `put` or `update` stores a
+   * plain value again. For records that are rarely read and only take memory, such as old projection checkpoints.
+   * The value must be plain JSON (every stored record of a JSON-validated table is).
+   * @param key - Record key.
+   * @returns `true` when the record was plain and is now compressed, `false` when it is absent or already compressed.
+   */
+  cool(key: K): boolean
 }
 
 /** Global handle of a spec: typed when declared, `never` (inaccessible) when not. */
@@ -313,6 +324,22 @@ export class DomainImpl {
   }
 }
 
+/** A record kept in memory as zstd-compressed JSON; see {@link KvTable.cool}. */
+class CooledRecord {
+  constructor(readonly bytes: Uint8Array) {}
+}
+
+/**
+ * The value a record map holds for one key, decoding a cooled record.
+ * @param stored - the map's entry.
+ * @returns the record value.
+ */
+function warm(stored: unknown): unknown {
+  if (!(stored instanceof CooledRecord)) return stored
+  const value: unknown = JSON.parse(zstdDecompressSync(stored.bytes).toString('utf8'))
+  return value
+}
+
 /** Table handle bound to one in-memory record map and its domain's write chain. */
 class KvTableImpl<K extends string, V> implements KvTable<K, V> {
   constructor(
@@ -323,12 +350,22 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
 
   get(key: K): V | undefined {
     this.host.assertReadable()
-    return this.records.get(key) as V | undefined
+    return warm(this.records.get(key)) as V | undefined
   }
 
   entries(): IterableIterator<[K, V]> {
     this.host.assertReadable()
-    return ([...this.records.entries()] as [K, V][])[Symbol.iterator]()
+    return ([...this.records.entries()].map(([key, stored]) => [key, warm(stored)]) as [K, V][])[Symbol.iterator]()
+  }
+
+  cool(key: K): boolean {
+    this.host.assertReadable()
+    const stored = this.records.get(key)
+    if (stored === undefined || stored instanceof CooledRecord) return false
+    // zlib returns a view of a 64 KiB output chunk, and Buffer copies share pooled slabs; a plain Uint8Array copy
+    // allocates exactly the compressed bytes (4,000 records of 8 KB: 32 MB instead of 125-167 MB).
+    this.records.set(key, new CooledRecord(new Uint8Array(zstdCompressSync(Buffer.from(JSON.stringify(stored), 'utf8')))))
+    return true
   }
 
   keys(): IterableIterator<K> {
@@ -384,7 +421,7 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
           `domain '${this.host.domainName}' table '${this.tableName}' has no record '${key}' to update`,
         )
       }
-      const next = fn(this.records.get(key) as V)
+      const next = fn(warm(this.records.get(key)) as V)
       await this.host.unit.putRecord(this.tableName, key, next)
       this.records.set(key, next)
       this.emitPut(key, next)

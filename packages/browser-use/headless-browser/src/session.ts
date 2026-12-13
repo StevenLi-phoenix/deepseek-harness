@@ -67,6 +67,7 @@ import { dropAt } from './drop.ts'
 import { LeaveRefusedError, wouldPromptOnLeave } from './leave.ts'
 import { PageLog, type ConsoleQuery, type LogView, type NetworkQuery } from './page-log.ts'
 import { RendererWatchdog, type RendererWatchdogDeps } from './renderer-watchdog.ts'
+import { pageSessions, ServiceWorkerReaper, type ServiceWorkerReaperDeps } from './service-worker-reaper.ts'
 import { acceptsTyping, planClick, planDrag, planHover, planType, runPlan, sampleInBox, thinkDelay, type HumanHand, type HumanStep, type PlanInput } from './humanize.ts'
 import type { BrowserSettings } from './settings.ts'
 import { cdpAuditChannel, cdpWorldChannel, type AuditLog } from './audit.ts'
@@ -163,6 +164,8 @@ export interface SessionDeps {
   readonly kill?: (pid: number) => boolean
   /** How the renderer watchdog lists, kills, and times renderers; `ps`, `SIGKILL`, and `Date.now` by default. */
   readonly renderers?: RendererWatchdogDeps
+  /** How the service-worker reaper reaches the browser; a DevTools session on an open page by default. */
+  readonly serviceWorkers?: Partial<ServiceWorkerReaperDeps>
   /** Plugin-owned metadata journal; direct callers can construct an ephemeral browser. */
   readonly tabStore?: TabStore
   /** How long a job-apply Session must make no browser call before another may take over its tabs. */
@@ -973,6 +976,7 @@ export class HeadlessBrowserSession {
   #browserPid: number | undefined
   /** Kills a renderer that runs a full core for minutes; runs while a context is up. */
   #watchdog: RendererWatchdog | undefined
+  #reaper: ServiceWorkerReaper | undefined
   #detachExit: (() => void) | undefined
   #tabs: BrowserTabs<Page> | undefined
   /** Stops watching for pages once the context is gone. */
@@ -4144,6 +4148,9 @@ export class HeadlessBrowserSession {
     this.#watchdog?.stop()
     this.#watchdog = new RendererWatchdog({ profileDir: this.#config.profileDir, log: this.#log }, this.#deps.renderers)
     this.#watchdog.start()
+    this.#reaper?.stop()
+    this.#reaper = new ServiceWorkerReaper({ log: this.#log }, { session: pageSessions(context), ...this.#deps.serviceWorkers })
+    this.#reaper.start()
     if (this.#browserPid !== undefined) {
       await writeBrowserOwner(this.#config.profileDir, {
         pid: this.#browserPid,
@@ -4283,10 +4290,12 @@ export class HeadlessBrowserSession {
     }
   }
 
-  /** Stop the renderer watchdog of the context that is going away. */
+  /** Stop the renderer watchdog and the service-worker reaper of the context that is going away. */
   #stopWatchdog(): void {
     this.#watchdog?.stop()
     this.#watchdog = undefined
+    this.#reaper?.stop()
+    this.#reaper = undefined
   }
 
   /**

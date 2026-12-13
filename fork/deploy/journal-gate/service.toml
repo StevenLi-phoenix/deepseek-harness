@@ -1,14 +1,16 @@
-# The AMS escalation gate, handed to dsh as events (RUNBOOK §17): fork/deploy/journal-gate.mjs from the helpers checkout /Users/dsh-runtime/opt/dsh-helpers (service-ops deploys it) runs
+# The AMS escalation gate, handed to dsh as events (RUNBOOK §17): fork/deploy/journal-gate.mjs from the helpers checkout @OWNER_HOME@/srv/opt/dsh-helpers (service-ops deploys it) runs
 # `ams watch journal` and posts each line it prints as `host.ams.finding` to dsh's /hooks/events (source `host`), where the
-# `repair` route queues them for a repair Session. Installed at /Users/dsh-runtime/.ams/services/journal-gate/; the secret is
+# `repair` route queues them for a repair Session. Installed at @OWNER_HOME@/srv/.ams/services/journal-gate/; the secret is
 # the `host` source token (`ams secret set journal-gate EVENT_INGEST_TOKEN`, the value disk-watch holds).
+# @OWNER_HOME@ is the owner's home on the mini (AMS and its services run as the owner): install with
+#   sed "s#@OWNER_HOME@#$HOME#g" fork/deploy/journal-gate/service.toml > ~/srv/.ams/services/journal-gate/service.toml
 id = "journal-gate"
 name = "AMS escalation gate to dsh events"
 secrets = ["EVENT_INGEST_TOKEN"]
 
 [start]
-argv = ["/opt/homebrew/bin/node", "/Users/dsh-runtime/opt/dsh-helpers/fork/deploy/journal-gate.mjs", "--", "/Users/dsh-runtime/ams/.venv/bin/python", "-m", "ams", "watch", "journal", "--journal-config", "/Users/dsh-runtime/work/ga-watch/journal.toml", "--state-dir", "/Users/dsh-runtime/.ams"]
-workdir = "/Users/dsh-runtime"
+argv = ["/opt/homebrew/bin/node", "@OWNER_HOME@/srv/opt/dsh-helpers/fork/deploy/journal-gate.mjs", "--", "@OWNER_HOME@/srv/ams/.venv/bin/python", "-m", "ams", "watch", "journal", "--journal-config", "@OWNER_HOME@/srv/work/ga-watch/journal.toml", "--state-dir", "@OWNER_HOME@/srv/.ams"]
+workdir = "@OWNER_HOME@/srv"
 
 [runtime]
 kind = "none"

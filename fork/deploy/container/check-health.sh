@@ -1,12 +1,14 @@
 #!/bin/bash
-# Regression check for the container host's health check (systemd/dsh-event-health.sh, installed as health.sh), with docker,
+# Regression check for the container host's health check (systemd/dsh-health.sh, installed as health.sh), with docker,
 # journalctl and curl faked on PATH and a temporary state directory. Shows:
 #   - the services checked are the compose project's current ones: the state of a service the project no longer has is
 #     dropped, and a running healthy project reports nothing;
 #   - the first read of the kernel log only records where it ends;
 #   - an out-of-memory kill in a container of the project queues one host.memory.finding event naming the killed process and
 #     the kernel's memory table by process name; a kill of an agent command (oom_score_adj 1000) or outside the project is
-#     only logged; the event stays queued until /hooks/events takes it, and each kill is reported once.
+#     only logged; the event stays queued until /hooks/events takes it, and each kill is reported once;
+#   - V8 stopping the main process at its heap limit, which only the service's own log shows, queues one
+#     host.memory.finding naming the heap limit and the last heap line before it, kept across reads, once per stop.
 # usage: check-health.sh
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -25,14 +27,14 @@ cat >"$WORK/bin/docker" <<'FAKEDOCKER'
 #!/bin/bash
 set -euo pipefail
 case "$*" in
-  "compose --project-directory"*) printf 'dsh-event\nsearxng\ndisk-watch\n' ;;
+  "compose --project-directory"*) printf 'dsh\nsearxng\ndisk-watch\n' ;;
   "ps -aq --no-trunc"*) echo "$DSH_ID" ;;
   "ps -aq"*)
     for arg in "$@"; do case "$arg" in label=com.docker.compose.service=*) echo "c-${arg##*=}" ;; esac; done
     ;;
   inspect*)
     case "$3" in
-      *compose.service*) echo "$DSH_ID dsh-event" ;;
+      *compose.service*) echo "$DSH_ID dsh" ;;
       *) echo "running healthy" ;;
     esac
     ;;
@@ -40,13 +42,14 @@ case "$*" in
 esac
 FAKEDOCKER
 
-# journalctl prints $FAKE/kernel after its cursor line, as `-k --after-cursor … --show-cursor` does.
+# journalctl prints $FAKE/kernel (-k) or $FAKE/unit (-u) after its cursor line, as `--after-cursor … --show-cursor` does.
 cat >"$WORK/bin/journalctl" <<'FAKEJOURNAL'
 #!/bin/bash
 set -euo pipefail
 echo "journalctl $*" >>"$FAKE/calls"
 case " $* " in
   *" -n 0 "*) echo "-- cursor: c0" ;;
+  *" -u "*) cat "$FAKE/unit" 2>/dev/null || true; echo "-- cursor: u$(date +%s%N)" ;;
   *) cat "$FAKE/kernel" 2>/dev/null || true; echo "-- cursor: c$(date +%s%N)" ;;
 esac
 FAKEJOURNAL
@@ -81,7 +84,7 @@ health() {
   RC=0
   env PATH="$WORK/bin:$PATH" FAKE="$FAKE" DSH_ID="$DSH_ID" STATE_DIRECTORY="$STATE" COMPOSE_DIR="$WORK" HOST_LABEL=server \
     EVENT_CREDENTIALS="$WORK/host-events.env" EVENT_URL=http://127.0.0.1:3081/hooks/events \
-    "$HERE/systemd/dsh-event-health.sh" "$2" >"$OUT" 2>&1 || RC=$?
+    "$HERE/systemd/dsh-health.sh" "$2" >"$OUT" 2>&1 || RC=$?
 }
 
 # A kernel report: the table, the kill of the main process in the project's container, then an agent command killed in the
@@ -115,10 +118,11 @@ printf 'since=1\ndown_sent=1\nup_pending=0\nreason=no container\n' >"$STATE/napc
 printf 'since=1\ndown_sent=1\nup_pending=0\nreason=no container\n' >"$STATE/qq-watch.state"
 health first check
 [ "$RC" = 0 ] || fail "a healthy project must pass the check (rc $RC)"
-[ ! -e "$STATE/napcat.state" ] && [ ! -e "$STATE/qq-watch.state" ] && grep -q 'napcat is no longer a service of dsh-event; dropped its state' "$OUT" \
+[ ! -e "$STATE/napcat.state" ] && [ ! -e "$STATE/qq-watch.state" ] && grep -q 'napcat is no longer a service of dsh; dropped its state' "$OUT" \
   || fail "the state of a service the project no longer has must be dropped"
 ! grep -q 'napcat\|qq-watch' <(sed -n '/dropped its state/!p' "$OUT") || fail "a removed service must not be checked"
-[ "$(cat "$STATE/oom.cursor")" = c0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "the first read of the kernel log must only record where it ends"
+[ "$(cat "$STATE/oom.cursor")" = c0 ] && [ "$(cat "$STATE/heap.cursor")" = c0 ] && [ -z "$(ls "$STATE/oom")" ] \
+  || fail "the first read of the kernel log and the service log must only record where they end"
 
 # A kill of the main process: one event, queued and due; the agent command and the other container only logged.
 kernel_report | sed "s/\$DSH_ID/$DSH_ID/g; s/\$OTHER_ID/$OTHER_ID/g" >"$FAKE/kernel"
@@ -130,8 +134,8 @@ python3 -I - "$EVENT" <<'PY' || fail "the event must name the killed process and
 import json, sys
 event = json.load(open(sys.argv[1]))
 assert event["kind"] == "host.memory.finding", event["kind"]
-assert event["subject"] == "dsh-event", event["subject"]
-assert "MainThread" in event["title"] and "dsh-event" in event["title"] and "tsgolint" not in event["title"], event["title"]
+assert event["subject"] == "dsh", event["subject"]
+assert "MainThread" in event["title"] and "dsh" in event["title"] and "tsgolint" not in event["title"], event["title"]
 text = event["text"]
 assert "MainThread (pid 871576" in text and "chrome×3" in text and "docker-init" in text, text
 assert "5.37 GB" in text and "tsgolint" not in text and "pid 901" not in text, text
@@ -151,5 +155,49 @@ health sent alert
 : >"$FAKE/kernel"
 health again check
 [ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "each kill must be reported once (rc $RC)"
+
+# The host runs out before the container's limit (DSH_MEM_LIMIT above the host's memory): a global kill names the victim's
+# container only in task_memcg. A kill in the project's container is reported; a host process stays outside the project.
+p='2026-12-13T02:00:00+00:00 server kernel:'
+cat >"$FAKE/kernel" <<EOF
+$p chrome invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=300
+$p oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=docker-$DSH_ID.scope,mems_allowed=0,global_oom,task_memcg=/system.slice/docker-$DSH_ID.scope,task=chrome,pid=902,uid=10001
+$p Out of memory: Killed process 902 (chrome) total-vm:1519016316kB, anon-rss:933872kB, file-rss:126684kB, shmem-rss:34916kB, UID:10001 pgtables:4488kB oom_score_adj:300
+$p snapd invoked oom-killer: gfp_mask=0x140cca(GFP_HIGHUSER_MOVABLE|__GFP_COMP), order=0, oom_score_adj=0
+$p oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/system.slice/snapd.service,task=snapd,pid=903,uid=0
+$p Out of memory: Killed process 903 (snapd) total-vm:1kB, anon-rss:100000kB, file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:1kB oom_score_adj:0
+EOF
+health global check
+[ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name '*.json' | wc -l | tr -d ' ')" = 1 ] && grep -q '"title": "\[内存不足\] server 上 dsh 容器里的 chrome 被内核杀掉"' "$STATE"/oom/*.json \
+  && grep -q 'snapd (pid 903.*outside the project' "$OUT" || fail "a global kill in the project's container must queue one event (rc $RC)"
+health global-sent alert
+[ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "the global kill's event must be sent (rc $RC)"
+: >"$FAKE/kernel"
+
+# V8 stops the main process at its heap limit: the heap line comes in one read and the stop in the next, and the event
+# still names both; each stop is reported once.
+p='2026-12-11T17:43:08+0000 server docker[3541542]: dsh-1   |'
+printf '%s entrypoint: dsh event on 172.19.0.3:3081, trusted hosts: --trusted-host 127.0.0.1:3081; heap limit: 2048 MiB\n%s 2026-12-11 17:40:00 [I] include sysmon: service heap 1990 MB used of 2096 MB limit (95%%); outside the heap 30 MB (array buffers 20 MB); resident 2600 MB\n' "$p" "$p" >"$FAKE/unit"
+health heap-before check
+[ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] && grep -q '^heap=.*1990 MB used' "$STATE/heap.last" || fail "a heap line alone must be remembered and report nothing (rc $RC)"
+printf '2026-12-11T17:43:41+0000 server docker[3541542]: dsh-1   | FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n' >"$FAKE/unit"
+health heap check
+[ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name 'heap-*.json' | wc -l | tr -d ' ')" = 1 ] || fail "a heap-limit stop must queue one event (rc $RC)"
+EVENT=$(find "$STATE/oom" -name 'heap-*.json')
+python3 -I - "$EVENT" <<'PY' || fail "the heap event must name the limit and the last heap line: $(cat "$EVENT")"
+import json, sys
+event = json.load(open(sys.argv[1]))
+assert event["kind"] == "host.memory.finding" and event["subject"] == "dsh", event
+assert event["key"] == "heap-server-20261211174341", event["key"]
+assert "V8 堆用到上限" in event["title"], event["title"]
+text = event["text"]
+assert "2048 MiB" in text and "1990 MB used of 2096 MB limit (95%)" in text and "Reached heap limit" in text, text
+PY
+grep -q 'heap: queued heap-server-20261211174341' "$OUT" || fail "the stop must be logged"
+health heap-sent alert
+[ "$RC" = 0 ] && [ ! -e "$EVENT" ] || fail "the heap event must be sent like the kernel's (rc $RC)"
+: >"$FAKE/unit"
+health heap-again check
+[ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "each heap stop must be reported once (rc $RC)"
 
 echo "check-health: ok"

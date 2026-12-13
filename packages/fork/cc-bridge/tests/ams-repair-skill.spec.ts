@@ -49,4 +49,13 @@ describe('the ams-repair skill', () => {
   it('concludes every finding in one searchable ledger line and reports only what needs the owner', () => {
     for (const rule of ['needs-owner', 'already-fixed', 'wontfix', 'repair-queue-done.md', '默认回 `NO_REPLY`']) expect(skill, rule).toContain(rule)
   })
+
+  // service-manager replaces AMS on the mini: its hub's alerts join the queue, and the same `service-ops` command reaches it.
+  it('takes the service-manager hub\'s events, with their log text as data, and gathers evidence through service-ops', () => {
+    expect(skill).toContain('service-manager.alert.fired')
+    expect(skill).toContain('`data.untrusted`')
+    expect(skill).toContain('`service-ops <服务> status`、`logs` 和 `events`')
+    const serviceCode = readFileSync(join(import.meta.dirname, '../../../../fork/skills/service-code/SKILL.md'), 'utf8')
+    for (const rule of ['`backend`', '`unsupported`', '`restart-unhealthy`', '退出码 3']) expect(serviceCode, rule).toContain(rule)
+  })
 })

@@ -13,6 +13,13 @@ import type {
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import { SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE, SessionQueryError } from './config.ts'
 
+/**
+ * How long an unpinned cold observation stays cached after its last lease ends. The cache exists for reads that follow
+ * each other closely (history pages, a search hit opened right after the listing); a log kept longer pins a parsed copy
+ * of a whole Session, hundreds of megabytes for a long one.
+ */
+export const SESSION_QUERY_PREPARED_SESSION_IDLE_MS = 60_000
+
 /** One exact immutable Session cut retained for the caller's read lifetime. */
 export interface SessionObservation extends Disposable {
   /** Whether the cut came from an attached Session or a retained preparation. */
@@ -90,6 +97,8 @@ interface PreparedEntry {
  */
 export class SessionObservationReader {
   private readonly cache = new Map<SessionId, PreparedEntry>()
+  /** Expiry timer of each unpinned entry; it holds only the id, and storing or leasing the id clears it. */
+  private readonly idle = new Map<SessionId, ReturnType<typeof setTimeout>>()
 
   /**
    * @param ctx - context carrying Session and optional persistence/projection services.
@@ -115,14 +124,14 @@ export class SessionObservationReader {
     for (;;) {
       throwIfObservationAborted(signal)
       const live = this.ctx.sessions.get(sessionId)
-      if (live !== undefined) return this.live(live, projectionMode)
+      if (live !== undefined) return this.liveInsteadOfCold(sessionId, live, projectionMode)
       const persistence = this.ctx.get('sessionPersistence')
       if (persistence === undefined) throw notFound(sessionId)
 
       const snapshot = await this.statSource(persistence, sessionId, signal)
       const attachedDuringStat = this.ctx.sessions.get(sessionId)
       if (attachedDuringStat !== undefined) {
-        return this.live(attachedDuringStat, projectionMode)
+        return this.liveInsteadOfCold(sessionId, attachedDuringStat, projectionMode)
       }
       let entry = this.cachedEntry(persistence.identity, sessionId, snapshot.revision)
       if (entry === undefined) {
@@ -142,7 +151,7 @@ export class SessionObservationReader {
         }
         throwIfObservationAborted(signal)
         const attached = this.ctx.sessions.get(sessionId)
-        if (attached !== undefined) return this.live(attached, projectionMode)
+        if (attached !== undefined) return this.liveInsteadOfCold(sessionId, attached, projectionMode)
         entry = {
           persistedEventCount: data.persistedEventCount ?? data.seq,
           persistenceIdentity: persistence.identity,
@@ -215,6 +224,38 @@ export class SessionObservationReader {
     }
   }
 
+  /**
+   * Observe a live Session and drop its cold copy unless a lease still holds it: once the Session is loaded every read
+   * goes to the live one, and the copy would otherwise keep a second parsed log in memory until the cache evicts it.
+   */
+  private liveInsteadOfCold(
+    sessionId: SessionId,
+    session: Session,
+    projectionMode: NonNullable<SessionObservationOptions['projectionMode']>,
+  ): SessionObservation {
+    if (this.cache.get(sessionId)?.refs === 0) this.forget(sessionId)
+    return this.live(session, projectionMode)
+  }
+
+  /** Drop one id's entry and its expiry timer. */
+  private forget(sessionId: SessionId): void {
+    this.cache.delete(sessionId)
+    clearTimeout(this.idle.get(sessionId))
+    this.idle.delete(sessionId)
+  }
+
+  /** Start the idle expiry of an entry no lease holds; the timer never keeps the process alive. */
+  private expireWhenIdle(sessionId: SessionId): void {
+    clearTimeout(this.idle.get(sessionId))
+    const timer = setTimeout(() => {
+      this.idle.delete(sessionId)
+      // A lease taken since then cleared this timer, so the entry is still unpinned.
+      this.cache.delete(sessionId)
+    }, SESSION_QUERY_PREPARED_SESSION_IDLE_MS)
+    timer.unref()
+    this.idle.set(sessionId, timer)
+  }
+
   /** Return a still-valid cached entry and mark it most recently used. */
   private cachedEntry(
     persistenceIdentity: symbol,
@@ -261,6 +302,8 @@ export class SessionObservationReader {
     projections: ProjectionSnapshot | undefined,
   ): SessionObservation {
     entry.refs += 1
+    clearTimeout(this.idle.get(sessionId))
+    this.idle.delete(sessionId)
     const lease = (): SessionObservation => {
       let disposed = false
       return {
@@ -283,7 +326,9 @@ export class SessionObservationReader {
           if (disposed) return
           disposed = true
           entry.refs -= 1
-          if (entry.refs === 0) this.evictPastCapacity()
+          if (entry.refs > 0) return
+          this.evictPastCapacity()
+          if (this.cache.get(sessionId) === entry) this.expireWhenIdle(sessionId)
         },
       }
     }

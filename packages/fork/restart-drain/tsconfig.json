@@ -40,6 +40,12 @@
     },
     {
       "path": "../turn-taint"
+    },
+    {
+      "path": "../../session-query/session-query"
+    },
+    {
+      "path": "../../subagent/subagent"
     }
   ]
 }

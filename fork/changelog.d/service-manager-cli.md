@@ -1,0 +1,5 @@
+### Added
+- service-manager backend for the agent's `service-ops` client (2026-12-13): `SERVICE_OPS_BACKEND=service-manager` (environment or `$DSH_HOME/.env`; default `ams`) runs `service-manager <command> --json` against the hub (`SERVICE_MANAGER_HUB`, token `SERVICE_MANAGER_TOKEN` from `.env`, handed to the CLI only in its environment), keeps the verbs and the JSON envelope, waits for a fresh healthy snapshot after a restart, masks log lines, adds `events`, and maps the CLI's errors and exit codes to outcomes (exit 3 = the channel to the hub is broken); `check_service_ops_client.py` runs in Fork CI.
+- Ingest source `service-manager` (`EVENT_INGEST_TOKEN_SERVICE_MANAGER`, 2026-12-13): the hub's fired alerts and warning events join `repair` beside `host.ams.finding`, its resolved and acknowledged alerts, `operation.*` and `data.*` go to `notify-funnel`; the message flow page's AMS box tracks the source. Nothing arrives until the hub holds the token.
+### Changed
+- `service-code` and `ams-repair` skills and the RUNBOOK ("service-manager backend") describe the second backend, its outcomes and the cutover steps (2026-12-13).

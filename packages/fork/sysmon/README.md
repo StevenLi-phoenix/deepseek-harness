@@ -44,6 +44,8 @@ To check what the page shows, read the route it polls: `GET /api/sysmon` (`?fres
 
 The page ends with the [All settings](../plugin-config/README.md) card for this plugin's `sysmon` entry, so the fields above can be changed from the page.
 
+The Host also writes its own memory to the service log when the plugin loads and every five minutes: `sysmon: service heap <used> MB used of <limit> MB limit (<share>%); <live> MB live after the last full collection (<n> s ago); outside the heap <external> MB (array buffers <n> MB); resident <rss> MB` (`no full collection yet` until V8 has run one). The used heap counts garbage V8 has not collected yet, which with a limit of several gigabytes can be twice what is live; the heap right after the latest full (mark-compact) collection is what the service holds. The line is a warning from 85% of V8's heap limit, so heap pressure shows before V8 stops the process with `Reached heap limit`.
+
 -----
 
 <a id="understand-the-implementation"></a>

@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # Install a built qq-recorder bundle as the pinned version of the AMS service `qq-recorder`. Runs as the operator (no root).
 #   usage: fork/deploy/qq-recorder/deploy.sh <qq-recorder.mjs>
 #

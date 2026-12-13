@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account, /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a mini fallback (RUNBOOK, Mini fallback (retired)). -->
 <!-- LaunchDaemon for the fork event service. Runs the installed fork build as the
      unprivileged dsh-runtime user; install to /Library/LaunchDaemons (root:wheel 644). -->
 <plist version="1.0">

@@ -1,7 +1,7 @@
 #!/bin/bash
-# Regression check for the container host's upgrade on request (systemd/dsh-event-upgrade.sh, installed as upgrade.sh beside
+# Regression check for the container host's upgrade on request (systemd/dsh-upgrade.sh, installed as upgrade.sh beside
 # upgrade-common.sh, deploy-paths.sh and install-fork-files.sh, as the runbook installs them), with docker, systemctl and curl
-# faked on PATH, a real git repository as origin, and temporary directories as the DSH volume, /srv/dsh-event and the live
+# faked on PATH, a real git repository as origin, and temporary directories as the DSH volume, /srv/dsh and the live
 # build. The fake docker keeps images as label files and file trees, and its restart runs live-prefix.sh as the entrypoint
 # does. Shows:
 #   - an invalid request (bad content, a link, a directory, a hard link, oversize, a linked request directory, a request
@@ -45,14 +45,14 @@ OPERATOR_TOKEN=operator-token-check-Xr4
 SOURCE=https://github.com/StevenLi-phoenix/deepseek-harness
 
 mkdir -p "$WORK/libexec" "$WORK/bin" "$WORK/fake" "$WORK/state"
-cp "$HERE/systemd/dsh-event-upgrade.sh" "$WORK/libexec/upgrade.sh"
+cp "$HERE/systemd/dsh-upgrade.sh" "$WORK/libexec/upgrade.sh"
 cp "$HERE/../upgrade-common.sh" "$HERE/../deploy-paths.sh" "$HERE/../install-fork-files.sh" "$WORK/libexec/"
 chmod +x "$WORK/libexec/upgrade.sh"
 FAKE=$WORK/fake
 LIVE=$WORK/live
 
 # Images live in $FAKE/registry and, once pulled, $FAKE/local, as <kind>-<tag> directories (img for the service image, hot for
-# the artifact) holding `labels` (key=value lines) and `fs/`. $FAKE/running names the local image dsh-event runs.
+# the artifact) holding `labels` (key=value lines) and `fs/`. $FAKE/running names the local image dsh runs.
 cat >"$WORK/bin/docker" <<'FAKEDOCKER'
 #!/bin/bash
 set -euo pipefail
@@ -282,7 +282,8 @@ esac
 FAKECURL
 
 # The kernel log is $FAKE/kernel.
-printf '#!/bin/sh\ncat "$FAKE/kernel" 2>/dev/null || true\n' >"$WORK/bin/journalctl"
+# journalctl prints $FAKE/unit for a unit's journal (-u) and $FAKE/kernel otherwise.
+printf '#!/bin/sh\ncase " $* " in *" -u "*) cat "$FAKE/unit" 2>/dev/null || true ;; *) cat "$FAKE/kernel" 2>/dev/null || true ;; esac\n' >"$WORK/bin/journalctl"
 command -v flock >/dev/null || printf '#!/bin/sh\nexit 0\n' >"$WORK/bin/flock"
 chmod +x "$WORK"/bin/*
 
@@ -371,7 +372,7 @@ DSH_MEM_LIMIT=6g
 DSH_IMAGE_TAG=$OLD
 SEARXNG_IMAGE_TAG=2026.12.4-e734a72f5"
 
-# reset: the volume, /srv/dsh-event/.env (0640), a registry with OLD and NEW (main = NEW) that predate the live build, OLD
+# reset: the volume, /srv/dsh/.env (0640), a registry with OLD and NEW (main = NEW) that predate the live build, OLD
 # running, an empty live directory that compose mounts, and every commit's image and the hot commits' artifacts.
 reset() {
   rm -rf "${VOL:-$WORK/none}" "$WORK/srv" "$FAKE" "$LIVE"
@@ -641,7 +642,7 @@ cp -R "$FAKE/registry/img-$C0" "$FAKE/local/img-$C0"
 cp -R "$FAKE/registry/img-$C1" "$FAKE/local/img-$C1"
 cp -R "$FAKE/registry/hot-$C2" "$FAKE/local/hot-$C2"
 mkdir -p "$FAKE/local/dangling-1" "$FAKE/local/dangling-2"
-echo 'repodigests=ghcr.io/stevenli-phoenix/dsh-event@sha256:aa' >"$FAKE/local/dangling-1/labels"
+echo 'repodigests=ghcr.io/stevenli-phoenix/dsh@sha256:aa' >"$FAKE/local/dangling-1/labels"
 echo 'repodigests=docker.io/searxng/searxng@sha256:bb' >"$FAKE/local/dangling-2/labels"
 echo "img-$C1" >"$FAKE/in-use"
 ln -s "img-$NEW" "$FAKE/local/img-main"
@@ -761,6 +762,26 @@ titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个子会
 [ "$(cat "$WORK/state/parked")" = "$(cat "$FAKE/drain-parked")" ] || fail "the drain must keep its recorded Sessions in the state directory"
 no_secrets drain-quiesced
 
+# A subagent the plugin suspended counts as continued exactly when the plugin continued it; one the plugin failed is prompted
+# through the subagent route after its tree root is loaded, since its parent was never told it stopped.
+reset
+drain_setup quiesced
+printf 'root-a resumed\nchild-b resumed\n' >"$FAKE/drain-outcome"
+write_request "$NEW"
+serve drain-subagent-resumed
+[ "$(result outcome)" = deployed ] && ! called '^prompt ' && ! called '^subprompt ' && [ "$(result drained)" = root-a,child-b ] \
+  || fail "a subagent the plugin continued must count as continued and get no text prompt (drained '$(result drained)')"
+titles | grep -q '停在步骤边界的回合已原样续上 2 个。' || fail "the report must count the continued subagent: $(titles)"
+reset
+drain_setup quiesced
+printf 'root-a resumed\nchild-b failed\n' >"$FAKE/drain-outcome"
+printf 'child-b root-a job-worker\n' >"$FAKE/sessions"
+write_request "$NEW"
+serve drain-subagent-failed
+[ "$(count '^subprompt child-b untrusted:dsh-upgrade:')" = 1 ] && ! called '^prompt ' \
+  || fail "a subagent the plugin could not continue must be prompted once through the subagent route: $(grep -E '^(prompt|subprompt|activate)' "$FAKE/calls" | tr '\n' ';')"
+titles | grep -q '停在步骤边界的回合已原样续上 1 个，1 个没续上、改用文字提示' || fail "the report must say the subagent was not continued: $(titles)"
+
 # Busy at the deadline: what still runs is cut and prompted with text; a recorded Session the plugin failed is prompted too.
 reset
 drain_setup busy
@@ -841,7 +862,7 @@ watch_reset
 cut_sessions
 watch_run watch-list
 [ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$WORK/state/turns" | paste -sd, -)" = 'root-a,child-b,child-c,-' ] \
-  && [ "$(cut -d' ' -f1-2 "$WORK/state/turns.container")" = "c-dsh-event-1 $(cat "$FAKE/started")" ] \
+  && [ "$(cut -d' ' -f1-2 "$WORK/state/turns.container")" = "c-dsh-1 $(cat "$FAKE/started")" ] \
   || fail "a watch must list the running turns and the container they run in (rc $RC): $(cat "$WORK/state/turns" 2>/dev/null)"
 ! called 'prompt ' && [ "$(events)" = 0 ] || fail "a watch of a running service must prompt and report nothing"
 
@@ -856,7 +877,7 @@ cut_sessions
 # The same container started again without an upgrade (the kernel killed its main process): the listed turns are resumed by
 # the upgrade's rules, the outcome is recorded and reported with the cause, and the next watch lists the new process.
 echo '2026-12-04T09:00:00.000000000Z' >"$FAKE/started"
-printf 'oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/system.slice/docker-c-dsh-event-1.scope,task_memcg=/system.slice/docker-c-dsh-event-1.scope,task=MainThread,pid=7,uid=10001\n' >"$FAKE/kernel"
+printf 'oom-kill:constraint=CONSTRAINT_MEMCG,oom_memcg=/system.slice/docker-c-dsh-1.scope,task_memcg=/system.slice/docker-c-dsh-1.scope,task=MainThread,pid=7,uid=10001\n' >"$FAKE/kernel"
 watch_run watch-crash
 [ "$RC" = 0 ] || fail "a watch after a crash must succeed (rc $RC)"
 [ "$(restart_result resumed)" = 'root-a,child-c' ] && [ "$(restart_result left-to-parent)" = child-b ] \
@@ -872,6 +893,19 @@ watch_run watch-after-crash
 [ "$(cut -d' ' -f2 "$WORK/state/turns.container")" = '2026-12-04T09:00:00.000000000Z' ] && ! called 'prompt ' \
   || fail "the next watch must list the new process's turns and prompt nothing"
 rm -f "$FAKE/kernel"
+
+# The same container started again after V8 stopped the main process at its heap limit: the service's own log names it.
+cut_sessions
+watch_run watch-before-heap
+echo '2026-12-04T10:00:00.000000000Z' >"$FAKE/started"
+printf 'dsh-1  | FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n' >"$FAKE/unit"
+: >"$FAKE/events"
+watch_run watch-heap
+[ "$RC" = 0 ] && restart_result cause | grep -q 'V8 堆用到了上限' && titles | grep -q 'DSH 意外重启（DSH 主进程的 V8 堆用到了上限' \
+  || fail "a heap-limit stop must be named as such: $(cat "$VOL/.dsh/upgrade/restart-result" 2>/dev/null) $(titles)"
+rm -f "$FAKE/unit"
+: >"$FAKE/calls"
+watch_run watch-after-heap
 
 # A restart of another kind (a new container, a docker or host restart) resumes the same way and says it was no deployment.
 echo 2 >"$FAKE/gen"
@@ -949,7 +983,7 @@ serve no-build
 [ "$(state revision)" = "$C1" ] && [ "$(state image)" = "$C0" ] || fail "the no-build path must record the commit, on the same image"
 ! called 'systemctl restart' && ! called reconcile && ! called 'docker pull' || fail "the no-build path must not pull, restart or reconcile"
 ! called '^prompt ' || fail "the no-build path cuts no turn, so it must prompt no Session"
-grep -q "docker exec --user $(id -u):$(id -g) c-dsh-event-1 /opt/dsh/live/app-$C0-100/fork/deploy/setup-profile.sh" "$FAKE/calls" \
+grep -q "docker exec --user $(id -u):$(id -g) c-dsh-1 /opt/dsh/live/app-$C0-100/fork/deploy/setup-profile.sh" "$FAKE/calls" \
   || fail "the no-build path must run the profile setup on the live build in the container"
 unchanged no-build
 titles | grep -q '免构建' || fail "the no-build path must be reported as such"

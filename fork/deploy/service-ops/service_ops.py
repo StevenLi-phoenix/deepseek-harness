@@ -44,6 +44,8 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# AMS and every service run as the owner on the mini (a LaunchAgent in gui/501); the [unit] defaults sit under its home.
+OWNER_HOME = Path.home()
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 VERBS_GET = ("status", "logs")
@@ -174,7 +176,7 @@ class Config:
 def load_config(path: str) -> Config:
     raw = tomllib.loads(Path(path).read_text())
     unit = raw.get("unit", {})
-    work_dir = Path(unit.get("work_dir", "/Users/dsh-runtime/opt/service-ops"))
+    work_dir = Path(unit.get("work_dir", str(OWNER_HOME / "srv/opt/service-ops")))
     repos: dict[str, Repo] = {}
     for rid, r in raw.get("repos", {}).items():
         if not NAME_RE.fullmatch(rid):
@@ -211,10 +213,10 @@ def load_config(path: str) -> Config:
             if sid not in services or services[sid].repo != rid:
                 raise ValueError(f"repo {rid}: service {sid!r} is not configured with repo = {rid!r}")
     return Config(
-        ams=unit.get("ams", "/Users/dsh-runtime/ams/.venv/bin/ams"),
-        ams_state_dir=unit.get("ams_state_dir", "/Users/dsh-runtime/.ams"),
-        ams_log=Path(unit.get("ams_log", "/Users/dsh-runtime/logs/ams.err.log")),
-        home=unit.get("home", "/Users/dsh-runtime"),
+        ams=unit.get("ams", str(OWNER_HOME / "srv/ams/.venv/bin/ams")),
+        ams_state_dir=unit.get("ams_state_dir", str(OWNER_HOME / "srv/.ams")),
+        ams_log=Path(unit.get("ams_log", str(OWNER_HOME / "srv/logs/ams.err.log"))),
+        home=unit.get("home", str(OWNER_HOME)),
         path=unit.get("path", "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"),
         work_dir=work_dir,
         log_lines=int(unit.get("log_lines", 200)),

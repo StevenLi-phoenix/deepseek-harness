@@ -1,8 +1,8 @@
 #!/bin/bash
 # Upgrade of DSH on request (fork/deploy/RUNBOOK.md, "Linux container host", "Upgrades"): the container host's counterpart of
-# the mini's dsh-upgrade service. Installed as /usr/local/libexec/dsh-event/upgrade.sh with fork/deploy/upgrade-common.sh,
+# the mini's dsh-upgrade service. Installed as /usr/local/libexec/dsh/upgrade.sh with fork/deploy/upgrade-common.sh,
 # deploy-paths.sh and install-fork-files.sh beside it, and run as root:
-#   upgrade.sh serve               (dsh-event-upgrade.service, started by dsh-event-upgrade.path when a request exists)
+#   upgrade.sh serve               (dsh-upgrade.service, started by dsh-upgrade.path when a request exists)
 #     Takes the request `.dsh/upgrade/request` from the DSH volume: one line, `main` or a full 40-hex commit SHA, written by
 #     the agent in the container (or by `upgrade.sh request`). `main` is the newest commit of origin/main (the `:main` image's
 #     revision label when git cannot say). It reports and stops when that commit already runs; otherwise it takes the cheapest
@@ -19,12 +19,12 @@
 #                 a hot artifact (pick_image), copies
 #                 its build into a new live build directory, stops the running turns (upgrade-common.sh drain_turns: at a
 #                 step boundary through the restart-drain plugin, else a wait of up to DRAIN_S), sets DSH_IMAGE_TAG in the
-#                 compose project's .env, restarts dsh-event.service, and keeps the new image only when every
+#                 compose project's .env, restarts dsh.service, and keeps the new image only when every
 #                 UPGRADE_SERVICES container is running, healthy and of that revision within HEALTH_WAIT_S and stays so for
 #                 SETTLE_S; otherwise it puts the previous tag and live build back and restarts again. After a healthy
 #                 restart the plugin continues the turns it stopped; the ones cut busy are prompted with text. An exit
 #                 before the restart releases the drain.
-#     The live build is LIVE_DIR on the host, mounted read-only at LIVE_MOUNT into dsh-event; only this script writes it. Its
+#     The live build is LIVE_DIR on the host, mounted read-only at LIVE_MOUNT into dsh; only this script writes it. Its
 #     `state` names the image it was seeded from, its build directory, and the commit whose files that directory holds; the
 #     entrypoint (container/live-prefix.sh) starts from it only when it was seeded from the container's own image, so a
 #     restart or a reboot runs the last deployed commit's files, and a missing or foreign live build runs the image's build.
@@ -39,12 +39,12 @@
 # whole against the two forms, and only the resolved full SHA is acted on. No path, tag, file or command comes from it. Code
 # from the repository never runs on the host: git is read as data (what changed, the fork files of a commit on origin/main),
 # the artifact's tarballs are checked against the checksums it carries and unpacked without links, and what runs is this
-# script and its installed neighbours. Settings come from the environment (EnvironmentFile /etc/dsh-event/upgrade.env); the
+# script and its installed neighbours. Settings come from the environment (EnvironmentFile /etc/dsh/upgrade.env); the
 # defaults are below. No token reaches a command line or the log.
 set -euo pipefail
 
 # `upgrade.sh request` runs from a root shell, not from the unit, so it reads the unit's settings itself.
-UPGRADE_ENV=${UPGRADE_ENV:-/etc/dsh-event/upgrade.env}
+UPGRADE_ENV=${UPGRADE_ENV:-/etc/dsh/upgrade.env}
 if [ "${1:-}" = request ] && [ -f "$UPGRADE_ENV" ]; then
   set -a
   # shellcheck disable=SC1090
@@ -52,13 +52,13 @@ if [ "${1:-}" = request ] && [ -f "$UPGRADE_ENV" ]; then
   set +a
 fi
 
-COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh-event}
-COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh-event}
-COMPOSE_UNIT=${COMPOSE_UNIT:-dsh-event.service}
-IMAGE_REPO=${IMAGE_REPO:-ghcr.io/stevenli-phoenix/dsh-event}
-DSH_SERVICE=${DSH_SERVICE:-dsh-event}
-UPGRADE_SERVICES=${UPGRADE_SERVICES:-dsh-event disk-watch}
-VOLUME_DIR=${VOLUME_DIR:-/var/lib/docker/volumes/dsh-event_dsh-home/_data}
+COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh}
+COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh}
+COMPOSE_UNIT=${COMPOSE_UNIT:-dsh.service}
+IMAGE_REPO=${IMAGE_REPO:-ghcr.io/stevenli-phoenix/dsh}
+DSH_SERVICE=${DSH_SERVICE:-dsh}
+UPGRADE_SERVICES=${UPGRADE_SERVICES:-dsh disk-watch}
+VOLUME_DIR=${VOLUME_DIR:-/var/lib/docker/volumes/dsh-home/_data}
 SERVICE_UID=${SERVICE_UID:-10001}
 SERVICE_GID=${SERVICE_GID:-10001}
 REQUEST_MAX_BYTES=${REQUEST_MAX_BYTES:-64}
@@ -78,7 +78,7 @@ SETTLE_S=${SETTLE_S:-120}
 LIVE_PATHS=${LIVE_PATHS:-1}
 LIVE_DIR=${LIVE_DIR:-}
 LIVE_MOUNT=${LIVE_MOUNT:-/opt/dsh/live}
-HOT_REPO=${HOT_REPO:-ghcr.io/stevenli-phoenix/dsh-event-hot}
+HOT_REPO=${HOT_REPO:-ghcr.io/stevenli-phoenix/dsh-hot}
 HOT_SOURCE=${HOT_SOURCE:-https://github.com/StevenLi-phoenix/deepseek-harness}
 HOT_WAIT_S=${HOT_WAIT_S:-1200}
 HOT_POLL_S=${HOT_POLL_S:-30}
@@ -99,7 +99,7 @@ RESUME_POLL_S=${RESUME_POLL_S:-5}
 REQUEST_WAIT_S=${REQUEST_WAIT_S:-$((HOT_WAIT_S + IMAGE_WAIT_S + PULL_TIMEOUT_S + DRAIN_S + 2 * (HEALTH_WAIT_S + SETTLE_S) + 600))}
 REQUEST_POLL_S=${REQUEST_POLL_S:-5}
 STUCK_WAIT_S=${STUCK_WAIT_S:-60}
-STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-event-upgrade}
+STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-upgrade}
 HERE=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=fork/deploy/upgrade-common.sh
 . "$HERE/upgrade-common.sh"
@@ -330,7 +330,7 @@ env_value() {
 }
 
 [ -n "$LIVE_DIR" ] || LIVE_DIR=$(env_value DSH_LIVE_DIR)
-[ -n "$LIVE_DIR" ] || LIVE_DIR=/var/lib/dsh-event/live
+[ -n "$LIVE_DIR" ] || LIVE_DIR=/var/lib/dsh/live
 case "$LIVE_DIR" in /*/*) ;; *) die "LIVE_DIR must be an absolute path below a directory, got '$LIVE_DIR'" ;; esac
 
 # Set DSH_IMAGE_TAG in the compose project's .env, or remove it when the value is empty, keeping every other line, the mode
@@ -524,7 +524,7 @@ print(int(datetime.datetime.strptime(sys.argv[1][:19], "%Y-%m-%dT%H:%M:%S").repl
     2>/dev/null || echo 0
 }
 
-# Sets, from the running dsh-event container and the live build: RUNNING_IMAGE (the container's image revision), RUNNING (the
+# Sets, from the running dsh container and the live build: RUNNING_IMAGE (the container's image revision), RUNNING (the
 # commit whose files run: the live build's revision when the container runs from it), ON_LIVE (it does: its image is the one
 # the live build was seeded from, the build is complete, the container mounts LIVE_DIR at LIVE_MOUNT and started after the
 # seeding, which is exactly when live-prefix.sh picks it), and CAN_SWITCH (its image and mounts allow the live build).
@@ -941,10 +941,10 @@ rollback() {
   if restart_service && wait_healthy "$expected"; then
     [ -z "$NEW_APP" ] || rm -rf -- "${LIVE_DIR:?}/$NEW_APP"
     resumed_after_restart
-    report rolled-back "DSH 部署 $(short "$SHA") 失败：$1，已自动回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}")，运行正常。$(cut_note)日志：journalctl -u dsh-event-upgrade。"
+    report rolled-back "DSH 部署 $(short "$SHA") 失败：$1，已自动回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}")，运行正常。$(cut_note)日志：journalctl -u dsh-upgrade。"
   else
     unresumed_after_restart
-    report rollback-failed "DSH 部署 $(short "$SHA") 失败：$1；回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}") 后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-event-upgrade -u dsh-event）。$(cut_note)"
+    report rollback-failed "DSH 部署 $(short "$SHA") 失败：$1；回滚到 $(short "${ROLLBACK_TAG:-${PREVIOUS_TAG:-main}}") 后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-upgrade -u dsh）。$(cut_note)"
   fi
   exit 1
 }
@@ -965,10 +965,10 @@ on_exit() {
   if [ -n "$FILES_CHANGED" ]; then
     restore_files
     reconcile >/dev/null 2>&1
-    report failed "DSH 部署 $(short "$SHA") 中途出错（退出码 ${rc}），live 构建已恢复成 $(short "$FROM") 的文件并重新加载。日志：journalctl -u dsh-event-upgrade。"
+    report failed "DSH 部署 $(short "$SHA") 中途出错（退出码 ${rc}），live 构建已恢复成 $(short "$FROM") 的文件并重新加载。日志：journalctl -u dsh-upgrade。"
     exit "$rc"
   fi
-  report failed "DSH 部署 ${SHA:-$REQUEST} 中途出错（退出码 ${rc}），线上版本没动。日志：journalctl -u dsh-event-upgrade。"
+  report failed "DSH 部署 ${SHA:-$REQUEST} 中途出错（退出码 ${rc}），线上版本没动。日志：journalctl -u dsh-upgrade。"
   exit "$rc"
 }
 
@@ -1005,7 +1005,7 @@ fast_path() {
     restore_files
     refresh_profile || log "the profile setup failed again on the previous files"
     [ -z "$names" ] || reconcile || true
-    report rolled-back "DSH 部署 $(short "$SHA") 失败：容器里的 setup-profile 没跑通，已恢复 $(short "$FROM") 的文件。日志：journalctl -u dsh-event-upgrade。"
+    report rolled-back "DSH 部署 $(short "$SHA") 失败：容器里的 setup-profile 没跑通，已恢复 $(short "$FROM") 的文件。日志：journalctl -u dsh-upgrade。"
     exit 1
   fi
   if [ -z "$names" ]; then
@@ -1072,7 +1072,7 @@ hot_failed() {
     report rolled-back "DSH 热更新 $(short "$SHA") 失败：${why}。已恢复 $(short "$FROM") 的文件并重启容器，运行正常。$(cut_note)"
   else
     unresumed_after_restart
-    report rollback-failed "DSH 热更新 $(short "$SHA") 失败：${why}；恢复 $(short "$FROM") 的文件并重启后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-event-upgrade -u dsh-event）。"
+    report rollback-failed "DSH 热更新 $(short "$SHA") 失败：${why}；恢复 $(short "$FROM") 的文件并重启后也没恢复健康，需要主人在 server 上处理（journalctl -u dsh-upgrade -u dsh）。"
   fi
   exit 1
 }
@@ -1227,15 +1227,19 @@ serve() {
 # --- Restarts this unit did not make ---------------------------------------------------------------------------------------
 
 # What a Session whose turn a restart this unit did not make cut is told; the rest as RESUME_TEXT.
-CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
+CRASH_RESUME_TEXT='（部署主机的消息，不是主人的）上一个回合被 DSH 的一次意外重启打断了（不是部署：进程被内核因内存不足杀掉、V8 堆用到上限、崩溃，或 docker、主机重启），进程已经重新启动。请看本会话日志里中断前做到哪一步，从那里接着把那件事做完；已经完成的步骤不要重做，做过的外部操作（发消息、提交、写入）先核对再决定要不要补。'
 CRASH_CUT_FILE=$STATE_DIR/crash-cut
 
 # Why the container <id> stopped, in the report's words: an out-of-memory kill of its main process the kernel logged since
-# <epoch> (less a minute), or a restart of another kind. usage: restart_cause <container id> <epoch>
+# <epoch> (less a minute), V8 stopping the main process at its heap limit (the service's own log, COMPOSE_UNIT's journal,
+# says "Reached heap limit"), or a restart of another kind. usage: restart_cause <container id> <epoch>
 restart_cause() {
   if journalctl -k --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
       | grep -F "oom-kill:" | grep -F "docker-$1" | grep -qF "task=MainThread,"; then
     printf '内核因内存不足杀掉了 DSH 主进程'
+  elif journalctl -u "$COMPOSE_UNIT" --since "@$(($2 - 60))" -q --no-pager -o cat 2>/dev/null \
+      | grep -qF "Reached heap limit"; then
+    printf 'DSH 主进程的 V8 堆用到了上限（Reached heap limit），进程退出后重启'
   else
     printf '不是部署：进程退出，或 docker、主机重启'
   fi
@@ -1269,7 +1273,7 @@ not-resumed=all:service-unhealthy"
 }
 
 # Keep the list of running turns current while the service runs, and notice a restart this unit did not make (started every
-# 15 seconds by dsh-event-turns.timer). After a crash nobody can ask the dead process, so the list is taken while it lives:
+# 15 seconds by dsh-turns.timer). After a crash nobody can ask the dead process, so the list is taken while it lives:
 # each run lists the running turns into TURNS_FILE, for the container named in TURNS_OF. When the container found is another
 # one, or the same one started again, the list belongs to the one that stopped: an upgrade's restart (PLANNED_FILE) resumes
 # its own; any other restart resumes the listed turns (resume_unplanned). A turn that started after the last list is not
@@ -1307,7 +1311,7 @@ request() {
   [[ "$target" =~ ^(main|[0-9a-f]{40})$ ]] || die "usage: $0 request main|<full 40-hex commit SHA>"
   before=$(volume read result || true)
   volume write request "$target"
-  log "requested $target; waiting up to ${REQUEST_WAIT_S}s for the result (journalctl -u dsh-event-upgrade -f)"
+  log "requested $target; waiting up to ${REQUEST_WAIT_S}s for the result (journalctl -u dsh-upgrade -f)"
   deadline=$((SECONDS + REQUEST_WAIT_S))
   while [ "$SECONDS" -lt "$deadline" ]; do
     sleep "$REQUEST_POLL_S"
@@ -1318,7 +1322,7 @@ request() {
       return
     fi
   done
-  die "no result after ${REQUEST_WAIT_S}s; a request still in .dsh/upgrade means nothing serves it (systemctl status dsh-event-upgrade.path)"
+  die "no result after ${REQUEST_WAIT_S}s; a request still in .dsh/upgrade means nothing serves it (systemctl status dsh-upgrade.path)"
 }
 
 case "${1:-}" in
