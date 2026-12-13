@@ -63,6 +63,8 @@ describe('narrow tracker calls', () => {
     created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-27T00:00:00Z',
   })
   const envelope = (rows: unknown[]) => new Response(JSON.stringify({ ok: true, service: 'jobtracker', tool: 'list_applications', result: rows }))
+  // One body over the 16 MB one-answer cap, so the next read must go to the tracker's pages.
+  const OVER_CAP = 'x'.repeat(16_000_001)
   interface Listed {
     filter: unknown
     matched: number
@@ -155,7 +157,7 @@ describe('narrow tracker calls', () => {
 
   it('names a tracker response over the size cap instead of reporting a failed request', async () => {
     const signal = new AbortController().signal
-    const overCap = 'x'.repeat(16_000_001)
+    const overCap = OVER_CAP
     const request = vi.fn<typeof fetch>().mockImplementation(async () => new Response(overCap))
     await expect(listTrackerRows({ status: 'applied' }, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker response exceeded the size limit\.$/u)
     // A runaway answer is refused after the paged fallback's first page, not swallowed.
@@ -168,7 +170,7 @@ describe('narrow tracker calls', () => {
   it('reads a table too large for one answer from the tracker pages, same filter and full notes', async () => {
     // 2026-12-13: the table reached 8,444 rows / 8.2 MB, so company and id lookups read it page by page.
     const rows = Array.from({ length: 1_200 }, (_, index) => stored(index, `Firm-${String(index).padStart(4, '0')}`, 'Engineer', 'queued', 'n'.repeat(900)))
-    const overCap = 'x'.repeat(16_000_001)
+    const overCap = OVER_CAP
     const bodies: string[] = []
     const request = vi.fn<typeof fetch>(async (_url, init) => {
       const sent = init?.body
@@ -194,7 +196,7 @@ describe('narrow tracker calls', () => {
     const signal = new AbortController().signal
     forgetTrackerRows()
     const rows = Array.from({ length: 600 }, (_, index) => stored(index, `Firm-${String(index).padStart(4, '0')}`, 'Engineer', 'queued', `Step 1: notes ${String(index)}`))
-    const overCap = 'x'.repeat(16_000_001)
+    const overCap = OVER_CAP
     const request = vi.fn<typeof fetch>(async (_url, init) => {
       const sent = init?.body
       const body = typeof sent === 'string' ? sent : ''
@@ -211,7 +213,7 @@ describe('narrow tracker calls', () => {
   it('lists a row that a write moved onto two pages once, not twice', async () => {
     forgetTrackerRows()
     const rows = Array.from({ length: 501 }, (_, index) => stored(index, `Firm-${String(index).padStart(4, '0')}`, 'Engineer', 'queued'))
-    const overCap = 'x'.repeat(16_000_001)
+    const overCap = OVER_CAP
     const request = vi.fn<typeof fetch>(async (_url, init) => {
       const sent = init?.body
       const body = typeof sent === 'string' ? sent : ''
@@ -226,9 +228,42 @@ describe('narrow tracker calls', () => {
     expect(new Set(page.rows.map(row => row.id)).size).toBe(page.rows.length)
   })
 
+  it('ends a paged read at the size error when a page is not a list page', async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const sent = init?.body
+      return typeof sent === 'string' && sent.includes('offset') ? new Response('not a page') : new Response(OVER_CAP)
+    })
+    await expect(listed({ status: 'queued' }, request)).rejects.toThrow(/unexpected list response/u)
+  })
+
+  it('stops at an empty page when the paged answer carries no total', async () => {
+    const rows = [stored(1, 'Firm-1', 'Engineer', 'queued'), stored(2, 'Firm-2', 'Engineer', 'queued')]
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const sent = init?.body
+      if (typeof sent !== 'string' || !sent.includes('offset')) return new Response(OVER_CAP)
+      const offset = (JSON.parse(sent) as { offset: number }).offset
+      const items = offset === 0 ? rows : []
+      return new Response(JSON.stringify({ result: { items } }))
+    })
+    const page = await listed({ status: 'queued' }, request)
+    expect(page.matched).toBe(2)
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops after the page cap instead of walking a list that never ends', async () => {
+    const request = vi.fn<typeof fetch>(async (_url, init) => {
+      const sent = init?.body
+      if (typeof sent !== 'string' || !sent.includes('offset')) return new Response(OVER_CAP)
+      const offset = (JSON.parse(sent) as { offset: number }).offset
+      return new Response(JSON.stringify({ result: { items: [stored(offset, `Firm-${String(offset)}`, 'Engineer', 'queued')] } }))
+    })
+    await expect(listed({ status: 'queued' }, request)).rejects.toThrow(/100 pages without reaching the end/u)
+    expect(request).toHaveBeenCalledTimes(101)
+  })
+
   it('keeps a status filter on the paged fallback and reads no row twice', async () => {
     const rows = Array.from({ length: 3 }, (_, index) => stored(index, `Company ${index}`, 'Engineer', 'applied'))
-    const overCap = 'x'.repeat(16_000_001)
+    const overCap = OVER_CAP
     const bodies: string[] = []
     const request = vi.fn<typeof fetch>(async (_url, init) => {
       const sent = init?.body
