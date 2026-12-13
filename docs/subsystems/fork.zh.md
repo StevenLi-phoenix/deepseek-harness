@@ -162,6 +162,30 @@ async inbox(): Promise<InboxView>
 async me(): Promise<MeView>
 
 /**
+ * Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.
+ * @param input - bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.
+ * @returns `saved` with the pool's size, or why it was refused.
+ */
+async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }>
+
+/**
+ * Take a candidate out of the pool.
+ * @param bvid - BV id.
+ * @param closed - `shared` when a share recommended it, `dropped` otherwise.
+ * @returns `saved`, or why it was refused.
+ */
+async poolMark(bvid: string, closed: 'shared' | 'dropped'): Promise<{ saved: true } | { refused: string }>
+
+/**
+ * Keep one note on the owner's taste, or replace one by its number.
+ * @param kind - `likes` or `dislikes`.
+ * @param text - the note.
+ * @param replace - number of the note to replace.
+ * @returns the note's number, or why it was refused.
+ */
+async taste(kind: 'likes' | 'dislikes', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }>
+
+/**
  * Keep one dated journal entry.
  * @param text - at most 600 characters; at most 8 entries a day.
  * @returns the stored entry's number and what is left today, or why it was refused.

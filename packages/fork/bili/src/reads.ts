@@ -61,6 +61,12 @@ export interface BiliReadsHost {
   readonly hot: Pick<HotStore, 'noteComments' | 'noteWords'>
   /** Report a watch of a video whose subtitles were read up to second `reached`. */
   reportWatch(video: VideoDetail, cid: number, reached: number): Promise<void>
+  /**
+   * Record that a video was opened, and whether a subtitle page of it was read.
+   * @param video - the video.
+   * @param subtitles - whether a subtitle page came back.
+   */
+  noteSeen(video: VideoDetail, subtitles: boolean): Promise<void>
   /** Record the owner's messages a read showed as handed over. */
   markSeen(items: readonly OwnerMessage[]): Promise<void>
   /**
@@ -172,6 +178,7 @@ export class BiliReads {
       const top = await comments(this.host.client, video.aid, { order: 'hot' }, this.host.timeZone)
       if (subtitle.reached !== undefined) this.host.track(this.host.reportWatch(video, cid, subtitle.reached))
       this.host.track(this.host.hot.noteComments(video.bvid, top.comments))
+      this.host.track(this.host.noteSeen(video, subtitle.reached !== undefined))
       return { video, subtitle: subtitle.view, topComments: top.comments.slice(0, 5) }
     })
   }

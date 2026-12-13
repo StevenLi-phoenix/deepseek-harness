@@ -1,8 +1,9 @@
 /**
  * Durable state of the account's DSH side: the owner-message cursor and queue, the journal,
  * today's messages to the owner's main agent, the owner's main account as set in Settings, and
- * the Sessions this plugin created, the hot comments and words for `ctx.biliHot`, and the daily
- * shares (plan, outcome, and what was sent) with the owner's on/off switch for them. No session, cookie, ledger, cap, or pause
+ * the Sessions this plugin created, the hot comments and words for `ctx.biliHot`, the daily
+ * shares (plan, outcome, and what was sent) with the owner's on/off switch for them, and the
+ * scouting: its wakes, the videos it opened, the graded candidates, and the owner's taste notes. No session, cookie, ledger, cap, or pause
  * lives here: bili-svc owns all of them.
  *
  * Tables of the retired scouting, sign-in, and write guard (`account`, `pause`, `backoff`, `ledger`,
@@ -95,6 +96,54 @@ const sharePrefsSchema = z.object({
   updatedAt: z.number(),
 }).strict()
 
+const scoutWakeSchema = z.object({
+  /** Local day (`timeZone`) of the wake. */
+  day: z.string(),
+  /** Its place among the day's wakes, from 0. */
+  index: z.number().int().nonnegative(),
+  /** When it is due, Unix epoch milliseconds. */
+  planAt: z.number(),
+  /** When the Session was prompted; unset while it waits. */
+  firedAt: z.number().optional(),
+  sessionId: z.string().optional(),
+  /** Unset while planned or while its turn runs. */
+  outcome: z.enum(['done', 'failed', 'missed']).optional(),
+  /** One line of why, for the log. */
+  detail: z.string().optional(),
+  settledAt: z.number().optional(),
+}).strict()
+
+const seenSchema = z.object({
+  /** Bounded title. */
+  title: z.string(),
+  /** Last time `bili_video` opened it, Unix epoch milliseconds. */
+  at: z.number(),
+  /** Whether a subtitle page of it was read; only then may it be graded. */
+  subtitles: z.boolean(),
+}).strict()
+
+const candidateSchema = z.object({
+  title: z.string(),
+  /** One line of why the owner would enjoy it; the account's own words. */
+  why: z.string(),
+  /** What the subtitles showed, in the account's words. */
+  evidence: z.string(),
+  /** 1 (skip) to 5 (must watch). */
+  grade: z.number().int().min(1).max(5),
+  at: z.number(),
+  /** Set when a share recommended it, or the account dropped it; it then leaves the pool. */
+  closed: z.enum(['shared', 'dropped']).optional(),
+  closedAt: z.number().optional(),
+}).strict()
+
+const tasteSchema = z.object({
+  seq: z.number().int().positive(),
+  /** Whether the owner liked or disliked what the note describes. */
+  kind: z.enum(['likes', 'dislikes']),
+  text: z.string(),
+  at: z.number(),
+}).strict()
+
 /** Owner-message ids already handed over. */
 export type InboxRecord = z.infer<typeof inboxSchema>
 /** One owner message waiting for its turn. */
@@ -115,12 +164,22 @@ export type SessionRecord = z.infer<typeof sessionSchema>
 export type ShareRecord = z.infer<typeof shareSchema>
 /** The owner's on/off switch of the daily share. */
 export type SharePrefsRecord = z.infer<typeof sharePrefsSchema>
+/** One scouting wake: its plan, and how it went. */
+export type ScoutWakeRecord = z.infer<typeof scoutWakeSchema>
+/** A video `bili_video` opened. */
+export type SeenRecord = z.infer<typeof seenSchema>
+/** A graded video kept for a later share. */
+export type CandidateRecord = z.infer<typeof candidateSchema>
+/** One note on the owner's taste. */
+export type TasteRecord = z.infer<typeof tasteSchema>
 
 /**
  * Account storage. `inbox` by kind (`dm`); `pending` by `<kind>:<id>`; `journal` and `told` (today's
  * only) by zero-padded `seq`; `owner` by `main`; `sessions` by Session id, and `current` names the live one;
  * `hot_comments` by rpid and `hot_words` by word (`ctx.biliHot`, bounded and expiring); `share_days` by
- * day for the planned share and `<day>~m<at>` for a manual one (the latest 30 kept), `share_prefs` by `main`.
+ * day for the planned share and `<day>~m<at>` for a manual one (the latest 30 kept), `share_prefs` by `main`;
+ * `scout_wakes` by `<day>#<index>`, `seen_videos` and `candidates` by bvid, `taste_notes` by zero-padded `seq`
+ * (each bounded and expiring, see `src/pool.ts` and `src/scout.ts`).
  */
 export const biliDomain = {
   name: 'bili',
@@ -137,6 +196,10 @@ export const biliDomain = {
     hot_words: table<HotWordRecord>(hotWordSchema),
     share_days: table<ShareRecord>(shareSchema),
     share_prefs: table<SharePrefsRecord>(sharePrefsSchema),
+    scout_wakes: table<ScoutWakeRecord>(scoutWakeSchema),
+    seen_videos: table<SeenRecord>(seenSchema),
+    candidates: table<CandidateRecord>(candidateSchema),
+    taste_notes: table<TasteRecord>(tasteSchema),
   },
 } as const satisfies DomainSpec
 

@@ -6,6 +6,7 @@ This fork keeps upstream `packages/` untouched. Fork-local code lives in `packag
 
 | Field | Value |
 |---|---|
+| `scripts/fork/registrations.ts`, `docs/subsystems/fork{,.zh}.md`, `docs/config-catalog{,.zh}.md`, `packages/extensions/cordis-host-runner/src/api-catalog.ts` (generated) | The bili scouting pool's `CandidateInput` in `TYPE_LINK_EXEMPTIONS` (owned by `packages/fork/bili/README.md`), and the catalogs regenerated for `ctx.bili.candidate`, `poolMark`, `taste`, and the `scout` configuration (2026-12-13). |
 | Upstream | `https://github.com/deepseek-ai/deepseek-harness` (`upstream` remote) |
 | Base tag | `dsh-v0.2.2-rc.1` |
 | Base commit | The commit of tag `dsh-v0.2.2-rc.1` (`git rev-list -n 1 dsh-v0.2.2-rc.1`) |

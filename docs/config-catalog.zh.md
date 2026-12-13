@@ -525,7 +525,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-bili`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/bili/src/index.ts:90`](../packages/fork/bili/src/index.ts)
+- `source`: [`packages/fork/bili/src/index.ts:96`](../packages/fork/bili/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -552,6 +552,8 @@ export interface Config {
   inboxPollMs: number
   /** The daily share: once a day the account messages the owner first, at a random time in the window. */
   share: ShareConfig
+  /** The scouting wakes: read-only turns that grade videos into the pool the daily share picks from. */
+  scout: ScoutConfig
 }
 
 /** How the account's Session is created. */
@@ -574,6 +576,18 @@ export interface ShareConfig {
   start: string
   /** End of that window, `HH:MM` in the same zone; later than `start` on the same day. */
   end: string
+}
+
+/** Configuration of the scouting wakes. */
+export interface ScoutConfig {
+  /** Wakes a day; 0 turns scouting off. */
+  wakes: number
+  /** Start of the window, `HH:MM` in the account's `timeZone`. */
+  start: string
+  /** End of the window, `HH:MM` (or `24:00`) in the same zone; later than `start`. */
+  end: string
+  /** Videos a wake must read through subtitles and grade before its turn counts as done. */
+  minWatched: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-bili -->

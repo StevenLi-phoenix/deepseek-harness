@@ -402,6 +402,7 @@ export const FORK_TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   CommentView: 'fork-local comment view is owned by packages/fork/bili/README.md',
   InboxView: 'fork-local inbox view is owned by packages/fork/bili/README.md',
   MeView: 'fork-local account card is owned by packages/fork/bili/README.md',
+  CandidateInput: 'fork-local scouting candidate is owned by packages/fork/bili/README.md',
   BiliView: 'fork-local Settings view is owned by packages/fork/bili/README.md',
   ActionResult: 'fork-local Settings action outcome is owned by packages/fork/bili/README.md',
   DanmakuLine: 'fork-local danmaku line is owned by packages/fork/bili/README.md',

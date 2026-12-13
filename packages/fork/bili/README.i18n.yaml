@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fork/bili/README.md
 /:
-  en: e491624d3f8c3d6b
+  en: f692de1f7297a4a2
   zh: 4f0de7eff5f316b5
 /deepseek-ai-dsh-bili:
   en: de289f39452b6191
   zh: 462803046c02d611
 /deepseek-ai-dsh-bili/summary:
-  en: 0f4d157c27fca2ab
-  zh: 5449e3ec17012f5b
+  en: e8dd97e5e1bcec03
+  zh: 41241da6d6710e04
 /deepseek-ai-dsh-bili/table-of-contents:
   en: d152484eb41ac6b4
   zh: 5ea16c73684ce99f
@@ -21,17 +21,17 @@
   en: 46e6eab93acad50a
   zh: 9e50aa3bff0a9bf5
 /deepseek-ai-dsh-bili/use-this-package/minimal-configuration:
-  en: e651cdc439793051
-  zh: 90548248cd56aa8f
+  en: 88101cd023d24e18
+  zh: 5e604d400183462d
 /deepseek-ai-dsh-bili/use-this-package/what-the-owner-sees:
-  en: 44e41504af58adc1
-  zh: b62ba28fe9617fb2
+  en: 0404ea998f3940ad
+  zh: 37e77ffea3e5af1e
 /deepseek-ai-dsh-bili/use-this-package/what-other-plugins-can-read:
   en: f1d770f2b57b6f9b
   zh: 2de668fce3b0ee2d
 /deepseek-ai-dsh-bili/understand-the-implementation:
-  en: 7185827a51898075
-  zh: 87b63f0bfc6f6809
+  en: 86c68a3621b140ca
+  zh: ab123f74235e70ca
 /deepseek-ai-dsh-bili/further-exploration:
   en: 1c486c3d50f85612
   zh: d4de7ffa94d083e2
@@ -42,8 +42,8 @@
   en: 8fb30305ada28863
   zh: 541abce2854ddfb8
 /deepseek-ai-dsh-bili/model-experience/owner-message-prompts/what-the-model-sees:
-  en: bd4c12b2c3eb6651
-  zh: c0f342fdfca76385
+  en: 4397153299b22264
+  zh: 8f0b12cde8ae0041
 /deepseek-ai-dsh-bili/model-experience/owner-message-prompts/what-the-model-sees/owner-message:
   en: 0ea500a3d6a60489
   zh: 7ed25a08ef4bdfb2
@@ -57,17 +57,38 @@
   en: 308afc2c0e4ee0d9
   zh: 63a30fcc31e40e21
 /deepseek-ai-dsh-bili/model-experience/daily-share-prompt/what-the-model-sees:
-  en: 349db6835ee8bc34
-  zh: 6ff3fbadcea26b2b
+  en: 055c04679718056a
+  zh: f2e4b3011c8f1f59
 /deepseek-ai-dsh-bili/model-experience/daily-share-prompt/what-the-model-sees/first-share:
   en: 7ec959d82d099972
   zh: 9d28f90836382f30
+/deepseek-ai-dsh-bili/model-experience/daily-share-prompt/what-the-model-sees/share-from-the-pool:
+  en: a5f72c4bf192a6ff
+  zh: b56a0e7cea933df7
 /deepseek-ai-dsh-bili/model-experience/daily-share-prompt/token-effect:
-  en: 14a5b78044bbd627
-  zh: 365b741cdb11ff72
+  en: a920b6e8f991d57a
+  zh: c7460203a2cca812
 /deepseek-ai-dsh-bili/model-experience/daily-share-prompt/kv-cache-effect:
   en: 7aff5ddeaa715b01
   zh: 0b564e263216aeb1
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt:
+  en: df3f76217845f06c
+  zh: fe0dd27ffadbfb8e
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt/what-the-model-sees:
+  en: 754a73d3bdec2c2a
+  zh: 246876f0bfc68e7e
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt/what-the-model-sees/second-wake:
+  en: 7ba28c7d451a2efa
+  zh: a5be6680fb7e92a5
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt/what-the-model-sees/continuation:
+  en: 7f9ed324e3a63201
+  zh: d51afa429f1b80cd
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt/token-effect:
+  en: 1a1770bc70a388bd
+  zh: 1bbfed1310b02d4c
+/deepseek-ai-dsh-bili/model-experience/scouting-wake-prompt/kv-cache-effect:
+  en: 87400a992fb8701b
+  zh: a5b09b6136c661dc
 /deepseek-ai-dsh-bili/known-limitations-and-deferred-work:
   en: 84f141e2a06e7168
   zh: 1bb62cca3bd9c081

@@ -78,7 +78,8 @@ describe('event bundle', () => {
     expect(config).toMatchObject({ account: 'maomao', timeZone: 'America/New_York', mainAgentPerDay: 5, session: { agentPreset: 'bili', workspacePath: '/Users/dsh-runtime/bili' } })
     // The owner's UID is set in Settings and stays out of this public repository.
     expect(row.config).not.toHaveProperty('ownerMid')
-    // No scouting, no local write guard: bili-svc keeps the caps, the ledger, and the brake.
+    // Read-only scouting through the day; no local write guard: bili-svc keeps the caps, the ledger, and the brake.
+    expect(config.scout).toEqual({ wakes: 6, start: '09:00', end: '24:00', minWatched: 5 })
     for (const field of ['wakes', 'skipChance', 'depth', 'picksPerDay', 'keywords', 'interests', 'caps', 'pricing', 'refreshPublicKey', 'writeGapMinMs', 'inboxWakesPerHour']) {
       expect(row.config).not.toHaveProperty(field)
       expect(config).not.toHaveProperty(field)
@@ -272,7 +273,7 @@ describe('event bundle', () => {
     expect(persona).toContain('The link between this account and the witch\'s is no secret')
     // It answers the witch, messages her first once a day (the daily share), and speaks nowhere in public
     // (the thin client has no such tool).
-    expect(persona).toContain('You wake when the witch messages your account, and once a day when the host wakes you')
+    expect(persona).toContain('You wake when the witch messages your account, a few times a day when the host wakes you')
     expect(persona).toContain('You never speak in public: no comments, no replies to anyone, no dynamics, no @')
     expect(persona).toContain('no recommending videos or accounts to anyone but her')
     expect(persona).toContain('The daily share is the one conversation you start, and it goes to the witch alone')

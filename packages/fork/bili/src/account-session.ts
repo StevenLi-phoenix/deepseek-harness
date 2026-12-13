@@ -1,7 +1,7 @@
 /**
  * The account's long-lived Session: the stored one while it resolves and is not archived, else a
  * new one in the configured workspace and presets, claimed with `ctx.ownerRelay` before its first
- * prompt. It is prompted with the owner's messages or the daily share, each marked on the DM
+ * prompt. It is prompted with the owner's messages, the daily share, or a scouting wake, each marked on the DM
  * channel before the prompt goes in.
  */
 import { randomUUID } from 'node:crypto'
@@ -43,7 +43,7 @@ export interface AccountSessionHost {
   /** Aborted when the account stops. */
   readonly signal: AbortSignal
   /** The DM channel, which learns before each prompt what the turn's answer is. */
-  readonly dm: Pick<DmChannel, 'expectReply' | 'expectShare' | 'dropReply'>
+  readonly dm: Pick<DmChannel, 'expectReply' | 'expectShare' | 'expectScout' | 'dropReply'>
 }
 
 /** The account's Session: finding or creating it, and prompting it. */
@@ -53,7 +53,7 @@ export class AccountSession {
 
   /**
    * Prompt the account's Session unless it is in a turn, marking what its answer is: the reply to
-   * the owner's messages, or the daily share.
+   * the owner's messages, the daily share, or a scouting wake's (kept).
    * @param text - the prompt.
    * @param kind - what the turn's answer is.
    * @returns the Session id, or undefined when the Session is in a turn.
@@ -66,12 +66,13 @@ export class AccountSession {
     if ('error' in resolved) throw resolved.error
     const status = (resolved.agent as { status?: string }).status
     if (status !== undefined && status !== 'idle') {
-      ctx.logger.info(`bili: Session ${sessionId} is ${status}; ${kind === 'reply' ? 'the owner\'s messages wait for the next check' : 'the share waits'}`)
+      ctx.logger.info(`bili: Session ${sessionId} is ${status}; ${kind === 'reply' ? 'the owner\'s messages wait for the next check' : `the ${kind} waits`}`)
       return undefined
     }
     // Known before the turn can end: its answer is the reply, or the share.
     if (kind === 'reply') this.host.dm.expectReply(sessionId)
-    else this.host.dm.expectShare(sessionId)
+    else if (kind === 'share') this.host.dm.expectShare(sessionId)
+    else this.host.dm.expectScout(sessionId)
     try {
       await ctx.sessionController.prompt({
         requestId: randomUUID() as SessionRequestId,
