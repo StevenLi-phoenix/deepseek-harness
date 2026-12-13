@@ -78,6 +78,8 @@ QQ_RECORDER_OUT="$QQ_OUT" pnpm exec tsdown -c fork/deploy/qq-recorder/tsdown.con
 "$ROOT/fork/deploy/qq-recorder/deploy.sh" "$QQ_OUT/qq-recorder.mjs"
 rm -rf "${QQ_OUT:?}"
 [ -z "$BUILD_ONLY" ] || { echo "upgrade: built $SHA, tarballs in $DIST"; exit 0; }
+# The finish below is the retired mini install (dsh-runtime, app.lishuyu.dsh-events; RUNBOOK "Mini fallback (retired)");
+# the Linux container host switches through its own upgrade.sh instead.
 cat <<NEXT
 
 Finish the switch (passwordless with /etc/sudoers.d/dsh-events):

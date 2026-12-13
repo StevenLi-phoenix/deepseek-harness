@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # Deploy the current checkout to DSH, as the service user and without root. Two paths, chosen by what changed since the commit
 # that runs:
 #   hot      only fork plugins' own files, skills, scripts, or docs: build and test (no build when only docs, skills, or scripts

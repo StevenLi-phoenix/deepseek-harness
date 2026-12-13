@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # The QQ protocol end of qq: NapCat (OneBot v11) in a Docker container on colima, bound to 127.0.0.1.
 # Run it as the operator (not as dsh-runtime): the container holds the QQ login session, which the agent's
 # account must not be able to read, so only the operator's docker socket reaches it.

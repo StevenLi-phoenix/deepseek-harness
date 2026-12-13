@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # The way to deploy DSH from a checkout: says which path a commit will take, refuses what would deploy something else than you
 # think, asks the AMS service dsh-upgrade to do it, waits, and exits 0 only when that commit is what runs.
 # Runs on any machine with `ssh mini`, or on the mini as dsh-runtime.
