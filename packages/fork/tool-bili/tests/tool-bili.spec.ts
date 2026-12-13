@@ -33,7 +33,7 @@ const TOOLS = [
   'bili_home_feed', 'bili_following_feed', 'bili_popular', 'bili_search', 'bili_ranking', 'bili_hot_searches', 'bili_danmaku',
   'bili_video', 'bili_comments', 'bili_inbox', 'bili_me',
   'bili_like', 'bili_triple', 'bili_coin', 'bili_follow', 'bili_unfollow', 'bili_favorite', 'bili_watchlater',
-  'bili_tell_main_agent', 'bili_journal_write', 'bili_journal_read',
+  'bili_tell_main_agent', 'bili_journal_write', 'bili_journal_read', 'bili_candidate', 'bili_pool_mark', 'bili_taste',
 ]
 
 /** Tools that spoke, scouted, or messaged the owner on the account's own initiative: gone. */
@@ -46,13 +46,13 @@ describe('tool-bili', () => {
     expect(schemas.map(schema => schema.name).sort()).toEqual([...TOOLS].sort())
     for (const name of REMOVED) expect(ctx.tools.get(name), name).toBeUndefined()
     expect(schemas.some(schema => /resume|pause|unpause|comment$|reply|dynamic|dm_owner|share/i.test(schema.name))).toBe(false)
-    // No tool takes a free text that goes to Bilibili: only the journal and the main agent take text.
+    // No tool takes a free text that goes to Bilibili: only the journal, the taste notes, and the main agent take text.
     const texts = schemas.filter(schema => 'text' in ((schema.parameters as { properties?: Record<string, unknown> }).properties ?? {})).map(schema => schema.name).sort()
-    expect(texts).toEqual(['bili_journal_write', 'bili_tell_main_agent'])
+    expect(texts).toEqual(['bili_journal_write', 'bili_taste', 'bili_tell_main_agent'])
     expect(schemas.find(schema => schema.name === 'bili_video')!.description).toContain('never claim you watched or heard it')
     expect(schemas.find(schema => schema.name === 'bili_like')!.description).toContain('bili-svc enforces daily limits')
     expect(schemas.find(schema => schema.name === 'bili_inbox')!.description).not.toContain('bili_reply')
-    expect(schemas.find(schema => schema.name === 'bili_coin')!.description).toContain('give them only to a video you genuinely love')
+    expect(schemas.find(schema => schema.name === 'bili_coin')!.description).toContain('each coin you give earns your account 10 EXP, up to 50 EXP (5 coins) a day')
     expect(schemas.find(schema => schema.name === 'bili_coin')!.description).toContain('There is no daily limit')
     expect(schemas.find(schema => schema.name === 'bili_triple')!.description).toContain('The strongest appreciation you can give')
     const coin = schemas.find(schema => schema.name === 'bili_coin')!.parameters as { properties: Record<string, { enum?: unknown }> }
@@ -110,6 +110,25 @@ describe('tool-bili', () => {
     expect((await call('bili_coin', { bvid: 'BV1aa4y1X7aa', count: 3 })).value).toBeUndefined()
     expect((await call('bili_triple', { bvid: 'BV1aa4y1X7aa' })).value).toEqual({ outcome: 'sent', detail: 'liked, gave 2 coins, saved to the default folder' })
     expect(outcomes.triple).toHaveBeenCalledWith('BV1aa4y1X7aa')
+  })
+
+  it('passes pool and taste arguments to the account and returns its answer', async () => {
+    const pool = {
+      candidate: vi.fn(() => Promise.resolve({ saved: true, pool: 1 })),
+      poolMark: vi.fn(() => Promise.resolve({ refused: 'BV1xx is not in the pool' })),
+      taste: vi.fn(() => Promise.resolve({ saved: true, seq: 2 })),
+    }
+    const { ctx, call } = await mount(pool)
+    expect((await call('bili_candidate', { bvid: 'BV1aa4y1X7aa', title: '猫', why: '她爱猫', evidence: '字幕：开门', grade: 5 })).value).toEqual({ saved: true, pool: 1 })
+    expect(pool.candidate).toHaveBeenCalledWith({ bvid: 'BV1aa4y1X7aa', title: '猫', why: '她爱猫', evidence: '字幕：开门', grade: 5 })
+    expect((await call('bili_pool_mark', { bvid: 'BV1xx', as: 'dropped' })).value).toEqual({ refused: 'BV1xx is not in the pool' })
+    expect(pool.poolMark).toHaveBeenCalledWith('BV1xx', 'dropped')
+    expect((await call('bili_taste', { kind: 'likes', text: '猫', replace: 2 })).value).toEqual({ saved: true, seq: 2 })
+    expect(pool.taste).toHaveBeenCalledWith('likes', '猫', 2)
+    const title = (name: string, args: unknown) => ctx.tools.get(name)!.presentCall!(args)!
+    expect(title('bili_candidate', { bvid: 'BV1aa4y1X7aa', title: '猫', why: 'w', evidence: 'e', grade: 5 })).toEqual({ card: 'generic', title: 'Grade BV1aa4y1X7aa', kind: 'other' })
+    expect(title('bili_pool_mark', { bvid: 'BV1aa4y1X7aa', as: 'shared' })).toEqual({ card: 'generic', title: 'Mark BV1aa4y1X7aa shared', kind: 'other' })
+    expect(title('bili_taste', { kind: 'likes', text: '猫' })).toEqual({ card: 'generic', title: 'Note the witch\'s taste', kind: 'other' })
   })
 
   it('lets the registry refuse calls without required arguments', async () => {

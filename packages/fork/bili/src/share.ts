@@ -1,6 +1,7 @@
 /**
  * The daily share: once a local day, at a random time inside the owner's window, the account's
- * Session is prompted to message the owner first: a video worth watching (its subtitles read) and a
+ * Session is prompted to message the owner first: a video worth watching (its subtitles read, picked
+ * from the scouting's graded pool and the owner's taste notes when there are any) and a
  * recent 热梗. It is the one message the account starts, and it goes only to the owner's main account
  * through bili-svc's `POST /v1/share/owner` (owner mids, its own daily cap, rules, canaries, brake).
  * The plan is stored before it is due, so a restart never shares twice; a share waits while the owner
@@ -9,6 +10,7 @@
  */
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
+import type { ScoutPool } from './pool.ts'
 import { biliDomain, type ShareRecord } from './storage.ts'
 import { codePoints, sharePrompt, type ShareMemory } from './text.ts'
 import { dayKey, formatStamp, localTime, parseClock } from './time.ts'
@@ -34,6 +36,8 @@ export const SHARE_KEPT = 30
 export const SHARE_REMEMBERED = 7
 /** Code points of a sent share kept for Settings and the next prompts. */
 export const SHARE_TEXT_CHARS = 300
+/** Candidates the share prompt lists. */
+export const SHARE_POOL_LISTED = 8
 /** Settings lists this many shares. */
 const SHARE_LISTED = 10
 
@@ -42,6 +46,8 @@ export interface ShareHost {
   readonly ready: Promise<Domain<typeof biliDomain>>
   /** Storage work, one piece at a time. */
   serialize<T>(work: () => Promise<T>): Promise<T>
+  /** The scouting's candidates and the owner's taste notes. */
+  readonly pool: Pick<ScoutPool, 'candidates' | 'taste'>
   /** The owner's main account, or undefined while unset (nothing is shared). */
   ownerMid(): number | undefined
   /** Why the owner should not be messaged right now (asleep, messaging the account, messages waiting in `domain`), or undefined. */
@@ -171,7 +177,8 @@ export class DailyShare {
       return hold
     }
     const recent = this.memory(domain)
-    const text = sharePrompt({ now, timeZone: this.host.timeZone, manual: row.reason === 'manual', recent })
+    const [pool, taste] = await Promise.all([this.host.pool.candidates(SHARE_POOL_LISTED), this.host.pool.taste()])
+    const text = sharePrompt({ now, timeZone: this.host.timeZone, manual: row.reason === 'manual', recent, pool, taste })
     let sessionId: string | undefined
     try {
       sessionId = await this.host.prompt(text)
@@ -191,7 +198,7 @@ export class DailyShare {
     await this.host.serialize(async () => {
       await domain.table('share_days').put(key, fired)
     })
-    this.host.logger.info(`bili: the share ${key} prompted Session ${sessionId} (${text.length} chars, ${recent.length} earlier share(s) listed)`)
+    this.host.logger.info(`bili: the share ${key} prompted Session ${sessionId} (${text.length} chars, ${recent.length} earlier share(s), ${pool.length} candidate(s), ${taste.length} taste note(s) listed)`)
     return 'started'
   }
 
@@ -219,7 +226,8 @@ export class DailyShare {
     let sessionId: string | undefined
     try {
       const recent = this.memory(await this.host.ready)
-      sessionId = await this.host.prompt(sharePrompt({ now, timeZone: this.host.timeZone, manual: true, recent }))
+      const [pool, taste] = await Promise.all([this.host.pool.candidates(SHARE_POOL_LISTED), this.host.pool.taste()])
+      sessionId = await this.host.prompt(sharePrompt({ now, timeZone: this.host.timeZone, manual: true, recent, pool, taste }))
     } catch (error: unknown) {
       const detail = errorText(error)
       this.host.logger.warn(`bili: prompting the Session for a manual share failed: ${detail}`)

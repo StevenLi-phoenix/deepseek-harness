@@ -12,6 +12,7 @@ interface HostOptions {
   share?: DmOutcome
   current?: boolean
   settled?: () => Promise<void>
+  scouted?: () => Promise<void>
 }
 
 function host(options: HostOptions = {}) {
@@ -25,6 +26,7 @@ function host(options: HostOptions = {}) {
     shareSettled: vi.fn((_sessionId: string, _outcome: string, _detail: string, _text?: string) => (
       options.settled === undefined ? Promise.resolve() : options.settled()
     )),
+    scoutEnded: vi.fn((_sessionId: string, _completed: boolean) => (options.scouted === undefined ? Promise.resolve() : options.scouted())),
     hold: <T>(work: Promise<T>): Promise<T> => work,
     notifier: () => (send === false ? undefined : { send }),
     logger: { info: vi.fn((_message: string) => {}), warn: vi.fn((_message: string) => {}) },
@@ -125,6 +127,26 @@ describe('DmChannel', () => {
     await new Promise(resolve => setImmediate(resolve))
     await missing.settle({ status: 'blocked', detail: 'bili-svc\'s Reply Gate answered blocked' })
     await answer
+  })
+})
+
+describe('DmChannel and the scouting wakes', () => {
+  it('keeps a wake\'s answer, tells the wakes how its turn ended, and logs a failed record', async () => {
+    const h = host()
+    const dm = new DmChannel(h.host)
+    dm.expectScout('bili-1')
+    dm.onTurnEnd('bili-1', 'answer')
+    expect(await dm.deliver({ sessionId: 'bili-1', text: 'graded two', outcome: 'completed' })).toBe('kept')
+    dm.expectScout('bili-1')
+    dm.onTurnEnd('bili-1', 'stopped')
+    expect(h.host.scoutEnded.mock.calls).toEqual([['bili-1', true], ['bili-1', false]])
+    expect(h.host.replyOwner).not.toHaveBeenCalled()
+    const broken = host({ scouted: () => Promise.reject(new Error('disk full')) })
+    const channel = new DmChannel(broken.host)
+    channel.expectScout('bili-1')
+    channel.onTurnEnd('bili-1', 'silent')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(broken.host.logger.warn).toHaveBeenCalledWith('bili: recording the scouting wake\'s end failed: disk full')
   })
 })
 

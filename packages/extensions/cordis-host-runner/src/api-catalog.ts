@@ -692,6 +692,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the account facts, or `signedIn: false`.',
       },
       {
+        signature: 'async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }>',
+        description: 'Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.',
+        parameters: [{ name: 'input', description: 'bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.' }],
+        returns: '`saved` with the pool\'s size, or why it was refused.',
+      },
+      {
+        signature: 'async poolMark(bvid: string, closed: \'shared\' | \'dropped\'): Promise<{ saved: true } | { refused: string }>',
+        description: 'Take a candidate out of the pool.',
+        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'closed', description: '`shared` when a share recommended it, `dropped` otherwise.' }],
+        returns: '`saved`, or why it was refused.',
+      },
+      {
+        signature: 'async taste(kind: \'likes\' | \'dislikes\', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }>',
+        description: 'Keep one note on the owner\'s taste, or replace one by its number.',
+        parameters: [{ name: 'kind', description: '`likes` or `dislikes`.' }, { name: 'text', description: 'the note.' }, { name: 'replace', description: 'number of the note to replace.' }],
+        returns: 'the note\'s number, or why it was refused.',
+      },
+      {
         signature: 'async journalWrite(text: string): Promise<{ saved: true; seq: number; leftToday: number } | { refused: string }>',
         description: 'Keep one dated journal entry.',
         parameters: [{ name: 'text', description: 'at most 600 characters; at most 8 entries a day.' }],
@@ -8935,6 +8953,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CallView',
     declaration: 'export interface CallView {\n    callId: CallId;\n    initiator: CallInitiator;\n    state: CallState;\n    reason: string | null;\n    createdAt: number;\n    answeredAt: number | null;\n    endedAt: number | null;\n    outcome: CallOutcome | null;\n}',
+  },
+  {
+    name: 'CandidateInput',
+    declaration: 'export interface CandidateInput {\n    bvid: string;\n    title: string;\n    why: string;\n    evidence: string;\n    grade: number;\n}',
   },
   {
     name: 'CardView',
