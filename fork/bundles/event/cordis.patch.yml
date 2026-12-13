@@ -250,6 +250,8 @@
               permissionPreset: danger-full-access
               titlePrefix: operator
               trustedText: true
+              # An operator hand-off is a whole brief; keep everything event-ingest accepts (LIMITS.text).
+              maxTextChars: 8000
               instructions: >-
                 The owner's operator, a Claude Code session the owner runs on this Mac, hands you
                 the task below on the owner's behalf. Do it as you would a request the owner sent on
