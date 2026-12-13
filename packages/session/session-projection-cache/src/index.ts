@@ -36,6 +36,7 @@ import type {
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { projectionCacheDomainSpec } from './spec.ts'
 import type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
+import { COLD_AFTER_HOURS_DEFAULT, COLD_FIRST_SWEEP_MS, COLD_SWEEP_BATCH, COLD_SWEEP_MS, coldAgeMs } from './cold.ts'
 
 /**
  * The identity a Session header alone witnesses: the format generation the
@@ -58,6 +59,7 @@ type CurrentCheckpointIdentity = CheckpointIdentity & {
 
 const PREDECESSOR_TITLE_KEY = 'title' as Extract<keyof SessionProjectionMap, string>
 
+
 export { checkpointIdentity, checkpointRecord, checkpointRow, projectionCacheDomainSpec } from './spec.ts'
 export type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
 
@@ -79,11 +81,18 @@ export interface Config {
   writeEveryEvents: number
   /** Longest time (milliseconds) a dirty checkpoint may stay unwritten between mandatory points. */
   writeIntervalMs: number
+  /**
+   * Hours after which a checkpoint whose Session was created that long ago, and that this process has not written for
+   * that long, is kept in memory as compressed JSON (cold storage) until it is written again; `0` keeps every
+   * checkpoint plain. The stored records are unchanged.
+   */
+  coldAfterHours?: number
 }
 
 export const Config: z<Config> = z.object({
   writeEveryEvents: z.natural().min(1).required(),
   writeIntervalMs: z.natural().min(1).required(),
+  coldAfterHours: z.natural().default(COLD_AFTER_HOURS_DEFAULT),
 })
 
 /** Per-session write-behind bookkeeping (live sessions only; dropped at retire). */
@@ -110,6 +119,11 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  /** When this process last wrote each checkpoint. */
+  private readonly written = new Map<SessionId, number>()
+  /** Checkpoints kept as compressed JSON; a write takes a key out. */
+  private readonly cold = new Set<SessionId>()
+  private sweeping = false
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -121,6 +135,64 @@ export class SessionProjectionCache extends Service {
     this.ctx.effect(() => () => domain.close(), 'sessionProjectionCache.domainClose')
     this.table = domain.table('sessions')
     this.installWritePath()
+    this.installColdSweep()
+  }
+
+  /** Sweep old checkpoints into cold storage a minute after opening and every hour after that. */
+  private installColdSweep(): void {
+    const ageMs = coldAgeMs(this.config)
+    if (ageMs === 0) return
+    const sweep = (): void => {
+      void this.coolOldCheckpoints(ageMs).catch((error: unknown) => {
+        this.ctx.logger.warn('session-projection-cache: the cold sweep failed: %s', error instanceof Error ? error.message : String(error))
+      })
+    }
+    const first = setTimeout(sweep, COLD_FIRST_SWEEP_MS)
+    const every = setInterval(sweep, COLD_SWEEP_MS)
+    first.unref()
+    every.unref()
+    this.ctx.effect(() => () => {
+      clearTimeout(first)
+      clearInterval(every)
+    }, 'sessionProjectionCache.coldSweep')
+  }
+
+  /**
+   * Move every checkpoint older than `ageMs` to cold storage: its Session was created that long ago, this process has
+   * not written it for that long, and the Session is not loaded. Reads decode a cold checkpoint on access; a write
+   * makes it plain again. Yields to the event loop between batches.
+   * @param ageMs - the age in milliseconds.
+   * @param now - the clock in milliseconds.
+   * @returns the number of checkpoints moved by this sweep.
+   */
+  async coolOldCheckpoints(ageMs: number, now: number = Date.now()): Promise<number> {
+    if (this.sweeping) return 0
+    this.sweeping = true
+    try {
+      const table = this.requireTable()
+      const started = performance.now()
+      let moved = 0
+      for (const id of table.keys()) {
+        if (this.cold.has(id) || now - (this.written.get(id) ?? 0) < ageMs || this.ctx.sessions.get(id) !== undefined) continue
+        const record = table.get(id)
+        /* v8 ignore next -- only a key deleted while the sweep yielded is missing here */
+        if (record === undefined) continue
+        if (now - record.identity.createdAt < ageMs) continue
+        table.cool(id)
+        this.cold.add(id)
+        moved += 1
+        if (moved % COLD_SWEEP_BATCH === 0) await new Promise<void>((resolve) => { setImmediate(resolve) })
+      }
+      if (moved > 0) {
+        this.ctx.logger.info(
+          'session-projection-cache: moved %d checkpoints older than %d h to cold storage in %d ms; %d of %d cold',
+          moved, Math.round(ageMs / 3_600_000), Math.round(performance.now() - started), this.cold.size, table.size,
+        )
+      }
+      return moved
+    } finally {
+      this.sweeping = false
+    }
   }
 
   /**
@@ -394,6 +466,8 @@ export class SessionProjectionCache extends Service {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }
     await this.requireTable().put(id, { identity, rows: detached as CheckpointRecord['rows'] })
+    this.written.set(id, Date.now())
+    this.cold.delete(id)
   }
 
   private requireTable(): KvTable<SessionId, CheckpointRecord> {

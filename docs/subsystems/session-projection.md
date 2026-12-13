@@ -250,6 +250,16 @@ The persisted projection cache service. Opens the `session_projcache` domain at 
 
 ```ts cordis-catalog
 /**
+ * Move every checkpoint older than `ageMs` to cold storage: its Session was created that long ago, this process has
+ * not written it for that long, and the Session is not loaded. Reads decode a cold checkpoint on access; a write
+ * makes it plain again. Yields to the event loop between batches.
+ * @param ageMs - the age in milliseconds.
+ * @param now - the clock in milliseconds.
+ * @returns the number of checkpoints moved by this sweep.
+ */
+async coolOldCheckpoints(ageMs: number, now: number = Date.now()): Promise<number>
+
+/**
  * The zero-I/O listing read: whole values viewed straight from the stored
  * rows (version-matching keys only) of the record bound to the caller's
  * lifecycle. The header is the only identity witness a listing holds, so
