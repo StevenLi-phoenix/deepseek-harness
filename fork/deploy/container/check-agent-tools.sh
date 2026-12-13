@@ -2,7 +2,7 @@
 # What the agent's shell finds in the event service image (fork/deploy/RUNBOOK.md, "Agent environment"): every command
 # and Python module of the lists below, a working `python3 -m venv`, pnpm through corepack and uv as an unprivileged user
 # with a writable HOME, and the mini's build path /Users/Shared/dsh/current with its playwright-core. The image build runs
-# it as the service user, so a missing entry fails the build; in a running container: `docker compose exec dsh-event
+# it as the service user, so a missing entry fails the build; in a running container: `docker compose exec dsh
 # /opt/dsh/container/check-agent-tools.sh` (its pnpm check downloads pnpm into HOME on first use).
 # usage: check-agent-tools.sh
 set -euo pipefail

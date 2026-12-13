@@ -1,0 +1,17 @@
+# One health check of the dsh compose project (health.sh check). It fails when a notice is due, and OnFailure=
+# starts dsh-alert.service to send it. Settings: /etc/dsh/health.env (see fork/deploy/RUNBOOK.md).
+[Unit]
+Description=Health check of the dsh compose project
+After=docker.service
+OnFailure=dsh-alert.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/dsh/health.env
+ExecStart=/usr/local/libexec/dsh/health.sh check
+StateDirectory=dsh-health
+StateDirectoryMode=0700
+TimeoutStartSec=2min
+ProtectSystem=full
+PrivateTmp=yes
+NoNewPrivileges=yes

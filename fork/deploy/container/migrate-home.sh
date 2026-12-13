@@ -32,9 +32,9 @@ usage: migrate-home.sh drill|final|verify [options]
   --service-pattern TEXT   pgrep -f pattern of the event service process           (node_modules/@deepseek-ai/dsh/lib/bin.js event)
   --service-label LABEL    launchd label of the service; empty: no launchd check  (app.lishuyu.dsh-events)
   --dest-host HOST         ssh name of the container host                          (server)
-  --dest-volume NAME       docker volume mounted at the container's home           (dsh-event_dsh-home)
+  --dest-volume NAME       docker volume mounted at the container's home           (dsh-home)
   --uid N --gid N          owner of every copied entry in the volume               (10001 10001)
-  --dest-image IMAGE       image whose node re-encrypts the browser secrets       (ghcr.io/stevenli-phoenix/dsh-event:main)
+  --dest-image IMAGE       image whose node re-encrypts the browser secrets       (ghcr.io/stevenli-phoenix/dsh:main)
 EOF
   exit 64
 }
@@ -50,10 +50,10 @@ SOURCE_PYTHON=/usr/bin/python3
 SERVICE_PATTERN='node_modules/@deepseek-ai/dsh/lib/bin.js event'
 SERVICE_LABEL=app.lishuyu.dsh-events
 DEST_HOST=server
-DEST_VOLUME=dsh-event_dsh-home
+DEST_VOLUME=dsh-home
 OWNER_UID=10001
 OWNER_GID=10001
-DEST_IMAGE=ghcr.io/stevenli-phoenix/dsh-event:main
+DEST_IMAGE=ghcr.io/stevenli-phoenix/dsh:main
 while [ $# -gt 0 ]; do
   [ $# -ge 2 ] || usage
   case "$1" in
@@ -145,7 +145,7 @@ fi
 MOUNT=$(dest "sudo -n docker volume inspect -f '{{.Mountpoint}}' $(q "$DEST_VOLUME")")
 [ -n "$MOUNT" ] || die "no mountpoint for $DEST_VOLUME"
 USERS=$(dest "sudo -n docker ps -q --filter volume=$(q "$DEST_VOLUME")")
-[ -z "$USERS" ] || die "a running container uses $DEST_VOLUME; stop the project first (sudo systemctl stop dsh-event, or docker compose down)"
+[ -z "$USERS" ] || die "a running container uses $DEST_VOLUME; stop the project first (sudo systemctl stop dsh, or docker compose down)"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/migrate-home.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT

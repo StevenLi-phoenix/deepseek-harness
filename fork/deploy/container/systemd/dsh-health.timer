@@ -1,0 +1,14 @@
+# Runs the dsh health check while dsh.service runs: enabling this timer starts it with the service, and
+# stopping the service stops it. Change the interval with `systemctl edit dsh-health.timer`.
+[Unit]
+Description=Periodic health check of the dsh compose project
+PartOf=dsh.service
+After=dsh.service
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=dsh.service
