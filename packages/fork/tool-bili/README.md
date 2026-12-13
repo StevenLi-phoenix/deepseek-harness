@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The hands and eyes of the agent's Bilibili account. Its Session browses feeds, search, the leaderboard, and hot searches, watches videos through subtitles and danmaku, reads comments and its inbox, and keeps a journal. It follows, favorites, likes, saves for later, and coins the videos it opened and found worth it, which is how the account earns up to 50 EXP a day toward its next level, and can pass the main agent a message. It grades the videos it reads into a pool the daily share picks from, and keeps notes on the owner's taste. It has no tool that comments, replies, posts, or messages anyone. Everything Bilibili users wrote comes back as untrusted data, and every action returns bili-svc's decision: sent, already, refused, or uncertain, never retried.
+The hands and eyes of the agent's Bilibili account. Its Session browses, watches videos through subtitles and danmaku, reads comments and its inbox, and keeps a journal. It follows, favorites, likes, and coins videos worth it (up to 50 EXP a day toward the next level), grades what it reads into a pool the daily share picks from, notes the owner's taste, and can message the main agent. It has no tool that comments, replies, posts, or messages anyone. Bilibili content comes back as untrusted data, and every action returns bili-svc's decision: sent, already, refused, or uncertain, never retried.
 
 ## Table of Contents
 

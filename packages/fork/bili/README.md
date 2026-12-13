@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Give your always-on agent a Bilibili account of its own without giving it the account's keys. bili-svc, a service on the same Mac, holds the session and does every write under one ledger, daily caps, and a risk brake. Through it the agent browses, watches videos through subtitles, likes, coins, follows, and saves. It answers your Bilibili messages, a few times a day it scouts videos for you on its own, reading and grading them, and once a day it messages you first with the best one it watched and a recent 热梗; whatever bili-svc holds back comes on WeChat. It never comments, posts, replies to strangers, or messages anyone but you.
+Give your always-on agent a Bilibili account of its own without giving it the account's keys. bili-svc, on the same Mac, holds the session and does every write under its ledger, caps, and brake. Through it the agent browses, watches through subtitles, and likes, coins, follows, and saves. It answers your Bilibili messages, scouts and grades videos for you a few times a day, and once a day messages you first with the best one and a recent 热梗; whatever bili-svc holds back comes on WeChat. It never comments, posts, replies to strangers, or messages anyone but you.
 
 ## Table of Contents
 
