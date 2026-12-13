@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { forkPatchFiles } from '../../../../scripts/fork-bundle-layers.ts'
+import { LIMITS } from '../src/event.ts'
 
 /** One loader patch row. */
 interface Row {
@@ -19,7 +20,14 @@ interface Subscription {
   action: 'notify' | 'session'
   coalesceMs: number
   maxPerHour: number
-  session?: { agentPreset: string; workspacePath: string; permissionPreset: string; instructions: string; trustedText?: boolean }
+  session?: {
+    agentPreset: string
+    workspacePath: string
+    permissionPreset: string
+    instructions: string
+    trustedText?: boolean
+    maxTextChars?: number
+  }
 }
 
 const bundle = forkPatchFiles().flatMap(file => parse(readFileSync(join(import.meta.dirname, '../../../..', file), 'utf8'), { logLevel: 'error' }) as Row[])
@@ -33,6 +41,11 @@ describe('warnings no longer have a DSH source', () => {
     expect(subs.map(sub => sub.id)).not.toContain('warn')
     expect(JSON.stringify(inserted)).not.toContain('EVENT_INGEST_TOKEN_WARN')
     for (const id of ['kaorou', 'operator', 'host', 'autocut', 'bili']) expect(sources.map(source => source.id)).toContain(id)
+  })
+
+  it('hands the operator route the whole text event-ingest accepts', () => {
+    const operator = subs.find(sub => sub.id === 'operator')!
+    expect(operator.session!.maxTextChars).toBeGreaterThanOrEqual(LIMITS.text)
   })
 
   it('subscribes to finished CI runs of the owner\'s repositories, four sessions an hour, successes silent', () => {

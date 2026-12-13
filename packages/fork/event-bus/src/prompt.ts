@@ -94,6 +94,11 @@ export function buildBatchPrompt(
     `events_json: ${JSON.stringify(shown)}`,
   )
   if (omitted > 0) lines.push(`${omitted} more event(s) omitted.`)
+  const limit = action.maxTextChars
+  const cut = events.slice(0, action.maxPromptEvents).filter(event => (event.text?.length ?? 0) > limit).length
+  if (cut > 0) {
+    lines.push(`The text of ${cut} event(s) was cut at ${limit} characters (subscription maxTextChars); the rest did not reach you.`)
+  }
   return lines.join('\n')
 }
 
