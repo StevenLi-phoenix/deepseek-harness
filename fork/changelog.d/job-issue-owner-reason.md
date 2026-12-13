@@ -1,0 +1,2 @@
+### Changed
+- `job_issue` `create` routes by a structured parameter instead of keyword-matching the model's text: `owner` and `question` issues require `owner_reason` (`assessment_or_video`, `own_words_answer`, `personal_fact`, `second_factor`, `mail_in_owner_name`, `owner_decision`, `interview_or_offer`), shown on the issue's `**Why you:**` line; a call without it fails and tells the worker to file site, CAPTCHA, rate-limit and tool blocks as `browser`. The `Blocked:`/CAPTCHA wording rewrite to `browser` is gone.

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { forgetTrackerRows, IssueItems, type OwnerAction, listTrackerRows, storedTrackerRow, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
+import { forgetTrackerRows, IssueItems, type OwnerAction, listTrackerRows, OWNER_REASON_VALUES, storedTrackerRow, TrackerHttpError, trackerCall, writeTrackerRow } from '../src/operations.ts'
 
 /** The URL a fetch call was given, whichever of the three input forms it took. */
 function requestURL(input: Parameters<typeof fetch>[0]): string {
@@ -308,8 +308,9 @@ describe('narrow tracker calls', () => {
 const ASK: OwnerAction = {
   action: 'Sign the offer form', deadline: '2026-12-20 23:59 ET', expectedMinutes: 5,
   entryUrl: 'https://portal.example.com/sign?id=9', sourceMailUrl: 'https://mail.google.com/mail/u/0/#inbox/abc123',
+  ownerReason: 'interview_or_offer',
 }
-const OPENING = '**Do:** Sign the offer form\n**By:** 2026-12-20 23:59 ET\n**Time:** about 5 min\n**Open:** https://portal.example.com/sign?id=9\n**Source mail:** https://mail.google.com/mail/u/0/#inbox/abc123'
+const OPENING = '**Do:** Sign the offer form\n**By:** 2026-12-20 23:59 ET\n**Time:** about 5 min\n**Open:** https://portal.example.com/sign?id=9\n**Source mail:** https://mail.google.com/mail/u/0/#inbox/abc123\n**Why you:** an interview or offer'
 
 describe('narrow issue calls', () => {
   it('leaves the issue open and says so when the outcome comment does not post, and refuses an empty outcome', async () => {
@@ -445,7 +446,7 @@ describe('narrow issue calls', () => {
       const issues = new IssueItems(run)
       await expect(issues.create('job-1', 'owner', 'company-role', 'Sign the form', 'Details', { ...ASK, deadline: 'none', sourceMailUrl: 'none', expectedMinutes: 15 }, signal)).resolves.toBe('created 30')
       expect(created(run)[0]).toEqual(expect.arrayContaining([
-        '--body=**Do:** Sign the offer form\n**By:** none\n**Time:** about 15 min\n**Open:** https://portal.example.com/sign?id=9\n**Source mail:** none\n\nDetails\n\n<!-- job-apply-key: owner:company-role -->',
+        '--body=**Do:** Sign the offer form\n**By:** none\n**Time:** about 15 min\n**Open:** https://portal.example.com/sign?id=9\n**Source mail:** none\n**Why you:** an interview or offer\n\nDetails\n\n<!-- job-apply-key: owner:company-role -->',
         '--assignee', '@me',
       ]))
       await issues.create('job-1', 'question', 'other-role', 'Start date', 'Which date?', { ...ASK, deadline: '2026-12-20 ET' }, signal)
@@ -454,22 +455,22 @@ describe('narrow issue calls', () => {
 
     it('creates an owner issue that lacks every field, filling in what the call implies and marking the rest 待补', async () => {
       const run = quiet()
-      const result = await new IssueItems(run).create('job-1', 'owner', 'https://careers.example.com/role?utm_source=x', 'Sign the offer form', 'Details', {}, signal)
+      const result = await new IssueItems(run).create('job-1', 'owner', 'https://careers.example.com/role?utm_source=x', 'Sign the offer form', 'Details', { ownerReason: 'interview_or_offer' }, signal)
       expect(result.split('\n')).toEqual([
         'created 30',
         'Filled in from the call: action from the title, entry_url from the posting link.',
         'Marked 待补 in the issue: deadline, expected_minutes, source_mail_url. Add a comment on it with them (job_issue comment).',
       ])
-      expect(bodyOf(created(run)[0])).toBe('--body=**Do:** Sign the offer form\n**By:** 未写明\n**Time:** 待补\n**Open:** https://careers.example.com/role?utm_source=x\n**Source mail:** 待补\n\nDetails\n\n<!-- job-apply-key: owner:https://careers.example.com/role -->')
+      expect(bodyOf(created(run)[0])).toBe('--body=**Do:** Sign the offer form\n**By:** 未写明\n**Time:** 待补\n**Open:** https://careers.example.com/role?utm_source=x\n**Source mail:** 待补\n**Why you:** an interview or offer\n\nDetails\n\n<!-- job-apply-key: owner:https://careers.example.com/role -->')
       expect(created(run)[0]).toContain('--assignee')
     })
 
     it('marks the entry link 待补 when neither the call nor the ref gives one, and replaces malformed fields instead of refusing', async () => {
       const run = quiet()
-      const bad = { action: 'Answer the recruiter', deadline: 'Dec 20', expectedMinutes: 481, entryUrl: 'portal.example.com/a b', sourceMailUrl: 'the original mail' }
+      const bad = { action: 'Answer the recruiter', deadline: 'Dec 20', expectedMinutes: 481, entryUrl: 'portal.example.com/a b', sourceMailUrl: 'the original mail', ownerReason: 'own_words_answer' }
       const result = await new IssueItems(run).create('job-1', 'question', 'company-role', 'Start date', 'Which date?', bad, signal)
       expect(result).toBe('created 30\nMarked 待补 in the issue: deadline, expected_minutes, entry_url, source_mail_url. Add a comment on it with them (job_issue comment).')
-      expect(bodyOf(created(run)[0])).toBe('--body=**Do:** Answer the recruiter\n**By:** 未写明\n**Time:** 待补\n**Open:** 待补\n**Source mail:** 待补\n\nWhich date?\n\n<!-- job-apply-key: question:company-role -->')
+      expect(bodyOf(created(run)[0])).toBe('--body=**Do:** Answer the recruiter\n**By:** 未写明\n**Time:** 待补\n**Open:** 待补\n**Source mail:** 待补\n**Why you:** an answer in the owner’s own words\n\nWhich date?\n\n<!-- job-apply-key: question:company-role -->')
     })
 
     it.each([
@@ -481,28 +482,28 @@ describe('narrow issue calls', () => {
       expect(result).toMatch(/^created 30\nMarked 待补 in the issue: /u)
     })
 
-    it.each([
-      ['a title that starts with Blocked:', 'Blocked: site — Framatome form', 'The form would not load.'],
-      ['a body that reports Blocked:', 'Framatome 3321', 'Posting: https://careers.example.com/3321; Blocked: captcha — the prompt is blank.'],
-      ['a title about a CAPTCHA', 'hCaptcha will not load', 'Details'],
-      ['a title about an access restriction', 'Access is temporarily restricted on the portal', 'Details'],
-      ['a title about bot detection', 'Bot detection stops the headless browser', 'Details'],
-    ])('files %s as a browser issue, unassigned and without the owner lines', async (_name, title, text) => {
+    it('refuses an owner or question issue without a known owner_reason before running gh, naming the values and browser', async () => {
       for (const kind of ['owner', 'question']) {
-        const run = quiet()
-        const result = await new IssueItems(run).create('job-1', kind, 'https://careers.example.com/3321', title, text, ASK, signal)
-        expect(result).toBe(`created 30 as browser\nIt reads as a site, CAPTCHA or tool block, which asks the owner nothing, so it was filed as browser (not assigned to the owner) instead of ${kind}.`)
-        expect(created(run)[0]).toEqual(['issue', 'create', '-R', 'StevenLi-phoenix/jobapplication', `--title=${title}`,
-          `--body=${text}\n\n<!-- job-apply-key: browser:https://careers.example.com/3321 -->`, '--label', 'real-browser'])
+        for (const ownerReason of [undefined, 'captcha']) {
+          const run = quiet()
+          await expect(new IssueItems(run).create('job-1', kind, 'company-role', 'Sign the form', 'Details', { ...ASK, ownerReason }, signal))
+            .rejects.toThrow(/^An owner or question issue needs owner_reason, one of assessment_or_video, .*kind browser\.$/u)
+          expect(run).not.toHaveBeenCalled()
+        }
       }
     })
 
-    it('files a block whose action is about a CAPTCHA as a browser issue too, and leaves approval and upload kinds as they are', async () => {
+    it.each(OWNER_REASON_VALUES)('accepts owner_reason %s and records it in the issue', async (ownerReason) => {
       const run = quiet()
-      const issues = new IssueItems(run)
-      await expect(issues.create('job-1', 'owner', 'company-role', 'Sign the form', 'Details', { ...ASK, action: 'Solve the reCAPTCHA' }, signal)).resolves.toMatch(/^created 30 as browser/u)
-      await expect(issues.create('job-1', 'approval', 'other-role', 'Blocked: approve answers', 'Details', {}, signal)).resolves.toBe('created 30')
-      expect(created(run)[1]).toContain('needs-approval')
+      await expect(new IssueItems(run).create('job-1', 'owner', 'company-role', 'Blocked: captcha', 'Details', { ...ASK, ownerReason }, signal)).resolves.toMatch(/^created 30/u)
+      expect(bodyOf(created(run)[0])).toMatch(/\n\*\*Why you:\*\* [^\n]+\n\nDetails/u)
+      expect(created(run)[0]).toContain('owner-action')
+    })
+
+    it('ignores owner_reason for other kinds', async () => {
+      const run = quiet()
+      await expect(new IssueItems(run).create('job-1', 'approval', 'other-role', 'Approve answers', 'Details', {}, signal)).resolves.toBe('created 30')
+      expect(created(run)[0]).toContain('needs-approval')
     })
 
     it('opens a browser issue as asked, unassigned and without owner lines', async () => {

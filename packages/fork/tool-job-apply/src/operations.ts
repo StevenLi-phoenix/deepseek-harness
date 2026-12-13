@@ -15,10 +15,21 @@ const USE_KINDS = 'approval, question, owner, upload or browser'
 /** What an owner or question issue shows for a field the worker did not give and the call does not imply. */
 const TO_ADD = '待补'
 const NOT_STATED = '未写明'
-/** A site, CAPTCHA or tool block the owner cannot clear: a real-browser retry, not an owner task. */
-const BLOCK_PREFIX = /\bblocked\s*[:：]/iu
-const BLOCK_WORDS = new RegExp('\\b(?:h?captcha|recaptcha|turnstile|bot[- ]?(?:detection|wall)|access (?:is )?(?:denied|temporarily restricted)'
-  + '|rate[- ]limit(?:ed)?|headless)\\b', 'iu')
+/**
+ * The only reasons an owner or question issue may ask the owner to act in person, each with the line the issue shows.
+ * A site, CAPTCHA, rate-limit or tool block is none of them; it is a `browser` issue.
+ */
+const OWNER_REASONS = new Map([
+  ['assessment_or_video', 'an assessment or video'],
+  ['own_words_answer', 'an answer in the owner\u2019s own words'],
+  ['personal_fact', 'a personal fact no source holds'],
+  ['second_factor', 'a second factor on the owner\u2019s device'],
+  ['mail_in_owner_name', 'a mail sent in the owner\u2019s name'],
+  ['owner_decision', 'a decision only the owner can make'],
+  ['interview_or_offer', 'an interview or offer'],
+])
+/** The `owner_reason` values, in the order the tool schema lists them. */
+export const OWNER_REASON_VALUES = [...OWNER_REASONS.keys()]
 /** The tracker API's own lifecycle states; an unfinished form is `queued` with a step. */
 export const TRACKER_STATUSES = ['queued', 'applied', 'skipped', 'rejected', 'interviewing', 'offer'] as const
 /** Posting sources the tracker accepts in a row's `source` field. */
@@ -516,6 +527,8 @@ export interface OwnerAction {
   readonly entryUrl?: string | undefined
   /** The original mail's direct link, or `none`. */
   readonly sourceMailUrl?: string | undefined
+  /** Why only the owner can do it: one of {@link OWNER_REASON_VALUES}; required for owner and question issues. */
+  readonly ownerReason?: string | undefined
 }
 
 const DEADLINE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?: (?:[01]\d|2[0-3]):[0-5]\d)? ET$/u
@@ -577,9 +590,17 @@ function ownerOpening(given: OwnerAction, title: string, ref: string): OwnerOpen
   return { block, filled, missing, entry: { task: action ?? title, deadline: dated, minutes, entryUrl: entry, sourceMailUrl: mailLink } }
 }
 
-/** Whether an owner or question issue is really a site, CAPTCHA or tool block, which asks the owner nothing. */
-function readsAsBlock(fields: { readonly title: string; readonly text: string; readonly action?: string | undefined }): boolean {
-  return BLOCK_PREFIX.test(fields.title) || BLOCK_PREFIX.test(fields.text) || BLOCK_WORDS.test(fields.title) || BLOCK_WORDS.test(fields.action ?? '')
+/**
+ * @param reason - the `owner_reason` the call gave.
+ * @returns the issue line for it.
+ * @throws Error - when it is not one of {@link OWNER_REASON_VALUES}, naming them and where a block goes instead.
+ */
+function ownerReasonLine(reason: string | undefined): string {
+  const line = reason === undefined ? undefined : OWNER_REASONS.get(reason)
+  if (line === undefined) {
+    throw new Error(`An owner or question issue needs owner_reason, one of ${OWNER_REASON_VALUES.join(', ')}. A site, CAPTCHA, rate-limit or tool block asks the owner nothing: create it with kind browser.`)
+  }
+  return line
 }
 
 /** `text` cut at a character boundary so that `prefix` and it together stay within `max` UTF-8 bytes. */
@@ -804,8 +825,8 @@ export class IssueItems {
 
   /**
    * Create a workflow issue, correcting rather than refusing: an owner or question issue opens with the five fixed lines
-   * (what the call implies is filled in, the rest marked 待补); one that is really a site, CAPTCHA or tool block is filed
-   * as `browser` and not assigned to the owner; and a posting that already has an open issue of that kind (owner and
+   * (what the call implies is filled in, the rest marked 待补) plus the stated `owner_reason`, which is required for those
+   * two kinds and ignored for the others; and a posting that already has an open issue of that kind (owner and
    * question count as one) gets the content as a comment on it instead of a second issue. The issue it creates or
    * comments on becomes eligible for a comment or close in this Session.
    * @param session - trusted identity of the calling Session; its eligible-item set is updated.
@@ -813,11 +834,13 @@ export class IssueItems {
    * @param ref - dedup reference: a lowercase slug of at most 80 characters, or a posting URL; it forms the workflow key with the kind.
    * @param title - issue title, validated to at most 200 characters.
    * @param text - issue body, validated to at most 1500 characters; the workflow key is appended to it.
-   * @param owner - for owner and question: what to do, by when, how long it takes, where to go, and the source mail.
+   * @param owner - for owner and question: what to do, by when, how long it takes, where to go, the source mail, and why
+   *   only the owner can do it.
    * @param signal - cancellation of the GitHub commands.
-   * @returns `created <number>`, `created <number> as browser`, `open <number>` when the content went to the open issue as a
+   * @returns `created <number>`, `open <number>` when the content went to the open issue as a
    *   comment, or `closed <number>` when the key only has a closed issue; each correction is explained on the lines after.
-   * @throws Error - when an argument is invalid or GitHub does not return the expected issue URL.
+   * @throws Error - when an argument is invalid (including a missing or unknown `owner_reason` for owner and question)
+   *   or GitHub does not return the expected issue URL.
    */
   async create(
     session: string, kind: string, ref: string, title: string, text: string, owner: OwnerAction, signal: AbortSignal,
@@ -825,19 +848,15 @@ export class IssueItems {
     labelOf(kind)
     const safeTitle = validateText(title, 'title', 200)
     const safeText = validateText(text, 'text', 1500)
+    const why = OWNER_KINDS.has(kind) ? ownerReasonLine(owner.ownerReason) : undefined
     const notes: string[] = []
-    let filed = kind
-    if (OWNER_KINDS.has(kind) && readsAsBlock({ title: safeTitle, text: safeText, action: owner.action })) {
-      filed = 'browser'
-      notes.push(`It reads as a site, CAPTCHA or tool block, which asks the owner nothing, so it was filed as browser (not assigned to the owner) instead of ${kind}.`)
-    }
-    const label = labelOf(filed)
-    const marker = issueMarker(filed, ref)
+    const label = labelOf(kind)
+    const marker = issueMarker(kind, ref)
     // An owner and a question issue for one posting ask the owner the same way, so either one covers the other.
-    const covering = OWNER_KINDS.has(filed) ? [...OWNER_KINDS] : [filed]
+    const covering = OWNER_KINDS.has(kind) ? [...OWNER_KINDS] : [kind]
     let closed: { number: number; state: string } | undefined
     for (const other of covering) {
-      const existing = await this.#existing(other === filed ? marker : issueMarker(other, ref), labelOf(other), signal)
+      const existing = await this.#existing(other === kind ? marker : issueMarker(other, ref), labelOf(other), signal)
       if (existing === undefined) continue
       if (existing.state !== 'OPEN') { closed ??= existing; continue }
       this.#vouch(session, existing, labelOf(other))
@@ -848,14 +867,14 @@ export class IssueItems {
     if (closed !== undefined) return `closed ${closed.number}`
     let opening = ''
     let indexEntry: Omit<IndexEntry, 'number'> | undefined
-    if (OWNER_KINDS.has(filed)) {
+    if (why !== undefined) {
       const { block, filled, missing, entry } = ownerOpening(owner, safeTitle, ref)
       indexEntry = entry
-      opening = `${block}\n\n`
+      opening = `${block}\n**Why you:** ${why}\n\n`
       if (filled.length > 0) notes.push(`Filled in from the call: ${filled.join(', ')}.`)
       if (missing.length > 0) notes.push(`Marked ${TO_ADD} in the issue: ${missing.join(', ')}. Add a comment on it with them (job_issue comment).`)
     }
-    const assignee = filed === 'browser' ? [] : ['--assignee', '@me']
+    const assignee = kind === 'browser' ? [] : ['--assignee', '@me']
     const body = `${opening}${safeText}\n\n${marker}`
     const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${body}`, '--label', label, ...assignee], signal)
     const url = output.trim()
@@ -868,7 +887,7 @@ export class IssueItems {
     this.#recent.set(marker, number)
     this.#vouch(session, { number, state: 'OPEN' }, label)
     if (indexEntry !== undefined && this.index !== undefined) notes.push(await this.index.add({ number, ...indexEntry }, signal))
-    return [`created ${number}${filed === kind ? '' : ` as ${filed}`}`, ...notes].join('\n')
+    return [`created ${number}`, ...notes].join('\n')
   }
 }
 

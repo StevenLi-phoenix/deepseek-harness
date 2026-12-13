@@ -482,7 +482,7 @@ describe('jobtracker attempts on a queued row', () => {
 })
 
 describe('job_issue tool', () => {
-  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
+  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none', owner_reason: 'personal_fact' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
   it('adds a new question issue to the index answers.md names, or to the configured one', async () => {
@@ -537,7 +537,7 @@ describe('job_issue tool', () => {
         isError: false,
         value: expect.stringMatching(/^Job issue operation:\ncreated 8\nThe owner’s to-do index is not set/u) as string,
       })
-    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
+    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n**Why you:** a personal fact no source holds\n\nWhich start date?')]))
     expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
@@ -552,13 +552,14 @@ describe('job_issue tool', () => {
     expect(processes.calls).toEqual([])
   })
 
-  it('completes an owner issue that lacks fields, and files a block as a browser issue, instead of refusing', async () => {
+  it('completes an owner issue that lacks fields instead of refusing, and asks for owner_reason', async () => {
     processes.answer = async ({ args }) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/9\n'
     const { call } = await mount('inbox')
-    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details' }))
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details', owner_reason: 'owner_decision' }))
       .toMatchObject({ isError: false, value: expect.stringContaining('created 9\nFilled in from the call: action from the title, entry_url from the posting link.\nMarked 待补 in the issue: deadline, expected_minutes, source_mail_url.') as string })
-    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
-      .toMatchObject({ isError: false, value: expect.stringContaining('created 9 as browser') as string })
+    const { owner_reason: _omitted, ...withoutReason } = ASK
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...withoutReason }))
+      .toMatchObject(failure(/needs owner_reason, one of .* create it with kind browser\.$/u))
   })
 
   it('requires a calling Session', async () => {
