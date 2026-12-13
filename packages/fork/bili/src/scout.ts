@@ -13,6 +13,7 @@
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import type { ScoutPool } from './pool.ts'
+import type { AccountWakeHost } from './share.ts'
 import type { biliDomain, ScoutWakeRecord } from './storage.ts'
 import { scoutContinuePrompt, scoutPrompt } from './text.ts'
 import { dayKey, formatStamp, localTime, parseClock } from './time.ts'
@@ -47,24 +48,9 @@ export interface WakeCounts {
   coins: number
 }
 
-/** What the wakes need of the account. */
-export interface ScoutHost {
-  readonly ready: Promise<Domain<typeof biliDomain>>
-  /** Storage work, one piece at a time. */
-  serialize<T>(work: () => Promise<T>): Promise<T>
+/** What the wakes need of the account; the DM channel keeps a wake's answer, and a wake waits while the owner is messaging. */
+export interface ScoutHost extends AccountWakeHost {
   readonly pool: Pick<ScoutPool, 'taste' | 'candidates' | 'seen'>
-  /** Why a wake should wait now (the owner's messages), or undefined. */
-  holdReason(now: number, domain: Domain<typeof biliDomain>): string | undefined
-  /**
-   * Prompt the account's Session with a wake; the DM channel keeps its answer.
-   * @returns the Session id, or undefined when the Session is in a turn.
-   */
-  prompt(text: string): Promise<string | undefined>
-  readonly timeZone: string
-  now(): number
-  /** A number in [0, 1). */
-  random(): number
-  logger: { info(message: string): void; warn(message: string): void }
 }
 
 /**

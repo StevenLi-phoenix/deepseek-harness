@@ -41,19 +41,15 @@ export const SHARE_POOL_LISTED = 8
 /** Settings lists this many shares. */
 const SHARE_LISTED = 10
 
-/** What the share needs of the account. */
-export interface ShareHost {
+/** What a host-started turn of the account's Session (the share, a scouting wake) needs of the account. */
+export interface AccountWakeHost {
   readonly ready: Promise<Domain<typeof biliDomain>>
   /** Storage work, one piece at a time. */
   serialize<T>(work: () => Promise<T>): Promise<T>
-  /** The scouting's candidates and the owner's taste notes. */
-  readonly pool: Pick<ScoutPool, 'candidates' | 'taste'>
-  /** The owner's main account, or undefined while unset (nothing is shared). */
-  ownerMid(): number | undefined
-  /** Why the owner should not be messaged right now (asleep, messaging the account, messages waiting in `domain`), or undefined. */
+  /** Why the turn should wait now, or undefined. */
   holdReason(now: number, domain: Domain<typeof biliDomain>): string | undefined
   /**
-   * Prompt the account's Session with the share; the DM channel sends the turn's answer as the share.
+   * Prompt the account's Session; the DM channel decides what happens to the turn's answer.
    * @returns the Session id, or undefined when the Session is in a turn.
    */
   prompt(text: string): Promise<string | undefined>
@@ -62,6 +58,14 @@ export interface ShareHost {
   /** A number in [0, 1). */
   random(): number
   logger: { info(message: string): void; warn(message: string): void }
+}
+
+/** What the share needs of the account; its answer is sent as the share, and it holds while the owner should not be messaged. */
+export interface ShareHost extends AccountWakeHost {
+  /** The scouting's candidates and the owner's taste notes. */
+  readonly pool: Pick<ScoutPool, 'candidates' | 'taste'>
+  /** The owner's main account, or undefined while unset (nothing is shared). */
+  ownerMid(): number | undefined
 }
 
 /**
