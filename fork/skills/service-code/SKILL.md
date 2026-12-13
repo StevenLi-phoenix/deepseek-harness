@@ -17,24 +17,24 @@ description: 修改并上线 mini 和 server 上服务和主人 App 的代码：
 | `asr` | `/Users/Shared/ams-src/asr-service`（`main`，无 GitHub） | `cp asr_service.py phm_registry.py sdk.py /Users/Shared/ams-apps/asr-service/`，再重启 |
 | `kaorou-potoken` | `/Users/Shared/ams-src/bgutil-ytdlp-pot-provider`（第三方上游） | `rsync -rlpc --delete server/ /Users/Shared/ams-apps/bgutil-pot/server/`，再重启 |
 | `global-awareness`（已按主人的决定停用，见下方“server 上的服务”） | GitHub `StevenLi-phoenix/global-awareness`（私有，`main`）；你的克隆放 `~/src/global-awareness` | 推到 `main` 就是部署：server 两分钟内构建、上线、做健康检查，不健康自动回滚；见下方“server 上的服务” |
-| `intake` 和 AMS 本身 | `/Users/dsh-runtime/ams`（GitHub `agent-managed-services`） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
+| `intake` 和 AMS 本身 | mini 上主人账号的 `~/srv/ams`（GitHub `agent-managed-services`；mini 的 AMS 和全部服务都以主人账号运行） | `git pull --ff-only`；只重启 `intake`，harness 不重启 |
 | `QuotaPulse`（主人的菜单栏额度 App，iPhone/Watch 经 iCloud 读） | GitHub `QuotaPulse`（`main`）；你的克隆放 `/Users/dsh-runtime/src/QuotaPulse` | 推 `v<版本>` tag 才发布：推完 `main` 跑 `scripts/release.sh auto`（GitHub Actions 签名、公证、发版，Mac 自己更新），见下方“主人身份运行的 App” |
 | `disk-watch` `qq-recorder` DSH 本身 | `/Users/dsh-runtime/src/deepseek-harness`（你自己的 clone，`main`，`gh` 已登录，能直接 push；clone 里还有指向上游的 `upstream` remote，`gh` 的默认仓库已用 `gh repo set-default` 设成 `StevenLi-phoenix/deepseek-harness`，新 clone 也要设，否则 `gh` 查的是上游，run 和 job 都报 404），规则读 `fork/AGENTS.md` | 见下方“部署 DSH 自己” |
 | `courses-collector`（课程同步的采集器，mini 和容器相同） | 你的 DSH clone 里的 `fork/courses-collector`，规则读它的 `README.md`，测试 `./run-bs-tests.sh` | 它随 DSH 的构建发布：`/Users/dsh-runtime/opt/courses-collector` 链接到正在跑的构建里的这个目录（只读），推到 `main` 后像下方“部署 DSH 自己”那样部署（只改采集器走免构建），部署完再用 `courses_run_collector`（`dry_run: true`、`areas: ["assignments"]`、`courses: ["<一门课>"]`、`report: "check"`）跑一次确认报告完整（`check` 写单独的报告，不覆盖当天的报告；工具自己把浏览器的登录会话交给采集器，不要在 shell 里读 Cookie 或直接跑启动脚本）；不重启 DSH |
 
-`service.toml` 在 `/Users/dsh-runtime/.ams/services/<id>/service.toml`，配置写这里，密钥用 `ams secret set`。各仓库 RUNBOOK 里的 `~/services/x`、`~/Codes/x` 对你来说就是 `/Users/Shared/ams-src/x`。
+`service.toml` 在主人账号的 `~/srv/.ams/services/<id>/service.toml`，配置写这里，密钥用 `ams secret set`。各仓库 RUNBOOK 里的 `~/services/x`、`~/Codes/x` 对你来说就是 `/Users/Shared/ams-src/x`。
 
 重启和查状态：
 
 ```sh
-ams() { AMS_STATE_DIR=/Users/dsh-runtime/.ams /Users/dsh-runtime/ams/.venv/bin/ams "$@"; }
+ams() { AMS_STATE_DIR=~/srv/.ams ~/srv/ams/.venv/bin/ams "$@"; }   # 主人账号下
 ams ctl status
 ams ctl restart <id>
 ```
 
 ## 在 server 的容器里
 
-先看 `uname -s`：`Darwin` 是 mini，本技能照原样用；`Linux` 是 server 上的 docker 容器，DSH 现在跑在这里。上表的服务仍在 mini 上，由 mini 的 AMS 管，而容器里没有 mini 的文件：`/Users/Shared/ams-src`、`/Users/Shared/ams-apps`、`/Users/dsh-runtime/.ams`、`ams`、`launchctl` 和 mini 上的日志都不存在，你也没有到 mini 的 shell。`/Users/Shared/dsh/current` 在这里指向 DSH 正在跑的只读构建（主机维护的 live 构建，或镜像自带的），你改不了它。
+先看 `uname -s`：`Darwin` 是 mini（mini 上的 DSH 已停用，只在重建回退时出现），本技能照原样用；`Linux` 是 server 上的 docker 容器，DSH 现在跑在这里。上表的服务仍在 mini 上，由 mini 的 AMS 管，而容器里没有 mini 的文件：`/Users/Shared/ams-src`、`/Users/Shared/ams-apps`、mini 的 AMS 状态目录、`ams`、`launchctl` 和 mini 上的日志都不存在，你也没有到 mini 的 shell。`/Users/Shared/dsh/current` 在这里指向 DSH 正在跑的只读构建（主机维护的 live 构建，或镜像自带的），你改不了它。
 
 容器里能做完的：
 
@@ -112,7 +112,7 @@ curl -s 127.0.0.1:8097/healthz
 
 先把修复推到 `main`，确认推送成功（本地 `HEAD` 就是 `origin/main`），发起前在微信说一声。两台机器的部署方式不同，`uname -s` 告诉你自己在哪：两种情况结果都以 `operator.dsh-upgrade` 事件开新回合告诉你，部署旧 commit 就是回滚。
 
-**`Darwin`：mini。**
+**`Darwin`：mini（已停用的回退，重建后才用得上）。**
 
 ```sh
 echo main > /Users/dsh-runtime/.ams/services/dsh-upgrade/request

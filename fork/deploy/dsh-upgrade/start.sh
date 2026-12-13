@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # Entry of the AMS service dsh-upgrade: take the request, bring the build checkout to it, and run that checkout's
 # self-upgrade.sh. To request an upgrade: write `main` or a commit into the request file, then `ams ctl start dsh-upgrade`.
 set -euo pipefail

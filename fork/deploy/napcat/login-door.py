@@ -2,7 +2,7 @@
 """The login door: the one narrow window from the event service to NapCat's WebUI.
 
 NapCat's WebUI can open a shell in the container, browse its files, and read the QQ session. The event service
-(user dsh-runtime) must not hold that token. This process runs in its own container next to NapCat, holds the
+(the DSH service user) must not hold that token. This process runs in its own container next to NapCat, holds the
 WebUI token itself (it reads webui.json from the napcat-config volume, mounted read-only), and offers exactly two
 things on 127.0.0.1:
     GET  /v1/login           what NapCat's login looks like now: online / waiting for a scan (with the QR link) / ...

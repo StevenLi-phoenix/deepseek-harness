@@ -1,5 +1,5 @@
 # Deployment overlay for the event service: install as $DSH_HOME/cordis.patch.yml
-# (/Users/dsh-runtime/.dsh/cordis.patch.yml, owned by dsh-runtime). The home patch
+# (in the container image, owned by the service user; the mini's retired copy is archived). The home patch
 # outranks every other layer and the Web UI refuses to save any entry it sets, so it
 # holds only deployment fixtures the UI does not edit. Model providers, the default
 # model, and other settings live in the owner's profile patch, seeded from

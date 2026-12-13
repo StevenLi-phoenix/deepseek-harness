@@ -16,6 +16,10 @@
 # The source is only read: as the service user, through `sudo -n -u`, from `cd /`. Nothing here deletes, moves or
 # changes anything on the source; deletions happen only inside the destination volume. Every entry lands owned by the
 # container user with the source's permission bits, and the volume root is 0700.
+# The defaults name the mini's retired event service (account dsh-runtime, home /Users/dsh-runtime, LaunchDaemon
+# app.lishuyu.dsh-events): the cutover is done and that home is archived, so a new run names its source with --source-*.
+# The same selection (INCLUDE and the excludes in migrate-home.py) is what a rebuilt mini fallback restores from the
+# server's volume (RUNBOOK "Mini fallback (retired)").
 set -euo pipefail
 
 usage() {

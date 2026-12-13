@@ -1,4 +1,7 @@
 #!/bin/bash
+# Retired on the mini: the mini's own DSH (LaunchDaemon app.lishuyu.dsh-events, the dsh-runtime account,
+# /Users/Shared/dsh) is retired and its data archived; DSH runs on the Linux container host. Kept to rebuild a
+# mini fallback (RUNBOOK "Mini fallback (retired)").
 # Provision Claude Code for the DSH service user (run as the operator; needs the passwordless
 # `sudo -n -u dsh-runtime` of RUNBOOK "Operator access"). Idempotent; never touches the operator's own
 # ~/.claude or global install. The OAuth token is NOT handled here: see RUNBOOK §14.
