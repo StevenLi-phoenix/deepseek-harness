@@ -123,14 +123,14 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
       })
     } catch (error: unknown) {
       // Entries swapped before the failure stay valid replacements; the rest stay resident.
-      this.service.ctx.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
+      this.service.log.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
       return { released: 0, jsonBytes: 0, storedBytes: 0 }
     }
     const decodes = store.takeDecodes()
     if (result.released > 0 || decodes > 0) {
       const mb = (bytes: number): string => (bytes / 1048576).toFixed(1)
       const total = store.stats()
-      this.service.ctx.logger.info(
+      this.service.log.info(
         `session-data: session "${this.header.id}" moved ${result.released} event payloads outside the active context into memory blocks `
         + `(${mb(result.jsonBytes)} MB JSON -> ${mb(result.storedBytes)} MB) in ${Math.round(performance.now() - started)} ms; `
         + `${total.events} of ${this.events.length} events cold (${mb(total.jsonBytes)} MB -> ${mb(total.storedBytes)} MB); `
