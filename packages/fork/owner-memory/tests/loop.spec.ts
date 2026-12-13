@@ -36,7 +36,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
   const sent: Array<{ title: string; body?: string }> = []
   ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { sent.push(note); return Promise.resolve() } } as never)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(Memory, { file, ...config })
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
   const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' })

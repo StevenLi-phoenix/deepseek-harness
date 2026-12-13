@@ -191,8 +191,8 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
 
   it('logs a failed pass and returns zero counts', async () => {
     for (const failure of [new Error('swap broke'), 'swap broke']) {
-      const { data: persisted } = await data(Array.from({ length: 4 }, (_, seq) => record(seq, 2000)))
-      const warn = vi.spyOn(persisted['ctx'].logger, 'warn').mockImplementation(() => {})
+      const { ctx, data: persisted } = await data(Array.from({ length: 4 }, (_, seq) => record(seq, 2000)))
+      const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
       const result = await persisted.releaseColdPayloads({
         ...request(4).value,
         swap: () => { throw failure },

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-import { checkSessionLog, SessionSeq } from '@deepseek-ai/dsh-session'
+import { checkSessionLog, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { ColdPayloadRequest, ColdPayloadResult } from '@deepseek-ai/dsh-session-data'
@@ -97,8 +97,8 @@ describe('Session cold payloads', () => {
   it('swaps only entries that still hold the original, and survives a failed scheduled pass', async () => {
     vi.useFakeTimers()
     const { data, session } = restore(storedLog(2100, 2000))
-    const stranger = Object.freeze({ ...session.snapshotEvents()[0] }) as SessionEvent
-    const original = session.snapshotEvents()[0] as SessionEvent
+    const stranger = Object.freeze({ ...(await session.readEvents(SessionLogOffset(0), SessionLogOffset(1)))[0] }) as SessionEvent
+    const original = (await session.readEvents(SessionLogOffset(0), SessionLogOffset(1)))[0] as SessionEvent
     const release = data.releaseColdPayloads.bind(data)
     data.releaseColdPayloads = (request) => {
       request.swap([[stranger, original]])

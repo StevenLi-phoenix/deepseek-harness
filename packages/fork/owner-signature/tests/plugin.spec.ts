@@ -34,7 +34,7 @@ async function bench(config: Partial<OwnerSignature.Config> = {}, responses = Ar
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new MockAdapter(responses)
   ctx.llm.registerAdapter(['mock'], adapter)
   const logs: string[] = []

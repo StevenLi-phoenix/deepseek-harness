@@ -71,7 +71,7 @@ describe('B: 烧心, from a hot-search word and a web_search result in a Session
     ])
     const web = fakeWeb({ sources: [], truncated: false })
     const { ctx, style, dir } = await mountStyle({ adapter, web, hot: { comments: [], words: fixture('b-hot-words.json') as unknown[] } })
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     ctx.tools.register(defineTool({
       name: 'web_search', description: 'search', parameters: { query: { type: 'string', required: true } },
       output: { schema: { type: 'json' }, render: () => [{ type: 'text' as const, text: fixtureText('b-web-search-result.txt') }] },
@@ -136,7 +136,7 @@ describe('C: what the miner leaves out', () => {
   it('ignores the owner\'s own messages: only tool results and recorded public text are inputs', async () => {
     const adapter = new MockAdapter([textResponse('好的'), ...minerScript({ propose: [] })])
     const { ctx, style, dir } = await mountStyle({ adapter })
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })

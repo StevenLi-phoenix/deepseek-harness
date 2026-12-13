@@ -84,7 +84,7 @@ async function boot(adapter: LoopingAdapter): Promise<Agent> {
     async apply(ctx: Context) {
       host = ctx
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(AgentLoop, {})
       ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
     },
   }

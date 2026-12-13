@@ -52,7 +52,7 @@ describe('owner-signature through the real Loader', () => {
       async apply(ctx: Context) {
         host = ctx
         await mountAgentLoopTestDependencies(ctx)
-        await ctx.plugin(AgentLoop, { agents: [] })
+        await ctx.plugin(AgentLoop, {})
         ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
       },
     }

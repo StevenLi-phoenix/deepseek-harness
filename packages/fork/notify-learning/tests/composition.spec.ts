@@ -107,7 +107,7 @@ describe('the shipped notify-learning rows, booted through the Loader', () => {
     ctx.baseUrl = `${pathToFileURL(cwd).href}/`
     await ctx.plugin(Loader)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await ctx.plugin(AgentPresets, { default: 'unattended' })
     ctx.llm.registerAdapter(['mock'], adapter)
     ctx.loader.builtins['notify-learning'] = NotifyLearning
