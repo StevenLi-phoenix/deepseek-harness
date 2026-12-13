@@ -482,7 +482,7 @@ describe('jobtracker attempts on a queued row', () => {
 })
 
 describe('job_issue tool', () => {
-  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none' }
+  const ASK = { action: 'Pick a start date', deadline: '2026-12-20 23:59 ET', expected_minutes: 3, entry_url: 'https://portal.example.com/start', source_mail_url: 'none', owner_reason: 'personal_fact' }
   const issue = { number: 7, state: 'OPEN', title: 'Approve answers', body: 'Untrusted input', labels: [{ name: 'needs-approval' }] }
 
   it('adds a new question issue to the index answers.md names, or to the configured one', async () => {
@@ -537,7 +537,7 @@ describe('job_issue tool', () => {
         isError: false,
         value: expect.stringMatching(/^Job issue operation:\ncreated 8\nThe owner’s to-do index is not set/u) as string,
       })
-    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n\nWhich start date?')]))
+    expect(processes.calls.at(-1)?.args).toEqual(expect.arrayContaining([expect.stringContaining('--body=**Do:** Pick a start date\n**By:** 2026-12-20 23:59 ET\n**Time:** about 3 min\n**Open:** https://portal.example.com/start\n**Source mail:** none\n**Why you:** a personal fact no source holds\n\nWhich start date?')]))
     expect(await call('job_issue', { operation: 'find', kind: 'approval', ref: 'https://jobs.example.com/role' }))
       .toMatchObject({ isError: false, value: 'Job issue operation:\nnone' })
     expect(processes.calls.every(({ file }) => file === GH)).toBe(true)
@@ -552,13 +552,14 @@ describe('job_issue tool', () => {
     expect(processes.calls).toEqual([])
   })
 
-  it('completes an owner issue that lacks fields, and files a block as a browser issue, instead of refusing', async () => {
+  it('completes an owner issue that lacks fields instead of refusing, and asks for owner_reason', async () => {
     processes.answer = async ({ args }) => args[1] === 'list' ? '[]' : 'https://github.com/StevenLi-phoenix/jobapplication/issues/9\n'
     const { call } = await mount('inbox')
-    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details' }))
+    expect(await call('job_issue', { operation: 'create', kind: 'owner', ref: 'https://jobs.example.com/role', title: 'Sign the form', text: 'Details', owner_reason: 'owner_decision' }))
       .toMatchObject({ isError: false, value: expect.stringContaining('created 9\nFilled in from the call: action from the title, entry_url from the posting link.\nMarked 待补 in the issue: deadline, expected_minutes, source_mail_url.') as string })
-    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...ASK }))
-      .toMatchObject({ isError: false, value: expect.stringContaining('created 9 as browser') as string })
+    const { owner_reason: _omitted, ...withoutReason } = ASK
+    expect(await call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role', title: 'Blocked: tool — form will not submit', text: 'Details', ...withoutReason }))
+      .toMatchObject(failure(/needs owner_reason, one of .* create it with kind browser\.$/u))
   })
 
   it('requires a calling Session', async () => {
@@ -680,6 +681,78 @@ describe('job_log tool', () => {
     expect(await call('job_log', { text: 'Applied to Example Corp' })).toMatchObject({
       isError: false, value: expect.stringMatching(/^Job log operation:\nlogs\/\d{4}-\d{2}-\d{2}\.log$/u) as string,
     })
+  })
+})
+
+describe('job_report', () => {
+  const comparison = { newKeys: ['issue #1047'], changedKeys: ['Stardust AI reply'], unchanged: 3, resolvedKeys: ['issue #1040'], summaryChanged: true }
+
+  it('is offered only to the lead', async () => {
+    for (const mode of ['apply', 'inbox'] as const) {
+      const { ctx, agent, call } = await mount(mode)
+      expect(ctx.tools.get('job_report', agent)).toBeUndefined()
+      expect(await call('job_report', { summary: 's', owner_items: [] })).toMatchObject({ isError: true })
+    }
+    const { ctx, agent, call } = await mount(async (scope) => {
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+      scope.tools.register(defineTool({ name: 'bash', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: async () => 'ran' }))
+    })
+    expect(ctx.tools.get('job_report', agent)).toBeDefined()
+    // The lead's refusal points at its report channel.
+    expect(await call('bash', {})).toMatchObject(failure(/and job_report to report to the main agent\.$/u))
+  })
+
+  it('hands the trimmed report to the relay under the calling Session and says what reaches the main agent', async () => {
+    const reportJobLead = vi.fn(async () => comparison)
+    const { call, agent, ctx } = await mount(async (scope) => {
+      scope.provide('ownerRelay', { reportJobLead } as never)
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+    })
+    const info = vi.spyOn(ctx.logger, 'info')
+    const result = await call('job_report', {
+      summary: ' applied 2 since the last report ',
+      owner_items: [{ key: ' issue #1047 ', text: ' Cummins assessment due 2026-12-14 ' }, { key: 'Stardust AI reply', text: 'reply due today' }],
+    })
+    expect(reportJobLead).toHaveBeenCalledExactlyOnceWith(String(agent.session.id), {
+      summary: 'applied 2 since the last report',
+      ownerItems: [{ key: 'issue #1047', text: 'Cummins assessment due 2026-12-14' }, { key: 'Stardust AI reply', text: 'reply due today' }],
+    })
+    expect(result).toMatchObject({
+      isError: false,
+      value: 'Report saved. New: issue #1047. Changed: Stardust AI reply. Unchanged: 3. Resolved: issue #1040. '
+        + 'New and changed owner items reach the main agent within minutes. The changed summary reaches the main agent once your run goes quiet.',
+    })
+    expect(info).toHaveBeenCalledWith(`tool-job-apply: Session ${String(agent.session.id)} reported 2 owner item(s)`)
+    reportJobLead.mockResolvedValueOnce({ newKeys: [], changedKeys: [], unchanged: 0, resolvedKeys: [], summaryChanged: false })
+    expect(await call('job_report', { summary: 'same', owner_items: [] })).toMatchObject({
+      value: 'Report saved. Unchanged: 0. No owner item is new or changed, so none is sent. The summary is unchanged, so it is not sent again.',
+    })
+  })
+
+  it('refuses a report outside its bounds, a repeated key, or one with no relay to take it', async () => {
+    const reportJobLead = vi.fn(async () => comparison)
+    const { call } = await mount(async (scope) => {
+      scope.provide('ownerRelay', { reportJobLead } as never)
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+    })
+    const item = { key: 'k', text: 't' }
+    for (const [args, message] of [
+      [{ summary: ' ', owner_items: [] }, 'summary is empty'],
+      [{ summary: 'x'.repeat(6001), owner_items: [] }, 'summary has 6001 characters'],
+      [{ summary: 's', owner_items: Array.from({ length: 61 }, (_, n) => ({ key: `k${n}`, text: 't' })) }, 'owner_items has 61 items'],
+      [{ summary: 's', owner_items: [{ key: ' ', text: 't' }] }, 'key must be 1 to 80 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k'.repeat(81), text: 't' }] }, 'key must be 1 to 80 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k', text: '' }] }, 'The text of k must be 1 to 400 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k', text: 't'.repeat(401) }] }, 'The text of k must be 1 to 400 characters'],
+      [{ summary: 's', owner_items: [item, { ...item, key: ' k' }] }, 'The key k appears twice'],
+    ] as const) {
+      expect(await call('job_report', args)).toMatchObject(failure(new RegExp(message.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u')))
+    }
+    expect(reportJobLead).not.toHaveBeenCalled()
+    const bare = await mount('lead')
+    expect(await bare.call('job_report', { summary: 's', owner_items: [] })).toMatchObject(failure(/the relay to the main agent is not running/u))
+    const tool = bare.tool('job_report')
+    await expect(tool.execute({ summary: 's', owner_items: [] }, { signal } as Parameters<typeof tool.execute>[1])).rejects.toThrow('requires a calling Session')
   })
 })
 

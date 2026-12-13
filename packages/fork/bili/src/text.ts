@@ -3,6 +3,7 @@
  * data for the model, the owner-message prompt, and splitting an answer into
  * messages.
  */
+import type { CandidateLine, SeenLine, TasteLine } from './pool.ts'
 import { formatStamp } from './time.ts'
 
 /** Tag around Bilibili content in tool results and prompts. */
@@ -73,7 +74,7 @@ export function ownerPrompt(facts: OwnerFacts): string {
   return [
     `Inbox: ${facts.items.length} new message(s) from the owner's account at ${formatStamp(facts.now, facts.timeZone)} (${facts.timeZone}).`,
     untrusted('inbox', facts.items, 12_000),
-    'Your final answer is your reply to the owner\'s message: it goes back to them as a Bilibili message from your account. Plain text; link videos as https://www.bilibili.com/video/<bvid>. Answer exactly NO_REPLY only when the message needs no answer.',
+    'When the owner tells you what they liked or disliked, keep it with bili_taste. Your final answer is your reply to the owner\'s message: it goes back to them as a Bilibili message from your account. Plain text; link videos as https://www.bilibili.com/video/<bvid>. Answer exactly NO_REPLY only when the message needs no answer.',
   ].join('\n')
 }
 
@@ -95,23 +96,95 @@ export interface ShareFacts {
   manual: boolean
   /** Earlier shares, newest first. */
   recent: readonly ShareMemory[]
+  /** Open candidates from the scouting, best first. */
+  pool: readonly CandidateLine[]
+  /** Notes on the owner's taste, oldest first. */
+  taste: readonly TasteLine[]
+}
+
+/** Characters of the pool, taste, and seen blocks. */
+const POOL_BLOCK_CHARS = 6000
+const TASTE_BLOCK_CHARS = 3000
+const SEEN_BLOCK_CHARS = 3000
+
+/** The taste block, or a line that there is none yet. */
+function tasteBlock(taste: readonly TasteLine[]): string {
+  return taste.length === 0
+    ? 'You have no notes on her taste yet.'
+    : `What you know of her taste (bili_taste adds a note, or replaces one by its number):\n${untrusted('taste notes', taste, TASTE_BLOCK_CHARS)}`
 }
 
 /**
  * Prompt of the daily share: the one turn in which the account messages the owner first.
- * @param facts - time, whether the owner asked for it, and the earlier shares.
+ * @param facts - time, whether the owner asked for it, the earlier shares, the pool, and the taste notes.
  * @returns the prompt text.
  */
 export function sharePrompt(facts: ShareFacts): string {
   const when = `${formatStamp(facts.now, facts.timeZone)} (${facts.timeZone})`
   return [
     `Daily share at ${when}${facts.manual ? ', asked for just now by the witch in Settings' : ''}: the one message you start. The witch wants one every day: something worth watching on Bilibili today, and a recent 热梗.`,
-    'Look around first: bili_hot_searches, bili_ranking or bili_popular, your home feed, and a search or two. Pick one video (two at most) she would enjoy, going by what she watches and asks you about (your journal helps); open it with bili_video and read its subtitles before you recommend it, and leave out any video whose subtitles you could not read. Then one 热梗 you saw today in the hot searches or hot comments: what it is and where it comes from, in one line (meme_lookup helps).',
+    tasteBlock(facts.taste),
+    facts.pool.length === 0
+      ? 'Your pool of graded videos is empty, so look around first: bili_hot_searches, bili_ranking or bili_popular, your home feed, and a search or two. Pick one video (two at most) she would enjoy, going by her taste; open it with bili_video and read its subtitles before you recommend it, and leave out any video whose subtitles you could not read.'
+      : `Your pool: videos you watched while scouting and graded, best first:\n${untrusted('candidate pool', facts.pool, POOL_BLOCK_CHARS)}\nPick one video (two at most) from it that fits her taste best; look around only when none fits. Mark each video you recommend with bili_pool_mark shared, and one you no longer think worth it dropped.`,
+    'Then one 热梗 you saw today in the hot searches or hot comments: what it is and where it comes from, in one line (meme_lookup helps). Then check bili_me: while today\'s coin EXP is under 50 and the balance allows, coin (bili_coin or bili_triple) the videos you opened today and found worth watching, the shared one first.',
     facts.recent.length === 0
       ? 'Nothing was shared on earlier days.'
       : `Your earlier shares, newest first; never send the same video or meme again:\n${untrusted('earlier shares', facts.recent, 4000)}`,
     `Your final answer is that message: it goes to the witch as a Bilibili private message from your account. Plain text in your voice, at most ${SHARE_CHARS} characters; each video with its title, one line of why, and https://www.bilibili.com/video/<bvid>. No greeting ritual and no question at the end. Answer exactly NO_REPLY when nothing today is worth her time.`,
   ].join('\n')
+}
+
+/** Facts of a scouting wake. */
+export interface ScoutFacts {
+  now: number
+  timeZone: string
+  /** This wake's number, from 1, and the day's count. */
+  index: number
+  count: number
+  /** Videos to read through subtitles and grade before the wake counts as done. */
+  minWatched: number
+  /** Notes on the owner's taste, oldest first. */
+  taste: readonly TasteLine[]
+  /** Open candidates, best first. */
+  pool: readonly CandidateLine[]
+  /** Videos opened lately, newest first. */
+  seen: readonly SeenLine[]
+}
+
+/**
+ * Prompt of a scouting wake: a read-only browse that grades videos for the daily share. Its final answer goes nowhere.
+ * @param facts - time, the wake's number, the taste notes, the pool, and the videos already opened.
+ * @returns the prompt text.
+ */
+export function scoutPrompt(facts: ScoutFacts): string {
+  return [
+    `Scouting wake ${facts.index} of ${facts.count} today, at ${formatStamp(facts.now, facts.timeZone)} (${facts.timeZone}): find videos the witch would enjoy, for your daily share. Nobody reads this turn's final answer; it stays here.`,
+    tasteBlock(facts.taste),
+    `Browse: bili_hot_searches, bili_ranking or bili_popular, your home and following feeds, and bili_search order newest on what she cares about. Read the subtitles of at least ${facts.minWatched} promising videos with bili_video; skip a video without subtitles, and the ones listed below as already opened.`,
+    'For each video you read, grade it 1–5 for her with bili_candidate, with one line of why she would enjoy it and what the subtitles showed. Coin the ones worth it (bili_coin or bili_triple) while today\'s coin EXP in bili_me is under 50 and the balance allows.',
+    facts.pool.length === 0 ? 'Your pool is empty.' : `Your pool so far, best first:\n${untrusted('candidate pool', facts.pool, POOL_BLOCK_CHARS)}`,
+    facts.seen.length === 0 ? 'You have opened no videos lately.' : `Videos you already opened, newest first:\n${untrusted('opened videos', facts.seen, SEEN_BLOCK_CHARS)}`,
+    'Answer with one line of what you graded.',
+  ].join('\n')
+}
+
+/** Facts of a wake that ended below the watch floor. */
+export interface ScoutContinueFacts {
+  read: number
+  graded: number
+  minWatched: number
+  /** What is missing, in one line. */
+  missing: string
+}
+
+/**
+ * Prompt that asks a scouting wake that ended early to keep browsing.
+ * @param facts - what the wake read and graded, the floor, and what is missing.
+ * @returns the prompt text.
+ */
+export function scoutContinuePrompt(facts: ScoutContinueFacts): string {
+  return `This wake read the subtitles of ${facts.read} video(s) and graded ${facts.graded}; a wake reads and grades at least ${facts.minWatched}. Keep browsing: ${facts.missing}. Answer with one line of what you graded.`
 }
 
 /**

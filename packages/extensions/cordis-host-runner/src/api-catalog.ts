@@ -681,6 +681,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the account facts, or `signedIn: false`.',
       },
       {
+        signature: 'async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }>',
+        description: 'Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.',
+        parameters: [{ name: 'input', description: 'bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.' }],
+        returns: '`saved` with the pool\'s size, or why it was refused.',
+      },
+      {
+        signature: 'async poolMark(bvid: string, closed: \'shared\' | \'dropped\'): Promise<{ saved: true } | { refused: string }>',
+        description: 'Take a candidate out of the pool.',
+        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'closed', description: '`shared` when a share recommended it, `dropped` otherwise.' }],
+        returns: '`saved`, or why it was refused.',
+      },
+      {
+        signature: 'async taste(kind: \'likes\' | \'dislikes\', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }>',
+        description: 'Keep one note on the owner\'s taste, or replace one by its number.',
+        parameters: [{ name: 'kind', description: '`likes` or `dislikes`.' }, { name: 'text', description: 'the note.' }, { name: 'replace', description: 'number of the note to replace.' }],
+        returns: 'the note\'s number, or why it was refused.',
+      },
+      {
         signature: 'async journalWrite(text: string): Promise<{ saved: true; seq: number; leftToday: number } | { refused: string }>',
         description: 'Keep one dated journal entry.',
         parameters: [{ name: 'text', description: 'at most 600 characters; at most 8 entries a day.' }],
@@ -4293,6 +4311,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Stop relaying a Session.',
         parameters: [{ name: 'sessionId', description: 'Session to release.' }],
         returns: 'whether it was claimed.',
+      },
+      {
+        signature: 'async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult>',
+        description: 'Replace the job lead\'s current report. Owner items whose key is new, or whose text differs from what the main agent was last told under that key, reach the main agent at once or at the end of the open coalescing window; unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved before this resolves, so a restart loses nothing.',
+        parameters: [{ name: 'sessionId', description: 'the calling Session; only the job-lead route\'s current target may report.' }, { name: 'report', description: 'the complete current summary and owner items; keys are unique within `ownerItems`.' }],
+        returns: 'which owner items are new, changed, unchanged, or resolved, and whether the summary changed.',
+        throws: ['when the route is not configured, the caller is not its target, or the report could not be saved.'],
       },
       {
         signature: 'ownerOf(sessionId: string): string | undefined',
@@ -9119,8 +9144,49 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
   },
   {
-    name: 'CachedSnapshotOptions',
-    declaration: 'export interface CachedSnapshotOptions {\n    readonly acceptLowerFormatVersion?: boolean;\n}',
+    name: 'CallId',
+    declaration: 'export type CallId = Branded<\'VoiceCallId\'>;',
+  },
+  {
+    name: 'CallInitiator',
+    declaration: 'export type CallInitiator = \'agent\' | \'owner\';',
+  },
+  {
+    name: 'CallOutcome',
+    declaration: 'export type CallOutcome = \'completed\' | \'declined\' | \'missed\' | \'failed\' | \'cancelled\';',
+  },
+  {
+    name: 'CallState',
+    declaration: 'export type CallState = \'ringing\' | \'connecting\' | \'active\' | \'ended\';',
+  },
+  {
+    name: 'CallView',
+    declaration: 'export interface CallView {\n    callId: CallId;\n    initiator: CallInitiator;\n    state: CallState;\n    reason: string | null;\n    createdAt: number;\n    answeredAt: number | null;\n    endedAt: number | null;\n    outcome: CallOutcome | null;\n}',
+  },
+  {
+    name: 'CandidateInput',
+    declaration: 'export interface CandidateInput {\n    bvid: string;\n    title: string;\n    why: string;\n    evidence: string;\n    grade: number;\n}',
+  },
+  {
+    name: 'CardView',
+    declaration: 'export interface CardView {\n    readonly version: number;\n    readonly card: string;\n    readonly author: \'agent\' | \'owner\';\n    readonly reason: string;\n    readonly at: number;\n}',
+  },
+  {
+    name: 'CcLogin',
+    declaration: 'export type CcLogin = \'full\' | \'token\' | \'none\';',
+  },
+  {
+    name: 'CcOutcome',
+    declaration: 'export type CcOutcome = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly error: \'invalid_request\' | \'limit_reached\' | \'not_found\' | \'start_failed\' | \'stop_failed\';\n    readonly detail?: string;\n};',
+  },
+  {
+    name: 'CcSession',
+    declaration: 'export interface CcSession {\n    readonly name: string;\n    readonly pid: number;\n    readonly status: string | null;\n    readonly cwd: string | null;\n    readonly updatedAt: number | null;\n    readonly managed: boolean;\n}',
+  },
+  {
+    name: 'CcView',
+    declaration: 'export interface CcView {\n    readonly enabled: boolean;\n    readonly login: CcLogin;\n    readonly sessions: readonly CcSession[];\n    readonly maxSessions: number;\n    readonly started: readonly string[];\n}',
+
   },
   {
     name: 'ChangeRequestActivity',
@@ -11517,6 +11583,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'JobKindMap',
     declaration: 'export interface JobKindMap {\n    bash: \'bash\';\n}',
+  },
+  {
+    name: 'JobLeadReport',
+    declaration: 'export interface JobLeadReport {\n    readonly summary: string;\n    readonly ownerItems: readonly {\n        readonly key: string;\n        readonly text: string;\n    }[];\n}',
+  },
+  {
+    name: 'JobLeadReportResult',
+    declaration: 'export interface JobLeadReportResult {\n    readonly newKeys: readonly string[];\n    readonly changedKeys: readonly string[];\n    readonly unchanged: number;\n    readonly resolvedKeys: readonly string[];\n    readonly summaryChanged: boolean;\n}',
   },
   {
     name: 'JobListFrame',

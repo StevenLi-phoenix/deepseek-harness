@@ -162,6 +162,30 @@ async inbox(): Promise<InboxView>
 async me(): Promise<MeView>
 
 /**
+ * Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.
+ * @param input - bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.
+ * @returns `saved` with the pool's size, or why it was refused.
+ */
+async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }>
+
+/**
+ * Take a candidate out of the pool.
+ * @param bvid - BV id.
+ * @param closed - `shared` when a share recommended it, `dropped` otherwise.
+ * @returns `saved`, or why it was refused.
+ */
+async poolMark(bvid: string, closed: 'shared' | 'dropped'): Promise<{ saved: true } | { refused: string }>
+
+/**
+ * Keep one note on the owner's taste, or replace one by its number.
+ * @param kind - `likes` or `dislikes`.
+ * @param text - the note.
+ * @param replace - number of the note to replace.
+ * @returns the note's number, or why it was refused.
+ */
+async taste(kind: 'likes' | 'dislikes', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }>
+
+/**
  * Keep one dated journal entry.
  * @param text - at most 600 characters; at most 8 entries a day.
  * @returns the stored entry's number and what is left today, or why it was refused.
@@ -858,6 +882,18 @@ claim(sessionId: string, channelName: string): void
  * @returns whether it was claimed.
  */
 release(sessionId: string): boolean
+
+/**
+ * Replace the job lead's current report. Owner items whose key is new, or whose text differs from what the main
+ * agent was last told under that key, reach the main agent at once or at the end of the open coalescing window;
+ * unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved
+ * before this resolves, so a restart loses nothing.
+ * @param sessionId - the calling Session; only the job-lead route's current target may report.
+ * @param report - the complete current summary and owner items; keys are unique within `ownerItems`.
+ * @returns which owner items are new, changed, unchanged, or resolved, and whether the summary changed.
+ * @throws when the route is not configured, the caller is not its target, or the report could not be saved.
+ */
+async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult>
 
 /**
  * The channel that relays a Session's turns.

@@ -8,7 +8,9 @@
  * owner's Bilibili messages through `ctx.ownerRelay` and the DM channel (`src/dm.ts`), and its
  * tools read and act through the door. Once a day the daily share (`src/share.ts`) prompts the
  * Session to message the owner first (a video it watched and a recent 热梗) through bili-svc's
- * `POST /v1/share/owner`; that is the only message it starts, and only to the owner. The account
+ * `POST /v1/share/owner`; that is the only message it starts, and only to the owner. Scouting wakes
+ * (`src/scout.ts`) prompt the Session a few times a day to read and grade videos into a pool
+ * (`src/pool.ts`) the share picks from; their answers go nowhere. The account
  * never comments, replies, posts, or shares in public.
  *
  * This entry holds the configuration, the lifecycle, and the wiring; each public method delegates to its topic's module.
@@ -39,11 +41,13 @@ import { Journal } from './journal.ts'
 import { tellMainAgent, type MainAgentHost } from './main-agent.ts'
 import { DEFAULT_MANAGE_CREDENTIAL, LEDGER_ROWS, ManageClient } from './manage.ts'
 import { OwnerInbox } from './owner-inbox.ts'
+import { ScoutPool, type CandidateInput } from './pool.ts'
 import { BiliReads, type InboxView, type MeView } from './reads.ts'
 import { ManageSettings } from './settings.ts'
 import { SettingsRoute } from './settings-route.ts'
 import { SettingsView } from './settings-view.ts'
 import { assertShareConfig, DailyShare, type ShareConfig } from './share.ts'
+import { assertScoutConfig, ScoutWakes, type ScoutConfig } from './scout.ts'
 import { AccountStatus } from './status.ts'
 import { biliDomain } from './storage.ts'
 import { BILI_PATH, type ActionResult, type BiliView } from './view.ts'
@@ -56,6 +60,8 @@ export type { CommentView, FeedPost, Folder, HotSearch, InboxItem, OwnerMessage,
 export type * from './view.ts'
 export type { SessionConfig } from './account-session.ts'
 export type { InboxView, MeView } from './reads.ts'
+export type { CandidateInput } from './pool.ts'
+export type { ScoutConfig } from './scout.ts'
 export type { WriteOutcome } from './writes.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -110,6 +116,8 @@ export interface Config {
   inboxPollMs: number
   /** The daily share: once a day the account messages the owner first, at a random time in the window. */
   share: ShareConfig
+  /** The scouting wakes: read-only turns that grade videos into the pool the daily share picks from. */
+  scout: ScoutConfig
 }
 
 /** Fail at load on configuration that cannot work. */
@@ -120,6 +128,7 @@ function assertConfig(config: Config): void {
   if (!/^[a-z0-9_-]{1,64}$/.test(config.account)) throw new Error(`bili: account "${config.account}" is not a bili-svc account id`)
   if (!CREDENTIAL_NAME.test(config.manageTokenEnv)) throw new Error(`bili: manageTokenEnv "${config.manageTokenEnv}" is not a credential name (a shell identifier)`)
   assertShareConfig(config.share)
+  assertScoutConfig(config.scout)
 }
 
 /**
@@ -147,6 +156,12 @@ export class BiliAccount extends Service {
       start: z.string().default('19:00').description('Start of the daily share window, HH:MM in timeZone.'),
       end: z.string().default('22:30').description('End of the daily share window, HH:MM in timeZone (same day, after start).'),
     }),
+    scout: z.object({
+      wakes: z.natural().max(12).default(6).description('Scouting wakes a day: read-only turns that read and grade videos for the daily share; 0 turns them off.'),
+      start: z.string().default('09:00').description('Start of the scouting window, HH:MM in timeZone.'),
+      end: z.string().default('24:00').description('End of the scouting window, HH:MM (or 24:00) in timeZone, after start.'),
+      minWatched: z.natural().max(20).default(5).description('Videos a wake reads through subtitles and grades before it counts as done; below it, the Session is asked once to keep browsing.'),
+    }),
   })
 
   private readonly ready: Promise<Domain<typeof biliDomain>>
@@ -168,6 +183,10 @@ export class BiliAccount extends Service {
   private readonly ownerInbox: OwnerInbox
   /** The daily share to the owner. */
   private readonly share: DailyShare
+  /** The scouting's seen list, candidates, and taste notes. */
+  private readonly pool: ScoutPool
+  /** The scouting wakes. */
+  private readonly scout: ScoutWakes
   private readonly reads: BiliReads
   private readonly writes: BiliWrites
   private readonly journal: Journal
@@ -220,9 +239,22 @@ export class BiliAccount extends Service {
       debug: (message) => { ctx.logger.debug(message) },
     })
     this.sends = { client: this.client, ownerMid, signal: this.abort.signal, logger }
+    this.pool = new ScoutPool({ ready, serialize, now: () => Date.now(), info: logger.info })
+    this.scout = new ScoutWakes({
+      ready,
+      serialize,
+      pool: this.pool,
+      holdReason: (now, domain) => this.ownerInbox.busyReason(now, domain),
+      prompt: text => this.session.prompt(text, 'scout'),
+      timeZone: config.timeZone,
+      now: () => Date.now(),
+      random: () => Math.random(),
+      logger,
+    }, config.scout)
     this.share = new DailyShare({
       ready,
       serialize,
+      pool: this.pool,
       ownerMid,
       holdReason: (now, domain) => this.ownerInbox.holdReason(now, domain),
       prompt: text => this.session.prompt(text, 'share'),
@@ -236,6 +268,7 @@ export class BiliAccount extends Service {
       shareOwner: text => this.shareOwner(text),
       shareCurrent: sessionId => this.share.isShareTurn(sessionId),
       shareSettled: (sessionId, outcome, detail, text) => this.share.settled(sessionId, outcome, detail, text),
+      scoutEnded: (sessionId, completed) => this.scout.turnEnded(sessionId, completed),
       hold: work => this.background.hold(work),
       notifier: () => this.ctx.get('ownerNotifier'),
       logger,
@@ -271,6 +304,10 @@ export class BiliAccount extends Service {
       hot,
       reportWatch: (video, cid, reached) => this.writes.reportWatch(video, cid, reached),
       markSeen: items => this.ownerInbox.markSeen(items),
+      noteSeen: async (video, subtitles) => {
+        if (subtitles) this.scout.noteRead(video.bvid)
+        await this.pool.noteSeen(video.bvid, video.title, subtitles)
+      },
       accountView: () => this.status.accountView(),
     })
     this.journal = new Journal({ ready, serialize, timeZone: config.timeZone, info: logger.info })
@@ -344,7 +381,10 @@ export class BiliAccount extends Service {
     this.ctx.logger.info(`bili: bili-svc at ${this.client.baseUrl}, account ${this.config.account}; ${this.ownerMid() === undefined ? 'no owner account set, so no messages are answered' : 'answering the owner\'s messages'}`)
     this.every(this.config.inboxPollMs, () => this.ownerInbox.poll())
     this.every(SHARE_TICK_MS, () => this.share.tick())
+    this.every(SHARE_TICK_MS, () => this.scout.tick())
     const enabled = await this.share.enabled()
+    const scout = this.config.scout
+    this.ctx.logger.info(`bili: scouting is ${scout.wakes === 0 ? 'off' : `${scout.wakes} wake(s) a day in ${scout.start}–${scout.end} ${this.config.timeZone}, at least ${scout.minWatched} video(s) read and graded each`}`)
     this.ctx.logger.info(`bili: the daily share is ${enabled ? `on, once a day at a random time in ${this.config.share.start}–${this.config.share.end} ${this.config.timeZone}` : 'off'}`)
   }
 
@@ -405,7 +445,13 @@ export class BiliAccount extends Service {
    * @returns the outcome.
    */
   async coin(bvid: string, count?: number): Promise<WriteOutcome> {
-    return this.writes.coin(bvid, count)
+    return this.coined(await this.writes.coin(bvid, count))
+  }
+
+  /** Count a sent coin write for the running scouting wake. */
+  private coined(outcome: WriteOutcome): WriteOutcome {
+    if (outcome.outcome === 'sent') this.scout.noteCoin()
+    return outcome
   }
 
   /**
@@ -416,7 +462,7 @@ export class BiliAccount extends Service {
    * @returns the outcome.
    */
   async triple(bvid: string): Promise<WriteOutcome> {
-    return this.writes.triple(bvid)
+    return this.coined(await this.writes.triple(bvid))
   }
 
   /**
@@ -569,6 +615,40 @@ export class BiliAccount extends Service {
    */
   async me(): Promise<MeView> {
     return this.reads.me()
+  }
+
+  // ── Scouting pool (src/pool.ts) ────────────────────────────────────────
+
+  /**
+   * Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.
+   * @param input - bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.
+   * @returns `saved` with the pool's size, or why it was refused.
+   */
+  async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }> {
+    const result = await this.pool.addCandidate(input)
+    if ('saved' in result) this.scout.noteGraded(input.bvid)
+    return result
+  }
+
+  /**
+   * Take a candidate out of the pool.
+   * @param bvid - BV id.
+   * @param closed - `shared` when a share recommended it, `dropped` otherwise.
+   * @returns `saved`, or why it was refused.
+   */
+  async poolMark(bvid: string, closed: 'shared' | 'dropped'): Promise<{ saved: true } | { refused: string }> {
+    return this.pool.closeCandidate(bvid, closed)
+  }
+
+  /**
+   * Keep one note on the owner's taste, or replace one by its number.
+   * @param kind - `likes` or `dislikes`.
+   * @param text - the note.
+   * @param replace - number of the note to replace.
+   * @returns the note's number, or why it was refused.
+   */
+  async taste(kind: 'likes' | 'dislikes', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }> {
+    return this.pool.addTaste(kind, text, replace)
   }
 
   // ── Journal (src/journal.ts) ───────────────────────────────────────────

@@ -30,8 +30,8 @@ export interface DmOutcome {
   readonly detail: string
 }
 
-/** What a marked turn answers: the owner's messages, or the daily share. */
-export type TurnKind = 'reply' | 'share'
+/** What a marked turn is: the answer to the owner's messages, the daily share, or a scouting wake (its answer is kept). */
+export type TurnKind = 'reply' | 'share' | 'scout'
 
 /** What the channel needs of the account. */
 export interface DmChannelHost {
@@ -43,6 +43,12 @@ export interface DmChannelHost {
   shareCurrent(sessionId: string): boolean
   /** The daily share's turn is over: how it went, why, and what reached the owner. */
   shareSettled(sessionId: string, outcome: ShareOutcome, detail: string, text?: string): Promise<void>
+  /**
+   * A scouting wake's turn ended.
+   * @param sessionId - the account's Session.
+   * @param completed - whether the turn completed; a stopped or failed turn did not.
+   */
+  scoutEnded(sessionId: string, completed: boolean): Promise<void>
   /** Keep a delivery alive until the account's teardown drains it; its outcome stays the relay's. */
   hold<T>(work: Promise<T>): Promise<T>
   /** The WeChat notifier, read per use. */
@@ -87,6 +93,14 @@ export class DmChannel implements RelayChannel {
   }
 
   /**
+   * Mark a Session's next turn as a scouting wake, before its prompt; its answer stays in the Session.
+   * @param sessionId - the account's Session.
+   */
+  expectScout(sessionId: string): void {
+    this.owed.set(sessionId, 'scout')
+  }
+
+  /**
    * Forget a mark whose prompt failed.
    * @param sessionId - the account's Session.
    */
@@ -105,7 +119,12 @@ export class DmChannel implements RelayChannel {
     this.owed.delete(sessionId)
     this.ended.delete(sessionId)
     if (owed !== undefined && ended === 'answer') this.ended.set(sessionId, owed)
-    else if (owed === 'share') {
+    else if (owed === 'scout') {
+      this.host.logger.info(`bili: Session ${sessionId} ended a scouting turn (${ended}); nothing is sent`)
+      this.host.hold(this.host.scoutEnded(sessionId, ended !== 'stopped')).catch((error: unknown) => {
+        this.host.logger.warn(`bili: recording the scouting wake's end failed: ${errorText(error)}`)
+      })
+    } else if (owed === 'share') {
       // NO_REPLY or an empty answer: nothing worth sending today; a stop by the owner ends it too.
       const outcome: ShareOutcome = ended === 'stopped' ? 'failed' : 'silent'
       const detail = ended === 'stopped' ? 'the owner stopped the turn' : ended === 'silent' ? 'the account answered NO_REPLY' : 'the turn ended without an answer'
@@ -126,7 +145,15 @@ export class DmChannel implements RelayChannel {
     // Taken at once: the relay calls deliver in the same tick as onTurnEnd, before the next prompt can mark the Session.
     const owed = this.ended.get(answer.sessionId)
     this.ended.delete(answer.sessionId)
+    if (owed === 'scout') return this.host.hold(this.scout(answer))
     return this.host.hold(owed === 'share' ? this.share(answer) : this.send(answer, owed === 'reply'))
+  }
+
+  /** A scouting wake's answer goes nowhere: it stays in the Session. */
+  private async scout(answer: RelayAnswer): Promise<RelayDelivery> {
+    this.host.logger.info(`bili: Session ${answer.sessionId} ended a scouting turn (${endedText(answer)}); its answer stays in the Session`)
+    await this.host.scoutEnded(answer.sessionId, answer.outcome === 'completed')
+    return 'kept'
   }
 
   /**

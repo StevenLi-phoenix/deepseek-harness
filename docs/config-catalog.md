@@ -560,7 +560,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-bili`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/bili/src/index.ts:90`](../packages/fork/bili/src/index.ts)
+- `source`: [`packages/fork/bili/src/index.ts:96`](../packages/fork/bili/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -587,6 +587,8 @@ export interface Config {
   inboxPollMs: number
   /** The daily share: once a day the account messages the owner first, at a random time in the window. */
   share: ShareConfig
+  /** The scouting wakes: read-only turns that grade videos into the pool the daily share picks from. */
+  scout: ScoutConfig
 }
 
 /** How the account's Session is created. */
@@ -609,6 +611,18 @@ export interface ShareConfig {
   start: string
   /** End of that window, `HH:MM` in the same zone; later than `start` on the same day. */
   end: string
+}
+
+/** Configuration of the scouting wakes. */
+export interface ScoutConfig {
+  /** Wakes a day; 0 turns scouting off. */
+  wakes: number
+  /** Start of the window, `HH:MM` in the account's `timeZone`. */
+  start: string
+  /** End of the window, `HH:MM` (or `24:00`) in the same zone; later than `start`. */
+  end: string
+  /** Videos a wake must read through subtitles and grade before its turn counts as done. */
+  minWatched: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-bili -->
@@ -4780,12 +4794,54 @@ export type DocumentRenderer = 'libreoffice' | 'poppler'
 ```ts config-catalog
 /** Probe budgets for cached execution-environment snapshots. */
 export interface Config {
-  /** One-time shell executable probe budget in milliseconds. Defaults to 5000. */
-  probeTimeoutMs?: number
-  /** Maximum collected bytes per probe output stream. Defaults to 4096. */
-  probeMaxOutputBytes?: number
-  /** Delay before retrying a failed shell probe. Defaults to 30000. */
-  probeRetryIntervalMs?: number
+  /** Absolute path of the memory file; defaults to `<DSH_HOME>/owner-memory/memory.jsonl`. */
+  file?: string
+  /** Cap on the memory block, in bytes. */
+  maxBytes?: number
+  /**
+   * Hold a protected write (`instructions`, `preferences`, `identity`) until the owner approves it
+   * when the turn was not the owner's alone, refuse to forget a protected entry then, and show
+   * `identity` entries only as a count. Off keeps each entry's `source`, `session`, and `origin` and the notices, but no holds.
+   * `OWNER_MEMORY_HOLD=0` in the environment turns it off whatever the configuration says.
+   */
+  hold?: boolean
+  /** Tell the owner on WeChat about protected writes, one merged notice per turn. */
+  notify?: boolean
+  /** Notices the owner gets in a day; further writes are still recorded in the history. */
+  noticesPerDay?: number
+  /**
+   * Feedback mode, for the Bilibili persona presets (`up`, `bili`): no memory block and no tools; the Host puts the
+   * owner's keep/delete verdicts on that scope's replies in front of each root Session as examples of tone.
+   */
+  feedbackScope?: FeedbackScope
+}
+
+/** A persona whose replies are reviewed. */
+export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-memory -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
+<a id="deepseek-aidsh-owner-relay"></a>
+
+## `@deepseek-ai/dsh-owner-relay`
+
+- `source`: [`packages/fork/owner-relay/src/index.ts:28`](../packages/fork/owner-relay/src/index.ts)
+
+```ts config-catalog
+/** Host configuration of the dedicated job-lead route. */
+export interface Config {
+  /** Seed ID of a persistent root Session on the job-lead preset; omitted disables routing. */
+  jobLeadSessionId?: string
+  /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
+  jobLeadMaxForwardBytes?: number
+  /** After the job lead's new or changed owner items reach the main agent, later ones wait this long and go together. */
+  jobLeadOwnerCoalesceMs?: number
+  /** The job lead had no running turn this long: its changed report summary goes to the main agent. */
+  jobLeadQuietMs?: number
+  /** The longest a changed job-lead summary waits for the lead to go quiet before it goes anyway. */
+  jobLeadDigestMaxMs?: number
+
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-otel -->

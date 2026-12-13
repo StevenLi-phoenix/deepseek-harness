@@ -218,7 +218,7 @@ export function apply(ctx: Context): void {
     })
     read({
       name: 'bili_me',
-      description: 'Your own account: name, level and EXP toward the next level, coins, today\'s daily rewards (login, watch, share, coin EXP), follow counts, favorite folders (their ids for bili_favorite), and whether bili-svc is holding every action.',
+      description: 'Your own account: name, level and EXP toward the next level, coins, today\'s daily rewards (login, watch, share, and coin EXP out of the 50 a day), follow counts, favorite folders (their ids for bili_favorite), and whether bili-svc is holding every action.',
       label: 'account',
       parameters: {},
       title: () => 'Bilibili account',
@@ -263,7 +263,7 @@ export function apply(ctx: Context): void {
     write({
       name: 'bili_coin',
       description: [
-        'Give a video coins, without a like. Coins are scarce: about one a day comes from signing in, so give them only to a video you genuinely love.',
+        'Give a video coins, without a like. Coins come back at one a day from signing in, and each coin you give earns your account 10 EXP, up to 50 EXP (5 coins) a day: this is how the account levels up. bili_me shows the balance and today\'s coin EXP. Give them to videos you opened and found worth it.',
         'An original video takes up to 2 coins from you and any other (a repost) 1; count defaults to that most. One coin write per video ever.',
         'There is no daily limit; it is refused when your balance is below count. bili_me shows the balance.',
       ].join(' '),
@@ -275,7 +275,7 @@ export function apply(ctx: Context): void {
       name: 'bili_triple',
       description: [
         '一键三连: like, coin (2 for an original, 1 for a repost), and save to your default folder in one go. The strongest appreciation you can give, for a video you genuinely love.',
-        'Coins are scarce (about one a day from signing in). Parts you already did are reported, not redone; once per video ever.',
+        'Each coin earns your account 10 EXP, up to 50 EXP (5 coins) a day, and one coin a day comes back from signing in; bili_me shows the balance and today\'s coin EXP. Parts you already did are reported, not redone; once per video ever.',
         'It is refused when your balance cannot cover the coins, or when bili-svc\'s daily like or favorite limit is used up.',
       ].join(' '),
       parameters: { bvid },
@@ -314,6 +314,46 @@ export function apply(ctx: Context): void {
         return await account.journalWrite(args.text)
       },
       presentCall: () => ({ card: 'generic', title: 'Write in the Bilibili journal', kind: 'other' }),
+    }))
+    scoped.tools.register(defineTool({
+      name: 'bili_candidate',
+      description: 'Grade a video for the witch and keep it in your pool, which the daily share picks from. Only for a video whose subtitles you read with bili_video; grading it again replaces the grade. Grades: 5 she must see it, 4 she would enjoy it, 3 fine, 2 weak, 1 skip.',
+      parameters: {
+        bvid,
+        title: { type: 'string', required: true, description: 'The video\'s title.' },
+        why: { type: 'string', required: true, description: 'One line, at most 160 characters: why she would or would not enjoy it, going by her taste.' },
+        evidence: { type: 'string', required: true, description: 'At most 400 characters: what the subtitles showed that the grade rests on.' },
+        grade: { type: 'integer', required: true, enum: [1, 2, 3, 4, 5], description: '1 (skip) to 5 (she must see it).' },
+      },
+      output: { schema: JSON_SCHEMA, render: renderJson },
+      async execute(args): Promise<JsonValue> {
+        return await account.candidate({ bvid: args.bvid, title: args.title, why: args.why, evidence: args.evidence, grade: args.grade })
+      },
+      presentCall: args => ({ card: 'generic', title: `Grade ${args.bvid}`, kind: 'other' }),
+    }))
+    scoped.tools.register(defineTool({
+      name: 'bili_pool_mark',
+      description: 'Take a video out of your pool: shared once a daily share recommended it, dropped when you no longer think it worth her time.',
+      parameters: { bvid, as: { type: 'string', required: true, enum: ['shared', 'dropped'], description: 'shared or dropped.' } },
+      output: { schema: JSON_SCHEMA, render: renderJson },
+      async execute(args): Promise<JsonValue> {
+        return await account.poolMark(args.bvid, args.as)
+      },
+      presentCall: args => ({ card: 'generic', title: `Mark ${args.bvid} ${args.as}`, kind: 'other' }),
+    }))
+    scoped.tools.register(defineTool({
+      name: 'bili_taste',
+      description: 'Keep one note, at most 200 characters, on what the witch likes or dislikes, learned from what she says, above all her replies to your shares; give replace to rewrite a note by its number. Your scouting and shares read these notes.',
+      parameters: {
+        kind: { type: 'string', required: true, enum: ['likes', 'dislikes'], description: 'Whether she likes or dislikes it.' },
+        text: { type: 'string', required: true, description: 'The note, at most 200 characters.' },
+        replace: { type: 'integer', description: 'Number of the note to rewrite.' },
+      },
+      output: { schema: JSON_SCHEMA, render: renderJson },
+      async execute(args): Promise<JsonValue> {
+        return await account.taste(args.kind, args.text, args.replace)
+      },
+      presentCall: () => ({ card: 'generic', title: 'Note the witch\'s taste', kind: 'other' }),
     }))
     read({
       name: 'bili_journal_read',

@@ -170,6 +170,8 @@ export async function harness(options: HarnessOptions = {}) {
     ownerMid: 200000001,
     inboxPollMs: 86_400_000,
     session: { workspacePath: options.workspace ?? '/tmp/bili-test-workspace' },
+    // Scouting prompts the Session several times a day; specs of other prompts turn it off.
+    scout: { wakes: 0 },
     ...options.config,
   } as never)
   await ctx.plugin(BiliAccount, config)

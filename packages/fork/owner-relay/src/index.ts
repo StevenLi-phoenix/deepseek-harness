@@ -14,10 +14,12 @@ import { BackgroundWork, errorText } from '@deepseek-ai/dsh-service-kit'
 import type { SessionId, Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { JOB_LEAD, JobLeadRoute } from './job-lead.ts'
-import { JobLeadReports } from './job-lead-reports.ts'
+import { JobLeadReports, type JobLeadReport, type JobLeadReportResult } from './job-lead-reports.ts'
+import { jobLeadReportFile } from './job-lead-report-state.ts'
 import { contentText, decideRelay, relayFallbackNote, type RelayAnswer, type RelayDecision } from './rules.ts'
 
 export type * from './rules.ts'
+export type { JobLeadReport, JobLeadReportResult } from './job-lead-reports.ts'
 
 const DEFAULT_FORWARD_BYTES = 8 * 1024
 const MINUTE = 60_000
@@ -28,11 +30,11 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
-  /** After the job lead's `OWNER:` items reach the main agent, later ones wait this long and go together. */
+  /** After the job lead's new or changed owner items reach the main agent, later ones wait this long and go together. */
   jobLeadOwnerCoalesceMs?: number
-  /** The job lead had no running turn this long: the newest of its held answers goes to the main agent as one digest. */
+  /** The job lead had no running turn this long: its changed report summary goes to the main agent. */
   jobLeadQuietMs?: number
-  /** The longest a held job-lead answer waits for the lead to go quiet before the digest goes anyway. */
+  /** The longest a changed job-lead summary waits for the lead to go quiet before it goes anyway. */
   jobLeadDigestMaxMs?: number
 }
 
@@ -103,16 +105,16 @@ export class OwnerRelay extends Service {
   static Config: z<Config> = z.object({
     jobLeadSessionId: z.string(),
     jobLeadMaxForwardBytes: z.natural().min(32).description('UTF-8 byte limit for forwarded job-lead text, including its truncation marker. Defaults to 8192.'),
-    jobLeadOwnerCoalesceMs: z.natural().min(1000).description('After the job lead\'s OWNER: lines reach the main agent, later ones wait this long and go together. Defaults to 300000 (5 minutes).'),
-    jobLeadQuietMs: z.natural().min(1000).description('The job lead had no running turn this long: the newest of its other answers goes to the main agent as one digest. Defaults to 900000 (15 minutes).'),
-    jobLeadDigestMaxMs: z.natural().min(1000).description('The longest a held job-lead answer waits for the lead to go quiet. Defaults to 14400000 (4 hours).'),
+    jobLeadOwnerCoalesceMs: z.natural().min(1000).description('After the job lead\'s new or changed owner items reach the main agent, later ones wait this long and go together. Defaults to 300000 (5 minutes).'),
+    jobLeadQuietMs: z.natural().min(1000).description('The job lead had no running turn this long: its changed report summary goes to the main agent. Defaults to 900000 (15 minutes).'),
+    jobLeadDigestMaxMs: z.natural().min(1000).description('The longest a changed job-lead summary waits for the lead to go quiet. Defaults to 14400000 (4 hours).'),
   })
 
   /** The sole target of the job-lead route, updated when a replacement is committed. */
   get jobLeadSessionId(): SessionId | undefined { return this.jobLead.sessionId }
 
   private readonly jobLead: JobLeadRoute
-  private readonly jobLeadReports: JobLeadReports
+  private readonly jobLeadReports: JobLeadReports | undefined
   private readonly maxForwardBytes: number
   private readonly channels = new Map<string, RelayChannel>()
   /** Claiming channel per Session. */
@@ -131,7 +133,7 @@ export class OwnerRelay extends Service {
     this.maxForwardBytes = config.jobLeadMaxForwardBytes ?? DEFAULT_FORWARD_BYTES
     const track = (work: Promise<void>): void => { this.background.track(work) }
     this.jobLead = new JobLeadRoute(ctx, config.jobLeadSessionId, this.maxForwardBytes, track)
-    this.jobLeadReports = new JobLeadReports({
+    this.jobLeadReports = this.jobLead.enabled ? new JobLeadReports({
       timing: {
         ownerCoalesceMs: config.jobLeadOwnerCoalesceMs ?? 5 * MINUTE,
         quietMs: config.jobLeadQuietMs ?? 15 * MINUTE,
@@ -141,22 +143,23 @@ export class OwnerRelay extends Service {
       tell: text => this.jobLead.tellMainAgent(text),
       sessionId: () => this.jobLead.sessionId,
       track,
+      file: jobLeadReportFile(),
       log: ctx.logger,
-    })
-    if (this.jobLead.enabled) {
+    }) : undefined
+    const reports = this.jobLeadReports
+    if (reports !== undefined) {
       ctx.effect(() => {
+        // The lead reports through job_report (reportJobLead); its final answers stay in its Session.
         const unregister = this.registerChannel({
           name: JOB_LEAD,
-          deliver: ({ text }) => {
-            this.jobLeadReports.take(text)
-            return Promise.resolve('kept')
-          },
-          onTurnStart: () => { this.jobLeadReports.turnStarted() },
-          onTurnEnd: () => { this.jobLeadReports.turnEnded() },
+          deliver: () => Promise.resolve('kept'),
+          onTurnStart: () => { reports.turnStarted() },
+          onTurnEnd: () => { reports.turnEnded() },
         })
+        reports.start()
         return () => {
           unregister()
-          this.jobLeadReports.dispose()
+          reports.dispose()
         }
       }, 'ownerRelay.jobLead()')
     }
@@ -217,6 +220,22 @@ export class OwnerRelay extends Service {
   }
 
   /**
+   * Replace the job lead's current report. Owner items whose key is new, or whose text differs from what the main
+   * agent was last told under that key, reach the main agent at once or at the end of the open coalescing window;
+   * unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved
+   * before this resolves, so a restart loses nothing.
+   * @param sessionId - the calling Session; only the job-lead route's current target may report.
+   * @param report - the complete current summary and owner items; keys are unique within `ownerItems`.
+   * @returns which owner items are new, changed, unchanged, or resolved, and whether the summary changed.
+   * @throws when the route is not configured, the caller is not its target, or the report could not be saved.
+   */
+  async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult> {
+    if (this.jobLeadReports === undefined) throw new Error('No job-lead route is configured, so there is no one to report to.')
+    if (sessionId !== this.jobLeadSessionId) throw new Error('Only the current job-lead Session reports to the main agent.')
+    return await this.jobLeadReports.report(report)
+  }
+
+  /**
    * The channel that relays a Session's turns.
    * @param sessionId - Session to check.
    * @returns the channel name, or undefined when no channel claimed the Session.
@@ -253,7 +272,7 @@ export class OwnerRelay extends Service {
     const reason = event.data.reason
     if (owner === JOB_LEAD && reason.kind === 'error'
       && (reason.error.code === CONTEXT_WINDOW_EXCEEDED_CODE || reason.error.code === 'context overflow')) {
-      this.jobLeadReports.turnEnded()
+      this.jobLeadReports?.turnEnded()
       this.jobLead.recover(session, reason.error.code)
       return
     }

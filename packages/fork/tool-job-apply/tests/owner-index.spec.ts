@@ -146,7 +146,7 @@ describe('job issues keep the index current', () => {
     })
     const issues = new IssueItems(run, index as never)
     const created = await issues.create('job-1', 'owner', 'https://jobs.example/role', 'Take the assessment', 'Details', {
-      action: 'Take the assessment', deadline: '2026-12-20 ET', expectedMinutes: 30, entryUrl: 'https://jobs.example/test', sourceMailUrl: 'none',
+      action: 'Take the assessment', deadline: '2026-12-20 ET', expectedMinutes: 30, entryUrl: 'https://jobs.example/test', sourceMailUrl: 'none', ownerReason: 'assessment_or_video',
     }, signal)
     expect(created).toContain('added note')
     expect(index.add).toHaveBeenCalledWith({ number: 42, task: 'Take the assessment', deadline: '2026-12-20 ET', minutes: 30, entryUrl: 'https://jobs.example/test', sourceMailUrl: undefined }, signal)

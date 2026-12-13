@@ -96,6 +96,17 @@ export class OwnerInbox {
    */
   holdReason(now: number, domain: Domain<typeof biliDomain>): string | undefined {
     if (this.host.ownerAsleep()) return 'the owner is asleep'
+    return this.busyReason(now, domain)
+  }
+
+  /**
+   * Why the Session should stay free for the owner right now: the owner is messaging the account, or
+   * their messages wait for an answer. Scouting waits for these, not for the owner's sleep.
+   * @param now - Unix epoch milliseconds.
+   * @param domain - the account's storage.
+   * @returns the reason, or undefined.
+   */
+  busyReason(now: number, domain: Domain<typeof biliDomain>): string | undefined {
     if (this.conversationUntil > now) return 'the owner is messaging the account'
     if (domain.table('pending').size > 0) return 'the owner\'s messages are waiting for an answer'
     return undefined
