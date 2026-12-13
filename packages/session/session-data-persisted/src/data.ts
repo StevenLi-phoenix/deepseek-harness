@@ -8,7 +8,7 @@
 
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
-import { buildForkCreation, ReadonlyArraySessionData, SESSION_DATA_SERVICE_UNAVAILABLE } from '@deepseek-ai/dsh-session-data'
+import { buildForkCreation, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { ColdPayloadRequest, ColdPayloadResult, SessionData, SessionDataService, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
 import { ColdPayloadStore } from './cold.ts'
@@ -50,6 +50,7 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
     } = {},
   ) {
     super(log, service)
+    this.ctx = service.ctx
     this.handle = options.handle
     this.storedCount = options.storedCount ?? 0
     if (options.persistedEventCount !== undefined) this.persistedEventCount = options.persistedEventCount
