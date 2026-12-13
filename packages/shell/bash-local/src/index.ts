@@ -13,7 +13,7 @@ import type { Volatile } from '@deepseek-ai/cordis'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { ShellExecutor } from '@deepseek-ai/dsh-shell'
-import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput } from '@deepseek-ai/dsh-shell'
+import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult, CollectedOutput, ShellProgram } from '@deepseek-ai/dsh-shell'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import { MAX_OOM_SCORE_ADJ, oomScoreArgv } from './oom-score.ts'
@@ -114,6 +114,11 @@ export class LocalBashExecutor extends ShellExecutor {
     super(ctx)
   }
 
+  /** Commands run through the declared PATH-resolved `bash` executable. */
+  override get program(): ShellProgram {
+    return { dialect: 'bash', executable: 'bash' }
+  }
+
   /**
    * Resolve a request into a fully-specified spec: fill `workdir` from
    * `config.cwd` (else `process.cwd()`), and `timeoutMs` from
@@ -198,7 +203,7 @@ export class LocalBashExecutor extends ShellExecutor {
    * @returns the argv a subclass spawns or confines.
    */
   protected commandArgv(command: string): readonly string[] {
-    return oomScoreArgv(['bash', '-c', command], this.config.oomScoreAdj.get())
+    return oomScoreArgv([this.program.executable, '-c', command], this.config.oomScoreAdj.get())
   }
 
   /**

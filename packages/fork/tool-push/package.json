@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-push",
   "description": "Model-facing owner_push: an urgent message to the owner's phone, or a line in the daily email digest, through the API platform's message bus",
-  "version": "0.2.3-alpha.4",
+  "version": "0.3.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },
