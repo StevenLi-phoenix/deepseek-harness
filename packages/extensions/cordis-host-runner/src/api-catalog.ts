@@ -1874,94 +1874,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'execHostOption',
-    summary: 'Serves the New Session execution-host option.',
-    description: 'Serves the New Session execution-host option. The execution hosts and the Session\'s selection come from `ctx.toolExecHosts`, whose `set()` validates the host and its directory and appends the Session\'s `workspace-root/change`; the directory menu reads the host through ExecHostFiles.',
-    methods: [
-      {
-        signature: '@Remote // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>',
-        description: 'Read what the option shows for one Session: the execution hosts its tool calls can run on and its current selection. A Host without the tool-exec-host service answers no execution hosts, which leaves the option hidden.',
-        parameters: [{ name: 'session', description: 'Session whose tool execution the option describes.' }, { name: 'signal', description: 'request cancellation.' }],
-        returns: 'the execution hosts and the selection.',
-      },
-      {
-        signature: '@Remote async listDirectories(handle: string, path: string | undefined, signal: AbortSignal): Promise<ExecHostOptionListing>',
-        description: 'List one directory of an execution host, as the browser dialog lists it. Omitting `path` lists the execution host\'s home directory.',
-        parameters: [{ name: 'handle', description: 'execution host handle from {@link ExecHostOptionState.hosts}.' }, { name: 'path', description: 'absolute directory to list, or undefined for the execution host\'s home directory.' }, { name: 'signal', description: 'aborts the read.' }],
-        returns: 'the canonical directory, the execution host\'s home anchor, its breadcrumb ancestry, and its direct subdirectories in name order.',
-        throws: ['RemoteError `execHostOption/unknown-host` when no execution host has the handle, `execHostOption/not-a-directory` when the path is missing or is not a directory, or `execHostOption/unavailable` when the execution host cannot be reached or the Host runs no execution-host registry.'],
-      },
-      {
-        signature: '@Remote async setSelection(session: Session, handle: string, cwd: string, signal: AbortSignal): Promise<ExecHostOptionSelection>',
-        description: 'Record the execution host and directory one Session\'s following tool calls run on. The Session\'s local directory does not move: relative tool paths resolve against `cwd` on that host instead.',
-        parameters: [{ name: 'session', description: 'Session whose tool calls move.' }, { name: 'handle', description: 'execution host handle from {@link ExecHostOptionState.hosts}.' }, { name: 'cwd', description: 'absolute directory on that execution host.' }, { name: 'signal', description: 'request cancellation.' }],
-        returns: 'the committed selection, with the canonical directory the execution host reported.',
-        throws: ['RemoteError `execHostOption/unknown-host` when no execution host has the handle, `execHostOption/refused` when the Host refuses the selection, such as for a Session that has used the worktree plugin, or `execHostOption/unavailable` when the execution host could not check the directory or the Host runs no tool-exec-host service.'],
-      },
-      {
-        signature: '@Remote async clearSelection(session: Session, signal: AbortSignal): Promise<void>',
-        description: 'Record that one Session\'s following tool calls run on the local machine, which keeps the Session\'s local directory. A Session already on the local machine records nothing.',
-        parameters: [{ name: 'session', description: 'Session whose tool calls return to the local machine.' }, { name: 'signal', description: 'request cancellation.' }],
-        throws: ['RemoteError `execHostOption/refused` when the Host refuses the change, such as for a Session that has used the worktree plugin, or `execHostOption/unavailable` when the Host runs no tool-exec-host service.'],
-      },
-    ],
-  },
-  {
-    key: 'execHosts',
-    summary: 'Owner of execution host registrations and of each execution host\'s daemon connections: one for runs, and one for copies that need the daemon.',
-    description: 'Owner of execution host registrations and of each execution host\'s daemon connections: one for runs, and one for copies that need the daemon. A connection opens on the first call and reopens on the next call after it closes; runs in flight when it closes fail and are never replayed. Providers contribute metadata and transports; the registry uses one common execution protocol for all of them.',
-    methods: [
-      {
-        signature: 'readonly limits: ExecHostLimits',
-        description: 'Bounds of every connection, for sizing arguments, results and origin values; functions read them as `env.limits`.',
-        parameters: [],
-      },
-      {
-        signature: 'handle(value: string): ExecHostHandle',
-        description: 'Admit a provider identifier without interpreting its format.',
-        parameters: [{ name: 'value', description: 'non-empty stable identifier chosen by the provider.' }],
-        returns: 'the branded registry key.',
-      },
-      {
-        signature: 'register(info: ExecHostInfo, transport: ExecHostTransport): () => void',
-        description: 'Contribute an execution host and its connection capability. Emits `exec-hosts/change` once registered.',
-        parameters: [{ name: 'info', description: 'provider-owned handle and user-facing display name.' }, { name: 'transport', description: 'opens channels to this execution host\'s execution process.' }],
-        returns: 'a disposer that removes this registration, closes its connection and emits `exec-hosts/change`; later calls do nothing.',
-      },
-      {
-        signature: 'list(): readonly ExecHostInfo[]',
-        description: 'Snapshot the public metadata of current provider contributions.',
-        parameters: [],
-        returns: 'metadata without connection settings or execution objects.',
-      },
-      {
-        signature: 'get(handle: ExecHostHandle): ExecHostInfo',
-        description: 'Read the current registration\'s public metadata.',
-        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }],
-        returns: 'its handle and display name; throws when the execution host is unavailable.',
-      },
-      {
-        signature: 'async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>',
-        description: 'Copy one regular file without an execution run. The provider\'s native operation, if available, takes precedence over the execution host\'s reusable copy connection. A failed or cancelled copy is never retried and its destination must not be used. This is for trusted host callers; it does not apply a run\'s sandbox policy.',
-        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'request', description: 'absolute paths; the destination must be absent in a caller-owned directory.' }, { name: 'options', description: 'cancellation, optional transport trust confirmation, bandwidth limit, compression and progress.' }],
-        returns: 'the file\'s absolute path on the execution host, once the copy succeeds.',
-      },
-      {
-        signature: 'async capabilities(handle: ExecHostHandle, options: { readonly signal: AbortSignal }): Promise<ExecHostCapabilities>',
-        description: 'Read what one execution host\'s daemon reports about itself: its platform, its working directory, its canonical home directory, and its sandbox capability. Opens or reuses the execution host\'s connection, so the facts are those of the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.',
-        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'options', description: 'cancellation while the connection opens.' }],
-        returns: 'the daemon\'s platform, working directory, canonical home directory, and sandbox capability.',
-        throws: ['{ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_DISPOSED` after disposal, and a transport\'s own `HarnessError`.'],
-      },
-      {
-        signature: 'define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>( fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>, ): ExecHostRunner<A, T>',
-        description: 'Define `fn` for execution processes; each run names its execution host. Only its source text and the names of its origin handlers are sent, so `fn` must be a self-contained function or arrow expression without host closures. The type of `fn`\'s first parameter determines the arguments of each call. Arguments, results and origin values are copied by structured clone; values it cannot copy, such as functions, fail their run. The own property names of `options.handlers`, read here once, are the `env.origin` methods; names added to the object later are neither exposed nor served, while an origin call looks its handler up on the object when it arrives. The handlers\' types determine `env.origin` parameter types and awaited result types. Handlers serve every call and receive only parameters from the function, so host state that belongs to one call, such as a tool call\'s background job, needs a definition made for that call. Defining neither contacts an execution host nor requires a registration.',
-        parameters: [{ name: 'fn', description: 'daemon-side code receiving each call\'s arguments and the daemon context.' }, { name: 'options', description: 'result validation and host handlers.' }],
-        returns: 'a function that runs `fn` at most once per call.',
-      },
-    ],
-  },
-  {
     key: 'eventBus',
     summary: 'Durable event bus.',
     description: 'Durable event bus. Sensors publish; subscriptions from the configuration or created at run time decide which events reach which actuator; the bus owns dedupe, loop suppression, coalescing, and rate limits so actuators never see raw sensor traffic.',
@@ -2076,6 +1988,94 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Every subscription, configuration first and then run-time ones by creation time, with live status.',
         parameters: [],
         returns: 'snapshot; before the storage domain opens, only configuration rows with empty status.',
+      },
+    ],
+  },
+  {
+    key: 'execHostOption',
+    summary: 'Serves the New Session execution-host option.',
+    description: 'Serves the New Session execution-host option. The execution hosts and the Session\'s selection come from `ctx.toolExecHosts`, whose `set()` validates the host and its directory and appends the Session\'s `workspace-root/change`; the directory menu reads the host through ExecHostFiles.',
+    methods: [
+      {
+        signature: '@Remote // oxlint-disable-next-line typescript/require-await -- async keeps a refused or cancelled request a rejection, as Remote callers expect async state(session: Session, signal: AbortSignal): Promise<ExecHostOptionState>',
+        description: 'Read what the option shows for one Session: the execution hosts its tool calls can run on and its current selection. A Host without the tool-exec-host service answers no execution hosts, which leaves the option hidden.',
+        parameters: [{ name: 'session', description: 'Session whose tool execution the option describes.' }, { name: 'signal', description: 'request cancellation.' }],
+        returns: 'the execution hosts and the selection.',
+      },
+      {
+        signature: '@Remote async listDirectories(handle: string, path: string | undefined, signal: AbortSignal): Promise<ExecHostOptionListing>',
+        description: 'List one directory of an execution host, as the browser dialog lists it. Omitting `path` lists the execution host\'s home directory.',
+        parameters: [{ name: 'handle', description: 'execution host handle from {@link ExecHostOptionState.hosts}.' }, { name: 'path', description: 'absolute directory to list, or undefined for the execution host\'s home directory.' }, { name: 'signal', description: 'aborts the read.' }],
+        returns: 'the canonical directory, the execution host\'s home anchor, its breadcrumb ancestry, and its direct subdirectories in name order.',
+        throws: ['RemoteError `execHostOption/unknown-host` when no execution host has the handle, `execHostOption/not-a-directory` when the path is missing or is not a directory, or `execHostOption/unavailable` when the execution host cannot be reached or the Host runs no execution-host registry.'],
+      },
+      {
+        signature: '@Remote async setSelection(session: Session, handle: string, cwd: string, signal: AbortSignal): Promise<ExecHostOptionSelection>',
+        description: 'Record the execution host and directory one Session\'s following tool calls run on. The Session\'s local directory does not move: relative tool paths resolve against `cwd` on that host instead.',
+        parameters: [{ name: 'session', description: 'Session whose tool calls move.' }, { name: 'handle', description: 'execution host handle from {@link ExecHostOptionState.hosts}.' }, { name: 'cwd', description: 'absolute directory on that execution host.' }, { name: 'signal', description: 'request cancellation.' }],
+        returns: 'the committed selection, with the canonical directory the execution host reported.',
+        throws: ['RemoteError `execHostOption/unknown-host` when no execution host has the handle, `execHostOption/refused` when the Host refuses the selection, such as for a Session that has used the worktree plugin, or `execHostOption/unavailable` when the execution host could not check the directory or the Host runs no tool-exec-host service.'],
+      },
+      {
+        signature: '@Remote async clearSelection(session: Session, signal: AbortSignal): Promise<void>',
+        description: 'Record that one Session\'s following tool calls run on the local machine, which keeps the Session\'s local directory. A Session already on the local machine records nothing.',
+        parameters: [{ name: 'session', description: 'Session whose tool calls return to the local machine.' }, { name: 'signal', description: 'request cancellation.' }],
+        throws: ['RemoteError `execHostOption/refused` when the Host refuses the change, such as for a Session that has used the worktree plugin, or `execHostOption/unavailable` when the Host runs no tool-exec-host service.'],
+      },
+    ],
+  },
+  {
+    key: 'execHosts',
+    summary: 'Owner of execution host registrations and of each execution host\'s daemon connections: one for runs, and one for copies that need the daemon.',
+    description: 'Owner of execution host registrations and of each execution host\'s daemon connections: one for runs, and one for copies that need the daemon. A connection opens on the first call and reopens on the next call after it closes; runs in flight when it closes fail and are never replayed. Providers contribute metadata and transports; the registry uses one common execution protocol for all of them.',
+    methods: [
+      {
+        signature: 'readonly limits: ExecHostLimits',
+        description: 'Bounds of every connection, for sizing arguments, results and origin values; functions read them as `env.limits`.',
+        parameters: [],
+      },
+      {
+        signature: 'handle(value: string): ExecHostHandle',
+        description: 'Admit a provider identifier without interpreting its format.',
+        parameters: [{ name: 'value', description: 'non-empty stable identifier chosen by the provider.' }],
+        returns: 'the branded registry key.',
+      },
+      {
+        signature: 'register(info: ExecHostInfo, transport: ExecHostTransport): () => void',
+        description: 'Contribute an execution host and its connection capability. Emits `exec-hosts/change` once registered.',
+        parameters: [{ name: 'info', description: 'provider-owned handle and user-facing display name.' }, { name: 'transport', description: 'opens channels to this execution host\'s execution process.' }],
+        returns: 'a disposer that removes this registration, closes its connection and emits `exec-hosts/change`; later calls do nothing.',
+      },
+      {
+        signature: 'list(): readonly ExecHostInfo[]',
+        description: 'Snapshot the public metadata of current provider contributions.',
+        parameters: [],
+        returns: 'metadata without connection settings or execution objects.',
+      },
+      {
+        signature: 'get(handle: ExecHostHandle): ExecHostInfo',
+        description: 'Read the current registration\'s public metadata.',
+        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }],
+        returns: 'its handle and display name; throws when the execution host is unavailable.',
+      },
+      {
+        signature: 'async copy(handle: ExecHostHandle, request: ExecHostCopyRequest, options: ExecHostCopyOptions): Promise<ExecHostCopyResult>',
+        description: 'Copy one regular file without an execution run. The provider\'s native operation, if available, takes precedence over the execution host\'s reusable copy connection. A failed or cancelled copy is never retried and its destination must not be used. This is for trusted host callers; it does not apply a run\'s sandbox policy.',
+        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'request', description: 'absolute paths; the destination must be absent in a caller-owned directory.' }, { name: 'options', description: 'cancellation, optional transport trust confirmation, bandwidth limit, compression and progress.' }],
+        returns: 'the file\'s absolute path on the execution host, once the copy succeeds.',
+      },
+      {
+        signature: 'async capabilities(handle: ExecHostHandle, options: { readonly signal: AbortSignal }): Promise<ExecHostCapabilities>',
+        description: 'Read what one execution host\'s daemon reports about itself: its platform, its working directory, its canonical home directory, and its sandbox capability. Opens or reuses the execution host\'s connection, so the facts are those of the daemon serving this registration; a daemon that goes idle and restarts reports the facts of its replacement.',
+        parameters: [{ name: 'handle', description: 'provider-owned execution host identifier.' }, { name: 'options', description: 'cancellation while the connection opens.' }],
+        returns: 'the daemon\'s platform, working directory, canonical home directory, and sandbox capability.',
+        throws: ['{ExecHostError} `EXEC_HOST_UNREACHABLE` when the daemon cannot be reached, `EXEC_HOST_DISPOSED` after disposal, and a transport\'s own `HarnessError`.'],
+      },
+      {
+        signature: 'define<A extends ExecHostValue, T, H extends ExecHostHandlers = Record<never, never>>( fn: ExecHostFunction<A, NoInfer<H>>, options: ExecHostDefineOptions<T, H>, ): ExecHostRunner<A, T>',
+        description: 'Define `fn` for execution processes; each run names its execution host. Only its source text and the names of its origin handlers are sent, so `fn` must be a self-contained function or arrow expression without host closures. The type of `fn`\'s first parameter determines the arguments of each call. Arguments, results and origin values are copied by structured clone; values it cannot copy, such as functions, fail their run. The own property names of `options.handlers`, read here once, are the `env.origin` methods; names added to the object later are neither exposed nor served, while an origin call looks its handler up on the object when it arrives. The handlers\' types determine `env.origin` parameter types and awaited result types. Handlers serve every call and receive only parameters from the function, so host state that belongs to one call, such as a tool call\'s background job, needs a definition made for that call. Defining neither contacts an execution host nor requires a registration.',
+        parameters: [{ name: 'fn', description: 'daemon-side code receiving each call\'s arguments and the daemon context.' }, { name: 'options', description: 'result validation and host handlers.' }],
+        returns: 'a function that runs `fn` at most once per call.',
       },
     ],
   },
@@ -5066,6 +5066,45 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'restartDrain',
+    summary: 'The restart drain service.',
+    description: 'The restart drain service. One drain runs at a time; a `begin` for another run ends the previous one first.',
+    methods: [
+      {
+        signature: '@Remote(\'begin\') async begin(request: RestartDrainRunRequest): Promise<RestartDrainStatus>',
+        description: 'Begin a drain for a deploy run: from now on every turn holds before its next model request. A repeated call for the same run returns its status; a call for another run ends that run\'s drain first, as `release` would.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the drain\'s status.',
+      },
+      {
+        signature: '@Remote(\'status\') status(request: RestartDrainRunRequest): RestartDrainStatus',
+        description: 'Read the drain of a run and where every running Session stands.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the status.',
+        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
+      },
+      {
+        signature: '@Remote(\'commit\') async commit(request: RestartDrainRunRequest): Promise<RestartDrainCommitResult>',
+        description: 'Record every parked Session and end its turn at the step boundary; from now on a turn that reaches a boundary is recorded and ended there too. Waits up to `settleMs` for the turns this sets moving (a parent whose subagent call returns) to reach a boundary.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the recorded Sessions and the ones still busy.',
+        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
+      },
+      {
+        signature: '@Remote(\'release\') async release(request: RestartDrainRunRequest): Promise<RestartDrainReleaseResult>',
+        description: 'End a run\'s drain before a restart: held turns go on, and the Sessions a commit ended are continued now.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'whether the run had a drain, and how many recorded Sessions are being continued.',
+      },
+      {
+        signature: '@Remote(\'outcome\') async outcome(request: RestartDrainRunRequest): Promise<RestartDrainOutcome>',
+        description: 'Read the recorded Sessions of a run and what became of them; after a restart the start continues them.',
+        parameters: [{ name: 'request', description: 'the deploy run.' }],
+        returns: 'the run\'s records.',
+      },
+    ],
+  },
+  {
     key: 'sandbox',
     summary: 'Abstract process-sandbox service.',
     description: 'Abstract process-sandbox service. confine must return enforcing argv or fail closed at wrap or runner-execution time; silent unconfined passthrough is forbidden. Functional probes arbitrate multi-runner chains and may be skipped for a sole candidate, whose own refusal remains the fail-closed end.',
@@ -5512,11 +5551,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the number of checkpoints moved by this sweep.',
       },
       {
-        signature: 'cachedSnapshot( meta: SessionHeader, keys?: ProjectionKeySelection, ): ProjectionSnapshot | undefined',
-        description: 'The zero-I/O listing read: whole values viewed straight from the stored rows (version-matching keys only) of the record bound to the caller\'s lifecycle. The header is the only identity witness a listing holds, so this face matches the lifecycle identity (`formatVersion`, `createdAt`, `cwd`, `isSeeded`) and not the inherited cut: within one format generation the cut is fixed at fork time, so it distinguishes no lifecycle the other fields do not, and a viewed value never seeds a fold. The view is as stale as the last durable checkpoint but never wrong and never from an unrelated log. Its `asOfSeq` is the lowest watermark among the served rows: the stored record\'s own position, which the header cannot relate to the log the caller later opens. The Session list therefore labels the block as cached, and the client lets every value the connected Session produces supersede it whatever this number says.',
-        parameters: [{ name: 'meta', description: 'the listed session\'s header (identity witness; no log read).' }, { name: 'keys', description: 'optional projection keys required by the caller\'s audience.' }],
-        returns: 'the viewed block, or `undefined` when no usable row exists for this lifecycle at the current Session format.',
-
+        signature: 'checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined',
+        description: 'The stored rows that may seed the fold of `data`: the record of its session id, accepted only when its bound identity carries the data\'s lifecycle at the current Session format and its exact inherited cut (recordFor). Synchronous from the domain\'s in-memory state.',
+        parameters: [{ name: 'data', description: 'the opened data whose header and inherited cut witness the identity.' }],
+        returns: 'the record\'s rows, or `undefined` when no record exists or its identity differs.',
       },
       {
         signature: 'checkpointRowsForHeader(header: SessionHeader, options?: CachedSnapshotOptions): CheckpointRows | undefined',
@@ -9144,6 +9182,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
   },
   {
+    name: 'CachedSnapshotOptions',
+    declaration: 'export interface CachedSnapshotOptions {\n    readonly acceptLowerFormatVersion?: boolean;\n}',
+  },
+  {
     name: 'CallId',
     declaration: 'export type CallId = Branded<\'VoiceCallId\'>;',
   },
@@ -9186,7 +9228,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CcView',
     declaration: 'export interface CcView {\n    readonly enabled: boolean;\n    readonly login: CcLogin;\n    readonly sessions: readonly CcSession[];\n    readonly maxSessions: number;\n    readonly started: readonly string[];\n}',
-
   },
   {
     name: 'ChangeRequestActivity',
@@ -9283,6 +9324,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ChangeResult',
     declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
+  },
+  {
+    name: 'ChannelError',
+    declaration: 'export interface ChannelError {\n    readonly at: number;\n    readonly where: \'poll\' | \'send\';\n    readonly text: string;\n}',
+  },
+  {
+    name: 'ChannelLink',
+    declaration: 'export type ChannelLink = \'idle\' | \'starting\' | \'connected\' | \'retrying\' | \'stale\';',
+  },
+  {
+    name: 'ChannelStatus',
+    declaration: 'export interface ChannelStatus {\n    readonly channel: ChannelView;\n    readonly window: WindowView;\n    readonly outbox: OutboxView;\n    readonly delivery: DeliveryView;\n}',
+  },
+  {
+    name: 'ChannelView',
+    declaration: 'export interface ChannelView {\n    readonly link: ChannelLink;\n    readonly lastPollAt: number | null;\n    readonly failures: number;\n    readonly lastError: ChannelError | null;\n    readonly lastInboundAt: number | null;\n    readonly lastOutboundAt: number | null;\n    readonly lastOutboundKind: OutboundKind | null;\n}',
   },
   {
     name: 'ChatHistoryExport',
@@ -10143,6 +10200,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DomainTableSpec',
     declaration: 'export interface DomainTableSpec<K extends string = string, V = unknown> {\n    readonly valueSchema: ZodType<V>;\n    readonly __key?: K;\n}',
+  },
+  {
+    name: 'DraftOutcome',
+    declaration: 'export interface DraftOutcome {\n    readonly draftId: string;\n    readonly threadId: string | null;\n    readonly recipients: readonly string[];\n    readonly subject: string;\n}',
   },
   {
     name: 'DraftProblem',
@@ -11689,6 +11750,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
   },
   {
+    name: 'LedgerRow',
+    declaration: 'export interface LedgerRow {\n    readonly ts: number | null;\n    readonly kind: string;\n    readonly target: string;\n    readonly state: string;\n    readonly reason: string;\n    readonly caller: string;\n    readonly draft: string;\n    readonly verdict: string;\n}',
+  },
+  {
+    name: 'LedgerView',
+    declaration: 'export interface LedgerView {\n    readonly rows: readonly LedgerRow[];\n    readonly summary: Readonly<Record<string, string | number>>;\n}',
+  },
+  {
     name: 'ListBundlesOptions',
     declaration: 'export interface ListBundlesOptions {\n    readonly names?: readonly string[];\n}',
   },
@@ -11801,12 +11870,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type LogExporterOptions = Omit<OTLPExporterNodeConfigBase, \'selfObsMeterProvider\'> & {\n    url: string;\n};',
   },
   {
+    name: 'LoginState',
+    declaration: 'export type LoginState = typeof LOGIN_STATES[number];',
+  },
+  {
+    name: 'LoginView',
+    declaration: 'export interface LoginView {\n    readonly account: string;\n    readonly state: LoginState;\n    readonly qr: readonly string[] | null;\n    readonly expiresAt: number;\n    readonly message: string | null;\n}',
+  },
+  {
     name: 'LogoutFailure',
     declaration: 'export interface LogoutFailure {\n    readonly deviceId: DeviceId;\n    readonly issuer: string;\n    readonly code: \'DEVICE_HUB_OWNERSHIP_FAILED\' | \'DEVICE_HUB_REVOKE_FAILED\';\n}',
   },
   {
     name: 'LogoutMode',
     declaration: 'export type LogoutMode = \'none\' | \'revoke\';',
+  },
+  {
+    name: 'LookupAnswer',
+    declaration: 'export type LookupAnswer = {\n    readonly found: true;\n    readonly from: \'groups\' | \'hotwatch\';\n    readonly term: string;\n    readonly meaning: string;\n    readonly example?: string;\n    readonly related?: string[];\n    readonly source?: string;\n    readonly meaningSource?: string;\n} | {\n    readonly found: false;\n};',
   },
   {
     name: 'LspHover',
@@ -13305,6 +13386,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
+    name: 'RingRequest',
+    declaration: 'export interface RingRequest {\n    reason: string;\n    urgent: boolean;\n}',
+  },
+  {
+    name: 'RingResult',
+    declaration: 'export type RingResult = {\n    status: \'refused\';\n    reason: string;\n} | {\n    status: \'ended\';\n    call: CallView;\n    detail: string | null;\n    transcript: TranscriptLine[];\n};',
+  },
+  {
+    name: 'RoutePatch',
+    declaration: 'export interface RoutePatch {\n    sources?: string[];\n    kinds?: string[];\n    subjects?: string[];\n    action?: \'notify\' | \'session\';\n    coalesceMs?: number;\n    maxPerHour?: number;\n    session?: Partial<Pick<SessionAction, \'workspacePath\' | \'agentPreset\' | \'permissionPreset\' | \'instructions\' | \'titlePrefix\' | \'maxPromptEvents\' | \'maxTextChars\' | \'result\' | \'model\' | \'persistent\' | \'project\'>>;\n}',
+  },
+  {
+    name: 'RouteResult',
+    declaration: 'export type RouteResult = \'notify\' | \'urgent\' | \'main\' | \'quiet\' | \'event\';',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
@@ -13333,6 +13430,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SampleRequest {\n    readonly voice: string;\n    readonly language: string;\n}',
   },
   {
+    name: 'SampleSource',
+    declaration: 'export type SampleSource = typeof SAMPLE_SOURCES[number];',
+  },
+  {
+    name: 'SampleView',
+    declaration: 'export interface SampleView {\n    readonly id: string;\n    readonly source: SampleSource;\n    readonly owner: boolean;\n    readonly status: \'active\' | \'pending\';\n    readonly addedAt: string;\n    readonly prompt?: string;\n    readonly reply: string;\n    readonly origin: Origin;\n}',
+  },
+  {
     name: 'SandboxBackendDescription',
     declaration: 'export interface SandboxBackendDescription {\n    readonly runner: SandboxRunner;\n    readonly enforcement: SandboxEnforcement;\n}',
   },
@@ -13359,6 +13464,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SandboxRunner',
     declaration: 'export type SandboxRunner = typeof SANDBOX_RUNNERS[number];',
+  },
+  {
+    name: 'SavedAttachment',
+    declaration: 'export interface SavedAttachment {\n    readonly path: string;\n    readonly filename: string;\n    readonly mimeType: string;\n    readonly bytes: number;\n}',
   },
   {
     name: 'SaveFileAttachment',
@@ -14721,6 +14830,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StallProfileSummary {\n    readonly id: InspectorId<\'StallProfileId\'>;\n    readonly capturedAt: number;\n    readonly durationMs: number;\n}',
   },
   {
+    name: 'Status',
+    declaration: 'export type Status = z.infer<typeof StatusDto>;',
+  },
+  {
     name: 'StopShareRequest',
     declaration: 'export interface StopShareRequest {\n    readonly shareId: string;\n}',
   },
@@ -15482,7 +15595,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    setHosts(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    registeredNames(): readonly string[];\n    setRoot(registry: ToolRegistry): () => void;\n    setHosts(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',

@@ -1671,170 +1671,6 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-dingtalk -->
 
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host -->
-<a id="deepseek-aidsh-exec-host"></a>
-
-## `@deepseek-ai/dsh-exec-host`
-
-- `source`: [`packages/experimental/exec-host/src/index.ts:45`](../packages/experimental/exec-host/src/index.ts)
-
-```ts config-catalog
-/** Connection and execution bounds shared by registered execution hosts. */
-export interface Config {
-  /** Largest frame in either direction; a larger message travels as several frames. At least 1024 and at most `maxMessageBytes`. */
-  maxFrameBytes: number
-  /**
-   * Largest encoded message in either direction: a run's source, arguments and method names, its result, or one origin
-   * call or result. It also sizes the output tails `exec` keeps. At least 1024.
-   */
-  maxMessageBytes: number
-  /** Largest number of outstanding runs, and of outstanding host calls from the daemon. */
-  maxPending: number
-  /**
-   * Time the daemon has to answer a cancelled run before the connection closes and the next run reconnects. The daemon
-   * terminates the worker thread of a run that has not stopped within half of it, and answers only once the run's
-   * `exec` process groups have ended, which takes up to `killGraceMs` while a command still runs; below `killGraceMs`
-   * the connection closes before such a run's answer arrives, and the run is reported as an unknown outcome.
-   */
-  cancelGraceMs: number
-  /** Time between SIGTERM and SIGKILL for the process groups of a run's remaining `exec` calls. */
-  killGraceMs: number
-  /** Time to open a channel and complete the handshake, excluding time a person spends confirming trust. */
-  connectTimeoutMs: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-local -->
-<a id="deepseek-aidsh-exec-host-local"></a>
-
-## `@deepseek-ai/dsh-exec-host-local`
-
-- `inject`: `execHosts` · `subprocess`
-- `source`: [`packages/experimental/exec-host-local/src/index.ts:18`](../packages/experimental/exec-host-local/src/index.ts)
-
-```ts config-catalog
-/** One local execution host. */
-export interface Config {
-  /** Stable provider-owned registry key. */
-  handle: string
-  /** Name shown to users. */
-  displayName: string
-  /** Absolute working directory of the execution process. */
-  cwd: string
-  /** Node executable used to start the execution process. */
-  node: string
-  /** Daemon entry; omission uses the installed execution host package's bundle. */
-  daemon?: string
-  /** Additional daemon termination grace after allowing its exec process groups their negotiated grace. */
-  killGraceMs: number
-  /** Retained bytes of daemon standard error. */
-  maxStderrBytes: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-local -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh -->
-<a id="deepseek-aidsh-exec-host-ssh"></a>
-
-## `@deepseek-ai/dsh-exec-host-ssh`
-
-- `inject`: `execHosts` · `subprocess`
-- `source`: [`packages/experimental/exec-host-ssh/src/index.ts:47`](../packages/experimental/exec-host-ssh/src/index.ts)
-
-```ts config-catalog
-/** One SSH execution host; no model argument selects these values. */
-export interface Config {
-  /** Provider-owned registry key; omission derives it from the SSH destination. */
-  handle?: string
-  /** User-facing name; omission uses the SSH destination. */
-  displayName?: string
-  /** OpenSSH configuration file; omission uses the normal OpenSSH search. */
-  configFile?: string
-  /** OpenSSH destination or `ssh_config` alias; user, key and proxy settings come from the user's OpenSSH configuration. */
-  host: string
-  /**
-   * Absolute daemon destination. Omission uses `~/.cache/dsh/daemon/daemon-<protocol major>.js` on the remote
-   * machine, so releases of different protocol majors share one destination.
-   */
-  daemonPath?: string
-  /** Use this destination executable instead of provisioning Node. Omit for managed Node. Incompatible with a local Node file. */
-  node?: string
-  /** Managed executable options. Each omitted field uses its default. */
-  bootstrap?: {
-    /** Node sources are HTTPS distribution bases. The first supplies checksums for unpinned releases. */
-    node?: BinaryBootstrapConfig & {
-      /** Exact managed Node release, including when a local executable is supplied. */
-      version?: string
-    }
-    /** Ripgrep sources are HTTP(S) npm registry bases for the pinned `@vscode/ripgrep` tarball. */
-    ripgrep?: BinaryBootstrapConfig & {
-      /**
-       * Total ripgrep setup budget in milliseconds: every download attempt, verification, upload and installation.
-       * Keep below the registry's `connectTimeoutMs`. When it expires, the daemon starts without ripgrep.
-       */
-      setupTimeoutMs?: number
-    }
-    /** Node source and checksum probe budget, and maximum time without data during a ripgrep download, in milliseconds. */
-    downloadStallTimeoutMs?: number
-  }
-  /** `SHA256:` host-key fingerprints trusted without confirmation when the host is not yet in known_hosts. */
-  hostKeys: string[]
-  /** Absolute known_hosts file where trusted keys are recorded; read before the user's own files. Omission uses the DSH state directory. */
-  knownHostsFile?: string
-  /** `ssh` argv prefix; it cannot contain options, so the transport's host-key options always apply. Use ssh_config for options. */
-  ssh: string[]
-  /** `ssh-keygen` argv prefix. */
-  sshKeygen: string[]
-  /**
-   * `scp` argv prefix without options, such as `['scp']`, which copies files with OpenSSH `scp`. The default, an empty
-   * prefix, copies through the daemon, as a missing executable does.
-   */
-  scp?: string[]
-  /** Grace between termination and forced kill of OpenSSH processes. */
-  killGraceMs: number
-  /** Retained bytes of OpenSSH standard error and helper output. */
-  maxOutputBytes: number
-}
-
-/** Acquisition options shared by the managed executables. */
-interface BinaryBootstrapConfig {
-  /** At least one source base URL, tried in order. */
-  sources?: string[]
-  /** Absolute local path (or `~/` path) to a destination executable. Supplying a file skips downloads. */
-  file?: string
-  /** Download budget in milliseconds on the destination and then on this host. */
-  downloadTimeoutMs?: number
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh -->
-
-<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh-config -->
-<a id="deepseek-aidsh-exec-host-ssh-config"></a>
-
-## `@deepseek-ai/dsh-exec-host-ssh-config`
-
-- `inject`: `execHosts`
-- `refs`: [`SshExecHost`](../packages/experimental/exec-host-ssh/src/index.ts)
-- `source`: [`packages/experimental/exec-host-ssh-config/src/index.ts:19`](../packages/experimental/exec-host-ssh-config/src/index.ts)
-
-```ts config-catalog
-/** Discovery source and common SSH-provider configuration. */
-export interface Config {
-  /** User SSH configuration; Include paths follow OpenSSH's user-directory rules. */
-  file: string
-  /** Stable prefix used before each declared Host alias. */
-  handlePrefix?: string
-  /** Optional alias allowlist; an empty list selects all concrete aliases. */
-  hosts: string[]
-  /** Milliseconds without further changes to the watched files and directories before discovery runs again. */
-  debounceMs: number
-  /** Common daemon and transport settings; each alias supplies host, handle, displayName and configFile. */
-  ssh: Omit<Partial<SshExecHost.Config>, 'host' | 'handle' | 'displayName' | 'configFile'>
-}
-```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh-config -->
-
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-event-bus -->
 <a id="deepseek-aidsh-event-bus"></a>
 
@@ -2076,6 +1912,170 @@ export interface IngestSource {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-event-ingest -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host -->
+<a id="deepseek-aidsh-exec-host"></a>
+
+## `@deepseek-ai/dsh-exec-host`
+
+- `source`: [`packages/experimental/exec-host/src/index.ts:45`](../packages/experimental/exec-host/src/index.ts)
+
+```ts config-catalog
+/** Connection and execution bounds shared by registered execution hosts. */
+export interface Config {
+  /** Largest frame in either direction; a larger message travels as several frames. At least 1024 and at most `maxMessageBytes`. */
+  maxFrameBytes: number
+  /**
+   * Largest encoded message in either direction: a run's source, arguments and method names, its result, or one origin
+   * call or result. It also sizes the output tails `exec` keeps. At least 1024.
+   */
+  maxMessageBytes: number
+  /** Largest number of outstanding runs, and of outstanding host calls from the daemon. */
+  maxPending: number
+  /**
+   * Time the daemon has to answer a cancelled run before the connection closes and the next run reconnects. The daemon
+   * terminates the worker thread of a run that has not stopped within half of it, and answers only once the run's
+   * `exec` process groups have ended, which takes up to `killGraceMs` while a command still runs; below `killGraceMs`
+   * the connection closes before such a run's answer arrives, and the run is reported as an unknown outcome.
+   */
+  cancelGraceMs: number
+  /** Time between SIGTERM and SIGKILL for the process groups of a run's remaining `exec` calls. */
+  killGraceMs: number
+  /** Time to open a channel and complete the handshake, excluding time a person spends confirming trust. */
+  connectTimeoutMs: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-local -->
+<a id="deepseek-aidsh-exec-host-local"></a>
+
+## `@deepseek-ai/dsh-exec-host-local`
+
+- `inject`: `execHosts` · `subprocess`
+- `source`: [`packages/experimental/exec-host-local/src/index.ts:18`](../packages/experimental/exec-host-local/src/index.ts)
+
+```ts config-catalog
+/** One local execution host. */
+export interface Config {
+  /** Stable provider-owned registry key. */
+  handle: string
+  /** Name shown to users. */
+  displayName: string
+  /** Absolute working directory of the execution process. */
+  cwd: string
+  /** Node executable used to start the execution process. */
+  node: string
+  /** Daemon entry; omission uses the installed execution host package's bundle. */
+  daemon?: string
+  /** Additional daemon termination grace after allowing its exec process groups their negotiated grace. */
+  killGraceMs: number
+  /** Retained bytes of daemon standard error. */
+  maxStderrBytes: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-local -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh -->
+<a id="deepseek-aidsh-exec-host-ssh"></a>
+
+## `@deepseek-ai/dsh-exec-host-ssh`
+
+- `inject`: `execHosts` · `subprocess`
+- `source`: [`packages/experimental/exec-host-ssh/src/index.ts:47`](../packages/experimental/exec-host-ssh/src/index.ts)
+
+```ts config-catalog
+/** One SSH execution host; no model argument selects these values. */
+export interface Config {
+  /** Provider-owned registry key; omission derives it from the SSH destination. */
+  handle?: string
+  /** User-facing name; omission uses the SSH destination. */
+  displayName?: string
+  /** OpenSSH configuration file; omission uses the normal OpenSSH search. */
+  configFile?: string
+  /** OpenSSH destination or `ssh_config` alias; user, key and proxy settings come from the user's OpenSSH configuration. */
+  host: string
+  /**
+   * Absolute daemon destination. Omission uses `~/.cache/dsh/daemon/daemon-<protocol major>.js` on the remote
+   * machine, so releases of different protocol majors share one destination.
+   */
+  daemonPath?: string
+  /** Use this destination executable instead of provisioning Node. Omit for managed Node. Incompatible with a local Node file. */
+  node?: string
+  /** Managed executable options. Each omitted field uses its default. */
+  bootstrap?: {
+    /** Node sources are HTTPS distribution bases. The first supplies checksums for unpinned releases. */
+    node?: BinaryBootstrapConfig & {
+      /** Exact managed Node release, including when a local executable is supplied. */
+      version?: string
+    }
+    /** Ripgrep sources are HTTP(S) npm registry bases for the pinned `@vscode/ripgrep` tarball. */
+    ripgrep?: BinaryBootstrapConfig & {
+      /**
+       * Total ripgrep setup budget in milliseconds: every download attempt, verification, upload and installation.
+       * Keep below the registry's `connectTimeoutMs`. When it expires, the daemon starts without ripgrep.
+       */
+      setupTimeoutMs?: number
+    }
+    /** Node source and checksum probe budget, and maximum time without data during a ripgrep download, in milliseconds. */
+    downloadStallTimeoutMs?: number
+  }
+  /** `SHA256:` host-key fingerprints trusted without confirmation when the host is not yet in known_hosts. */
+  hostKeys: string[]
+  /** Absolute known_hosts file where trusted keys are recorded; read before the user's own files. Omission uses the DSH state directory. */
+  knownHostsFile?: string
+  /** `ssh` argv prefix; it cannot contain options, so the transport's host-key options always apply. Use ssh_config for options. */
+  ssh: string[]
+  /** `ssh-keygen` argv prefix. */
+  sshKeygen: string[]
+  /**
+   * `scp` argv prefix without options, such as `['scp']`, which copies files with OpenSSH `scp`. The default, an empty
+   * prefix, copies through the daemon, as a missing executable does.
+   */
+  scp?: string[]
+  /** Grace between termination and forced kill of OpenSSH processes. */
+  killGraceMs: number
+  /** Retained bytes of OpenSSH standard error and helper output. */
+  maxOutputBytes: number
+}
+
+/** Acquisition options shared by the managed executables. */
+interface BinaryBootstrapConfig {
+  /** At least one source base URL, tried in order. */
+  sources?: string[]
+  /** Absolute local path (or `~/` path) to a destination executable. Supplying a file skips downloads. */
+  file?: string
+  /** Download budget in milliseconds on the destination and then on this host. */
+  downloadTimeoutMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh-config -->
+<a id="deepseek-aidsh-exec-host-ssh-config"></a>
+
+## `@deepseek-ai/dsh-exec-host-ssh-config`
+
+- `inject`: `execHosts`
+- `refs`: [`SshExecHost`](../packages/experimental/exec-host-ssh/src/index.ts)
+- `source`: [`packages/experimental/exec-host-ssh-config/src/index.ts:19`](../packages/experimental/exec-host-ssh-config/src/index.ts)
+
+```ts config-catalog
+/** Discovery source and common SSH-provider configuration. */
+export interface Config {
+  /** User SSH configuration; Include paths follow OpenSSH's user-directory rules. */
+  file: string
+  /** Stable prefix used before each declared Host alias. */
+  handlePrefix?: string
+  /** Optional alias allowlist; an empty list selects all concrete aliases. */
+  hosts: string[]
+  /** Milliseconds without further changes to the watched files and directories before discovery runs again. */
+  debounceMs: number
+  /** Common daemon and transport settings; each alias supplies host, handle, displayName and configFile. */
+  ssh: Omit<Partial<SshExecHost.Config>, 'host' | 'handle' | 'displayName' | 'configFile'>
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-exec-host-ssh-config -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-experimental-api-speech-to-text -->
 <a id="deepseek-aidsh-experimental-api-speech-to-text"></a>
@@ -4796,6 +4796,27 @@ export type DocumentRenderer = 'libreoffice' | 'poppler'
 ```ts config-catalog
 /** Probe budgets for cached execution-environment snapshots. */
 export interface Config {
+  /** One-time shell executable probe budget in milliseconds. Defaults to 5000. */
+  probeTimeoutMs?: number
+  /** Maximum collected bytes per probe output stream. Defaults to 4096. */
+  probeMaxOutputBytes?: number
+  /** Delay before retrying a failed shell probe. Defaults to 30000. */
+  probeRetryIntervalMs?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-otel -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-owner-memory -->
+<a id="deepseek-aidsh-owner-memory"></a>
+
+## `@deepseek-ai/dsh-owner-memory`
+
+- `inject`: `tools`
+- `source`: [`packages/fork/owner-memory/src/config.ts:7`](../packages/fork/owner-memory/src/config.ts)
+
+```ts config-catalog
+/** Memory file and context budget. */
+export interface Config {
   /** Absolute path of the memory file; defaults to `<DSH_HOME>/owner-memory/memory.jsonl`. */
   file?: string
   /** Cap on the memory block, in bytes. */
@@ -4843,10 +4864,36 @@ export interface Config {
   jobLeadQuietMs?: number
   /** The longest a changed job-lead summary waits for the lead to go quiet before it goes anyway. */
   jobLeadDigestMaxMs?: number
-
 }
 ```
-<!-- END GENERATED config-catalog:@deepseek-ai/dsh-otel -->
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-relay -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
+<a id="deepseek-aidsh-owner-signature"></a>
+
+## `@deepseek-ai/dsh-owner-signature`
+
+- `inject`: `tools` · `agents`
+- `source`: [`packages/fork/owner-signature/src/index.ts:66`](../packages/fork/owner-signature/src/index.ts)
+
+```ts config-catalog
+/** Settings; every field is checked when the plugin loads. */
+export interface Config {
+  /** SSH public keys (`ssh-ed25519 <base64>`) whose signatures can make an envelope valid. */
+  allowedSigners: string[]
+  /** SSHSIG namespaces a signature may be made for. */
+  namespaces: string[]
+  /** sha256 hex digests of signatures the owner withdrew (armored block, trimmed); an envelope carrying one is `revoked`. */
+  revokedSignatures: string[]
+  /** Characters of an envelope's body the tool shows. */
+  previewChars: number
+  /** Envelopes the tool reports from one text; the rest are counted. */
+  maxEnvelopes: number
+  /** Longest text, in characters, the tool checks. */
+  maxTextChars: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-owner-signature -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-permission-presets -->
 <a id="deepseek-aidsh-permission-presets"></a>
@@ -5896,9 +5943,8 @@ export type Recovery = 'replace' | 'report'
 
 ## `@deepseek-ai/dsh-session-projection-cache`
 
-- `inject`: `storageDomain` · `sessionProjections` · `sessions`
-- `source`: [`packages/session/session-projection-cache/src/index.ts:79`](../packages/session/session-projection-cache/src/index.ts)
-
+- `inject`: `storageDomain` · `sessionData` · `sessions`
+- `source`: [`packages/session/session-projection-cache/src/index.ts:81`](../packages/session/session-projection-cache/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -6625,7 +6671,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory` · `sessionProjections`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:189`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:191`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -9230,6 +9276,8 @@ export interface Config {
 | `@deepseek-ai/dsh-mcp-account` | `mcpManager` · `connectorAccounts` | [`packages/mcp/mcp-account/src/index.ts`](../packages/mcp/mcp-account/src/index.ts) |
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
+| `@deepseek-ai/dsh-owner-memory-admin` | — | [`packages/fork/owner-memory-admin/src/index.ts`](../packages/fork/owner-memory-admin/src/index.ts) |
+| `@deepseek-ai/dsh-plugin-config` | `connection` · `configEditor` | [`packages/fork/plugin-config/src/index.ts`](../packages/fork/plugin-config/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-qq-login` | `connection` · `qq` | [`packages/fork/qq-login/src/index.ts`](../packages/fork/qq-login/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |
@@ -9261,6 +9309,7 @@ export interface Config {
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
+| `@deepseek-ai/dsh-wechat-settings` | — | [`packages/fork/wechat-settings/src/index.ts`](../packages/fork/wechat-settings/src/index.ts) |
 | `@deepseek-ai/dsh-working-directory-context` | `systemPrompt` · `workingDirectory` | [`packages/context/working-directory-context/src/index.ts`](../packages/context/working-directory-context/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
