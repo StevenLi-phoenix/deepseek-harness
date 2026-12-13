@@ -511,10 +511,6 @@ flowchart LR
   pkg_deepseek_chat_import --> svc_deepseekChatImport
   pkg_deepseek_llm_api_extensions --> svc_deepseekLlmApiExtensions
   pkg_device_hub --> svc_deviceHub
-  pkg_environment --> svc_environments
-  pkg_environment_local --> svc_environments
-  pkg_environment_ssh --> svc_environments
-  pkg_environment_ssh_config --> svc_environments
   pkg_event_bus --> svc_eventBus
   pkg_exec_host --> svc_execHosts
   pkg_exec_host_local --> svc_execHosts
@@ -729,7 +725,6 @@ flowchart LR
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
   svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
-  svc_environmentOption --> pkg_tool_environment
   svc_eventBus --> pkg_event_console
   svc_eventBus --> pkg_event_ingest
   svc_eventBus --> pkg_github_sensor

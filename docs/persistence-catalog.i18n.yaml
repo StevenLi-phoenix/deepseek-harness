@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: d422aab5a0acaa60
-  zh: 071f52e1c775ddf1
+  en: 4b869422db2719ee
+  zh: 7ecabdf3cb6da52a
 /session-persistence-event-catalog/event-envelope:
   en: 20e99e0fa1999490
   zh: 63688823fcafc8ff
@@ -1248,8 +1248,8 @@
   en: f83104c178f84aae
   zh: 16f9824a5850df89
 /session-persistence-event-catalog/resolved-persistence-types/messagesource:
-  en: bad6ef58215a50d5
-  zh: c67204962b9fa528
+  en: ee3557b3e85ee1ea
+  zh: e5061bb125ddd49c
 /session-persistence-event-catalog/resolved-persistence-types/message~2:
   en: c15478bca4946a1a
   zh: abe293fb30eeb0ed
@@ -1713,8 +1713,29 @@
   en: 46465e6fa6292ec3
   zh: b8ed143600bf51d2
 /session-persistence-event-catalog/resolved-persistence-types/kind-completed:
-  en: 2f3ffb879c568b64
-  zh: ffc7d0f2b64494fc
+  en: b8fcfe610c836dc1
+  zh: 0fd9eb199629c303
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard:
+  en: 9f3133ae7fccb104
+  zh: 483cce7bd360fd41
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-catalog:
+  en: 54778faa1db3a3bb
+  zh: 9f6980bc929a7a60
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-instructions:
+  en: b66f795d56330ae3
+  zh: 711e39b35e5f21ff
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-notice:
+  en: b5a7212968e847e8
+  zh: 63e71d00f7e20921
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-recall:
+  en: e9a7d4afb92befb6
+  zh: 1e2c30efc8562b88
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-relay:
+  en: 8d3f8fe3fa02fbec
+  zh: 64944ccac99671de
+/session-persistence-event-catalog/resolved-persistence-types/kind-content-guard-form-snapshot:
+  en: 755f928eb670267f
+  zh: 4e19cbf620891a10
 /session-persistence-event-catalog/resolved-persistence-types/kind-cordis-host-runner:
   en: c2f68ed01e819a06
   zh: 8cd42ec0e6903b6d
@@ -1755,8 +1776,11 @@
   en: 78e34e6d0d70339e
   zh: 072127e40cfb9686
 /session-persistence-event-catalog/resolved-persistence-types/kind-forked:
-  en: dc750041126fe853
-  zh: 736505cd1e57db62
+  en: 1fe767c29b39ba6d
+  zh: 6ca265b02ac6ffc4
+/session-persistence-event-catalog/resolved-persistence-types/kind-headless-browser-recording-form-notice:
+  en: 6e38020eb08dc7ee
+  zh: a2fe106a409d6f32
 /session-persistence-event-catalog/resolved-persistence-types/kind-hook:
   en: 965c99cedd28afdf
   zh: 15d8f9991883bd5c
