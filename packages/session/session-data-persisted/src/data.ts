@@ -11,6 +11,7 @@ import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
 import { buildForkCreation, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { ColdPayloadRequest, ColdPayloadResult, SessionData, SessionDataService, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
+import type { PersistedSessionDataService } from './index.ts'
 import { ColdPayloadStore } from './cold.ts'
 
 /**
@@ -106,6 +107,11 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
     return true
   }
 
+  /** The bound service's logger: the cold-payload pass reports through the service that created this data. */
+  private get logger(): { warn(message: string): void; info(message: string): void } {
+    return (this.service as PersistedSessionDataService).log()
+  }
+
   /**
    * Move the payloads of old events outside `request.keep` into zstd blocks;
    * see {@link SessionData.releaseColdPayloads}. One pass runs at a time and a
@@ -123,14 +129,14 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
       })
     } catch (error: unknown) {
       // Entries swapped before the failure stay valid replacements; the rest stay resident.
-      this.service.log.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
+      this.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
       return { released: 0, jsonBytes: 0, storedBytes: 0 }
     }
     const decodes = store.takeDecodes()
     if (result.released > 0 || decodes > 0) {
       const mb = (bytes: number): string => (bytes / 1048576).toFixed(1)
       const total = store.stats()
-      this.service.log.info(
+      this.logger.info(
         `session-data: session "${this.header.id}" moved ${result.released} event payloads outside the active context into memory blocks `
         + `(${mb(result.jsonBytes)} MB JSON -> ${mb(result.storedBytes)} MB) in ${Math.round(performance.now() - started)} ms; `
         + `${total.events} of ${this.events.length} events cold (${mb(total.jsonBytes)} MB -> ${mb(total.storedBytes)} MB); `
