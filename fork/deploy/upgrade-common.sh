@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # What both DSH upgrade paths share: self-upgrade.sh on the mini and the container host's upgrade.sh
-# (container/systemd/dsh-event-upgrade.sh, installed beside this file as /usr/local/libexec/dsh-event/upgrade-common.sh).
+# (container/systemd/dsh-upgrade.sh, installed beside this file as /usr/local/libexec/dsh/upgrade-common.sh).
 # They ask the running process through its Remote API which turns run, stop them before a restart (drain_turns: at a step
 # boundary through the restart-drain plugin when the process has it, otherwise by waiting within a bound), continue them
 # afterwards (resume_after_restart), and tell the main agent the outcome with an `operator.dsh-upgrade` event; both hot

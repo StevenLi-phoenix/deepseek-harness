@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regression check for the container host's health check (systemd/dsh-event-health.sh, installed as health.sh), with docker,
+# Regression check for the container host's health check (systemd/dsh-health.sh, installed as health.sh), with docker,
 # journalctl and curl faked on PATH and a temporary state directory. Shows:
 #   - the services checked are the compose project's current ones: the state of a service the project no longer has is
 #     dropped, and a running healthy project reports nothing;
@@ -27,14 +27,14 @@ cat >"$WORK/bin/docker" <<'FAKEDOCKER'
 #!/bin/bash
 set -euo pipefail
 case "$*" in
-  "compose --project-directory"*) printf 'dsh-event\nsearxng\ndisk-watch\n' ;;
+  "compose --project-directory"*) printf 'dsh\nsearxng\ndisk-watch\n' ;;
   "ps -aq --no-trunc"*) echo "$DSH_ID" ;;
   "ps -aq"*)
     for arg in "$@"; do case "$arg" in label=com.docker.compose.service=*) echo "c-${arg##*=}" ;; esac; done
     ;;
   inspect*)
     case "$3" in
-      *compose.service*) echo "$DSH_ID dsh-event" ;;
+      *compose.service*) echo "$DSH_ID dsh" ;;
       *) echo "running healthy" ;;
     esac
     ;;
@@ -84,7 +84,7 @@ health() {
   RC=0
   env PATH="$WORK/bin:$PATH" FAKE="$FAKE" DSH_ID="$DSH_ID" STATE_DIRECTORY="$STATE" COMPOSE_DIR="$WORK" HOST_LABEL=server \
     EVENT_CREDENTIALS="$WORK/host-events.env" EVENT_URL=http://127.0.0.1:3081/hooks/events \
-    "$HERE/systemd/dsh-event-health.sh" "$2" >"$OUT" 2>&1 || RC=$?
+    "$HERE/systemd/dsh-health.sh" "$2" >"$OUT" 2>&1 || RC=$?
 }
 
 # A kernel report: the table, the kill of the main process in the project's container, then an agent command killed in the
@@ -118,7 +118,7 @@ printf 'since=1\ndown_sent=1\nup_pending=0\nreason=no container\n' >"$STATE/napc
 printf 'since=1\ndown_sent=1\nup_pending=0\nreason=no container\n' >"$STATE/qq-watch.state"
 health first check
 [ "$RC" = 0 ] || fail "a healthy project must pass the check (rc $RC)"
-[ ! -e "$STATE/napcat.state" ] && [ ! -e "$STATE/qq-watch.state" ] && grep -q 'napcat is no longer a service of dsh-event; dropped its state' "$OUT" \
+[ ! -e "$STATE/napcat.state" ] && [ ! -e "$STATE/qq-watch.state" ] && grep -q 'napcat is no longer a service of dsh; dropped its state' "$OUT" \
   || fail "the state of a service the project no longer has must be dropped"
 ! grep -q 'napcat\|qq-watch' <(sed -n '/dropped its state/!p' "$OUT") || fail "a removed service must not be checked"
 [ "$(cat "$STATE/oom.cursor")" = c0 ] && [ "$(cat "$STATE/heap.cursor")" = c0 ] && [ -z "$(ls "$STATE/oom")" ] \
@@ -134,8 +134,8 @@ python3 -I - "$EVENT" <<'PY' || fail "the event must name the killed process and
 import json, sys
 event = json.load(open(sys.argv[1]))
 assert event["kind"] == "host.memory.finding", event["kind"]
-assert event["subject"] == "dsh-event", event["subject"]
-assert "MainThread" in event["title"] and "dsh-event" in event["title"] and "tsgolint" not in event["title"], event["title"]
+assert event["subject"] == "dsh", event["subject"]
+assert "MainThread" in event["title"] and "dsh" in event["title"] and "tsgolint" not in event["title"], event["title"]
 text = event["text"]
 assert "MainThread (pid 871576" in text and "chrome×3" in text and "docker-init" in text, text
 assert "5.37 GB" in text and "tsgolint" not in text and "pid 901" not in text, text
@@ -168,7 +168,7 @@ $p oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,g
 $p Out of memory: Killed process 903 (snapd) total-vm:1kB, anon-rss:100000kB, file-rss:0kB, shmem-rss:0kB, UID:0 pgtables:1kB oom_score_adj:0
 EOF
 health global check
-[ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name '*.json' | wc -l | tr -d ' ')" = 1 ] && grep -q '"title": "\[内存不足\] server 上 dsh-event 容器里的 chrome 被内核杀掉"' "$STATE"/oom/*.json \
+[ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name '*.json' | wc -l | tr -d ' ')" = 1 ] && grep -q '"title": "\[内存不足\] server 上 dsh 容器里的 chrome 被内核杀掉"' "$STATE"/oom/*.json \
   && grep -q 'snapd (pid 903.*outside the project' "$OUT" || fail "a global kill in the project's container must queue one event (rc $RC)"
 health global-sent alert
 [ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] || fail "the global kill's event must be sent (rc $RC)"
@@ -176,18 +176,18 @@ health global-sent alert
 
 # V8 stops the main process at its heap limit: the heap line comes in one read and the stop in the next, and the event
 # still names both; each stop is reported once.
-p='2026-12-11T17:43:08+0000 server docker[3541542]: dsh-event-1   |'
+p='2026-12-11T17:43:08+0000 server docker[3541542]: dsh-1   |'
 printf '%s entrypoint: dsh event on 172.19.0.3:3081, trusted hosts: --trusted-host 127.0.0.1:3081; heap limit: 2048 MiB\n%s 2026-12-11 17:40:00 [I] include sysmon: service heap 1990 MB used of 2096 MB limit (95%%); outside the heap 30 MB (array buffers 20 MB); resident 2600 MB\n' "$p" "$p" >"$FAKE/unit"
 health heap-before check
 [ "$RC" = 0 ] && [ -z "$(ls "$STATE/oom")" ] && grep -q '^heap=.*1990 MB used' "$STATE/heap.last" || fail "a heap line alone must be remembered and report nothing (rc $RC)"
-printf '2026-12-11T17:43:41+0000 server docker[3541542]: dsh-event-1   | FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n' >"$FAKE/unit"
+printf '2026-12-11T17:43:41+0000 server docker[3541542]: dsh-1   | FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\n' >"$FAKE/unit"
 health heap check
 [ "$RC" = 1 ] && [ "$(find "$STATE/oom" -name 'heap-*.json' | wc -l | tr -d ' ')" = 1 ] || fail "a heap-limit stop must queue one event (rc $RC)"
 EVENT=$(find "$STATE/oom" -name 'heap-*.json')
 python3 -I - "$EVENT" <<'PY' || fail "the heap event must name the limit and the last heap line: $(cat "$EVENT")"
 import json, sys
 event = json.load(open(sys.argv[1]))
-assert event["kind"] == "host.memory.finding" and event["subject"] == "dsh-event", event
+assert event["kind"] == "host.memory.finding" and event["subject"] == "dsh", event
 assert event["key"] == "heap-server-20261211174341", event["key"]
 assert "V8 堆用到上限" in event["title"], event["title"]
 text = event["text"]

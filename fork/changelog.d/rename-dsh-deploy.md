@@ -1,0 +1,2 @@
+### Changed
+- The container deployment is named `dsh` instead of `dsh-event` (2026-12-13), since the old name read like an event-intake HTTP service: compose project and service `dsh` (containers `dsh`, `dsh-searxng`, `dsh-disk-watch`), volumes `dsh-home` and `dsh-searxng-data`, units `dsh.service` and `dsh-{health,alert,turns,upgrade}`, host paths `/srv/dsh`, `/usr/local/libexec/dsh`, `/etc/dsh`, `/var/lib/dsh`, and images `ghcr.io/<owner>/dsh` and `dsh-hot`. The `event` profile and the `dsh-event-*` packages keep their names.

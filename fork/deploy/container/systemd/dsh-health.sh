@@ -1,7 +1,7 @@
 #!/bin/bash
-# Health check and alert of the dsh-event compose project (fork/deploy/RUNBOOK.md, "Linux container host"). Installed as
-# /usr/local/libexec/dsh-event/health.sh and run as root by two oneshot units:
-#   health.sh check  (dsh-event-health.service, every minute from dsh-event-health.timer)
+# Health check and alert of the dsh compose project (fork/deploy/RUNBOOK.md, "Linux container host"). Installed as
+# /usr/local/libexec/dsh/health.sh and run as root by two oneshot units:
+#   health.sh check  (dsh-health.service, every minute from dsh-health.timer)
 #     Reads each compose service's container state. A service that is not running-and-healthy for DOWN_AFTER_S seconds,
 #     or one that came back after its outage was reported, makes the check fail; OnFailure= then starts the alert unit.
 #     The services are the compose project's current ones (COMPOSE_DIR's compose file) unless HEALTH_SERVICES names them;
@@ -12,35 +12,35 @@
 #     log (DSH_UNIT's journal) the same way for V8 stopping the main process at its heap limit ("Reached heap limit"),
 #     which the kernel never sees, and queues one host.memory.finding per stop with the heap limit and the last
 #     `sysmon: service heap` line before it.
-#   health.sh alert  (dsh-event-alert.service)
+#   health.sh alert  (dsh-alert.service)
 #     Sends each due notice once: DSH itself (DSH_SERVICE) through NOTIFY_URL, past DSH, since DSH cannot report its own
 #     outage; every other service as a host.container.* event to DSH's /hooks/events. A notice carries an idempotency
 #     key (one per outage), and a recovery notice follows a reported outage. NOTIFY_URL answering 502 means delivery
 #     failed or is unknown: the notice counts as sent and is not retried. Any other failure keeps it due for the next run.
 #     Queued out-of-memory events go to /hooks/events too (the repair route) and stay queued until DSH takes them.
-# Settings come from the environment (EnvironmentFile /etc/dsh-event/health.env); the defaults are below. State lives in
-# STATE_DIRECTORY (/var/lib/dsh-event-health): one file per service with an open outage, the kernel log cursor
+# Settings come from the environment (EnvironmentFile /etc/dsh/health.env); the defaults are below. State lives in
+# STATE_DIRECTORY (/var/lib/dsh-health): one file per service with an open outage, the kernel log cursor
 # (oom.cursor), the service log cursor (heap.cursor) with the last heap limit and heap line read (heap.last), and the
 # queued out-of-memory events (oom/).
 set -euo pipefail
 
-COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh-event}
-COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh-event}
+COMPOSE_PROJECT=${COMPOSE_PROJECT:-dsh}
+COMPOSE_DIR=${COMPOSE_DIR:-/srv/dsh}
 HEALTH_SERVICES=${HEALTH_SERVICES:-}
 OOM_SCAN=${OOM_SCAN:-1}
 OOM_IGNORE_SCORE=${OOM_IGNORE_SCORE:-1000}
 HEAP_SCAN=${HEAP_SCAN:-1}
-DSH_UNIT=${DSH_UNIT:-dsh-event.service}
-DSH_SERVICE=${DSH_SERVICE:-dsh-event}
+DSH_UNIT=${DSH_UNIT:-dsh.service}
+DSH_SERVICE=${DSH_SERVICE:-dsh}
 DOWN_AFTER_S=${DOWN_AFTER_S:-600}
 NOTIFY_URL=${NOTIFY_URL:-https://api.lishuyu.app/notify/send}
-NOTIFY_CREDENTIALS=${NOTIFY_CREDENTIALS:-/etc/dsh-event/notify.env}
+NOTIFY_CREDENTIALS=${NOTIFY_CREDENTIALS:-/etc/dsh/notify.env}
 NOTIFY_LEVEL_DOWN=${NOTIFY_LEVEL_DOWN:-7}
 NOTIFY_LEVEL_UP=${NOTIFY_LEVEL_UP:-3}
 EVENT_URL=${EVENT_URL:-http://127.0.0.1:3081/hooks/events}
-EVENT_CREDENTIALS=${EVENT_CREDENTIALS:-/srv/dsh-event/host-events.env}
+EVENT_CREDENTIALS=${EVENT_CREDENTIALS:-/srv/dsh/host-events.env}
 HOST_LABEL=${HOST_LABEL:-$(hostname)}
-STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-event-health}
+STATE_DIR=${STATE_DIRECTORY:-/var/lib/dsh-health}
 
 info() { printf 'health: %s\n' "$*"; }
 error() { printf 'health: %s\n' "$*" >&2; }

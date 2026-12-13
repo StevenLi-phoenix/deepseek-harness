@@ -1,6 +1,6 @@
 # Which way a change reaches the running service, by the paths it touches. Sourced by self-upgrade.sh, which acts on it on the
 # mini, by deploy-dsh.sh, which says beforehand what will happen there, and by the Linux container host's upgrade.sh
-# (container/systemd/dsh-event-upgrade.sh, installed beside this file), which adds image_path.
+# (container/systemd/dsh-upgrade.sh, installed beside this file), which adds image_path.
 
 # Whether a changed path needs no build: docs that no process loads, and skills, scripts and the courses collector, which the
 # deploy copies into the build as they are.

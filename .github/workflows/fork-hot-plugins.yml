@@ -1,6 +1,6 @@
 # Fork hot plugins: on every push to this fork's main, builds the commit, packs the plugins the container host can replace
 # live (fork/deploy/pack-hot-plugins.sh: packages/fork/* and fork/bundles/*), and pushes them as a files-only image
-# ghcr.io/<owner>/dsh-event-hot:<full commit SHA> (fork/deploy/hot-plugins.Dockerfile). The container host's upgrade unit
+# ghcr.io/<owner>/dsh-hot:<full commit SHA> (fork/deploy/hot-plugins.Dockerfile). The container host's upgrade unit
 # takes it for a deployment whose changes are only such plugins (fork/deploy/RUNBOOK.md, "Linux container host", "Upgrades"),
 # about five minutes after the push instead of the image's 13-21. Fork-owned, GitHub-hosted runners only. Each commit has its
 # own concurrency group, so a push never waits behind another push's run and every pushed commit gets its artifact.
@@ -82,7 +82,7 @@ jobs:
 
       - name: Image name
         id: image
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dsh-event-hot" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dsh-hot" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v4.4.1
 
