@@ -46,13 +46,13 @@ export class PersistedSessionDataService extends SessionDataService {
       validateSessionLog(log.header, log.events, log.inheritedEventCount, 'shared-frozen', this.ctx.get('sessions')?.messageProjections)
     }
     const persistence = this.ctx.get('sessionPersistence')
-    if (persistence === undefined) return new PersistedSessionData(log, this, this.ctx)
+    if (persistence === undefined) return new PersistedSessionData(log, this)
     const handle = await persistence.create(log.header, {
       inheritedEventCount: log.inheritedEventCount,
       ...parentSource === undefined ? {} : { parentSource: { ...parentSource, events: log.events } },
       ...signal === undefined ? {} : { signal },
     })
-    return new PersistedSessionData(log, this, this.ctx, { handle, storedCount: parentSource === undefined ? 0 : log.events.length })
+    return new PersistedSessionData(log, this, { handle, storedCount: parentSource === undefined ? 0 : log.events.length })
   }
 
   open(id: SessionId, options: SessionDataWriteOptions): Promise<SessionData>
@@ -84,7 +84,7 @@ export class PersistedSessionDataService extends SessionDataService {
         id, structuredClone(handle.header), [...read.events, ...closers], handle.inheritedEventCount, read.eventState,
       )
       if (closers.length > 0) await handle.append(closers)
-      return new PersistedSessionData(log, this, this.ctx, { handle, storedCount: log.events.length })
+      return new PersistedSessionData(log, this, { handle, storedCount: log.events.length })
     } catch (error: unknown) {
       await handle.close().catch((_closeError: unknown) => {
         // The open failure remains primary when releasing the write handle fails.
@@ -117,7 +117,7 @@ export class PersistedSessionDataService extends SessionDataService {
     } catch (error: unknown) {
       throw new HarnessError(error instanceof Error ? error.message : 'unknown error', SESSION_DATA_CORRUPT, { cause: error })
     }
-    const data = new ReadonlyPersistedSessionData(log, this, this.ctx, { persistedEventCount: SessionLogOffset(stored.length) })
+    const data = new ReadonlyPersistedSessionData(log, this, { persistedEventCount: SessionLogOffset(stored.length) })
     // Seed the cells from the cache rows that match this data, validating each row through the log;
     // every key folds on its first read.
     this.states.restoreFromCheckpoint(data, this.ctx.get('sessionProjectionCache')?.checkpointRowsFor(data) ?? {})

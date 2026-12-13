@@ -6,7 +6,6 @@
  * @module @deepseek-ai/dsh-session-data-persisted/data
  */
 
-import type { Context } from '@deepseek-ai/cordis'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
 import { buildForkCreation, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
@@ -30,8 +29,6 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   readonly persistedEventCount?: SessionLogOffset
   private readonly handle: SessionHandle | undefined
   private storedCount: number
-  /** The owning service's context logger: cold-payload passes report through it. */
-  protected readonly log: Context['logger']
   private queue: Promise<void> = Promise.resolve()
   /** Set by the first {@link close}; release passes stop once it is. */
   protected closing: Promise<void> | undefined
@@ -46,7 +43,6 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   constructor(
     log: CheckSessionLogResult,
     service: SessionDataService,
-    ctx: Context,
     options: {
       readonly handle?: SessionHandle
       readonly storedCount?: number
@@ -54,7 +50,6 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
     } = {},
   ) {
     super(log, service)
-    this.log = ctx.logger
     this.handle = options.handle
     this.storedCount = options.storedCount ?? 0
     if (options.persistedEventCount !== undefined) this.persistedEventCount = options.persistedEventCount
@@ -128,14 +123,14 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
       })
     } catch (error: unknown) {
       // Entries swapped before the failure stay valid replacements; the rest stay resident.
-      this.log.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
+      this.service.ctx.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
       return { released: 0, jsonBytes: 0, storedBytes: 0 }
     }
     const decodes = store.takeDecodes()
     if (result.released > 0 || decodes > 0) {
       const mb = (bytes: number): string => (bytes / 1048576).toFixed(1)
       const total = store.stats()
-      this.log.info(
+      this.service.ctx.logger.info(
         `session-data: session "${this.header.id}" moved ${result.released} event payloads outside the active context into memory blocks `
         + `(${mb(result.jsonBytes)} MB JSON -> ${mb(result.storedBytes)} MB) in ${Math.round(performance.now() - started)} ms; `
         + `${total.events} of ${this.events.length} events cold (${mb(total.jsonBytes)} MB -> ${mb(total.storedBytes)} MB); `
