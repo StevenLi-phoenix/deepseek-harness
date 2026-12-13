@@ -410,6 +410,8 @@ export const FORK_TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   SeenRecord: 'fork-local seen-list entry is owned by packages/fork/bili/README.md',
   HotSearch: 'fork-local hot-search entry is owned by packages/fork/bili/README.md',
   RelayChannel: 'fork-local relay channel contract is owned by packages/fork/owner-relay/README.md',
+  JobLeadReport: 'fork-local job-lead report is owned by packages/fork/owner-relay/README.md',
+  JobLeadReportResult: 'fork-local job-lead report comparison is owned by packages/fork/owner-relay/README.md',
   SecurityEvent: 'fork-local action-guard event is owned by packages/browser-use/headless-browser/README.md',
   KeepaliveEvent: 'fork-local keepalive transition event is owned by packages/browser-use/headless-browser/README.md',
 }

@@ -804,14 +804,21 @@ describe('job-lead conversation routing', () => {
     const h = await harness({ jobLeadSessionId: 'job-fixed', config: { chat: { agentMessage: 'notify' } } })
     await h.ownerSays('hi')
     h.sessions.headers.set('job-fixed', { agentPreset: 'job-lead' })
-    await h.finishTurn('job-fixed', 'applied to 2 postings\nOWNER: Example Co asks for a work sample by 2026-12-06')
+    // The lead's final answer is not forwarded; its job_report owner items are.
+    await h.finishTurn('job-fixed', 'applied to 2 postings')
+    expect(h.sessions.prompts.filter(prompt => prompt.requestId.startsWith('untrusted:job:'))).toEqual([])
+    await h.ctx.ownerRelay.reportJobLead('job-fixed', {
+      summary: 'applied to 2 postings', ownerItems: [{ key: 'issue #12', text: 'Example Co asks for a work sample by 2026-12-06' }],
+    })
+    await vi.waitFor(() => { expect(h.sessions.prompts.at(-1)?.requestId).toMatch(/^untrusted:job:/u) })
     const prompt = h.sessions.prompts.at(-1)
     expect(prompt).toMatchObject({ sessionId: 'chat-1', mode: 'queue' })
     expect(prompt?.requestId).toMatch(/^untrusted:job:/u)
     const body = prompt?.content[0]
     const text = body?.type === 'text' ? body.text : ''
-    // Only the owner item reaches the main agent now; the progress line waits in the lead's Session for the digest.
-    expect(text).toContain('<agent_message trust="untrusted">\nOWNER: Example Co asks for a work sample by 2026-12-06\n</agent_message>')
+    // Only the owner item reaches the main agent now; the summary waits for the lead to go quiet.
+    expect(text).toContain('<agent_message trust="untrusted">\nNew or changed items only the owner can act on; the owner has not been told these yet:\n- issue #12: Example Co asks for a work sample by 2026-12-06\n</agent_message>')
+    expect(text).toContain('Owner items in it are new or changed since you were last told')
     expect(text).toContain('Tools do not run in this turn: answer in text only')
     expect(text).toContain('Never pass on a running count.')
     expect(h.ilink.sent).toEqual([])

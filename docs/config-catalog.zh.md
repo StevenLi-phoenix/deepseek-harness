@@ -4591,7 +4591,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:26`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts:28`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -4600,11 +4600,11 @@ export interface Config {
   jobLeadSessionId?: string
   /** UTF-8 byte cap for a forwarded job-lead text, including the truncation marker. */
   jobLeadMaxForwardBytes?: number
-  /** After the job lead's `OWNER:` items reach the main agent, later ones wait this long and go together. */
+  /** After the job lead's new or changed owner items reach the main agent, later ones wait this long and go together. */
   jobLeadOwnerCoalesceMs?: number
-  /** The job lead had no running turn this long: the newest of its held answers goes to the main agent as one digest. */
+  /** The job lead had no running turn this long: its changed report summary goes to the main agent. */
   jobLeadQuietMs?: number
-  /** The longest a held job-lead answer waits for the lead to go quiet before the digest goes anyway. */
+  /** The longest a changed job-lead summary waits for the lead to go quiet before it goes anyway. */
   jobLeadDigestMaxMs?: number
 }
 ```

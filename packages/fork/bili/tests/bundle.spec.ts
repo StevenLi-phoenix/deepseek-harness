@@ -213,8 +213,10 @@ describe('event bundle', () => {
     expect(lead).toContain('A queued row whose deadline will be missed is reported before it is missed, not after.')
     expect(lead).toContain('A posting a worker could not finish never returns to the queue unchanged')
     expect(lead).toContain('rows stuck for more than one attempt, grouped by blocker with counts')
-    // The relay forwards OWNER: lines at once and the rest as a digest of the newest answer (owner-relay).
-    expect(lead).toContain('one line that begins with OWNER:')
+    // The lead reports only through job_report; the relay forwards new or changed owner items and the summary (owner-relay).
+    expect(lead).toContain('You report to the main agent only through job_report')
+    expect(lead).toContain('the main agent hears only the new and changed ones')
+    expect(lead).not.toContain('OWNER:')
     expect(lead).toContain('Never a running total.')
     const worker = prefix('preset-job-apply')
     expect(worker).toContain('Mark a row applied only when the employer\'s side shows nothing pending')
