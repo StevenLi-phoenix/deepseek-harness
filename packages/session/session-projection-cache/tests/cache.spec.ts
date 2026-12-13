@@ -35,7 +35,8 @@ import {
 import {
   apply as storageDomainApply, Config as storageDomainConfig, inject as storageDomainInject, name as storageDomainName,
 } from '@deepseek-ai/dsh-storage-domain'
-import SessionProjectionCache, { COLD_AFTER_HOURS_DEFAULT, COLD_FIRST_SWEEP_MS, COLD_SWEEP_MS, coldAgeMs } from '../src/index.ts'
+import SessionProjectionCache from '../src/index.ts'
+import { COLD_AFTER_HOURS_DEFAULT, COLD_FIRST_SWEEP_MS, COLD_SWEEP_MS, coldAgeMs } from '../src/cold.ts'
 import { checkpointRecord, projectionCacheDomainSpec } from '../src/spec.ts'
 import type { CheckpointRecord } from '../src/spec.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'

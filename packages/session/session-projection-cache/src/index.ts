@@ -36,6 +36,7 @@ import type {
 import type { KvTable } from '@deepseek-ai/dsh-storage-domain'
 import { projectionCacheDomainSpec } from './spec.ts'
 import type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
+import { COLD_AFTER_HOURS_DEFAULT, COLD_FIRST_SWEEP_MS, COLD_SWEEP_BATCH, COLD_SWEEP_MS, coldAgeMs } from './cold.ts'
 
 /**
  * The identity a Session header alone witnesses: the format generation the
@@ -58,14 +59,6 @@ type CurrentCheckpointIdentity = CheckpointIdentity & {
 
 const PREDECESSOR_TITLE_KEY = 'title' as Extract<keyof SessionProjectionMap, string>
 
-/** Age in hours after which a checkpoint moves to cold storage when the composition names none. */
-export const COLD_AFTER_HOURS_DEFAULT = 72
-/** Delay of the first cold sweep after the cache opens, so it does not compete with a restart's Session loads. */
-export const COLD_FIRST_SWEEP_MS = 60_000
-/** Time between two cold sweeps. */
-export const COLD_SWEEP_MS = 60 * 60_000
-/** Checkpoints cooled between two yields to the event loop. */
-const COLD_SWEEP_BATCH = 200
 
 export { checkpointIdentity, checkpointRecord, checkpointRow, projectionCacheDomainSpec } from './spec.ts'
 export type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
@@ -482,15 +475,6 @@ export class SessionProjectionCache extends Service {
     if (this.table === undefined) throw new Error('session projection cache is not initialized')
     return this.table
   }
-}
-
-/**
- * The age after which a checkpoint moves to cold storage.
- * @param config - the plugin config; a config the schema did not fill falls back to {@link COLD_AFTER_HOURS_DEFAULT}.
- * @returns milliseconds, or 0 when cold storage is off.
- */
-export function coldAgeMs(config: Pick<Config, 'coldAfterHours'>): number {
-  return (config.coldAfterHours ?? COLD_AFTER_HOURS_DEFAULT) * 3_600_000
 }
 
 /** Project a header onto the identity fields a header alone can witness. */
