@@ -258,6 +258,31 @@ describe('table and snapshot reads', () => {
   })
 })
 
+describe('KvTable cooled records', () => {
+  it('keeps a record as compressed JSON until it is written again, without a write or an event', async () => {
+    const { facility, changes } = await harness()
+    const domain = await facility.open(spec)
+    const table = domain.table('items')
+    await table.put('a', { label: 'x', count: 1 })
+    await table.put('b', { label: 'y', count: 2 })
+    const seen = changes.length
+    expect(table.cool('a')).toBe(true)
+    expect(table.cool('a')).toBe(false)
+    expect(table.cool('ghost')).toBe(false)
+    expect(changes).toHaveLength(seen)
+    expect(table.get('a')).toEqual({ label: 'x', count: 1 })
+    expect(new Map(table.entries())).toEqual(new Map([['a', { label: 'x', count: 1 }], ['b', { label: 'y', count: 2 }]]))
+    await expect(table.update('a', current => ({ ...current, count: current.count + 1 }))).resolves.toEqual({ label: 'x', count: 2 })
+    // The update stored a plain value, so the record can be cooled again.
+    expect(table.cool('a')).toBe(true)
+    await table.put('a', { label: 'z', count: 3 })
+    expect(table.get('a')).toEqual({ label: 'z', count: 3 })
+    expect(table.cool('a')).toBe(true)
+    await domain.close()
+    expect(() => table.cool('b')).toThrow(/closed/)
+  })
+})
+
 describe('KvTable writes', () => {
   it('serializes concurrent updates on one key without losing increments', async () => {
     const { facility } = await harness()
