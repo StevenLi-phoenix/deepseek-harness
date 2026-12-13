@@ -30,7 +30,7 @@ const PAGE = '<h1>Careers</h1><ul><li><a href="https://jobs.example.test/1">SWE 
 
 interface Seen {
   auth: string | undefined
-  body: { model: string; max_tokens: number; temperature: number; messages: Array<{ role: string; content: string }> }
+  body: { model: string; max_tokens: number; temperature?: number; messages: Array<{ role: string; content: string }> }
 }
 let helper: Server
 let helperURL: string
@@ -102,7 +102,8 @@ describe('web_fetch page digest', () => {
     expect(out.isError).toBeFalsy()
     expect(seen).toHaveLength(1)
     expect(seen[0]!.auth).toBe('Bearer digest-key')
-    expect(seen[0]!.body).toMatchObject({ model: 'qwen3-4b-digest', max_tokens: 300, temperature: 0 })
+    expect(seen[0]!.body).toMatchObject({ model: 'qwen3-4b-digest', max_tokens: 300 })
+    expect(seen[0]!.body).not.toHaveProperty('temperature')
     expect(seen[0]!.body.messages[0]).toEqual({ role: 'system', content: DIGEST_SYSTEM_PROMPT })
     const user = seen[0]!.body.messages[1]!.content
     expect(user).toContain('Request: postings from the last 14 days with URL and date')
@@ -113,6 +114,13 @@ describe('web_fetch page digest', () => {
     expect(out.text).toContain('Digest of the page for: postings from the last 14 days with URL and date')
     expect(out.text).toContain('https://jobs.example.test/1 — 2026-11-20')
     expect(out.text).not.toContain('Data Intern')
+    await fiber.dispose()
+  })
+
+  it('sends the configured temperature', async () => {
+    const { fiber, call } = await mount({ fetchDigest: { baseURL: helperURL, model: 'm', temperature: 0 } })
+    await call({ url: 'https://jobs.example.test/', prompt: 'postings' })
+    expect(seen[0]!.body).toMatchObject({ model: 'm', temperature: 0 })
     await fiber.dispose()
   })
 

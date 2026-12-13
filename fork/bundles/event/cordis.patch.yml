@@ -15,7 +15,7 @@
 #
 # Secrets are read per use from the instance credential store or $DSH_HOME/.env. This layer's own
 # is the model key the deployment's home patch names (fork/deploy/home.cordis.patch.yml:
-# LLMGW_DSH_API_KEY); every feature bundle names the secrets its rows read in its own header. The
+# LLMGW_DSH_API_KEY) and the web_fetch digest key LLMGW_DIGEST_API_KEY; every feature bundle names the secrets its rows read in its own header. The
 # WeChat bot account is bound once with fork/deploy/wechat-login.mjs and kept in
 # $DSH_HOME/wechat/account.json (the `wechat` bundle reads it).
 
@@ -947,18 +947,16 @@
               searchTimeoutMs: 60000
               searchMaxQueries: 4
               searchMaxResults: 8
-              # web_fetch `prompt`: Gemma 4 E4B (4-bit, mini's digest-llm AMS service, loaded on demand) reads the page and only its answer returns, so a listing
-              # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
-              # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
-              # VLLM_DIGEST_URL in the service environment or the host's .env names that service.
-              fetchTimeoutMs: 240000
+              # web_fetch `prompt`: Claude Haiku 5.5 through llmgateway reads the page and only its answer returns, so a
+              # listing page stops riding in every later request. The key LLMGW_DIGEST_API_KEY ($DSH_HOME/.env) is a
+              # gateway key of its own, limited to this model and a daily budget, so digests never spend the main
+              # model's key. Haiku 5.5 refuses `temperature`, so none is set. fetchTimeoutMs covers the fetch plus the answer.
+              fetchTimeoutMs: 120000
               fetchDigest:
-                baseURLEnv: VLLM_DIGEST_URL
-                model: gemma-digest
-                apiKeyEnv: VLLM_DIGEST_KEY
-                maxInputChars: 96000
-                timeoutMs: 200000
-                healthURL: /health
+                baseURL: https://api.lishuyu.app/llm/v1
+                model: anthropic/claude-haiku-5-5
+                apiKeyEnv: LLMGW_DIGEST_API_KEY
+                timeoutMs: 60000
           - id: present
             name: '@deepseek-ai/dsh-tool-present'
 
@@ -1065,18 +1063,16 @@
               publicOnly: true
               fetch: true
               fetchMaxOutputChars: 48000
-              # web_fetch `prompt`: Gemma 4 E4B (4-bit, mini's digest-llm AMS service, loaded on demand) reads the page and only its answer returns, so a listing
-              # page stops riding in every later request. A 96,000-character window fits its 40,960-token context
-              # (about 3 characters per token for URL-heavy text); fetchTimeoutMs covers the fetch plus the answer.
-              # VLLM_DIGEST_URL in the service environment or the host's .env names that service.
-              fetchTimeoutMs: 240000
+              # web_fetch `prompt`: Claude Haiku 5.5 through llmgateway reads the page and only its answer returns, so a
+              # listing page stops riding in every later request. The key LLMGW_DIGEST_API_KEY ($DSH_HOME/.env) is a
+              # gateway key of its own, limited to this model and a daily budget, so digests never spend the main
+              # model's key. Haiku 5.5 refuses `temperature`, so none is set. fetchTimeoutMs covers the fetch plus the answer.
+              fetchTimeoutMs: 120000
               fetchDigest:
-                baseURLEnv: VLLM_DIGEST_URL
-                model: gemma-digest
-                apiKeyEnv: VLLM_DIGEST_KEY
-                maxInputChars: 96000
-                timeoutMs: 200000
-                healthURL: /health
+                baseURL: https://api.lishuyu.app/llm/v1
+                model: anthropic/claude-haiku-5-5
+                apiKeyEnv: LLMGW_DIGEST_API_KEY
+                timeoutMs: 60000
           - id: defer-delivery
             name: '@deepseek-ai/dsh-tool-wechat'
             config:
