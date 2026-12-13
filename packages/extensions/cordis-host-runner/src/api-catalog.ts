@@ -4073,6 +4073,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether it was claimed.',
       },
       {
+        signature: 'async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult>',
+        description: 'Replace the job lead\'s current report. Owner items whose key is new, or whose text differs from what the main agent was last told under that key, reach the main agent at once or at the end of the open coalescing window; unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved before this resolves, so a restart loses nothing.',
+        parameters: [{ name: 'sessionId', description: 'the calling Session; only the job-lead route\'s current target may report.' }, { name: 'report', description: 'the complete current summary and owner items; keys are unique within `ownerItems`.' }],
+        returns: 'which owner items are new, changed, unchanged, or resolved, and whether the summary changed.',
+        throws: ['when the route is not configured, the caller is not its target, or the report could not be saved.'],
+      },
+      {
         signature: 'ownerOf(sessionId: string): string | undefined',
         description: 'The channel that relays a Session\'s turns.',
         parameters: [{ name: 'sessionId', description: 'Session to check.' }],
@@ -11163,6 +11170,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'JobKindMap',
     declaration: 'export interface JobKindMap {\n    bash: \'bash\';\n}',
+  },
+  {
+    name: 'JobLeadReport',
+    declaration: 'export interface JobLeadReport {\n    readonly summary: string;\n    readonly ownerItems: readonly {\n        readonly key: string;\n        readonly text: string;\n    }[];\n}',
+  },
+  {
+    name: 'JobLeadReportResult',
+    declaration: 'export interface JobLeadReportResult {\n    readonly newKeys: readonly string[];\n    readonly changedKeys: readonly string[];\n    readonly unchanged: number;\n    readonly resolvedKeys: readonly string[];\n    readonly summaryChanged: boolean;\n}',
   },
   {
     name: 'JobListFrame',

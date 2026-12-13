@@ -32,14 +32,14 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
   name: '@deepseek-ai/dsh-owner-relay'
 ```
 
-在私有的 profile 叠加配置中设 `config.jobLeadSessionId`，为 `job-lead` 路由指定初始根 Session。未配置 ID 时关闭此路由。中继取 job-lead 每一轮最后的 assistant 文本（最后一句是 `NO_REPLY` 就没有内容），经 `ownerNotifier.tellMainAgent` 分两种方式交给主 agent，所以主 agent 的轮数取决于时间，而不取决于 job-lead 写了多少条回答：
+在私有的 profile 叠加配置中设 `config.jobLeadSessionId`，为 `job-lead` 路由指定初始根 Session。未配置 ID 时关闭此路由。job-lead 只通过 `reportJobLead`（[`@deepseek-ai/dsh-tool-job-apply`](../tool-job-apply/README.zh.md) 里它的 `job_report` 工具）联系主 agent；它的最终回答不解析也不转发，只留在它的 Session 日志里。每次报告用一份摘要和只有主人能做的事项的完整列表替换上一次报告，每个事项有一个 job-lead 在各次报告间保持不变的键。中继经 `ownerNotifier.tellMainAgent` 分两种方式把它们交给主 agent，所以主 agent 的轮数取决于变化了什么和时间，而不取决于 job-lead 报告得多频繁：
 
-| 回答的哪一部分 | 主 agent 何时收到 | 配置项（默认值） |
+| 报告的哪一部分 | 主 agent 何时收到 | 配置项（默认值） |
 |---|---|---|
-| 每一行以 `OWNER:` 开头的内容（雇主等着的一步、验证、决定，或 24 小时内的截止，只有主人能做） | 立即转发；转发后窗口内到达的行先等着，窗口结束时一起发 | `jobLeadOwnerCoalesceMs`（300000，5 分钟） |
-| 其余内容 | 合成一条摘要：最新一条被扣下的回答加上之前条数；job-lead 连续 `jobLeadQuietMs` 没有运行中的轮次后发出，或 job-lead 一直在跑时，在第一条被扣下的回答之后 `jobLeadDigestMaxMs` 发出 | `jobLeadQuietMs`（900000，15 分钟）、`jobLeadDigestMaxMs`（14400000，4 小时） |
+| 键是新的，或文本和上次告诉主 agent 的不同的主人事项 | 立即转发；转发后窗口内变化的事项先等着，窗口结束时一起发。没变的事项不再发送；主 agent 听说过、而 job-lead 不再列出的键，会在下一次主人事项转发里点名一次（`No longer open: …`） | `jobLeadOwnerCoalesceMs`（300000，5 分钟） |
+| 摘要，在它变了的时候 | 发一次：job-lead 连续 `jobLeadQuietMs` 没有运行中的轮次后发出，或 job-lead 一直在跑时，在摘要变了之后 `jobLeadDigestMaxMs` 发出 | `jobLeadQuietMs`（900000，15 分钟）、`jobLeadDigestMaxMs`（14400000，4 小时） |
 
-不是最新的那些被扣下的回答不转发；它们留在 job-lead 的 Session 日志里，摘要会写出这个 Session，Web UI 里也能看到。主 agent 接不住的转发会记日志并保留：`OWNER:` 行在窗口结束时重发，摘要在 `jobLeadDigestMaxMs` 之后重发。不会给主人发直接通知，也不走退回路径。`config.jobLeadMaxForwardBytes` 限制每条转发文本（含失败详情）的 UTF-8 字节数，默认 8192 字节，截断后以 `…[truncated N bytes]` 结尾；工具原始结果不转发。
+在 `reportJobLead` 完成之前，中继把当前报告以及每个键上次告诉主 agent 的文本原子写入 `$DSH_HOME/data/owner-relay/job-lead-report.json`（版本 1）。启动时读取这个文件，转发已保存但还没转发的主人事项，并为主 agent 还没拿到的摘要重新开始安静等待；不是有效版本 1 状态的文件会被改名为 `job-lead-report.json.invalid`，状态从空开始。主 agent 接不住的转发会记日志并保留：主人事项在窗口结束时重发，摘要在 `jobLeadDigestMaxMs` 之后重发。不会给主人发直接通知，也不走退回路径。`config.jobLeadMaxForwardBytes` 限制每条转发文本的 UTF-8 字节数，默认 8192 字节：一次主人事项转发只带放得下的事项，并写明还有几条在之后的转发里；更长的摘要以 `…[truncated N bytes]` 结尾。工具原始结果不转发。日志只记条数，不记文本：`job-lead report taken: owner items <n> new, <n> changed, <n> unchanged, <n> resolved; summary changed|unchanged`、每次转发，以及启动时发现的已保存内容。
 
 若 job-lead 回合以结构化的上下文溢出错误码结束，中继会切换到相同目录、相同预设的新 Session，并用一条短提示从求职仓库、tracker 和 issues 继续。旧 Session 归档时不会删除或改名日志；若有活动阻止归档，只关闭 Agent，不改变日程并报告仍绑定的日程 ID。中继不编辑 profile patch，而是将当前目标和重置记录原子写入 `$DSH_HOME/data/owner-relay/job-lead.json`，启动时优先于初始 ID 读取。每 30 分钟最多重置一次，滚动 24 小时最多三次，每次重置和首次触及日限额的拒绝只通知主 agent。
 
@@ -67,6 +67,7 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 | `claim(sessionId, channelName)` | 从此由该通道转发这个 Session 的每一轮；已被其他通道认领时转到这个通道。 |
 | `release(sessionId)` | 不再转发这个 Session；返回它原先是否被认领。 |
 | `ownerOf(sessionId)` | 认领它的通道名，没有则为 `undefined`。 |
+| `reportJobLead(sessionId, { summary, ownerItems })` | 用新报告替换 job-lead 的当前报告并保存；结果给出新出现、有变化、已解决的键，未变的条数，以及摘要是否变了。没有配置 job-lead 路由、`sessionId` 不是路由的当前目标，或报告没能保存（之前的报告仍是当前报告）时抛错。`ownerItems` 里的键互不相同。 |
 
 一个通道（`RelayChannel`）有 `name`、`deliver(answer)`、可选的钩子 `onTurnStart`、`onTurnEnd`、`onTurnSettled`，以及可选的 `fallbackLabel`。回答带有 `sessionId`、`text`（主人收到的内容）、`outcome` 和 `detail`（失败原因）。`deliver` 以 `sent`（已发出或已持久排队）或 `kept`（通道选择不发，比如不是唤醒开启的 B站那一轮）完成，送不出时 reject。中继在 `turn/start` 时调用 `onTurnStart`；在 `turn/end` 时先调用 `onTurnEnd(sessionId, ended)`，再在同一个 tick 里调用 `deliver`，等 `deliver` 和可能的退回都结束后调用 `onTurnSettled`。没有要发的内容时，`onTurnSettled` 紧跟在 `onTurnEnd` 之后。`ended` 是中继对这一轮的决定：`answer`（随后会调用 `deliver`）、`silent`（最终文本是 `NO_REPLY`）、`stopped`（主人停掉了这一轮）或 `empty`（完成了但没有文本），所以按轮记录状态的通道，即使什么都没有投递，也知道这一轮是怎么结束的。
 
@@ -99,7 +100,8 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 |---|---|
 | [`src/index.ts`](src/index.ts) | 服务：通道、认领、事件跟踪、投递、退回和日志 |
 | [`src/job-lead.ts`](src/job-lead.ts) | job-lead 路由：状态、`tellMainAgent`，以及上下文溢出会话的替换 |
-| [`src/job-lead-reports.ts`](src/job-lead-reports.ts) | 主 agent 从 job-lead 听到什么：`OWNER:` 行在合并窗口内立即转发，其余内容在 job-lead 安静下来时合成一条摘要 |
+| [`src/job-lead-reports.ts`](src/job-lead-reports.ts) | 主 agent 从 job-lead 听到什么：新出现或有变化的主人事项在合并窗口内立即转发，变了的摘要在 job-lead 安静下来时发一次 |
+| [`src/job-lead-report-state.ts`](src/job-lead-report-state.ts) | 保存的报告状态：版本、读取时校验和原子写入 |
 | [`src/rules.ts`](src/rules.ts) | 纯规则：`contentText`、`decideRelay` 和退回通知 |
 
 这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。单元测试用通道替身驱动服务；wechat、event-bus 和 bili 的测试把它和真实插件一起挂载。
@@ -124,7 +126,7 @@ agent 的某个 Session 结束一轮时你会收到什么，由一个地方决�
 
 #### 模型看到的内容
 
-普通转发只读取 Session 事件；只有 job-lead 恢复时才给新 Session 发启动提示。退回的回答作为一条共享通知（来自 `@deepseek-ai/dsh-wechat`）进入主人的微信对话 Session，带有发出时间，开头用通道的 `fallbackLabel` 代替笼统的“另一个 session”说法，让对话 agent 知道主人回复的那条消息来自哪里。
+普通转发只读取 Session 事件；只有 job-lead 恢复时才给新 Session 发启动提示。退回的回答作为一条共享通知（来自 `@deepseek-ai/dsh-wechat`）进入主人的微信对话 Session，带有发出时间，开头用通道的 `fallbackLabel` 代替笼统的“另一个 session”说法，让对话 agent 知道主人回复的那条消息来自哪里。job-lead 路由的转发作为 job-lead 消息（由 `@deepseek-ai/dsh-wechat` 加框）进入主 agent：主人事项转发以 `New or changed items only the owner can act on; the owner has not been told these yet:` 开头，后面是 `- <key>: <text>` 行，有变化的事项后面带 `(updated)`；摘要以 `The job lead's current report (Session <id>):` 开头，结尾写明仍未完成的主人事项条数。
 
 ##### 共享的退回通知
 
@@ -139,7 +141,7 @@ At Fri 2026-10-23 19:42 (America/New_York), the Bilibili account's Session (its 
 
 #### Token 影响
 
-每次退回一条共享通知：回答本身加一行开头。一般通道回复不进入模型上下文。job-lead 路由每个 `OWNER:` 窗口、每条摘要各给主 agent 增加一轮，每条文本都有长度上限；一次 job-lead 运行无论处理多少份申请，摘要只有一条。
+每次退回一条共享通知：回答本身加一行开头。一般通道回复不进入模型上下文。job-lead 路由每个带有新出现或有变化事项的主人事项窗口、每次变了的摘要各给主 agent 增加一轮，每条文本都有长度上限；一次 job-lead 运行无论报告多少次，摘要只发一次，主 agent 已经收到过的主人事项不再增加任何内容。
 
 #### KV Cache 影响
 
@@ -151,8 +153,9 @@ At Fri 2026-10-23 19:42 (America/New_York), the Bilibili account's Session (its 
 
 - **认领只在内存里**——只有通道已注册并认领了某个 Session，才会转发它；通道的插件重启期间结束的一轮不会被转发。
 - **一个 Session 只属于一个通道**——第二次认领会把 Session 转给新的通道。
-- **回答不持久**——中继什么也不存储；host 停止时还在投递中的回答会丢失，除非通道已经把它排进了队列（wechat 的 outbox 会这样做）。停止时还没转发的 job-lead `OWNER:` 行和被扣下的回答只按条数记日志，内容只留在 job-lead 的 Session 日志里。
-- **摘要只带 job-lead 最新的回答**——一次运行中较早的回答只通过它们的 `OWNER:` 行到达主 agent；因此 job-lead 预设要求每条回答都是一份完整的当前报告。
+- **回答不持久**——中继不存储任何通道的回答；host 停止时还在投递中的回答会丢失，除非通道已经把它排进了队列（wechat 的 outbox 会这样做）。只有 job-lead 的报告会保存。
+- **job-lead 必须调用 `job_report`**——它的最终回答不转发，所以只写在回答里的主人事项到不了主 agent；job-lead 预设要求它把每次变化都通过这个工具报告。
+- **状态文件丢失会重发**——报告状态文件被移到一边或删掉后，主 agent 已经收到过的主人事项会在下一次报告时再转发一次。
 - **退回需要通知器**——没有 `ctx.ownerNotifier`，或者通道就是通知器自己时，送不出的回答只记日志。
 
 <a id="dev-note"></a>

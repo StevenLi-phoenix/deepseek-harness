@@ -860,6 +860,18 @@ claim(sessionId: string, channelName: string): void
 release(sessionId: string): boolean
 
 /**
+ * Replace the job lead's current report. Owner items whose key is new, or whose text differs from what the main
+ * agent was last told under that key, reach the main agent at once or at the end of the open coalescing window;
+ * unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved
+ * before this resolves, so a restart loses nothing.
+ * @param sessionId - the calling Session; only the job-lead route's current target may report.
+ * @param report - the complete current summary and owner items; keys are unique within `ownerItems`.
+ * @returns which owner items are new, changed, unchanged, or resolved, and whether the summary changed.
+ * @throws when the route is not configured, the caller is not its target, or the report could not be saved.
+ */
+async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult>
+
+/**
  * The channel that relays a Session's turns.
  * @param sessionId - Session to check.
  * @returns the channel name, or undefined when no channel claimed the Session.

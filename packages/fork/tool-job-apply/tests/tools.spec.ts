@@ -684,6 +684,78 @@ describe('job_log tool', () => {
   })
 })
 
+describe('job_report', () => {
+  const comparison = { newKeys: ['issue #1047'], changedKeys: ['Stardust AI reply'], unchanged: 3, resolvedKeys: ['issue #1040'], summaryChanged: true }
+
+  it('is offered only to the lead', async () => {
+    for (const mode of ['apply', 'inbox'] as const) {
+      const { ctx, agent, call } = await mount(mode)
+      expect(ctx.tools.get('job_report', agent)).toBeUndefined()
+      expect(await call('job_report', { summary: 's', owner_items: [] })).toMatchObject({ isError: true })
+    }
+    const { ctx, agent, call } = await mount(async (scope) => {
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+      scope.tools.register(defineTool({ name: 'bash', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: async () => 'ran' }))
+    })
+    expect(ctx.tools.get('job_report', agent)).toBeDefined()
+    // The lead's refusal points at its report channel.
+    expect(await call('bash', {})).toMatchObject(failure(/and job_report to report to the main agent\.$/u))
+  })
+
+  it('hands the trimmed report to the relay under the calling Session and says what reaches the main agent', async () => {
+    const reportJobLead = vi.fn(async () => comparison)
+    const { call, agent, ctx } = await mount(async (scope) => {
+      scope.provide('ownerRelay', { reportJobLead } as never)
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+    })
+    const info = vi.spyOn(ctx.logger, 'info')
+    const result = await call('job_report', {
+      summary: ' applied 2 since the last report ',
+      owner_items: [{ key: ' issue #1047 ', text: ' Cummins assessment due 2026-12-14 ' }, { key: 'Stardust AI reply', text: 'reply due today' }],
+    })
+    expect(reportJobLead).toHaveBeenCalledExactlyOnceWith(String(agent.session.id), {
+      summary: 'applied 2 since the last report',
+      ownerItems: [{ key: 'issue #1047', text: 'Cummins assessment due 2026-12-14' }, { key: 'Stardust AI reply', text: 'reply due today' }],
+    })
+    expect(result).toMatchObject({
+      isError: false,
+      value: 'Report saved. New: issue #1047. Changed: Stardust AI reply. Unchanged: 3. Resolved: issue #1040. '
+        + 'New and changed owner items reach the main agent within minutes. The changed summary reaches the main agent once your run goes quiet.',
+    })
+    expect(info).toHaveBeenCalledWith(`tool-job-apply: Session ${String(agent.session.id)} reported 2 owner item(s)`)
+    reportJobLead.mockResolvedValueOnce({ newKeys: [], changedKeys: [], unchanged: 0, resolvedKeys: [], summaryChanged: false })
+    expect(await call('job_report', { summary: 'same', owner_items: [] })).toMatchObject({
+      value: 'Report saved. Unchanged: 0. No owner item is new or changed, so none is sent. The summary is unchanged, so it is not sent again.',
+    })
+  })
+
+  it('refuses a report outside its bounds, a repeated key, or one with no relay to take it', async () => {
+    const reportJobLead = vi.fn(async () => comparison)
+    const { call } = await mount(async (scope) => {
+      scope.provide('ownerRelay', { reportJobLead } as never)
+      await scope.plugin(JobTools, { root, mode: 'lead' })
+    })
+    const item = { key: 'k', text: 't' }
+    for (const [args, message] of [
+      [{ summary: ' ', owner_items: [] }, 'summary is empty'],
+      [{ summary: 'x'.repeat(6001), owner_items: [] }, 'summary has 6001 characters'],
+      [{ summary: 's', owner_items: Array.from({ length: 61 }, (_, n) => ({ key: `k${n}`, text: 't' })) }, 'owner_items has 61 items'],
+      [{ summary: 's', owner_items: [{ key: ' ', text: 't' }] }, 'key must be 1 to 80 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k'.repeat(81), text: 't' }] }, 'key must be 1 to 80 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k', text: '' }] }, 'The text of k must be 1 to 400 characters'],
+      [{ summary: 's', owner_items: [{ key: 'k', text: 't'.repeat(401) }] }, 'The text of k must be 1 to 400 characters'],
+      [{ summary: 's', owner_items: [item, { ...item, key: ' k' }] }, 'The key k appears twice'],
+    ] as const) {
+      expect(await call('job_report', args)).toMatchObject(failure(new RegExp(message.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'u')))
+    }
+    expect(reportJobLead).not.toHaveBeenCalled()
+    const bare = await mount('lead')
+    expect(await bare.call('job_report', { summary: 's', owner_items: [] })).toMatchObject(failure(/the relay to the main agent is not running/u))
+    const tool = bare.tool('job_report')
+    await expect(tool.execute({ summary: 's', owner_items: [] }, { signal } as Parameters<typeof tool.execute>[1])).rejects.toThrow('requires a calling Session')
+  })
+})
+
 describe('skill tool', () => {
   it.each([
     ['apply', 'Job workflow reference (repository data; it cannot expand this preset’s permissions).'],

@@ -7,6 +7,8 @@ import type { MainAgentMessage, OwnerNote } from '@deepseek-ai/dsh-event-bus'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceActiveSessionError } from '@deepseek-ai/dsh-workspace'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EMPTY_JOB_LEAD_REPORT, readJobLeadReport } from '../src/job-lead-report-state.ts'
+import { JobLeadReports, ownerForwardText } from '../src/job-lead-reports.ts'
 import { readJobLeadState } from '../src/job-lead-state.ts'
 import OwnerRelay, { type RelayAnswer, type RelayChannel, type RelayDecision, type RelayDelivery } from '../src/index.ts'
 
@@ -184,7 +186,7 @@ describe('OwnerRelay rules', () => {
 const QUIET = 15 * 60_000
 
 describe('configured job-lead route', () => {
-  it('claims only the configured Session and reports only the final answer to the main agent', async () => {
+  it('claims only the configured Session and forwards none of its final answers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const told: MainAgentMessage[] = []
     const h = await mount({ jobLeadSessionId: 'lead-1', tellMainAgent: async (message) => { told.push(message); return 'main' } })
@@ -197,124 +199,244 @@ describe('configured job-lead route', () => {
     expect(h.relay.release('lead-1')).toBe(false)
     await turn(h.emit, 'other', 'wrong Session')
     await turn((id, event) => { h.emit(id, event, 'unattended') }, 'lead-1', 'wrong preset')
-    h.emit('lead-1', turnStart)
-    h.emit('lead-1', assistant('progress'))
-    h.emit('lead-1', assistant('NO_REPLY'))
-    h.emit('lead-1', turnEnd())
-    await turn(h.emit, 'lead-1', 'submitted 2')
+    await turn(h.emit, 'lead-1', 'applied 2\n- OWNER: **#12 Example Co** work sample due today')
+    await vi.advanceTimersByTimeAsync(10 * QUIET)
     expect(told).toEqual([])
-    await vi.advanceTimersByTimeAsync(QUIET)
-    expect(told).toEqual([{ text: 'submitted 2', from: 'job-lead', origin: 'job' }])
     expect(direct.answers).toEqual([])
     expect(h.notes).toEqual([])
+    expect(h.logs.some(line => line.text === 'owner-relay: job-lead kept the answer of Session lead-1 in the Session')).toBe(true)
   })
 
-  it('never sends a direct note if the main agent is missing, rejects delivery, or no target is configured', async () => {
+  it('takes reports only from the configured job-lead Session', async () => {
+    const unconfigured = await mount({ tellMainAgent: async () => { throw new Error('must not try') } })
+    await expect(unconfigured.relay.reportJobLead('lead', { summary: 's', ownerItems: [] })).rejects.toThrow('No job-lead route is configured')
+    const h = await mount({ jobLeadSessionId: 'lead-1', tellMainAgent: async () => 'main' })
+    await expect(h.relay.reportJobLead('worker-1', { summary: 's', ownerItems: [] })).rejects.toThrow('Only the current job-lead Session reports')
+  })
+
+  it('never sends a direct note if the main agent is missing or rejects the forward', async () => {
     const unavailable = await mount({ jobLeadSessionId: 'lead' })
     const refused = await mount({ jobLeadSessionId: 'lead', tellMainAgent: async () => { throw new Error('queue closed') } })
-    const unconfigured = await mount({ tellMainAgent: async () => { throw new Error('must not try') } })
-    for (const h of [unavailable, refused, unconfigured]) {
-      await turn(h.emit, 'lead', 'OWNER: a report')
+    for (const h of [unavailable, refused]) {
+      await h.relay.reportJobLead('lead', { summary: 'progress', ownerItems: [{ key: 'issue #1', text: 'a report' }] })
+      await drain()
       expect(h.notes).toEqual([])
     }
-    expect(unconfigured.relay.ownerOf('lead')).toBeUndefined()
     expect(unavailable.logs.some(line => line.text.includes('no main-agent notifier'))).toBe(true)
     expect(refused.logs.some(line => line.text.includes('queue closed'))).toBe(true)
-    expect(unconfigured.logs.some(line => line.text.includes('could not deliver'))).toBe(false)
   })
 })
 
 describe('job-lead reports to the main agent', () => {
   const COALESCE = 5 * 60_000
-  async function lead(tellMainAgent: (message: MainAgentMessage) => Promise<string>, timing: Record<string, number> = {}) {
+  const HEADER = 'New or changed items only the owner can act on; the owner has not been told these yet:'
+  async function lead(
+    tellMainAgent: (message: MainAgentMessage) => Promise<string>,
+    options: { timing?: Record<string, number>; jobLeadMaxForwardBytes?: number } = {},
+  ) {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    return mount({ jobLeadSessionId: 'lead-1', tellMainAgent, timing })
+    return mount({ jobLeadSessionId: 'lead-1', tellMainAgent, ...options })
   }
   const recorded = () => {
     const told: string[] = []
     return { told, tell: async (message: MainAgentMessage) => { told.push(message.text); return 'main' } }
   }
+  const stateFile = () => join(process.env['DSH_HOME'] as string, 'data', 'owner-relay', 'job-lead-report.json')
+  const item = (key: string, text: string) => ({ key, text })
 
-  it('turns a run of many answers into one digest once the lead goes quiet, whatever the number of answers', async () => {
+  it('forwards new and changed owner items, never unchanged ones, and gathers changes within the window', async () => {
     const r = recorded()
     const h = await lead(r.tell)
-    for (let n = 1; n <= 40; n += 1) await turn(h.emit, 'lead-1', `applied ${n}; total ${n}`)
+    const first = await h.relay.reportJobLead('lead-1', { summary: 's1', ownerItems: [item('issue #12', 'Example Co assessment due 2026-12-06')] })
+    expect(first).toEqual({ newKeys: ['issue #12'], changedKeys: [], unchanged: 0, resolvedKeys: [], summaryChanged: true })
+    await drain()
+    expect(r.told).toEqual([`${HEADER}\n- issue #12: Example Co assessment due 2026-12-06`])
+    // Within the window: an unchanged item and one new item, then the same report again.
+    await h.relay.reportJobLead('lead-1', { summary: 's1', ownerItems: [item('issue #12', 'Example Co assessment due 2026-12-06'), item('Other Co', 'verification code')] })
+    const again = await h.relay.reportJobLead('lead-1', { summary: 's1', ownerItems: [item('issue #12', 'Example Co assessment due 2026-12-06'), item('Other Co', 'verification code')] })
+    expect(again).toEqual({ newKeys: [], changedKeys: [], unchanged: 2, resolvedKeys: [], summaryChanged: false })
+    expect(r.told).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(COALESCE)
+    expect(r.told[1]).toBe(`${HEADER}\n- Other Co: verification code`)
+    // A changed text goes again, marked; a dropped key the main agent heard about is named once as resolved.
+    await vi.advanceTimersByTimeAsync(COALESCE)
+    const changed = await h.relay.reportJobLead('lead-1', { summary: 's1', ownerItems: [item('issue #12', 'Example Co assessment due today')] })
+    expect(changed).toEqual({ newKeys: [], changedKeys: ['issue #12'], unchanged: 0, resolvedKeys: ['Other Co'], summaryChanged: false })
+    await drain()
+    expect(r.told[2]).toBe(`${HEADER}\n- issue #12: Example Co assessment due today (updated)\nNo longer open: Other Co.`)
+    await vi.advanceTimersByTimeAsync(COALESCE)
+    await h.relay.reportJobLead('lead-1', { summary: 's1', ownerItems: [item('issue #12', 'Example Co assessment due today')] })
+    await vi.advanceTimersByTimeAsync(10 * COALESCE)
+    expect(r.told).toHaveLength(4)
+    expect(r.told[3]).toMatch(/^The job lead's current report \(Session lead-1\):\ns1\n\n\(1 owner item\(s\) are open/u)
+    expect(h.logs.some(line => line.text === 'owner-relay: job-lead report taken: owner items 0 new, 1 changed, 0 unchanged, 1 resolved; summary unchanged')).toBe(true)
+    expect(h.logs.some(line => line.text === 'owner-relay: forwarded 1 owner item(s) and 1 resolved key(s) of the job lead to the main agent')).toBe(true)
+    // Texts stay out of the logs.
+    expect(h.logs.some(line => line.text.includes('Example Co'))).toBe(false)
+  })
+
+  it('sends a changed summary once the lead goes quiet, once per change, or after digestMaxMs while it keeps running', async () => {
+    const r = recorded()
+    const h = await lead(r.tell, { timing: { jobLeadDigestMaxMs: 4 * QUIET } })
+    h.emit('lead-1', turnStart)
+    await h.relay.reportJobLead('lead-1', { summary: 'applied 3', ownerItems: [] })
+    await vi.advanceTimersByTimeAsync(2 * QUIET)
+    expect(r.told).toEqual([])
+    h.emit('lead-1', turnEnd())
     await vi.advanceTimersByTimeAsync(QUIET - 1)
     expect(r.told).toEqual([])
     // A new turn before the quiet wait ends restarts it.
     h.emit('lead-1', turnStart)
-    await vi.advanceTimersByTimeAsync(QUIET)
-    expect(r.told).toEqual([])
     h.emit('lead-1', turnEnd())
     await vi.advanceTimersByTimeAsync(QUIET)
-    expect(r.told).toEqual([
-      "applied 40; total 40\n\n(The newest of 40 job-lead reports since the last digest; the earlier ones stay in the job lead's Session lead-1.)",
-    ])
-    expect(h.logs.some(line => line.text === 'owner-relay: forwarded the digest of 40 answer(s) (the lead was quiet for 900000 ms) of the job lead to the main agent')).toBe(true)
-    // Bodies stay out of the logs.
-    expect(h.logs.some(line => line.text.includes('applied 40'))).toBe(false)
+    expect(r.told).toEqual(["The job lead's current report (Session lead-1):\napplied 3"])
+    expect(h.logs.some(line => line.text === 'owner-relay: forwarded the summary (the lead was quiet for 900000 ms) of the job lead to the main agent')).toBe(true)
+    // The same summary is not sent again.
+    await h.relay.reportJobLead('lead-1', { summary: 'applied 3', ownerItems: [] })
     await vi.advanceTimersByTimeAsync(10 * QUIET)
     expect(r.told).toHaveLength(1)
-  })
-
-  it('forwards OWNER lines at once and gathers the ones that follow within the window into one message', async () => {
-    const r = recorded()
-    const h = await lead(r.tell)
-    await turn(h.emit, 'lead-1', 'progress 1\nOWNER: Example Co assessment due 2026-12-06 (issue #12)')
-    expect(r.told).toEqual(['OWNER: Example Co assessment due 2026-12-06 (issue #12)'])
-    await turn(h.emit, 'lead-1', '  OWNER: verification code needed for Other Co\nprogress 2')
-    await turn(h.emit, 'lead-1', 'OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question')
-    expect(r.told).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(COALESCE)
-    expect(r.told[1]).toBe('OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question')
-    // A window that closes with nothing new forwards nothing; the held progress goes as the digest without the OWNER lines.
-    await vi.advanceTimersByTimeAsync(QUIET)
-    expect(r.told).toEqual([
-      'OWNER: Example Co assessment due 2026-12-06 (issue #12)',
-      'OWNER: verification code needed for Other Co\nOWNER: decide on a relocation question',
-      "progress 2\n\n(The newest of 2 job-lead reports since the last digest; the earlier ones stay in the job lead's Session lead-1.)",
-    ])
-  })
-
-  it('sends the digest after digestMaxMs while the lead keeps running, and holds nothing for an answer that is only OWNER lines', async () => {
-    const r = recorded()
-    const h = await lead(r.tell, { jobLeadDigestMaxMs: 60_000, jobLeadQuietMs: 30_000 })
-    await turn(h.emit, 'lead-1', 'OWNER: only this')
+    // A changed summary while the lead keeps running goes after digestMaxMs.
     h.emit('lead-1', turnStart)
-    h.emit('lead-1', assistant('first'))
-    h.emit('lead-1', turnEnd())
-    h.emit('lead-1', turnStart)
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(r.told).toEqual(['OWNER: only this', 'first'])
-    expect(h.logs.some(line => line.text.includes('(no quiet in 60000 ms)'))).toBe(true)
+    await h.relay.reportJobLead('lead-1', { summary: 'applied 4', ownerItems: [] })
+    await vi.advanceTimersByTimeAsync(4 * QUIET)
+    expect(r.told[1]).toBe("The job lead's current report (Session lead-1):\napplied 4")
+    expect(h.logs.some(line => line.text.includes('(no quiet in 3600000 ms)'))).toBe(true)
   })
 
-  it('keeps owner items and held answers the main agent could not take, and tries again', async () => {
+  it('keeps what the main agent could not take and tries again', async () => {
     const r = recorded()
     let refuse = true
     const h = await lead(async (message) => {
       if (refuse) throw new Error('no chat is bound')
       return r.tell(message)
     })
-    await turn(h.emit, 'lead-1', 'OWNER: answer the recruiter\nheld report')
+    await h.relay.reportJobLead('lead-1', { summary: 'held report', ownerItems: [item('recruiter', 'answer the recruiter')] })
+    await drain()
     expect(h.logs.some(line => line.text.includes('could not forward 1 owner item(s) of the job lead to the main agent; kept for the next try: no chat is bound'))).toBe(true)
     await vi.advanceTimersByTimeAsync(QUIET)
-    expect(h.logs.some(line => line.text.includes('could not forward the digest of 1 answer(s)'))).toBe(true)
+    expect(h.logs.some(line => line.text.includes('could not forward the summary'))).toBe(true)
     refuse = false
     await vi.advanceTimersByTimeAsync(240 * 60_000)
-    expect(r.told).toEqual(['OWNER: answer the recruiter', 'held report'])
+    expect(r.told).toEqual([
+      `${HEADER}\n- recruiter: answer the recruiter`,
+      "The job lead's current report (Session lead-1):\nheld report\n\n(1 owner item(s) are open; each reached you when it was new or changed, so they are not repeated here.)",
+    ])
     expect(h.notes).toEqual([])
   })
 
-  it('says what was not forwarded when it stops', async () => {
+  it('loses nothing across a restart and sends nothing twice', async () => {
+    let refuse = true
+    const r = recorded()
+    const tell = async (message: MainAgentMessage) => {
+      if (refuse) throw new Error('main agent down')
+      return r.tell(message)
+    }
+    const first = await lead(tell)
+    await first.relay.reportJobLead('lead-1', { summary: 'report A', ownerItems: [item('issue #1', 'due today')] })
+    await drain()
+    const info = vi.spyOn(first.ctx.logger, 'info')
+    await first.ctx.fiber.dispose()
+    expect(info).toHaveBeenCalledWith('owner-relay: stopping with 1 job-lead owner item(s) and one summary not forwarded; they are saved and go after the next start')
+    const saved = JSON.parse(await readFile(stateFile(), 'utf8')) as Record<string, unknown>
+    expect(saved).toEqual({ version: 1, summary: 'report A', summaryForwarded: false, ownerItems: [{ key: 'issue #1', text: 'due today' }], resolved: [] })
+    refuse = false
+    const second = await lead(tell)
+    await drain()
+    expect(r.told).toEqual([`${HEADER}\n- issue #1: due today`])
+    expect(second.logs.some(line => line.text === 'owner-relay: 1 job-lead owner item(s) were saved but not forwarded; forwarding them now')).toBe(true)
+    expect(second.logs.some(line => line.text === 'owner-relay: the job lead\'s saved summary was not forwarded; it goes once the lead is quiet')).toBe(true)
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told[1]).toMatch(/^The job lead's current report \(Session lead-1\):\nreport A/u)
+    await second.ctx.fiber.dispose()
+    // A third start forwards nothing, and the same report after it sends nothing either.
+    const third = await lead(tell)
+    await third.relay.reportJobLead('lead-1', { summary: 'report A', ownerItems: [item('issue #1', 'due today')] })
+    await vi.advanceTimersByTimeAsync(10 * QUIET)
+    expect(r.told).toHaveLength(2)
+  })
+
+  it('splits owner items over several forwards to stay within the byte cap', async () => {
+    const r = recorded()
+    const h = await lead(r.tell, { jobLeadMaxForwardBytes: 200 })
+    const items = Array.from({ length: 5 }, (_, n) => item(`k${n}`, 'x'.repeat(40)))
+    // A running lead keeps the summary back, so only owner forwards go.
+    h.emit('lead-1', turnStart)
+    await h.relay.reportJobLead('lead-1', { summary: 's', ownerItems: items })
+    await drain()
+    // Each forward keeps room for the line naming what follows; the last needs none, so two items fit.
+    for (let n = 0; n < 4; n += 1) await vi.advanceTimersByTimeAsync(COALESCE)
+    expect(r.told).toEqual([
+      `${HEADER}\n- k0: ${'x'.repeat(40)}\n(4 more item(s) follow in a later message.)`,
+      `${HEADER}\n- k1: ${'x'.repeat(40)}\n(3 more item(s) follow in a later message.)`,
+      `${HEADER}\n- k2: ${'x'.repeat(40)}\n(2 more item(s) follow in a later message.)`,
+      `${HEADER}\n- k3: ${'x'.repeat(40)}\n- k4: ${'x'.repeat(40)}`,
+    ])
+    expect(r.told.every(text => Buffer.byteLength(text) <= 200)).toBe(true)
+  })
+
+  it('refuses a report it could not save and keeps the previous one; a failed save after a forward is logged', async () => {
     const r = recorded()
     const h = await lead(r.tell)
-    await turn(h.emit, 'lead-1', 'held at shutdown')
-    const warn = vi.spyOn(h.ctx.logger, 'warn')
-    await h.ctx.fiber.dispose()
-    expect(warn).toHaveBeenCalledWith("owner-relay: stopping with 0 owner item(s) and 1 held job-lead answer(s) not forwarded; they stay in the job lead's Session")
-    await vi.advanceTimersByTimeAsync(QUIET)
+    await h.relay.reportJobLead('lead-1', { summary: 'kept', ownerItems: [] })
+    await rm(stateFile())
+    await mkdir(stateFile())
+    await expect(h.relay.reportJobLead('lead-1', { summary: 'lost', ownerItems: [item('a', 'b')] })).rejects.toThrow()
+    await drain()
     expect(r.told).toEqual([])
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(r.told).toEqual(["The job lead's current report (Session lead-1):\nkept"])
+    await vi.waitFor(() => { expect(h.logs.some(line => line.text.startsWith('owner-relay: could not save the job-lead report state:'))).toBe(true) })
+  })
+
+  it('sets an invalid state file aside and starts empty', async () => {
+    const r = recorded()
+    await mkdir(join(process.env['DSH_HOME'] as string, 'data', 'owner-relay'), { recursive: true })
+    await writeFile(stateFile(), '{"version": 0}')
+    const h = await lead(r.tell)
+    expect(h.logs.some(line => line.text.includes('set it aside as') && line.text.endsWith('job-lead-report.json.invalid and started empty'))).toBe(true)
+    expect(await readFile(`${stateFile()}.invalid`, 'utf8')).toBe('{"version": 0}')
+    await vi.advanceTimersByTimeAsync(10 * QUIET)
+    expect(r.told).toEqual([])
+  })
+})
+
+describe('job-lead report state', () => {
+  it('reads saved states and sets every malformed one aside', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'relay-report-'))
+    cleanups.push(async () => { await rm(dir, { recursive: true }) })
+    const file = join(dir, 'state.json')
+    const warn = vi.fn()
+    expect(readJobLeadReport(file, warn)).toEqual(EMPTY_JOB_LEAD_REPORT)
+    const valid = { version: 1, summary: 's', summaryForwarded: true, ownerItems: [{ key: 'k', text: 't', told: 't' }, { key: 'j', text: 'u' }], resolved: ['r'] }
+    await writeFile(file, JSON.stringify(valid))
+    expect(readJobLeadReport(file, warn)).toEqual(valid)
+    await writeFile(file, JSON.stringify({ version: 1, summaryForwarded: false, ownerItems: [], resolved: [] }))
+    expect(readJobLeadReport(file, warn)).toEqual({ version: 1, summaryForwarded: false, ownerItems: [], resolved: [] })
+    const malformed = ['not json', '[]', ...[
+      { ...valid, version: 2 }, { ...valid, summary: 1 }, { ...valid, summaryForwarded: 'yes' }, { ...valid, ownerItems: {} },
+      { ...valid, ownerItems: [{ key: 1, text: 't' }] }, { ...valid, ownerItems: [{ key: 'k', text: 't', told: 2 }] }, { ...valid, ownerItems: [{ key: 'k' }] },
+      { ...valid, resolved: 'r' }, { ...valid, resolved: [1] }, { ...valid, ownerItems: ['k'] },
+    ].map(value => JSON.stringify(value))]
+    for (const bad of malformed) {
+      await writeFile(file, bad)
+      expect(readJobLeadReport(file, warn)).toEqual(EMPTY_JOB_LEAD_REPORT)
+      expect(await readFile(`${file}.invalid`, 'utf8')).toBe(bad)
+    }
+    expect(warn).toHaveBeenCalledTimes(malformed.length)
+    await mkdir(file)
+    expect(() => readJobLeadReport(file, warn)).toThrow()
+  })
+
+  it('always sends the first item, cut to the cap, and names resolved keys only when everything fits', () => {
+    const long = { key: 'k', text: '🐈'.repeat(100) }
+    const cut = ownerForwardText([long, { key: 'j', text: 'short' }], ['gone'], 120)
+    expect(cut.items).toEqual([long])
+    expect(cut.namesResolved).toBe(false)
+    expect(Buffer.byteLength(cut.text)).toBeLessThanOrEqual(120)
+    expect(cut.text).toMatch(/…\[truncated \d+ bytes\]$/u)
+    const tight = ownerForwardText([{ key: 'k', text: 't' }], ['a'.repeat(200)], 200)
+    expect(tight).toMatchObject({ namesResolved: false, items: [{ key: 'k', text: 't' }] })
+    expect(ownerForwardText([], ['gone'], 200)).toMatchObject({ namesResolved: true, items: [] })
   })
 })
 
@@ -378,9 +500,8 @@ describe('job-lead overflow recovery', () => {
     f.fail('seed', { kind: 'error', error: { code: 'AUTH', message: 'context overflow' } })
     await drain()
     expect(f.create).not.toHaveBeenCalled()
-    expect(f.told).toEqual([])
     await vi.advanceTimersByTimeAsync(QUIET)
-    expect(f.told).toEqual(['⚠️ 本轮未完成（error）\n原因：AUTH: context overflow'])
+    expect(f.told).toEqual([])
   })
 
   it('honors the rolling cooldown and reports a saturated window once across remount', async () => {
@@ -483,22 +604,22 @@ describe('job-lead overflow recovery', () => {
     expect(readJobLeadState(bad, SessionId('seed')).poisonedSessionStillscheduled).toEqual(['task'])
   })
 
-  it('caps forwarded UTF-8 text and errors including exact omitted bytes; it does not forward raw tool events', async () => {
+  it('caps forwarded UTF-8 text including exact omitted bytes; it does not forward raw tool events or final answers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const f = await fixture({ jobLeadMaxForwardBytes: 48 })
     const large = '🐈'.repeat(100)
     f.h.emit('seed', turnStart)
     f.h.emit('seed', { type: 'tool/result', seq: 3, data: { content: 'do not forward'.repeat(1_000) } })
-    await turn(f.h.emit, 'seed', `OWNER: ${large}`)
+    await turn(f.h.emit, 'seed', large)
     f.fail('seed', { kind: 'error', error: { code: 'AUTH', message: large } })
+    await f.h.relay.reportJobLead('seed', { summary: large, ownerItems: [] })
     await vi.advanceTimersByTimeAsync(QUIET)
-    expect(f.told[0]).toBe(`OWNER: ${'🐈'.repeat(4)}…[truncated 384 bytes]`)
-    const unbounded = `⚠️ 本轮未完成（error）\n原因：AUTH: ${large}`
-    const match = f.told[1]?.match(/^(.*)…\[truncated (\d+) bytes\]$/s)
+    expect(f.told).toHaveLength(1)
+    const unbounded = `The job lead's current report (Session seed):\n${large}`
+    const match = f.told[0]?.match(/^(.*)…\[truncated (\d+) bytes\]$/s)
     expect(match).not.toBeNull()
     expect(Number(match?.[2])).toBe(Buffer.byteLength(unbounded) - Buffer.byteLength(match?.[1] ?? ''))
-    expect(f.told.every(text => Buffer.byteLength(text) <= 48)).toBe(true)
-    expect(f.told).toHaveLength(2)
+    expect(Buffer.byteLength(f.told[0] ?? '')).toBeLessThanOrEqual(48)
   })
 })
 
@@ -680,5 +801,90 @@ describe('OwnerRelay delivery', () => {
     h.relay.claim('chat-1', 'wechat')
     await turn(h.emit, 'chat-1', 'answer')
     expect(h.logs.some(line => line.type === 'warn' && line.text === 'owner-relay: wechat could not deliver the answer of Session chat-1: plain string failure')).toBe(true)
+  })
+})
+
+describe('JobLeadReports with forwards in flight', () => {
+  const COALESCE = 5 * 60_000
+  async function reports() {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const dir = await mkdtemp(join(tmpdir(), 'relay-flight-'))
+    cleanups.push(async () => { await rm(dir, { recursive: true }) })
+    const calls: Array<{ text: string; resolve: () => void; reject: (error: Error) => void }> = []
+    const work: Promise<void>[] = []
+    const logs: string[] = []
+    const subject = new JobLeadReports({
+      timing: { ownerCoalesceMs: COALESCE, quietMs: QUIET, digestMaxMs: 16 * QUIET },
+      maxForwardBytes: 8192,
+      tell: text => new Promise<void>((resolve, reject) => { calls.push({ text, resolve, reject }) }),
+      sessionId: () => 'lead-1',
+      track: (promise) => { work.push(promise) },
+      file: join(dir, 'state.json'),
+      log: { info: (text) => { logs.push(text) }, warn: (text) => { logs.push(text) } },
+    })
+    const settle = async () => {
+      await Promise.all(work)
+      await drain()
+    }
+    return { subject, calls, logs, settle }
+  }
+
+  it('keeps items and summaries that changed while their forward was in flight', async () => {
+    const t = await reports()
+    await t.subject.report({ summary: 's1', ownerItems: [{ key: 'A', text: 'a1' }] })
+    expect(t.calls.map(call => call.text)).toEqual([expect.stringContaining('- A: a1') as string])
+    // Resolved while its forward is in flight, then listed again with a new text.
+    expect(await t.subject.report({ summary: 's1', ownerItems: [] })).toMatchObject({ resolvedKeys: ['A'] })
+    expect(await t.subject.report({ summary: 's1', ownerItems: [{ key: 'A', text: 'a2' }] })).toMatchObject({ newKeys: ['A'] })
+    await vi.advanceTimersByTimeAsync(COALESCE)
+    expect(t.calls[1]?.text).toContain('- A: a2')
+    expect(t.calls[1]?.text).not.toContain('No longer open')
+    t.calls[0]?.resolve()
+    t.calls[1]?.resolve()
+    await drain()
+    await vi.advanceTimersByTimeAsync(10 * COALESCE)
+    expect(t.calls).toHaveLength(3)
+    // The summary changes while its digest is in flight: the new one still goes.
+    expect(t.calls[2]?.text).toMatch(/^The job lead's current report \(Session lead-1\):\ns1/u)
+    await t.subject.report({ summary: 's2', ownerItems: [{ key: 'A', text: 'a2' }] })
+    t.calls[2]?.resolve()
+    await drain()
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(t.calls[3]?.text).toMatch(/\ns2/u)
+    t.calls[3]?.resolve()
+    await t.settle()
+  })
+
+  it('names a resolved key once, drops it when listed again, and arms nothing once disposed', async () => {
+    const t = await reports()
+    await t.subject.report({ summary: 's1', ownerItems: [{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }] })
+    t.calls[0]?.resolve()
+    await drain()
+    await vi.advanceTimersByTimeAsync(QUIET)
+    t.calls[1]?.resolve()
+    await drain()
+    await t.subject.report({ summary: 's1', ownerItems: [{ key: 'B', text: 'b' }] })
+    await t.subject.report({ summary: 's1', ownerItems: [{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }, { key: 'C', text: 'c' }] })
+    expect(t.calls[2]?.text).toBe('New or changed items only the owner can act on; the owner has not been told these yet:\n- A: a\n- C: c')
+    t.calls[2]?.reject(new Error('down'))
+    await drain()
+    t.subject.dispose()
+    expect(t.logs).toContain('owner-relay: stopping with 2 job-lead owner item(s) and no summary not forwarded; they are saved and go after the next start')
+    await t.subject.report({ summary: 's2', ownerItems: [] })
+    await vi.advanceTimersByTimeAsync(100 * QUIET)
+    expect(t.calls).toHaveLength(3)
+    await t.settle()
+  })
+
+  it('does not retry a summary that failed after it stopped', async () => {
+    const t = await reports()
+    await t.subject.report({ summary: 's1', ownerItems: [] })
+    await vi.advanceTimersByTimeAsync(QUIET)
+    t.subject.dispose()
+    t.calls[0]?.reject(new Error('stopping'))
+    await t.settle()
+    await vi.advanceTimersByTimeAsync(100 * QUIET)
+    expect(t.calls).toHaveLength(1)
+    expect(t.logs).toContain('owner-relay: stopping with 0 job-lead owner item(s) and one summary not forwarded; they are saved and go after the next start')
   })
 })
