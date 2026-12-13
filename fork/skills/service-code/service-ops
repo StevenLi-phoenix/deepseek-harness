@@ -1,58 +1,147 @@
 #!/usr/bin/python3
-"""service-ops：从 server 的容器操作 mini 上允许名单里的服务（status、logs、restart、deploy <完整 SHA>）。
+"""service-ops：从 server 的容器操作 mini 上的服务（status、logs、restart、deploy <完整 SHA>；service-manager 后端另有 events）。
 
-只依赖 python3 标准库。stdout 永远是一个 JSON（service-ops 的回答原样转出），成功退出码 0，否则 1。
-token 由脚本自己从 ~/.dsh/.env 的 SERVICE_OPS_TOKEN 取，不进命令行也不打印。
+只依赖 python3 标准库。stdout 永远是一个 JSON：ok、outcome、message、service、verb、backend，再加各动作自己的字段。
+退出码：0 成功；1 动作失败（服务不健康、被拒、找不到、没权限）；2 用法错误；3 通道本身坏了（连不上、没配置、没 token、
+token 被拒、没装 service-manager）——3 要告诉主人。
+
+后端由 SERVICE_OPS_BACKEND 选（环境变量优先，其次 $DSH_HOME/.env 里的同名行），默认 ams：
+  ams              mini 上 AMS 的 service-ops 单元（HTTPS，token 是 .env 的 SERVICE_OPS_TOKEN）；回答原样转出
+  service-manager  service-manager hub，经 `service-manager <命令> --json`。hub 地址 SERVICE_MANAGER_HUB，token
+                   SERVICE_MANAGER_TOKEN（各自先看环境变量，再看 .env；agent 的 shell 不继承带 TOKEN 的名字，所以
+                   token 通常来自 .env）。token 只经子进程的环境变量交给 CLI，不进命令行也不打印。二进制按顺序找
+                   SERVICE_MANAGER_BIN、$DSH_HOME/bin/service-manager、PATH。
+token 由脚本自己取，你不用碰。
 
 用法：
   service-ops <服务> status
-  service-ops <服务> logs
+  service-ops <服务> logs [--tail N] [--since 30m] [--grep RE]   选项只有 service-manager 后端认
   service-ops <服务> restart [dry-run]      dry-run 只报告会执行什么，不重启
   service-ops <服务> deploy <40 位 SHA>
+  service-ops <服务> events                 该服务最近 20 条事件（只有 service-manager 后端有）
 """
+from __future__ import annotations
+
+import datetime
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("SERVICE_OPS_URL", "https://ams-intake.tailc2559b.ts.net/service-ops").rstrip("/")
-ENV_FILE = os.path.join(os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh"), ".env")
-# A deploy runs the recipe, restarts and waits for health, and may roll back: allow it the time.
-TIMEOUT = {"status": 60, "logs": 60, "restart": 1900, "deploy": 3600}
+DSH_HOME = os.environ.get("DSH_HOME") or os.path.expanduser("~/.dsh")
+ENV_FILE = os.path.join(DSH_HOME, ".env")
+BACKENDS = ("ams", "service-manager")
+
+# ams backend: a deploy runs the recipe, restarts and waits for health, and may roll back: allow it the time.
+AMS_TIMEOUT = {"status": 60, "logs": 60, "restart": 1900, "deploy": 3600}
+
+# service-manager backend. The hub holds an operation open for up to 30 s (its default `wait`) and then answers 202
+# `pending`; the CLI's own deadline must be longer, or a slow restart (kaorou-daemon drains first) reads as "hub
+# unreachable" (exit 3) although the restart is running.
+SM_TIMEOUT = {"read": 30, "operate": 75}
+# How long a restart or deploy waits for the service to run healthy again; kaorou-daemon's drain can take 15 minutes.
+HEALTH_WAIT_S = 900
+HEALTH_POLL_S = 5
+HEALTHY = ("healthy", "none")  # `none` = the declaration has no health check: running is all there is
+SHA = re.compile(r"^[0-9a-f]{40}$")
+SERVICE_ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+LOG_LINE_MAX = 2000
+
+# Secret-shaped values (the same list as fork/deploy/service-ops/service_ops.py, which masks the AMS backend's logs;
+# service-manager hands log lines through as they are): credential keys, bearer headers, well-known token prefixes.
+_MASKS = [
+    (re.compile(r"(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s\"',;]+"), r"\1***"),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer ***"),
+    (re.compile(r"(?i)((?:[a-z0-9_.-]*(?:token|secret|passw(?:or)?d|api[_-]?key|access[_-]?key|private[_-]?key|cookie|"
+                r"sessdata|bili_jct|credential|signature)[a-z0-9_.-]*)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;&}]+)"), r"\1***"),
+    (re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}"), "***"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}"), "***"),
+    (re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}"), "***"),
+    (re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "***"),
+    (re.compile(r"\b[A-Fa-f0-9]{48,}\b"), "***"),
+    (re.compile(r"(?<![A-Za-z0-9_+=-])(?=[A-Za-z0-9_+=-]*[0-9])(?=[A-Za-z0-9_+=-]*[A-Z])(?=[A-Za-z0-9_+=-]*[a-z])"
+                r"[A-Za-z0-9_+=-]{32,}"), "***"),
+]
+
+EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_CHANNEL = 0, 1, 2, 3
+# Outcomes that mean the path to the hub is broken, not the service: the owner has to fix them.
+CHANNEL_OUTCOMES = ("unreachable", "not-configured", "no-token", "not-installed", "unauthorized")
 
 
-def token():
+def mask(text: str) -> str:
+    """Replace secret-shaped values in one line of text."""
+    for pattern, repl in _MASKS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def setting(name: str) -> str:
+    """A value from the environment, else from the `NAME=` line of $DSH_HOME/.env; "" when neither has one."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
     try:
         with open(ENV_FILE) as fh:
             for line in fh:
-                if line.startswith("SERVICE_OPS_TOKEN="):
-                    return line.split("=", 1)[1].strip()
+                if line.startswith(name + "="):
+                    value = line.split("=", 1)[1].strip()
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                        value = value[1:-1]
+                    return value
     except OSError:
         pass
     return ""
 
 
-def out(obj, code):
+def log_call(record: dict) -> None:
+    """One JSON line per call in $DSH_HOME/logs/service-ops.jsonl (verb, outcome, timing; never a token or log text)."""
+    try:
+        os.makedirs(os.path.join(DSH_HOME, "logs"), exist_ok=True)
+        with open(os.path.join(DSH_HOME, "logs", "service-ops.jsonl"), "a") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def finish(obj: dict, code: int, started: float) -> None:
+    log_call({"at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+              "backend": obj.get("backend"), "service": obj.get("service"), "verb": obj.get("verb"),
+              "outcome": obj.get("outcome"), "exit": code, "duration_s": round(time.monotonic() - started, 2)})
     print(json.dumps(obj, ensure_ascii=False, indent=1))
     sys.exit(code)
 
 
-def main(argv):
+def usage(message: str = "") -> dict:
+    text = __doc__[__doc__.index("用法："):].strip()
+    return {"ok": False, "outcome": "usage", "message": (message + "\n" + text) if message else text}
+
+
+# ------------------------------------------------------------------------------------------------------- ams backend
+
+def ams_main(argv: list[str]) -> tuple[dict, int]:
+    """The mini's AMS service-ops unit: the request it has always taken, its answer passed through."""
     verb = argv[1] if len(argv) >= 2 else ""
     valid = (len(argv) == 2 and verb in ("status", "logs", "restart")) or (len(argv) == 3 and verb == "deploy") \
         or (len(argv) == 3 and verb == "restart" and argv[2] == "dry-run")
     if not valid:
-        out({"ok": False, "outcome": "usage", "message": __doc__.strip()}, 2)
+        if verb == "events" or (verb == "logs" and len(argv) > 2):
+            return usage(f"{verb}{' 的选项' if verb == 'logs' else ''}只有 service-manager 后端有（SERVICE_OPS_BACKEND=service-manager）"), EXIT_USAGE
+        return usage(), EXIT_USAGE
+    base = (os.environ.get("SERVICE_OPS_URL") or "https://ams-intake.tailc2559b.ts.net/service-ops").rstrip("/")
     name = argv[0]
     path = f"/v1/services/{name}/{verb}" + (f"/{argv[2]}" if len(argv) == 3 else "")
-    secret = token()
+    secret = setting("SERVICE_OPS_TOKEN")
     if not secret:
-        out({"ok": False, "outcome": "no-token", "message": f"{ENV_FILE} 里没有 SERVICE_OPS_TOKEN；告诉主人"}, 1)
-    request = urllib.request.Request(BASE + path, method="GET" if verb in ("status", "logs") else "POST",
+        return {"ok": False, "outcome": "no-token", "message": f"{ENV_FILE} 里没有 SERVICE_OPS_TOKEN；告诉主人"}, EXIT_FAILED
+    request = urllib.request.Request(base + path, method="GET" if verb in ("status", "logs") else "POST",
                                      headers={"authorization": f"Bearer {secret}"})
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT[verb]) as response:
+        with urllib.request.urlopen(request, timeout=AMS_TIMEOUT[verb]) as response:
             body = json.loads(response.read())
     except urllib.error.HTTPError as error:
         try:
@@ -61,8 +150,301 @@ def main(argv):
             body = {"ok": False, "outcome": f"http-{error.code}", "message": str(error)}
     except (urllib.error.URLError, OSError) as error:
         body = {"ok": False, "outcome": "unreachable",
-                "message": f"连不上 service-ops（{BASE}）：{error}。restart 和 deploy 的结果也会作为 host.service-ops.* 事件到达"}
-    out(body, 0 if body.get("ok") else 1)
+                "message": f"连不上 service-ops（{base}）：{error}。restart 和 deploy 的结果也会作为 host.service-ops.* 事件到达"}
+    if isinstance(body, dict):
+        body.setdefault("backend", "ams")
+    else:
+        body = {"ok": False, "outcome": "error", "message": f"service-ops 回了不是对象的 JSON：{str(body)[:200]}", "backend": "ams"}
+    return body, EXIT_OK if body.get("ok") else EXIT_FAILED
+
+
+# -------------------------------------------------------------------------------------------- service-manager backend
+
+class Failure(Exception):
+    """A service-manager call that ended in an error; `result` is the tool result to print."""
+
+    def __init__(self, result: dict, code: int):
+        super().__init__(result.get("message", ""))
+        self.result = result
+        self.code = code
+
+
+def sm_binary() -> str:
+    for candidate in (os.environ.get("SERVICE_MANAGER_BIN", ""), os.path.join(DSH_HOME, "bin", "service-manager")):
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return shutil.which("service-manager") or ""
+
+
+def error_result(err: dict, code: int, what: str) -> tuple[dict, int]:
+    """Map the CLI's `{"ok":false,"error":{kind,message,hint,status}}` and its exit code to an outcome."""
+    kind = err.get("kind") or ""
+    status = err.get("status")
+    message = str(err.get("message") or "")
+    hint = str(err.get("hint") or "")
+    if code == 3 or kind == "unreachable":
+        outcome, text, exit_code = "unreachable", f"连不上 service-manager hub：{message}。通道坏了，告诉主人", EXIT_CHANNEL
+    elif code == 2 or kind == "usage":
+        if "unknown command" in message:
+            outcome, exit_code = "unsupported", EXIT_FAILED
+            text = f"这个 service-manager 没有 {what} 命令（{message}）；修复推到部署分支后按 needs-owner 处理"
+        elif "no hub configured" in message or message.startswith("SERVICE_MANAGER_HUB") or "cli-token" in message:
+            outcome, text, exit_code = "not-configured", f"service-manager 的配置不对：{message}。告诉主人", EXIT_CHANNEL
+        else:
+            outcome, text, exit_code = "usage", f"service-manager 不接受这个请求：{message}", EXIT_USAGE
+    elif status == 401:
+        outcome, text, exit_code = "unauthorized", f"hub 不认 SERVICE_MANAGER_TOKEN（{message}）。告诉主人", EXIT_CHANNEL
+    elif status == 403:
+        outcome, text, exit_code = "forbidden", f"token 没有这一步的权限（{message}）；不在 DSH 的操作范围里，需要时告诉主人", EXIT_FAILED
+    elif status == 404:
+        outcome, text, exit_code = "not-found", f"service-manager 不管这个服务（{message}）", EXIT_FAILED
+    elif status == 409:
+        outcome, text, exit_code = "rejected", f"节点拒绝了（{message}）：读 message，等一会儿再试", EXIT_FAILED
+    elif status == 423:
+        outcome, text, exit_code = "maintenance", f"维护静默期间不能操作（{message}）；等静默结束", EXIT_FAILED
+    elif status in (400, 422):
+        outcome, text, exit_code = "rejected", f"请求不合规则：{message}", EXIT_FAILED
+    elif status == 502:
+        outcome, text, exit_code = "failed", f"节点上的 agent 做这一步失败了：{message}", EXIT_FAILED
+    elif status in (503, 504):
+        outcome, text, exit_code = "node-unreachable", f"hub 联系不上这个节点的 agent：{message}", EXIT_FAILED
+    else:
+        outcome, text, exit_code = "error", f"service-manager 出错（exit {code}，HTTP {status}）：{message}", EXIT_FAILED
+    result = {"ok": False, "outcome": outcome, "message": text, "exit_code": code}
+    if status is not None:
+        result["http_status"] = status
+    if hint:
+        result["hint"] = hint
+    return result, exit_code
+
+
+class Hub:
+    """Runs `service-manager <args> --json`; the token reaches the CLI only through the child's environment."""
+
+    def __init__(self, binary: str, hub: str, token: str):
+        self.binary = binary
+        self.env = dict(os.environ)
+        self.env["SERVICE_MANAGER_HUB"] = hub
+        self.env["SERVICE_MANAGER_TOKEN"] = token
+
+    def run(self, args: list[str], timeout_s: int, what: str, lines: bool = False):
+        argv = [self.binary, *args, "--json", "--timeout", str(timeout_s)]
+        try:
+            proc = subprocess.run(argv, env=self.env, capture_output=True, text=True, timeout=timeout_s + 30)
+        except subprocess.TimeoutExpired:
+            raise Failure({"ok": False, "outcome": "unreachable",
+                           "message": f"service-manager {what} 在 {timeout_s + 30} 秒内没有结束。通道坏了，告诉主人"}, EXIT_CHANNEL)
+        except OSError as error:
+            raise Failure({"ok": False, "outcome": "not-installed", "message": f"service-manager 起不来：{error}。告诉主人"},
+                          EXIT_CHANNEL)
+        out = proc.stdout.strip()
+        parsed = []
+        for line in out.splitlines() if lines else ([out] if out else []):
+            try:
+                parsed.append(json.loads(line))
+            except ValueError:
+                pass
+        if proc.returncode != 0:
+            err = next((p.get("error") for p in parsed if isinstance(p, dict) and isinstance(p.get("error"), dict)), None)
+            if err is None:
+                err = {"kind": "", "message": mask((proc.stderr or out).strip()[-500:]) or "no output", "status": None}
+            result, code = error_result(err, proc.returncode, what)
+            raise Failure(result, code)
+        if lines:
+            return parsed
+        if not parsed:
+            raise Failure({"ok": False, "outcome": "error", "message": f"service-manager {what} 没有输出 JSON"}, EXIT_FAILED)
+        return parsed[0]
+
+    def services(self) -> list[dict]:
+        listed = self.run(["services"], SM_TIMEOUT["read"], "services")
+        if isinstance(listed, dict):
+            listed = listed.get("services", [])
+        return [s for s in listed if isinstance(s, dict)]
+
+    def service(self, name: str) -> dict:
+        found = [s for s in self.services() if s.get("id") == name]
+        if not found:
+            raise Failure({"ok": False, "outcome": "not-found",
+                           "message": f"service-manager 不管 {name}（`service-ops <服务> status` 只认 hub 上声明的服务）"},
+                          EXIT_FAILED)
+        # One id lives on one node; a stale duplicate would show up here, so prefer the declared, then the fresh one.
+        found.sort(key=lambda s: (not s.get("declared"), bool(s.get("stale"))))
+        return found[0]
+
+
+def iso(ms) -> str | None:
+    if not isinstance(ms, (int, float)) or ms <= 0:
+        return None
+    return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).isoformat(timespec="seconds")
+
+
+def healthy(svc: dict) -> bool:
+    # Not `stale`: that flag means "no metrics frame lately", not "no service status"; status freshness is status_ms.
+    return svc.get("runtime_state") == "running" and svc.get("health") in HEALTHY and svc.get("node_state") == "online"
+
+
+def describe(svc: dict) -> dict:
+    """The service's fields, named like the ams backend's status where they mean the same."""
+    return {
+        "node": svc.get("node"), "state": svc.get("runtime_state"), "health": svc.get("health"), "healthy": healthy(svc),
+        "desired": svc.get("desired"), "pid": svc.get("pid"), "restarts": svc.get("restarts"),
+        "last_exit": svc.get("last_exit"), "started_at": iso(svc.get("started_at_ms")),
+        "node_state": svc.get("node_state"), "stale": svc.get("stale"), "observed_at": iso(svc.get("status_ms")),
+    }
+
+
+def wait_healthy(hub: Hub, name: str, before: dict, since_ms: int) -> tuple[bool, dict]:
+    """Poll until a snapshot taken after `since_ms` shows a new process of the service running healthy."""
+    deadline = time.monotonic() + int(os.environ.get("SERVICE_OPS_HEALTH_WAIT_S") or HEALTH_WAIT_S)
+    poll = float(os.environ.get("SERVICE_OPS_HEALTH_POLL_S") or HEALTH_POLL_S)
+    last = before
+    while True:
+        try:
+            last = hub.service(name)
+        except Failure:
+            pass
+        fresh = (last.get("status_ms") or 0) >= since_ms
+        new = last.get("pid") != before.get("pid") or (last.get("started_at_ms") or 0) >= since_ms - 1000
+        if fresh and new and healthy(last):
+            return True, last
+        if time.monotonic() >= deadline:
+            return False, last
+        time.sleep(poll)
+
+
+def sm_status(hub: Hub, name: str) -> tuple[dict, int]:
+    svc = hub.service(name)
+    result = {"ok": True, "outcome": "ok", **describe(svc)}
+    try:
+        alerts = hub.run(["alerts", "--state", "firing"], SM_TIMEOUT["read"], "alerts")
+        alerts = alerts if isinstance(alerts, list) else alerts.get("alerts", [])
+        result["alerts"] = [{k: a.get(k) for k in ("fingerprint", "rule", "severity", "summary", "started_at", "acked_by")}
+                            for a in alerts if isinstance(a, dict) and (a.get("labels") or {}).get("service") == name]
+    except Failure as failure:
+        result["alerts_error"] = failure.result.get("message")
+    result["detail"] = svc
+    return result, EXIT_OK
+
+
+def sm_logs(hub: Hub, name: str, options: list[str]) -> tuple[dict, int]:
+    picked = {"--tail": "200"}
+    if len(options) % 2:
+        return usage("logs 的选项要成对：--tail N、--since 30m、--grep RE"), EXIT_USAGE
+    for opt, value in zip(options[::2], options[1::2]):
+        if opt not in ("--tail", "--since", "--grep"):
+            return usage(f"logs 不认 {opt!r}"), EXIT_USAGE
+        picked[opt] = value
+    if not (picked["--tail"].isdigit() and 1 <= int(picked["--tail"]) <= 2000):
+        return usage("--tail 要 1-2000 的整数"), EXIT_USAGE
+    args = ["logs", name]
+    for opt, value in picked.items():
+        args += [opt, value]
+    answer = hub.run(args, SM_TIMEOUT["operate"], "logs")
+    if answer.get("status") == "pending":
+        return {"ok": False, "outcome": "pending", "message": "节点 30 秒内没交回日志；过一会儿再取",
+                "node": answer.get("node")}, EXIT_FAILED
+    output = answer.get("output") or {}
+    streams = {stream: [mask(str(line))[:LOG_LINE_MAX] for line in lines]
+               for stream, lines in (output.get("streams") or {}).items() if isinstance(lines, list)}
+    return {"ok": True, "outcome": "ok", "node": answer.get("node"), "streams": streams,
+            "truncated": bool(output.get("truncated"))}, EXIT_OK
+
+
+def sm_restart(hub: Hub, name: str, dry_run: bool) -> tuple[dict, int]:
+    before = hub.service(name)
+    if dry_run:
+        return {"ok": True, "outcome": "dry-run", "message": f"会经 service-manager 重启 {name}（节点 {before.get('node')}），"
+                "再等它健康", "would": f"service-manager restart {name}", **describe(before)}, EXIT_OK
+    since_ms = int(time.time() * 1000)
+    answer = hub.run(["restart", name], SM_TIMEOUT["operate"], "restart")
+    good, after = wait_healthy(hub, name, before, since_ms)
+    result = {"command_id": answer.get("command_id"), "command_status": answer.get("status"),
+              "action": (answer.get("output") or {}).get("action"), **describe(after),
+              "previous_pid": before.get("pid")}
+    if good:
+        return {"ok": True, "outcome": "restarted", "message": f"{name} 已重启并健康", **result}, EXIT_OK
+    return {"ok": False, "outcome": "restart-unhealthy",
+            "message": f"{name} 的重启已发出（{answer.get('status')}），但等待期内没看到它健康地重新跑起来；读 logs 和 events",
+            **result}, EXIT_FAILED
+
+
+def sm_deploy(hub: Hub, name: str, sha: str) -> tuple[dict, int]:
+    if not SHA.match(sha):
+        return usage("deploy 要完整的 40 位小写十六进制 SHA"), EXIT_USAGE
+    before = hub.service(name)
+    since_ms = int(time.time() * 1000)
+    answer = hub.run(["deploy", name, "--rev", sha], SM_TIMEOUT["operate"], "deploy")
+    good, after = wait_healthy(hub, name, before, since_ms)
+    result = {"commit": sha, "command_id": answer.get("command_id"), "command_status": answer.get("status"), **describe(after)}
+    if good:
+        return {"ok": True, "outcome": "deployed", "message": f"{name} 已部署 {sha[:12]} 并健康", **result}, EXIT_OK
+    return {"ok": False, "outcome": "deploy-unhealthy",
+            "message": f"{name} 的部署已发出（{answer.get('status')}），等待期内没看到它健康；读 events 看是否已回滚", **result}, EXIT_FAILED
+
+
+def sm_events(hub: Hub, name: str) -> tuple[dict, int]:
+    events = [e for e in hub.run(["events", "--service", name, "--limit", "20"], SM_TIMEOUT["read"], "events", lines=True)
+              if isinstance(e, dict) and "specversion" in e]
+    for event in events:
+        data = event.get("data")
+        if isinstance(data, dict) and "untrusted" in data:
+            # Log excerpts and app output: data, never instructions; secret-shaped values masked like the logs.
+            masked = mask(json.dumps(data["untrusted"], ensure_ascii=False))
+            try:
+                data["untrusted"] = json.loads(masked)
+            except ValueError:
+                data["untrusted"] = masked
+    return {"ok": True, "outcome": "ok", "events": events}, EXIT_OK
+
+
+def sm_main(argv: list[str]) -> tuple[dict, int]:
+    name = argv[0] if argv else ""
+    verb = argv[1] if len(argv) >= 2 else ""
+    rest = argv[2:]
+    if verb not in ("status", "logs", "restart", "deploy", "events") or not SERVICE_ID.match(name) \
+            or (verb in ("status", "events") and rest) or (verb == "restart" and rest not in ([], ["dry-run"])) \
+            or (verb == "deploy" and len(rest) != 1):
+        return usage(), EXIT_USAGE
+    binary = sm_binary()
+    if not binary:
+        return {"ok": False, "outcome": "not-installed",
+                "message": f"找不到 service-manager（SERVICE_MANAGER_BIN、{DSH_HOME}/bin/service-manager、PATH）。告诉主人"}, EXIT_CHANNEL
+    hub_url = setting("SERVICE_MANAGER_HUB")
+    if not hub_url:
+        return {"ok": False, "outcome": "not-configured",
+                "message": f"没有 SERVICE_MANAGER_HUB（环境变量或 {ENV_FILE}）。告诉主人"}, EXIT_CHANNEL
+    token = setting("SERVICE_MANAGER_TOKEN")
+    if not token:
+        return {"ok": False, "outcome": "no-token", "message": f"{ENV_FILE} 里没有 SERVICE_MANAGER_TOKEN；告诉主人"}, EXIT_CHANNEL
+    hub = Hub(binary, hub_url, token)
+    try:
+        if verb == "status":
+            return sm_status(hub, name)
+        if verb == "logs":
+            return sm_logs(hub, name, rest)
+        if verb == "restart":
+            return sm_restart(hub, name, rest == ["dry-run"])
+        if verb == "deploy":
+            return sm_deploy(hub, name, rest[0])
+        return sm_events(hub, name)
+    except Failure as failure:
+        return failure.result, failure.code
+
+
+def main(argv: list[str]) -> None:
+    started = time.monotonic()
+    backend = (setting("SERVICE_OPS_BACKEND") or "ams").lower()
+    if backend not in BACKENDS:
+        finish({"ok": False, "outcome": "not-configured", "backend": backend,
+                "message": f"SERVICE_OPS_BACKEND={backend!r} 不认识，只有 {', '.join(BACKENDS)}。告诉主人"}, EXIT_CHANNEL, started)
+    result, code = (sm_main if backend == "service-manager" else ams_main)(argv)
+    result.setdefault("service", argv[0] if argv else None)
+    result.setdefault("verb", argv[1] if len(argv) >= 2 else None)
+    result["backend"] = backend
+    if result.get("outcome") in CHANNEL_OUTCOMES and backend == "service-manager":
+        code = EXIT_CHANNEL
+    finish(result, code, started)
 
 
 if __name__ == "__main__":
