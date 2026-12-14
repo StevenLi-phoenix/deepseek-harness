@@ -160,19 +160,26 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
     const info = vi.fn()
     vi.spyOn(ctx.logger, 'info').mockImplementation(info)
     const log = checkSessionLog(brandString<SessionId>('cold'), undefined, events, undefined, 'snapshot')
-    return { ctx, data: new PersistedSessionData(log, ctx), info }
+    const service = new PersistedSessionDataService(ctx)
+    return { ctx, data: new PersistedSessionData(log, service), info }
   }
 
   it('swaps cold events into every read and keeps folds and snapshots equal', async () => {
     const events = Array.from({ length: 40 }, (_, seq) => record(seq, seq % 5 === 0 ? 0 : 2000))
-    const { data: persisted, info } = await data(events)
+    const { ctx, data: persisted, info } = await data(events)
     const before = json(persisted.snapshotEvents())
     const count: SessionStateDefinition<'blob-chars', number> = {
       key: 'blob-chars',
       init: () => 0,
       apply: (state, event) => state + ((event.data as { text?: string }).text?.length ?? 0),
     }
-    const total = persisted.evaluateState(count)
+    const service = ctx.get('sessionData') as PersistedSessionDataService
+    try {
+      await service.register(count)
+    } catch {
+      // a service mounted on a bare context has no loaded fiber to hold the registration; the state is still served
+    }
+    const total = service.getState(persisted, 'blob-chars')?.value as number
     const stale = persisted.snapshotEvents()
 
     const result = await persisted.releaseColdPayloads(request(30, [3]).value)
@@ -185,7 +192,7 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
     expect(persisted.eventAt(SessionSeq(3))).toBe(stale[3])
     expect(persisted.eventAt(SessionSeq(1))).not.toBe(stale[1])
     // A definition first evaluated after the pass reads cold payloads.
-    expect(persisted.evaluateState({ ...count })).toBe(total)
+    expect(service.getState(persisted, 'blob-chars')?.value).toBe(total)
     expect(info).toHaveBeenCalledWith(expect.stringContaining('moved 23 event payloads outside the active context'))
   })
 

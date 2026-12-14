@@ -5,6 +5,9 @@
  * after load, after a compaction, and as the log grows.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
+import type { SessionDataService } from '@deepseek-ai/dsh-session-data'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -53,7 +56,7 @@ function grow(session: Session, count: number): void {
 
 /** Stored events of a Session with `count` messages whose first `shadowed` are replaced by one summary. */
 function storedLog(count: number, shadowed: number): SessionEvent[] {
-  const source = Session.fromData(new ArraySessionData(checkSessionLog(id, undefined, [], undefined, 'snapshot')), { mode: 'create' })
+  const source = Session.fromData(new ArraySessionData(checkSessionLog(id, undefined, [], undefined, 'snapshot'), memoryData()), { mode: 'create' })
   grow(source, count)
   source.append('user/message', message('summary'), {
     surfaceOp: { op: 'replace', startSeq: SessionSeq(0), endSeq: SessionSeq(shadowed - 1) },
@@ -62,8 +65,14 @@ function storedLog(count: number, shadowed: number): SessionEvent[] {
   return [...source.snapshotEvents()]
 }
 
+/** The memory sessionData service the data binds: an unloaded instance on a scratch context. */
+function memoryData(): SessionDataService {
+  const ctx = new Context()
+  return new PersistedSessionDataService(ctx)
+}
+
 function restore(events: readonly SessionEvent[]): { data: ColdArrayData; session: Session } {
-  const data = new ColdArrayData(checkSessionLog(id, undefined, [...events], undefined, 'snapshot'))
+  const data = new ColdArrayData(checkSessionLog(id, undefined, [...events], undefined, 'snapshot'), memoryData())
   return { data, session: Session.fromData(data, { mode: 'restore' }) }
 }
 
@@ -113,7 +122,7 @@ describe('Session cold payloads', () => {
 
   it('returns undefined and schedules nothing when the data keeps no cold payloads', async () => {
     vi.useFakeTimers()
-    const session = Session.fromData(new ArraySessionData(checkSessionLog(id, undefined, storedLog(2100, 2000), undefined, 'snapshot')), { mode: 'restore' })
+    const session = Session.fromData(new ArraySessionData(checkSessionLog(id, undefined, storedLog(2100, 2000), undefined, 'snapshot'), memoryData()), { mode: 'restore' })
     expect(vi.getTimerCount()).toBe(0)
     expect(await session.releaseColdPayloads()).toBeUndefined()
   })

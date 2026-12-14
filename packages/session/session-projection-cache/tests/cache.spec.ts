@@ -1023,12 +1023,12 @@ describe('SessionProjectionCache cold storage', () => {
     const { ctx, cache } = await harness({ root })
     const { session } = await ownedSession(ctx, brandString<SessionId>('loaded'))
     await cache.write(session)
-    const before = cache.cachedSnapshot(headerOf(brandString<SessionId>('old')))
+    const before = cachedSnapshot(ctx, headerOf(brandString<SessionId>('old')))
 
     // Now: the loaded Session's checkpoint was just written; only the old one moves.
     expect(await cache.coolOldCheckpoints(AGE)).toBe(1)
     expect(await cache.coolOldCheckpoints(AGE)).toBe(0)
-    expect(cache.cachedSnapshot(headerOf(brandString<SessionId>('old')))).toEqual(before)
+    expect(cachedSnapshot(ctx, headerOf(brandString<SessionId>('old')))).toEqual(before)
     // Days later the young Session's checkpoint moves; the loaded Session's is old too but stays plain.
     expect(await cache.coolOldCheckpoints(AGE, Date.now() + AGE + 1)).toBe(1)
     // A write makes a cold checkpoint plain again, so a later sweep can move it once more.
