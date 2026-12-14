@@ -174,11 +174,7 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
       apply: (state, event) => state + ((event.data as { text?: string }).text?.length ?? 0),
     }
     const service = ctx.get('sessionData') as PersistedSessionDataService
-    try {
-      await service.register(count)
-    } catch {
-      // a service mounted on a bare context has no loaded fiber to hold the registration; the state is still served
-    }
+    await service.register(count)
     const total = service.getState(persisted, 'blob-chars')?.value as number
     const stale = persisted.snapshotEvents()
 
