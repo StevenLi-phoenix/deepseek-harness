@@ -8,7 +8,7 @@ import { LIMITS } from '../src/event.ts'
 /** One loader patch row. */
 interface Row {
   id: string
-  config?: { subscriptions?: Subscription[]; sources?: Array<{ id: string; tokenEnv: string }> }
+  config?: { subscriptions?: Subscription[]; sources?: Array<{ id: string; tokenEnv: string }>; maxTextChars?: number }
   insert?: Row[]
 }
 
@@ -46,6 +46,7 @@ describe('warnings no longer have a DSH source', () => {
   it('hands the operator route the whole text event-ingest accepts', () => {
     const operator = subs.find(sub => sub.id === 'operator')!
     expect(operator.session!.maxTextChars).toBeGreaterThanOrEqual(LIMITS.text)
+    expect(inserted.find(row => row.id === 'event-bus')!.config!.maxTextChars).toBeGreaterThanOrEqual(LIMITS.text)
   })
 
   it('subscribes to finished CI runs of the owner\'s repositories, four sessions an hour, successes silent', () => {

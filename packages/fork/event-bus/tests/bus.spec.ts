@@ -61,11 +61,13 @@ describe('EventBus publish', () => {
   })
 
   it('rejects malformed events and bounds stored text', async () => {
-    const { bus } = await harness({ config: withConfig(baseConfig, { maxTextChars: 5 }) })
+    const logs: string[] = []
+    const { bus } = await harness({ config: withConfig(baseConfig, { maxTextChars: 5 }), logs })
     await expect(bus.publish({ ...release(1), key: ' ' })).rejects.toThrow(/key/)
     await expect(bus.publish({ ...release(1), title: '' })).rejects.toThrow(/title/)
     await bus.publish(release(2, { text: '0123456789' }))
     expect(bus.events()[0]!.text).toBe('01234…')
+    expect(logs.some(line => line.includes('text cut from 10 to 5 characters'))).toBe(true)
   })
 })
 
