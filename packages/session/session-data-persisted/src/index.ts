@@ -37,10 +37,12 @@ export class PersistedSessionDataService extends SessionDataService {
   /**
    * The service's logger, for the data it creates: a `sessionData` instance is not
    * a Service subclass, so the persisted data reports through this instead of `ctx`.
+   * @returns the logger of the service's context.
    */
   log(): { warn(message: string): void; info(message: string): void } {
     return this.ctx.logger
   }
+
   protected override async createData(
     header: SessionHeader,
     options: SessionDataCreateOptions,
