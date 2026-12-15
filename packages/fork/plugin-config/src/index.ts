@@ -54,7 +54,7 @@ function effectiveOf(entry: Entry): Record<string, unknown> {
 
 /**
  * @returns whether the home patch or an overlay, not the owner's patch, decides the entry's config. Since upstream
- * 0.3.0-rc.1 the configuration editor reports, and writes, the home patch's own row for an entry the home patch
+ * 0.3.0-rc.1 the configuration editor reports the home patch's own row (and, in this fork, refuses to write it) for an entry the home patch
  * overrides, so the home patch is read here instead of inferred: it holds what the UI must not edit, and the runbook
  * may make it immutable (fork/deploy/RUNBOOK.md, home patch).
  */

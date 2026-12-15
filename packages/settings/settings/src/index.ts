@@ -28,6 +28,8 @@ export interface SettingsDescriptor {
   user?: unknown
   applies: 'live'
   secrets?: RedactedSecret[]
+  /** The home patch sets this entry's config, so every write to it is refused. */
+  locked?: true
 }
 
 /** Wire readers always request secret redaction. */
@@ -288,9 +290,7 @@ export class SettingsForms extends Service {
 
   /** Whether the active profile accepts form edits. */
   get writable(): boolean { return true }
-  /** Current profile patch shown by the native configuration editor.
-   * The config editor can save form edits to an existing home-patch override instead.
-   */
+  /** Current profile patch shown by the native configuration editor; form edits never write the home patch. */
   get documentPath(): string { return this.ownerContext.configEditor.documentPath }
   /** Locate the profile patch for native editing.
    * @returns The existing profile patch path.
@@ -303,7 +303,7 @@ export class SettingsForms extends Service {
    */
   describe(options?: SettingsDescribeOptions): SettingsDescriptor[] {
     const active = new Set<string>()
-    const descriptors = this.ownerContext.configEditor.configuration().flatMap(({ entry, inherited, override }) => {
+    const descriptors = this.ownerContext.configEditor.configuration().flatMap(({ entry, inherited, override, homeLocked }) => {
       const schema = this.schema(entry)
       if (schema === undefined || entry.fiber === undefined
         || entry.fiber.runtime === null || entry.fiber.state !== FiberState.ACTIVE) return []
@@ -331,6 +331,7 @@ export class SettingsForms extends Service {
         base: options?.redactSecrets ? redactSecrets(form as z<never>, base).value : base,
         user: options?.redactSecrets ? redactSecrets(form as z<never>, user).value : user,
         ...options?.redactSecrets ? { secrets: redacted.secrets } : {},
+        ...homeLocked ? { locked: true as const } : {},
       }]
     })
     for (const [id, previous] of this.revisions) {

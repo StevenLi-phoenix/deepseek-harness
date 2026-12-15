@@ -159,11 +159,12 @@ Persist complete raw configs and profile rows, and apply them through the normal
  */
 entries(): Entry[]
 
-/** Read inherited and explicit values of each entry's written layer.
+/** Read inherited and explicit values of each entry's deciding layer.
  * @returns Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of
- * the profile patch lists directly; `remove()` accepts only such a row.
+ * the profile patch lists directly; `remove()` accepts only such a row. `homeLocked` marks an entry whose config the
+ * home patch sets: the home patch holds what the UI must not edit, so every config edit of it is refused.
  */
-configuration(): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown>; inserted: boolean }>
+configuration(): Array<{ entry: Entry inherited: Record<string, unknown> override: Record<string, unknown> inserted: boolean homeLocked: boolean }>
 
 /** Validate, persist, and reconcile a plugin's next config; ordinary fields keep normal lifecycle rules.
  * @param entry Current Loader entry, also used to detect replacement during the write.

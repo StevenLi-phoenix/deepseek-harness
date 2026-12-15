@@ -42,6 +42,8 @@ export interface SettingsNamespaceView {
    * than silently overwriting a concurrent change.
    */
   revision: number
+  /** The home patch sets this entry's config: the form is read-only and the Host refuses every write to it. */
+  locked?: boolean
 }
 
 /**

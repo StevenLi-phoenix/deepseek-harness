@@ -97,6 +97,15 @@ describe('ConfigFormController', () => {
     })
   })
 
+  it('derives a read-only section for a namespace the home patch locks', async () => {
+    const describeCall = vi.fn().mockResolvedValueOnce(ok({
+      writable: true, hasDocument: true, namespaces: [{ ...view({ preference: 'dark' }, 1), locked: true }],
+    }))
+    const { mirror, scope } = derivedScope({ describe: describeCall })
+    await mirror.load()
+    expect(scope.getSnapshot()).toMatchObject({ status: 'ready', value: { preference: 'dark' }, writable: false })
+  })
+
   it('keeps the last good value across invalid, rejected, and failed reads while tracking revisions', async () => {
     const describeCall = vi.fn()
       .mockResolvedValueOnce(described({ preference: 'dark' }, 3))
