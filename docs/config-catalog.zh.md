@@ -9277,7 +9277,7 @@ export interface Config {
 | `@deepseek-ai/dsh-mcp-resources` | `tools` | [`packages/mcp/mcp-resources/src/index.ts`](../packages/mcp/mcp-resources/src/index.ts) |
 | `@deepseek-ai/dsh-message-quotes` | — | [`packages/session/message-quotes/src/index.ts`](../packages/session/message-quotes/src/index.ts) |
 | `@deepseek-ai/dsh-owner-memory-admin` | — | [`packages/fork/owner-memory-admin/src/index.ts`](../packages/fork/owner-memory-admin/src/index.ts) |
-| `@deepseek-ai/dsh-plugin-config` | `connection` · `configEditor` | [`packages/fork/plugin-config/src/index.ts`](../packages/fork/plugin-config/src/index.ts) |
+| `@deepseek-ai/dsh-plugin-config` | `connection` · `configEditor` · `profileContext` | [`packages/fork/plugin-config/src/index.ts`](../packages/fork/plugin-config/src/index.ts) |
 | `@deepseek-ai/dsh-plugin-recommendations` | `pluginManager` · `agents` · `skills` · `actionCards` | [`packages/extensions/plugin-recommendations/src/index.ts`](../packages/extensions/plugin-recommendations/src/index.ts) |
 | `@deepseek-ai/dsh-qq-login` | `connection` · `qq` | [`packages/fork/qq-login/src/index.ts`](../packages/fork/qq-login/src/index.ts) |
 | `@deepseek-ai/dsh-sandbox-policy-git` | `fs` · `sandboxPolicy` · `workingDirectory` | [`packages/experimental/sandbox-policy-git/src/index.ts`](../packages/experimental/sandbox-policy-git/src/index.ts) |

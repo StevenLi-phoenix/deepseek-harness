@@ -77,6 +77,9 @@ const DUPLICATE_SAFE_PACKAGES: readonly string[] = [
  */
 const SAFE_HOST_DEPENDENCY_EXPORTS = {
   '@deepseek-ai/dsh-atomic-write': ['withFileLock', 'writeFileAtomic'],
+  // A file-name constant and a pure read of one patch file the caller names; no module state or class identity (fork:
+  // the settings card reads the home patch to keep entries it sets read-only).
+  '@deepseek-ai/dsh-app-boot': ['PROFILE_PATCH_FILENAME', 'loadOptionalPatches'],
   '@deepseek-ai/dsh-deque': ['Deque'],
   // A pure path builder over a category and segments; a second copy answers the same.
   '@deepseek-ai/dsh-home-paths': ['dshPath'],
