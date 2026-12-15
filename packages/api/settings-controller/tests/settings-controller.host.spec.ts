@@ -96,6 +96,12 @@ it('omits absent optional descriptor fields and contains primitive write failure
   await expect(controller.update('first', {}, undefined)).rejects.toMatchObject({ code: 'settings/rejected' })
 })
 
+it('marks a namespace the home patch locks', async () => {
+  const { ctx, controller } = await boot()
+  vi.spyOn(ctx.settings, 'describe').mockReturnValue([{ ns: 'first' as never, schema: {}, value: {}, autoGenerate: true, applies: 'live', revision: 0, locked: true }])
+  expect(controller.describe().namespaces[0]).toMatchObject({ ns: 'first', locked: true })
+})
+
 it('reports a form removed after its write committed', async () => {
   const { ctx, controller } = await boot()
   const entry = ctx.configEditor.entries().find(row => row.options.id === 'first')!

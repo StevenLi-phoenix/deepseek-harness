@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-编辑插件通过 `.volatile()` 声明的字段，并查看其实际值。表单以 profile 条目 id 标识插件、保留秘密值，并拒绝过期写入。更改通过当前 profile 的 Cordis patch 持久化；若 Harness home patch 覆盖了组合包或 profile patch 所声明条目的配置，则通过 home patch 持久化。
+编辑插件通过 `.volatile()` 声明的字段，并查看其实际值。表单以 profile 条目 id 标识插件、保留秘密值，并拒绝过期写入。更改通过当前 profile 的 Cordis patch 持久化。Harness home patch 设置了配置的条目描述为 `locked: true`，对它的写入一律拒绝。
 
 ## 目录
 

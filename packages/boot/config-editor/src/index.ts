@@ -1,5 +1,4 @@
-/** Profile and home patch configuration edits, serialized with Loader hot reload. */
-import { readFileSync, realpathSync } from 'node:fs'
+/** Profile patch configuration edits, serialized with Loader hot reload. The home patch is read, never written. */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -15,7 +14,7 @@ import { isMap, isNode, isSeq, parseDocument, Scalar, visit, type Document, type
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Persistent edits to the active profile's plugin configuration, stored in its profile or home patch. */
+    /** Persistent edits to the active profile's plugin configuration, stored in its profile patch. */
     configEditor: ConfigEditor
   }
 }
@@ -44,12 +43,6 @@ interface Target {
   below: PatchOptions[][]
 }
 
-/** The home patch and the bundle and profile patches preceding it. */
-interface HomeLayer {
-  prefix: PatchOptions[]
-  patches: PatchOptions[]
-}
-
 /** Persist complete raw configs and profile rows, and apply them through the normal Loader path. */
 export class ConfigEditor extends Service {
   static inject = ['loader', 'profileContext']
@@ -74,11 +67,18 @@ export class ConfigEditor extends Service {
   /** The home patch shared by all profiles. */
   private get homePatchPath(): string { return join(this.ownerContext.profileContext.home, PROFILE_PATCH_FILENAME) }
 
-  /** Read inherited and explicit values of each entry's written layer.
+  /** Read inherited and explicit values of each entry's deciding layer.
    * @returns Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of
-   * the profile patch lists directly; `remove()` accepts only such a row.
+   * the profile patch lists directly; `remove()` accepts only such a row. `homeLocked` marks an entry whose config the
+   * home patch sets: the home patch holds what the UI must not edit, so every config edit of it is refused.
    */
-  configuration(): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown>; inserted: boolean }> {
+  configuration(): Array<{
+    entry: Entry
+    inherited: Record<string, unknown>
+    override: Record<string, unknown>
+    inserted: boolean
+    homeLocked: boolean
+  }> {
     const loaded = this.load()
     const entries = this.entries()
     const inserted = new Set(loaded.profile.patches.flatMap(patch => patch.insert ?? []).map(row => row.id))
@@ -101,6 +101,7 @@ export class ConfigEditor extends Service {
           : structuredClone((composed.get(entry.options.id)?.config ?? {}) as Record<string, unknown>),
         override: structuredClone((override?.config ?? {}) as Record<string, unknown>),
         inserted: inserted.has(entry.options.id),
+        homeLocked: target.layer === loaded.home,
       }
     })
   }
@@ -221,18 +222,18 @@ export class ConfigEditor extends Service {
       const loaded = this.load()
       const { index } = applyEntryPatches([], structuredClone(beforePatches))
       const declaration = index.entry(id)
-      const config = index.key(id, 'config')
       if (declaration.type !== 'embedded' || declaration.index >= loaded.prefix.length) throw overridden(id)
       const target = this.target(entry, loaded)
-      if (target.layer === loaded.home && config.type === 'patch' && config.index >= loaded.prefix.length + loaded.home.length) {
-        throw overridden(id)
+      // The home patch may be immutable (chflags uchg) and holds only what the UI must not edit (fork RUNBOOK).
+      if (target.layer === loaded.home) {
+        this.ownerContext.logger.info(`config edit of "${id}" refused: the home patch sets it`)
+        throw homeLocked(id)
       }
       const base = inherited(entry, target)
       const next = change(current, base)
       const fiber = entry.fiber
       if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
       else if (requireActive) throw new Error('Configuration plugin is no longer active')
-      const home = target.layer === loaded.home ? { prefix: loaded.prefix, patches: loaded.home } : undefined
       await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
         const rows = parseEntryYaml(String(document)) as PatchOptions[]
         const matches = (item: unknown, index: number): boolean => {
@@ -249,15 +250,14 @@ export class ConfigEditor extends Service {
           }
         } else if (index < 0) document.add(document.createNode({ id, name: entry.options.name, config: next }))
         else document.setIn([index, 'config'], document.createNode(next))
-      }, home)
+      })
     })
   }
 
-  /** Run one profile write under the profile lock and the lock of the home patch, which every profile shares, alone
-   * with respect to hot reloads. */
+  /** Run one profile write under the profile lock, alone with respect to hot reloads. */
   private async exclusive(run: () => Promise<void>): Promise<void> {
     const locked = async (): Promise<void> => {
-      await withFileLock(join(this.ownerContext.profileContext.dir, 'package.json'), () => withFileLock(this.homePatchPath, run))
+      await withFileLock(join(this.ownerContext.profileContext.dir, 'package.json'), run)
     }
     const hmr = this.ownerContext.get('hmr')
     await (hmr === undefined ? locked() : hmr.runExclusive(locked))
@@ -285,22 +285,19 @@ export class ConfigEditor extends Service {
    * @param beforePatches Composed patches to restore after a rejected reconciliation.
    * @param expected Config each written row must have in the composed profile; these rows are required to start.
    * @param rewrite Edit the parsed patch in place.
-   * @param home Home layer and its offset in `beforePatches` for a home edit. Otherwise writes the profile patch.
    */
   private async commit(
     beforePatches: PatchOptions[],
     expected: ReadonlyMap<string, Record<string, unknown>>,
     rewrite: (document: Document, items: YAMLSeq) => void,
-    home?: HomeLayer,
   ): Promise<void> {
-    const target = home === undefined ? this.documentPath : this.homePatchPath
+    const target = this.documentPath
     let existing: string | undefined
     try { existing = await readFile(target, 'utf8') }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    // Preserve a home patch symlink managed outside DSH.
-    const path = home === undefined ? target : realpathSync(target)
+    const path = target
     const before = existing ?? '[]\n'
     const document = parseDocument(before, {
       customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
@@ -308,10 +305,6 @@ export class ConfigEditor extends Service {
     if (document.errors[0] !== undefined) throw document.errors[0]
     if (!isSeq(document.contents)) throw new Error(`Patch ${target} must be a YAML sequence`)
     document.contents.flow = false
-    const anchoredInserts = new Map<unknown, EntryOptions[]>()
-    for (const [index, patch] of home?.patches.entries() ?? []) {
-      if (patch.insert !== undefined) anchoredInserts.set(document.contents.items[index], patch.insert)
-    }
     rewrite(document, document.contents)
     visit(document, { Map(_key, node) {
       if (node.items.length !== 1 || typeof node.get('__jsExpr') !== 'string') return
@@ -322,23 +315,8 @@ export class ConfigEditor extends Service {
     const text = String(document)
     const edited = parseEntryYaml(text) as PatchOptions[]
     const profile = this.ownerContext.profileContext
-    let patches: PatchOptions[]
-    if (home === undefined) {
-      const loaded = loadProfileDirectory('dsh', profile.dir, profile.installAnchor)
-      patches = readProfilePatches('dsh', profile, { ...loaded, patches: edited })
-    } else {
-      // Home config edits leave insert nodes intact. Reuse their anchored names from the Loader's parsed layer.
-      const prefix = [...home.prefix, ...home.patches]
-      const current = [readProfilePatches('dsh', profile), readFileSync(target, 'utf8'), beforePatches.slice(0, prefix.length)]
-      if (!isDeepStrictEqual(current, [beforePatches, before, prefix])) {
-        throw new Error('Configuration changed during the edit; reload and try again')
-      }
-      for (const [index, patch] of edited.entries()) {
-        const insert = anchoredInserts.get(document.contents.items[index])
-        if (insert !== undefined) patch.insert = insert
-      }
-      patches = [...home.prefix, ...edited, ...beforePatches.slice(prefix.length)]
-    }
+    const loaded = loadProfileDirectory('dsh', profile.dir, profile.installAnchor)
+    const patches = readProfilePatches('dsh', profile, { ...loaded, patches: edited })
     const effective = flatten(composeEntries([patches]))
     for (const [id, config] of expected) {
       if (!isDeepStrictEqual(effective.find(row => row.id === id)?.config ?? {}, config)) throw overridden(id)
@@ -347,9 +325,6 @@ export class ConfigEditor extends Service {
     try {
       await this.reconcile(patches, [...expected.keys()])
     } catch (error) {
-      if (home !== undefined && readFileSync(path, 'utf8') !== text) {
-        throw new Error('The home patch changed after the write was rejected; reload to apply the current file', { cause: error })
-      }
       await writeFileAtomic(path, before, { mode: 0o600 })
       // A row that already failed before the write fails again under the prior patches; the caller needs the rejection of its own write.
       await this.reconcile(beforePatches).catch((restoreError: unknown) => {
@@ -383,6 +358,12 @@ function inherited(entry: Entry, target: Target): Record<string, unknown> {
 
 function overridden(id: string): Error {
   return new Error(`Configuration for "${id}" is overridden by a home patch or command-line overlay`)
+}
+
+/** The home patch holds only what the UI must not edit, and an operator may make it immutable, so no edit writes it. */
+function homeLocked(id: string): Error {
+  return /* plain-error: same refusal class as overridden(); plugin-config matches its text. */ new Error(`Configuration for "${id}" is overridden by a home patch (cordis.patch.yml in the DSH home), which settings `
+    + 'never write; change that file to edit it')
 }
 
 export default ConfigEditor

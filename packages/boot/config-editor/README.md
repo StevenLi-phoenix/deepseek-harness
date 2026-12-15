@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Save plugin configuration in the active profile patch. If the Harness home patch overrides the config of an entry declared by a bundle or the profile patch, the editor saves it to the home patch instead. Callers can also add a row, remove a row that the profile patch added, and replace the config of a row that is switched off or failed.
+Save plugin configuration in the active profile patch. The editor never writes the Harness home patch: an entry whose config the home patch sets is reported as `homeLocked`, and every config edit of it is refused. Callers can also add a row, remove a row that the profile patch added, and replace the config of a row that is switched off or failed.
 
 ## Table of Contents
 
@@ -42,7 +42,7 @@ A row that `insert()` or `editRow()` writes must be active afterwards unless it 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The [editor](src/index.ts) reconciles external changes before deriving a candidate and holds the profile manifest and home patch locks during edits. Before writing, it checks that the composed configuration uses the new value. It atomically replaces the patch, preserves a symlink on the home patch, and keeps YAML comments and `!!js` expressions outside replaced values. Insertions and removals target the profile patch. A failed reconciliation restores the prior document and reloads the prior patches.
+The [editor](src/index.ts) reconciles external changes before deriving a candidate and holds the profile manifest lock during edits. Before writing, it checks that the composed configuration uses the new value. It atomically replaces the profile patch and keeps YAML comments and `!!js` expressions outside replaced values. Insertions and removals target the profile patch. A failed reconciliation restores the prior document and reloads the prior patches.
 
 Configuration reads share one composition for entries without profile or home config overrides. Overridden entries are composed through their write target with only their own override in that layer removed; inserts and other entries' overrides remain effective. Returned configs are detached, and compositions are not cached between reads.
 
@@ -69,7 +69,7 @@ Consumers that change request prefixes determine cache effects.
 <a id="known-limitations-and-deferred-work"></a>
 
 - The editor does not save config edits to entries added by the home patch or a command-line overlay. A command-line overlay can also block an edit by overriding the value.
-- Every profile shares the home patch. Resetting a home-owned entry to its inherited value removes the home override for all profiles, and the form cannot change the active profile's own override for that entry.
+- Every profile shares the home patch, which holds what the UI must not edit and may be immutable. To change an entry it sets, edit the home patch itself.
 - A complete config override preserves ordinary fields but pins their current raw values at the written layer.
 - Only uniquely addressed entries owned by the profile’s root Include are editable.
 - `remove()` accepts only a row that an `insert` item of the profile patch lists directly. A row inside an inserted group, and a row that a bundle or a higher layer adds, cannot be removed. Removing an inserted group leaves the profile patch items that target its nested rows or insert rows into it; those items no longer apply.

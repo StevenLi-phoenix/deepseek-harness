@@ -196,7 +196,8 @@ export class ConfigFormController<T> implements ConfigForm<T> {
       draft.revision = view.revision
       draft.base = view.base
       draft.user = view.user
-      draft.writable = writable
+      // A home-patch entry is read-only: the Host refuses its writes.
+      draft.writable = writable && view.locked !== true
       if (decoded === undefined) return
       draft.status = 'ready'
       draft.value = decoded
