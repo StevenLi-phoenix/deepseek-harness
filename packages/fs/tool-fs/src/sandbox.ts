@@ -5,9 +5,9 @@
  * `@deepseek-ai/dsh-sandbox` (the same pieces `@deepseek-ai/dsh-tool-bash` uses),
  * so bash and fs escalate identically. Built ONCE per plugin from
  * `ctx.fs.sandboxMode` (the capability fact — is a confining backend mounted?)
- * and shared by the mutating tools. A call bound to an execution environment
+ * and shared by the mutating tools. A call bound to an execution host
  * resolves the same standing or approved policy and carries it with every run
- * there; its approval is asked on this host, naming the environment.
+ * there; its approval is asked on this host, naming the execution host.
  *
  * @module @deepseek-ai/dsh-tool-fs/sandbox
  */
@@ -17,9 +17,10 @@ import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { ESCALATION_TARGETS, approveEscalation, escalationHintMarker, readEscalationArgs, sandboxDenialMarker, sandboxPermissionsDescription } from '@deepseek-ai/dsh-sandbox'
+import type { EscalationWidening } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { FsError } from '@deepseek-ai/dsh-fs'
-import type { CallFileSelection } from './environment.ts'
+import type { CallFileSelection } from './exec-host.ts'
 
 /** The two escalation arguments a mutating tool may carry (advertised only under a confining backend). */
 export interface FsEscalationArgs {
@@ -86,10 +87,10 @@ export class FsSandboxController {
    * workspace root is the original Session directory, or the deployment
    * fallback when absent.
    *
-   * A call bound to a non-local environment resolves the same mode under the
-   * target machine's own workspace root, which the environment enforces on its
+   * A call bound to a non-local exec host resolves the same mode under the
+   * target machine's own workspace root, which the exec host enforces on its
    * own paths. Its approval is asked on this host before the call runs on that
-   * machine, and the prompt names the environment and the directory the call
+   * machine, and the prompt names the exec host and the directory the call
    * runs in.
    * @param toolName - the mutating tool's name, for the approval audit trail.
    * @param args - the call's escalation arguments.
@@ -103,7 +104,7 @@ export class FsSandboxController {
     if (this.escalationModes.length === 0 && (args.sandbox_permissions !== undefined || (args.justification ?? '').trim() !== '')) {
       throw new ToolArgsError(['sandbox_permissions and justification are not available in this composition (no sandboxing filesystem to escalate)'])
     }
-    const target = exec.environment
+    const target = exec.host
     const standingPolicy = this.policy?.resolve({ ...exec.agent ? { session: exec.agent.session } : {} })
     const widening = readEscalationArgs(args.sandbox_permissions, args.justification, standingPolicy?.mode)
     if (widening === undefined) {
@@ -112,14 +113,31 @@ export class FsSandboxController {
       }
       return target === undefined ? standingPolicy : await this.selection.sandbox(exec, target, standingPolicy)
     }
-    const policy = standingPolicy as SandboxExecutionPolicy
-    const mode = await approveEscalation(
+    const mode = await this.approvedMode(toolName, widening, exec, standingPolicy)
+    const policy = { ...standingPolicy as SandboxExecutionPolicy, mode }
+    return target === undefined ? policy : await this.selection.sandbox(exec, target, policy)
+  }
+
+  /**
+   * The mode an escalation request was granted, after asking `ctx.approval`; the prompt of a call bound to an
+   * execution host names the host and its directory.
+   * @param toolName - the mutating tool's name, for the approval audit trail.
+   * @param widening - the widening the call asks for, and the reason the prompt shows.
+   * @param exec - the tool-execution context (agent, callId, signal, host).
+   * @param standingPolicy - the Session's standing policy, or undefined under an unsandboxed backend.
+   * @returns the granted mode.
+   */
+  private async approvedMode(
+    toolName: string, widening: EscalationWidening, exec: ToolExecution, standingPolicy: SandboxExecutionPolicy | undefined,
+  ): Promise<SandboxMode> {
+    const target = exec.host
+    return approveEscalation(
       {
         requestedMode: widening.mode,
         justification: widening.justification,
-        effectiveMode: policy.mode,
+        effectiveMode: (standingPolicy as SandboxExecutionPolicy).mode,
         subject: 'operation',
-        ...target === undefined ? {} : { environment: await this.selection.escalationEnvironment(exec, target) },
+        ...target === undefined ? {} : { host: await this.selection.escalationHost(exec, target) },
       },
       {
         approver: this.ctx.get('approval'),
@@ -129,8 +147,6 @@ export class FsSandboxController {
         signal: exec.signal,
       },
     )
-    const widened = { ...policy, mode }
-    return target === undefined ? widened : await this.selection.sandbox(exec, target, widened)
   }
 
   /**
@@ -142,8 +158,8 @@ export class FsSandboxController {
    * observers key off. Any other error passes through unchanged.
    *
    * The denial also carries the same-turn escalation hint, because this
-   * composition's fields can widen the retry, on this host or in an execution
-   * environment alike.
+   * composition's fields can widen the retry, on this host or on an execution
+   * host alike.
    * @param error - the error thrown by the mutation.
    * @param policy - the policy applied to this call (its mode names the marker).
    * @returns the marker `FsError` for a sandbox denial, else the original error.

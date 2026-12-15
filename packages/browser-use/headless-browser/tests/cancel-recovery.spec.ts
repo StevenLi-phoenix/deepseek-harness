@@ -115,7 +115,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('resumes the same unsubmitted 
       async apply(context: Context) {
         host = context
         await mountAgentLoopTestDependencies(context)
-        await context.plugin(AgentLoop, { agents: [] })
+        await context.plugin(AgentLoop, {})
         context.effect(() => context.get('llm')!.registerAdapter(['mock'], adapter))
       },
     }

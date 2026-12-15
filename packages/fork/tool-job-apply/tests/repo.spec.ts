@@ -164,7 +164,7 @@ describe('JobRepository.read', () => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(AgentLoop, {})
       const { agent } = await ctx.agents.create({
         sessionId: SessionId('job-absolute'), agentOptions: { provider: 'mock', model: 'mock' },
         setup: async (scope) => { await scope.plugin(JobTools, { root, mode: 'apply' }) },
@@ -523,7 +523,7 @@ describe('job_repo tool', () => {
     await writeFile(batchRunbook, 'runbook fixture\n')
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, { agents: [] })
+      await ctx.plugin(AgentLoop, {})
       const { agent } = await ctx.agents.create({
         sessionId: SessionId(`job-${mode}`), agentOptions: { provider: 'mock', model: 'mock' },
         setup: async (scope) => { await scope.plugin(JobTools, { root, mode, batchRunbook }) },

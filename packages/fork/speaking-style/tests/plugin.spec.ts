@@ -47,7 +47,7 @@ describe('prompt mode in the real agent loop', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), enabled: options.enabled ?? true, ...OFF_SOURCES, hotwatch: { enabled: false } } as Style.Config)
     // The presets' own instance, as the bundle mounts it inside unattended, up, bili, and qqbot.
     await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => { await scope.plugin(Style, { mode: 'prompt' } as Style.Config) } })

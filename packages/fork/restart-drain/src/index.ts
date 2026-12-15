@@ -550,7 +550,7 @@ export class RestartDrainService extends TypertRemoteService {
     let events: readonly SessionEvent[]
     try {
       using observation = await query.observeSession(id, { projectionMode: 'none', signal: this.lifetime.signal })
-      events = observation.events.slice(record.recordedSeq)
+      events = await observation.data.readEvents(SessionLogOffset(record.recordedSeq))
     } catch (error: unknown) {
       return { done: false, reason: errorText(error) }
     }

@@ -73,7 +73,7 @@ async function bench(
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const replies: Reply[] = []
   const adapter = new MockAdapter(Array.from({ length: 60 }, () => (request: GenerateOptions) => {
     const next = replies.shift() ?? textResponse('ok')

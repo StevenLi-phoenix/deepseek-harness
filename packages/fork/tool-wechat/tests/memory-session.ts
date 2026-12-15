@@ -1,6 +1,8 @@
 /** Sessions over a fresh in-memory log, for tests that read and append events without a Store. */
 
+import { Context } from '@deepseek-ai/cordis'
 import { buildSessionHeader, checkSessionLog, type SessionHeaderMeta, type SessionId } from '@deepseek-ai/dsh-session'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
 
@@ -12,5 +14,6 @@ import { Session } from '@deepseek-ai/dsh-session-store'
  */
 export function memorySession(id: SessionId, meta?: SessionHeaderMeta): Session {
   const log = checkSessionLog(id, buildSessionHeader(id, meta), undefined, undefined, 'snapshot')
-  return Session.fromData(new ArraySessionData(log), { mode: 'create' })
+  const service = new PersistedSessionDataService(new Context())
+  return Session.fromData(new ArraySessionData(log, service), { mode: 'create' })
 }

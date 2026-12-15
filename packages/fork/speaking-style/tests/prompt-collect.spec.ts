@@ -38,7 +38,7 @@ async function harness(script: Script, options: { root?: boolean; prompt?: Recor
   const ctx = track(new Context())
   const logs = capture(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   if (options.root !== false) await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
   await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => { await scope.plugin(Style, { mode: 'prompt', ...options.prompt } as Style.Config) } })
   ctx.llm.registerAdapter(['mock'], adapter)

@@ -415,7 +415,7 @@ describe('a held courses sync with the goal service and driver', () => {
       reportsDir: dir,
       completion: { schedules: [{ id: DAILY, report: 'daily' }, { id: SIX_HOURLY, report: 'assignments' }], maxRounds, listChars: 4000 },
     } as ToolCourses.Config)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     const adapter = new ScriptedAdapter(script)
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(brandString<SessionId>(`courses-hold-${n}`), { provider: 'mock', model: 'mock' })

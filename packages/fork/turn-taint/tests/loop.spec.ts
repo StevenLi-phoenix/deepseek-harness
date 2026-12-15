@@ -20,7 +20,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
   const sent: Array<{ title: string; body?: string }> = []
   ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { sent.push(note); return Promise.resolve() } } as never)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const ran: string[] = []
   for (const name of ['cc_send', 'schedule_create']) {
     ctx.tools.register(defineTool({

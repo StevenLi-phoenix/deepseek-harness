@@ -59,7 +59,7 @@ async function boot(options: { guard?: ReturnType<typeof fakeGuard> | 'absent'; 
   await ctx.plugin(Loader)
   ctx.loader.builtins.group = Group
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(AgentPresets, { default: 'unattended' })
   const adapter = new MockAdapter(options.script)
   ctx.llm.registerAdapter(['mock'], adapter)

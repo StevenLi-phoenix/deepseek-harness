@@ -273,7 +273,7 @@ describe('channel notes in the up Session', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') } } as never))
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = await ctx.agentLoop.create(SessionId('up-1'), { provider: 'mock', model: 'mock' })

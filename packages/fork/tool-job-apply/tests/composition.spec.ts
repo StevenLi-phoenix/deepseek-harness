@@ -66,7 +66,7 @@ async function setup() {
   await mountLocalActivations(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(Spawn, { providerName: 'spawn' })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   await ctx.plugin(AgentPresets, { default: 'job-apply' })
   ctx.provide('gmail', {} as never)
   ctx.provide('web', { searchReady: () => true, fetchReady: () => true } as never)

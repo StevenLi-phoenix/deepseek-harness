@@ -52,7 +52,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (config.wait !== false) registerWaitAgent(ctx)
   const sendMessage = defineTool({
     name: 'send_message',
-    environment: 'independent',
+    host: 'independent',
     description:
       'Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. '
       + 'Returns delivery confirmation.',
@@ -131,7 +131,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   if (!interrupt) return
   ctx.tools.register(defineTool({
     name: 'interrupt_agent',
-    environment: 'independent',
+    host: 'independent',
     description:
       'Ask a subagent to stop its current work. This call returns without waiting for it to stop. '
       + 'You can continue a local subagent\'s conversation later with send_message. '

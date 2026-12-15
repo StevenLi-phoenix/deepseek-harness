@@ -73,7 +73,7 @@ async function mount(setup: Mode | ((scope: Context) => Promise<void> | void), b
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const { agent } = await ctx.agents.create({
     sessionId: SessionId(`job-tools-${contexts.length}`), agentOptions: { provider: 'mock', model: 'mock' },
     setup: async (scope) => {

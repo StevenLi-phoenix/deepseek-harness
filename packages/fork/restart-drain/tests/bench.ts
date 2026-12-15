@@ -95,7 +95,7 @@ export async function mountHost(ctx: Context, options: Omit<BenchOptions, 'confi
   })
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(JsonlSessionPersistence, { root: options.root })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const adapter = new MockAdapter(options.script ?? [])
   ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
   if (options.subagents === true) {

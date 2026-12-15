@@ -6,29 +6,26 @@
  * @module @deepseek-ai/dsh-session-data-persisted/data
  */
 
-import type { Context } from '@deepseek-ai/cordis'
-import { HarnessError } from '@deepseek-ai/dsh-error'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { CheckSessionLogResult, SessionId } from '@deepseek-ai/dsh-session'
-import { buildForkCreation, ReadonlyArraySessionData, SESSION_DATA_SERVICE_UNAVAILABLE } from '@deepseek-ai/dsh-session-data'
-import type { ColdPayloadRequest, ColdPayloadResult, SessionData, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
+import { buildForkCreation, ReadonlyArraySessionData } from '@deepseek-ai/dsh-session-data'
+import type { ColdPayloadRequest, ColdPayloadResult, SessionData, SessionDataService, SessionForkOptions } from '@deepseek-ai/dsh-session-data'
 import type { SessionHandle } from '@deepseek-ai/dsh-session-persistence'
+import type { PersistedSessionDataService } from './index.ts'
 import { ColdPayloadStore } from './cold.ts'
 
 /**
- * Persisted data holding all persisted-data behavior: the creating service's
- * context, an optional persistence write handle with its stored count, and
+ * Persisted data holding all persisted-data behavior: the bound creating
+ * service, an optional persistence write handle with its stored count, and
  * `flush` and `close` serialized in call order (both do nothing without a
  * handle). The inherited `writable` flag alone separates read-only from
  * writable instances: this class is read-only and its `append` throws
  * `HarnessError` with code `SESSION_DATA_READONLY`; the writable
- * {@link PersistedSessionData} only overrides the flag. Capabilities that need
- * services resolved from the context (fork) attach here.
+ * {@link PersistedSessionData} only overrides the flag. Capabilities that go
+ * through the bound service (fork) attach here.
  * Opened for reading, it is a snapshot taken at open with `persistedEventCount`.
  */
 export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
-  /** Creating service context, whose isolation domain resolves services at call time. */
-  protected readonly ctx: Context
   /** Events read from storage, excluding in-memory interrupted-turn closers; only data opened for reading has it. */
   readonly persistedEventCount?: SessionLogOffset
   private readonly handle: SessionHandle | undefined
@@ -39,22 +36,21 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
 
   /**
    * @param log - validated log; the data takes ownership of `log.events`.
-   * @param ctx - the creating service's context.
+   * @param service - the `sessionData` service the data binds: the service that creates or opens it.
    * @param options.handle - owned write handle, released by {@link close}; omitted without a persistence backend or for reading.
    * @param options.storedCount - number of leading events the handle already stores.
    * @param options.persistedEventCount - events read from storage, excluding in-memory interrupted-turn closers; read opens always pass it.
    */
   constructor(
     log: CheckSessionLogResult,
-    ctx: Context,
+    service: SessionDataService,
     options: {
       readonly handle?: SessionHandle
       readonly storedCount?: number
       readonly persistedEventCount?: SessionLogOffset
     } = {},
   ) {
-    super(log)
-    this.ctx = ctx
+    super(log, service)
     this.handle = options.handle
     this.storedCount = options.storedCount ?? 0
     if (options.persistedEventCount !== undefined) this.persistedEventCount = options.persistedEventCount
@@ -73,6 +69,7 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
     const handle = this.handle
     if (handle === undefined) return Promise.resolve()
     return this.serial(async () => {
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const suffix = this.snapshotEvents(SessionLogOffset(this.storedCount))
       if (suffix.length > 0) await handle.append(suffix)
       this.storedCount += suffix.length
@@ -86,19 +83,12 @@ export class ReadonlyPersistedSessionData extends ReadonlyArraySessionData {
   }
 
   /**
-   * Create the fork child through the `sessionData` service of this context's domain.
-   * @throws `HarnessError` with code `SESSION_DATA_SERVICE_UNAVAILABLE` when the domain has no `sessionData` service.
+   * Create the fork child through the bound `sessionData` service's `create`; the child binds that same service.
+   * @throws `HarnessError` with code `SESSION_DATA_SERVICE_UNAVAILABLE` when the bound service has expired; nothing is stored then.
    */
   override async fork(childId: SessionId, options: SessionForkOptions): Promise<SessionData> {
     const { header, options: creation } = buildForkCreation(this, childId, options)
-    const service = this.ctx.get('sessionData')
-    if (service === undefined) {
-      throw new HarnessError(
-        `session "${this.header.id}" data cannot reach service "sessionData" in its context`,
-        SESSION_DATA_SERVICE_UNAVAILABLE,
-      )
-    }
-    return await service.create(header, creation)
+    return await this.service.create(header, creation)
   }
 
   /** Run `operation` after every earlier flush or close settles; a failure does not block later ones. */
@@ -115,6 +105,11 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
 
   protected override get writable(): boolean {
     return true
+  }
+
+  /** The bound service's logger: the cold-payload pass reports through the service that created this data. */
+  private get logger(): { warn(message: string): void; info(message: string): void } {
+    return (this.service as PersistedSessionDataService).log()
   }
 
   /**
@@ -134,14 +129,14 @@ export class PersistedSessionData extends ReadonlyPersistedSessionData implement
       })
     } catch (error: unknown) {
       // Entries swapped before the failure stay valid replacements; the rest stay resident.
-      this.ctx.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
+      this.logger.warn(`session-data: session "${this.header.id}" cold payload pass failed: ${error instanceof Error ? error.message : String(error)}`)
       return { released: 0, jsonBytes: 0, storedBytes: 0 }
     }
     const decodes = store.takeDecodes()
     if (result.released > 0 || decodes > 0) {
       const mb = (bytes: number): string => (bytes / 1048576).toFixed(1)
       const total = store.stats()
-      this.ctx.logger.info(
+      this.logger.info(
         `session-data: session "${this.header.id}" moved ${result.released} event payloads outside the active context into memory blocks `
         + `(${mb(result.jsonBytes)} MB JSON -> ${mb(result.storedBytes)} MB) in ${Math.round(performance.now() - started)} ms; `
         + `${total.events} of ${this.events.length} events cold (${mb(total.jsonBytes)} MB -> ${mb(total.storedBytes)} MB); `

@@ -2,6 +2,7 @@
  * `web_fetch` page digest: with `fetchDigest` configured and a `prompt`, the page's text goes to a helper model on an
  * OpenAI-compatible endpoint and only its answer returns; any failure returns the page text and pauses the helper.
  */
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
@@ -68,6 +69,7 @@ function pageProvider(content = PAGE, kind: 'html' | 'text' = 'html'): WebFetchP
 
 async function mount(config: ToolWeb.Config, provider = pageProvider()) {
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
@@ -255,6 +257,7 @@ describe('web_fetch page digest', () => {
 
   it('rejects an invalid fetchDigest at load', async () => {
     const ctx = new Context()
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)

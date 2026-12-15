@@ -1,6 +1,6 @@
 {
   "name": "@local/demo-mcp",
-  "version": "1.0.0",
+  "version": "0.3.0-rc.1",
   "private": true,
   "type": "module",
   "exports": { "./locale/*.json": "./locale/*.json", "./icon": "./icon.svg" },

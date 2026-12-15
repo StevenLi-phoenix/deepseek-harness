@@ -68,10 +68,7 @@ async function run(ctx: Context, name: string, agent?: Agent): Promise<string> {
 
 describe('scoped tool registration', () => {
   it('lists unscoped registrations without requiring a selected root', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    const ctx = await mount()
     ctx.tools.register(tool('headless_browser_read'))
     expect(ctx.tools.registeredNames()).toEqual(['headless_browser_read'])
     ctx.tools.register(tool('web_fetch'))
@@ -524,7 +521,7 @@ describe('scoped execution dispatch', () => {
     let parent!: ToolCallParent
     ctx.tools.register(tool('parent'))
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, environment: undefined }
+      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })
@@ -616,7 +613,7 @@ describe('scoped execution dispatch', () => {
     ctx.tools.register(tool('t'))
     let parent!: ToolCallParent
     const stopCapture = ctx.on('tools/pre-execute', (exec, next) => {
-      if (exec.name === 'parent') parent = { token: exec.token, environment: undefined }
+      if (exec.name === 'parent') parent = { token: exec.token, host: undefined }
       return next()
     })
     await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('parent'), name: 'parent', arguments: {} })
