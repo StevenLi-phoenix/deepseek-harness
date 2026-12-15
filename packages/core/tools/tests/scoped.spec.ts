@@ -68,10 +68,7 @@ async function run(ctx: Context, name: string, agent?: Agent): Promise<string> {
 
 describe('scoped tool registration', () => {
   it('lists unscoped registrations without requiring a selected root', async () => {
-    const ctx = new Context()
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt, {})
-    await ctx.plugin(ToolRuntime)
+    const ctx = await mount()
     ctx.tools.register(tool('headless_browser_read'))
     expect(ctx.tools.registeredNames()).toEqual(['headless_browser_read'])
     ctx.tools.register(tool('web_fetch'))

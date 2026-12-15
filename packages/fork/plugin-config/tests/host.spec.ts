@@ -48,9 +48,14 @@ describe('plugin-config Host route', () => {
   })
 
   it('marks every field of an entry the home patch sets as home and read-only', async () => {
-    const { get, post } = await configFixture({ home: [{ id: 'sample', config: { url: 'ws://home:3', password: 'p', media: {} } }] })
+    const { get, post } = await configFixture({ home: [
+      { id: 'sample', config: { url: 'ws://home:3', password: 'p', media: {} } },
+      // A home row that sets no config leaves the entry editable.
+      { id: 'other', disabled: false },
+    ] })
     const entry = await entryOf(() => get())
     expect(entry.locked).toBe(true)
+    expect((await entryOf(() => get('sample,other'), 'other')).locked).toBe(false)
     expect(leavesOf(entry.fields).map(item => [item.layer, item.readOnly])).toEqual(Array(10).fill(['home', expect.anything()]))
     expect(leaf(entry, 'url')).toMatchObject({ layer: 'home', readOnly: 'home', value: 'ws://home:3' })
     const refused = await post({ id: 'sample', revision: entry.revision, ops: [{ op: 'set', path: ['url'], value: 'ws://x:1' }] })

@@ -6,8 +6,10 @@
  * never touches one. Each save is logged with the entry id, the changed field paths, the outcome and the time.
  */
 
+import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { loadOptionalPatches, PROFILE_PATCH_FILENAME } from '@deepseek-ai/dsh-app-boot'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type z from '@deepseek-ai/schemastery'
@@ -22,13 +24,15 @@ import {
 } from './view.ts'
 
 /** Required Host services. */
-export const inject = ['connection', 'configEditor']
+export const inject = ['connection', 'configEditor', 'profileContext']
 
 /** One entry and the layers under it, as the configuration editor reports them. */
 interface Row {
   readonly entry: Entry
   readonly inherited: Record<string, unknown>
   readonly override: Record<string, unknown>
+  /** The home patch sets this entry's config. */
+  readonly home: boolean
 }
 
 /** The HTTP status of each refusal. */
@@ -48,9 +52,20 @@ function effectiveOf(entry: Entry): Record<string, unknown> {
   return typeof config === 'object' && config !== null && !Array.isArray(config) ? structuredClone(config) as Record<string, unknown> : {}
 }
 
-/** @returns whether the home patch or an overlay, not the owner's patch, decides the entry's config. */
+/**
+ * @returns whether the home patch or an overlay, not the owner's patch, decides the entry's config. Since upstream
+ * 0.3.0-rc.1 the configuration editor reports, and writes, the home patch's own row for an entry the home patch
+ * overrides, so the home patch is read here instead of inferred: it holds what the UI must not edit, and the runbook
+ * may make it immutable (fork/deploy/RUNBOOK.md, home patch).
+ */
 function lockedBy(effective: Record<string, unknown>, row: Row): boolean {
-  return !isDeepStrictEqual(effective, row.override) && !isDeepStrictEqual(effective, row.inherited)
+  return row.home || (!isDeepStrictEqual(effective, row.override) && !isDeepStrictEqual(effective, row.inherited))
+}
+
+/** @returns the ids of entries whose config a row of the home patch replaces (an override row, not an insert). */
+function homeConfigIds(home: string): Set<string> {
+  const patches = loadOptionalPatches('dsh', join(home, PROFILE_PATCH_FILENAME)) ?? []
+  return new Set(patches.flatMap(patch => patch.id !== undefined && patch.insert === undefined && Object.hasOwn(patch, 'config') ? [patch.id] : []))
 }
 
 function describeEntry(id: string, row: Row | undefined, exclude: readonly string[]): ConfigEntryView {
@@ -116,7 +131,10 @@ function classify(error: unknown): ConfigSaveFailure {
  */
 export function apply(ctx: Context): void {
   const connection = ctx.connection
-  const rows = (): Row[] => ctx.configEditor.configuration()
+  const rows = (): Row[] => {
+    const home = homeConfigIds(ctx.profileContext.home)
+    return ctx.configEditor.configuration().map(row => ({ ...row, home: home.has(row.entry.options.id) }))
+  }
 
   const describe = (ids: readonly string[], exclude: readonly string[]): ConfigDescribe => {
     const started = Date.now()

@@ -85,7 +85,8 @@ describe('agent loop', () => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await expect(ctx.plugin(AgentLoop, {}).await()).rejects.toThrow('invalid config')
+      // @ts-expect-error Removed fields can still arrive from untyped configuration files.
+      await expect(ctx.plugin(AgentLoop, { agents: [] }).await()).rejects.toThrow('invalid config')
     } finally {
       await ctx.fiber.dispose()
     }

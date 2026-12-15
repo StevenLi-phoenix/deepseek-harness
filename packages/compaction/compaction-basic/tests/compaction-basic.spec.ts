@@ -1652,10 +1652,10 @@ describe('default one-shot summarizer', () => {
 
   it('summarizes with the routed reasoning effort, and without one on another route', async () => {
     // Codex GPT-6.2 Sol takes no `none` effort; a summary request that named none was sent as `none` and refused (2026-11-28).
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
+    const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }], undefined, 'routed')
     const efforts = [{ id: brandString<ReasoningEffortId>('high'), name: 'High' }]
     vi.spyOn(adapter, 'resolveModel').mockImplementation(async (provider, model) => ({ provider, id: model, name: model, reasoning: { efforts } }))
-    const session = await createUnpublishedSession(fixtureCtx, { id: brandString<SessionId>('routed-effort') })
+    const session = await createUnpublishedSession(ctx, { id: brandString<SessionId>('routed-effort') })
     session.append('request/header', {
       header: { config: { provider: 'routed', model: 'routed', reasoningEffort: brandString<ReasoningEffortId>('high') } },
       reason: 'initial',
@@ -2805,14 +2805,8 @@ describe('route-priced image pressure', () => {
 })
 
 describe('a summary request that fails', () => {
-  let fixtureCtx!: Context
-  beforeEach(async () => {
+  beforeEach(() => {
     waits.mockClear()
-    fixtureCtx = new Context()
-    await fixtureCtx.plugin(MemorySessionDataService)
-  })
-  afterEach(async () => {
-    await fixtureCtx.fiber.dispose()
   })
 
   /** The harness's adapter, failing its first calls with this code. */
@@ -2831,24 +2825,24 @@ describe('a summary request that fails', () => {
   }
 
   it('is tried again when the provider failed it', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER')
-    expect((await compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).summary).toHaveLength(1)
+    expect((await compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).summary).toHaveLength(1)
     expect(calls()).toBe(2)
     expect(waits).toHaveBeenCalledTimes(1)
     expect(waits.mock.calls[0]?.[0]).toBe(10_000)
   })
 
   it('gives up after three more tries and throws what the last one answered', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER', 99)
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(4)
     expect(waits.mock.calls.map(call => call[0])).toEqual([10_000, 30_000, 60_000])
   })
 
   it('stops waiting to try again when the compaction is cancelled', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER')
     const cancel = new AbortController()
     const { setTimeout: wait } = await vi.importActual<typeof import('node:timers/promises')>('node:timers/promises')
@@ -2857,14 +2851,14 @@ describe('a summary request that fails', () => {
       cancel.abort()
       await waiting
     })
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(calls()).toBe(1)
   })
 
   it('is not tried again when the request itself is wrong', async () => {
-    const { adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
+    const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'INVALID_REQUEST')
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(fixtureCtx, 1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(1)
   })
 })
