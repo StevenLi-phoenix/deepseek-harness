@@ -114,7 +114,7 @@ export class FsSandboxController {
       return target === undefined ? standingPolicy : await this.selection.sandbox(exec, target, standingPolicy)
     }
     const mode = await this.approvedMode(toolName, widening, exec, standingPolicy)
-    const policy = mode === undefined ? standingPolicy : { ...standingPolicy as SandboxExecutionPolicy, mode }
+    const policy = { ...standingPolicy as SandboxExecutionPolicy, mode }
     return target === undefined ? policy : await this.selection.sandbox(exec, target, policy)
   }
 
@@ -129,7 +129,7 @@ export class FsSandboxController {
    */
   private async approvedMode(
     toolName: string, widening: EscalationWidening, exec: ToolExecution, standingPolicy: SandboxExecutionPolicy | undefined,
-  ): Promise<SandboxMode | undefined> {
+  ): Promise<SandboxMode> {
     const target = exec.host
     return approveEscalation(
       {
