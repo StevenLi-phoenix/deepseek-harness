@@ -15,6 +15,63 @@ flowchart LR
   svc_remoteConfig["ctx.remoteConfig<br/>Remote configuration"]
   pkg_client_remote_connection["client-remote-connection"]
   svc_remoteConnection["ctx.remoteConnection<br/>Remote browser login"]
+  pkg_event_bus["event-bus"]
+  svc_eventBus["ctx.eventBus<br/>Event bus of the event service"]
+  pkg_event_ingest["event-ingest"]
+  pkg_github_sensor["github-sensor"]
+  pkg_qq["qq"]
+  pkg_qqbot["qqbot"]
+  pkg_tool_monitor["tool-monitor"]
+  pkg_tool_up["tool-up"]
+  pkg_tool_watch["tool-watch"]
+  pkg_wechat["wechat"]
+  pkg_wechat_guest["wechat-guest"]
+  pkg_event_console["event-console"]
+  svc_ownerNotifier["ctx.ownerNotifier<br/>Owner notification channel"]
+  pkg_courses["courses"]
+  pkg_gmail["gmail"]
+  pkg_owner_memory["owner-memory"]
+  pkg_integrity_watch["integrity-watch"]
+  pkg_notify_learning["notify-learning"]
+  pkg_tool_voice["tool-voice"]
+  pkg_tool_wechat["tool-wechat"]
+  pkg_voice_call["voice-call"]
+  pkg_owner_relay["owner-relay"]
+  svc_ownerRelay["ctx.ownerRelay<br/>Relay of final answers to the owner"]
+  pkg_bili["bili"]
+  pkg_time_gap["time-gap"]
+  pkg_presence["presence"]
+  svc_presence["ctx.presence<br/>Owner sleep state"]
+  svc_githubSensor["ctx.githubSensor<br/>GitHub event sensor"]
+  svc_courses["ctx.courses<br/>Course reminders"]
+  pkg_tool_courses["tool-courses"]
+  pkg_courses_settings["courses-settings"]
+  svc_gmail["ctx.gmail<br/>Gmail accounts"]
+  pkg_tool_gmail["tool-gmail"]
+  pkg_gmail_settings["gmail-settings"]
+  svc_qq["ctx.qq<br/>QQ group observer"]
+  pkg_tool_qq["tool-qq"]
+  pkg_qq_login["qq-login"]
+  pkg_speaking_style["speaking-style"]
+  svc_qqBot["ctx.qqBot<br/>Official QQ bot channel"]
+  svc_wechatGuest["ctx.wechatGuest<br/>Family WeChat channel"]
+  svc_voiceCall["ctx.voiceCall<br/>Voice line to the owner's phone"]
+  pkg_tool_voice_call["tool-voice-call"]
+  svc_speakingStyle["ctx.speakingStyle<br/>Speaking style"]
+  pkg_speaking_style_settings["speaking-style-settings"]
+  svc_notifyLearning["ctx.notifyLearning<br/>Notification rules learned from the owner"]
+  pkg_content_guard["content-guard"]
+  svc_contentGuard["ctx.contentGuard<br/>Content guard for shared text"]
+  pkg_voice["voice"]
+  svc_voice["ctx.voice<br/>Text to speech and audio transcription"]
+  pkg_cc_admin["cc-admin"]
+  svc_claudeCodeSessions["ctx.claudeCodeSessions<br/>Claude Code session listing"]
+  svc_bili["ctx.bili<br/>Bilibili account client"]
+  pkg_tool_bili["tool-bili"]
+  svc_biliHot["ctx.biliHot<br/>Bilibili trending reads"]
+  pkg_restart_drain["restart-drain"]
+  svc_restartDrain["ctx.restartDrain<br/>Restart drain for deploys"]
+  svc_biliEvidence["ctx.biliEvidence<br/>Bilibili reply evidence"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
   pkg_creation_recommendations["creation-recommendations"]
@@ -414,7 +471,10 @@ flowchart LR
   pkg_authorization --> svc_authorization
   pkg_bash_local --> svc_shell
   pkg_bash_sandbox --> svc_shell
+  pkg_bili --> svc_bili
+  pkg_bili --> svc_biliHot
   pkg_browser_use --> svc_browserUse
+  pkg_cc_admin --> svc_claudeCodeSessions
   pkg_cli_account --> svc_cliAccounts
   pkg_client_config --> svc_config
   pkg_client_connection --> svc_connection
@@ -438,8 +498,10 @@ flowchart LR
   pkg_compaction_tool_result_pruner --> svc_toolResultPruner
   pkg_computer_use --> svc_computerUse
   pkg_config_editor --> svc_configEditor
+  pkg_content_guard --> svc_contentGuard
   pkg_cordis_host_runner --> svc_cordisInspect
   pkg_cordis_host_runner --> svc_dynamicCordisRunner
+  pkg_courses --> svc_courses
   pkg_credentials --> svc_credentials
   pkg_credentials_local --> svc_credentials
   pkg_cua --> svc_cuaAccess
@@ -451,6 +513,7 @@ flowchart LR
   pkg_deepseek_chat_import --> svc_deepseekChatImport
   pkg_deepseek_llm_api_extensions --> svc_deepseekLlmApiExtensions
   pkg_device_hub --> svc_deviceHub
+  pkg_event_bus --> svc_eventBus
   pkg_exec_host --> svc_execHosts
   pkg_exec_host_local --> svc_execHosts
   pkg_exec_host_ssh --> svc_execHosts
@@ -479,6 +542,8 @@ flowchart LR
   pkg_fs_local --> svc_fs
   pkg_fs_sandbox --> svc_fs
   pkg_fs_ssh --> svc_fs
+  pkg_github_sensor --> svc_githubSensor
+  pkg_gmail --> svc_gmail
   pkg_goal --> svc_goals
   pkg_headless --> svc_headlessStartup
   pkg_hmr --> svc_hmr
@@ -507,19 +572,25 @@ flowchart LR
   pkg_mcp_manager --> svc_mcpManager
   pkg_mcp_resources --> svc_mcpResources
   pkg_message_feedback --> svc_messageFeedback
+  pkg_notify_learning --> svc_notifyLearning
   pkg_office_kit --> svc_officeKit
   pkg_otel --> svc_otel
+  pkg_owner_relay --> svc_ownerRelay
   pkg_permission_presets --> svc_permissionPresets
   pkg_plan_mode --> svc_planMode
   pkg_plugin_manager --> svc_pluginManager
   pkg_plugin_market --> svc_pluginMarket
   pkg_plugin_package_inventory_deepseek --> svc_deepseekLlmApiExtensions
   pkg_plugin_recommendations --> svc_pluginRecommendations
+  pkg_presence --> svc_presence
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
+  pkg_qq --> svc_qq
+  pkg_qqbot --> svc_qqBot
   pkg_read_aloud --> svc_readAloud
   pkg_remote_config --> svc_remoteConfig
+  pkg_restart_drain --> svc_restartDrain
   pkg_sandbox --> svc_sandbox
   pkg_sandbox_local --> svc_sandbox
   pkg_sandbox_policy --> svc_sandboxPolicy
@@ -552,6 +623,7 @@ flowchart LR
   pkg_skill_badge --> svc_skills
   pkg_skill_filesystem --> svc_skills
   pkg_skill_office --> svc_skills
+  pkg_speaking_style --> svc_speakingStyle
   pkg_spill --> svc_spillStore
   pkg_spill_local --> svc_spillStore
   pkg_ssh --> svc_ssh
@@ -578,17 +650,22 @@ flowchart LR
   pkg_token_meter --> svc_tokenMeter
   pkg_tool_exec_host --> svc_toolExecHosts
   pkg_tool_subagent --> svc_subagentModelSelection
+  pkg_tool_up --> svc_biliEvidence
   pkg_tools --> svc_tools
   pkg_typert_registry --> svc_typert
   pkg_upstream_skills --> svc_upstreamSkills
   pkg_user_approval --> svc_approval
   pkg_user_questions --> svc_userQuestions
+  pkg_voice --> svc_voice
+  pkg_voice_call --> svc_voiceCall
   pkg_web --> svc_web
   pkg_web_app --> svc_webApp
   pkg_web_deepseek_api --> svc_web
   pkg_web_fetch_http --> svc_web
   pkg_web_search_deepseek --> svc_web
   pkg_webhook --> svc_webhookRuntime
+  pkg_wechat --> svc_ownerNotifier
+  pkg_wechat_guest --> svc_wechatGuest
   pkg_workflow --> svc_workflowEngine
   pkg_workflow_ptc --> svc_workflowEngine
   pkg_working_directory --> svc_workingDirectory
@@ -612,9 +689,14 @@ flowchart LR
   svc_attachments --> pkg_llm_pi_ai
   svc_attachments --> pkg_tool_fs
   svc_authorization --> pkg_llm_pi_ai
+  svc_bili --> pkg_speaking_style
+  svc_bili --> pkg_tool_bili
+  svc_biliEvidence --> pkg_speaking_style
+  svc_biliHot --> pkg_speaking_style
   svc_browserUse --> pkg_experimental_browser_use_chrome_devtools_mcp
   svc_browserUse --> pkg_experimental_browser_use_playwright_mcp
   svc_browserUse --> pkg_experimental_browser_use_stagehand_native
+  svc_claudeCodeSessions --> pkg_event_console
   svc_clientModules --> pkg_client_hmr
   svc_compaction --> pkg_compaction_basic
   svc_computerUse --> pkg_experimental_computer_use_cua_driver_mcp
@@ -624,7 +706,12 @@ flowchart LR
   svc_connection --> pkg_api_gateway
   svc_connection --> pkg_host_frontend_static
   svc_connection_authentication --> pkg_client_connection
+  svc_contentGuard --> pkg_qq
+  svc_contentGuard --> pkg_speaking_style
+  svc_contentGuard --> pkg_tool_up
   svc_cordisInspect --> pkg_tool_cordis
+  svc_courses --> pkg_courses_settings
+  svc_courses --> pkg_tool_courses
   svc_credentials --> pkg_api_settings_controller
   svc_credentials --> pkg_deepseek_auth
   svc_credentials --> pkg_llm_pi_ai
@@ -640,12 +727,26 @@ flowchart LR
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
   svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
+  svc_eventBus --> pkg_event_console
+  svc_eventBus --> pkg_event_ingest
+  svc_eventBus --> pkg_github_sensor
+  svc_eventBus --> pkg_qq
+  svc_eventBus --> pkg_qqbot
+  svc_eventBus --> pkg_tool_monitor
+  svc_eventBus --> pkg_tool_up
+  svc_eventBus --> pkg_tool_watch
+  svc_eventBus --> pkg_wechat
+  svc_eventBus --> pkg_wechat_guest
   svc_execHostOption --> pkg_tool_exec_host
   svc_fileUploads --> pkg_api_session_controller
   svc_forge --> pkg_experimental_client_ui_forge
   svc_forge --> pkg_experimental_forge_session
   svc_forgeSession --> pkg_experimental_client_ui_forge
   svc_fs --> pkg_tool_fs
+  svc_githubSensor --> pkg_event_console
+  svc_githubSensor --> pkg_tool_watch
+  svc_gmail --> pkg_gmail_settings
+  svc_gmail --> pkg_tool_gmail
   svc_headlessStartup --> pkg_headless
   svc_hmr --> pkg_app_boot
   svc_im --> pkg_client_ui_im_connector
@@ -668,14 +769,41 @@ flowchart LR
   svc_officeKit --> pkg_tool_document
   svc_otel --> pkg_host_product_telemetry_otel
   svc_otel --> pkg_session_telemetry_otel
+  svc_ownerNotifier --> pkg_courses
+  svc_ownerNotifier --> pkg_event_bus
+  svc_ownerNotifier --> pkg_gmail
+  svc_ownerNotifier --> pkg_integrity_watch
+  svc_ownerNotifier --> pkg_notify_learning
+  svc_ownerNotifier --> pkg_owner_memory
+  svc_ownerNotifier --> pkg_qq
+  svc_ownerNotifier --> pkg_tool_voice
+  svc_ownerNotifier --> pkg_tool_watch
+  svc_ownerNotifier --> pkg_tool_wechat
+  svc_ownerNotifier --> pkg_voice_call
+  svc_ownerRelay --> pkg_bili
+  svc_ownerRelay --> pkg_event_bus
+  svc_ownerRelay --> pkg_notify_learning
+  svc_ownerRelay --> pkg_qqbot
+  svc_ownerRelay --> pkg_time_gap
+  svc_ownerRelay --> pkg_voice_call
+  svc_ownerRelay --> pkg_wechat
+  svc_ownerRelay --> pkg_wechat_guest
   svc_pluginManager --> pkg_plugin_manager
   svc_pluginMarket --> pkg_client_ui_plugin_market
   svc_pluginMarket --> pkg_plugin_market
   svc_pluginRecommendations --> pkg_client_ui_plugin_recommendations
   svc_pluginRegistryProbe --> pkg_client_ui_plugin_manager
+  svc_presence --> pkg_courses
+  svc_presence --> pkg_event_console
+  svc_presence --> pkg_voice_call
+  svc_presence --> pkg_wechat
   svc_profileContext --> pkg_plugin_manager
   svc_ptcRuntime --> pkg_tool_registry_ptc
   svc_ptcRuntime --> pkg_workflow_ptc
+  svc_qq --> pkg_event_console
+  svc_qq --> pkg_qq_login
+  svc_qq --> pkg_speaking_style
+  svc_qq --> pkg_tool_qq
   svc_remoteAccess --> pkg_api_gateway
   svc_remoteAccess --> pkg_api_session_controller
   svc_remoteAccess --> pkg_api_workspace_controller
@@ -723,6 +851,8 @@ flowchart LR
   svc_shellEnv --> pkg_tool_pwsh
   svc_sidechat --> pkg_client_ui_sidechat
   svc_skills --> pkg_tool_skill
+  svc_speakingStyle --> pkg_event_console
+  svc_speakingStyle --> pkg_speaking_style_settings
   svc_speechToText --> pkg_experimental_api_speech_to_text
   svc_spillStore --> pkg_spill_policy
   svc_ssh --> pkg_fs_ssh
@@ -774,6 +904,11 @@ flowchart LR
   svc_typert --> pkg_api_gateway
   svc_typert --> pkg_typert_loader
   svc_userQuestions --> pkg_tool_ask_user
+  svc_voice --> pkg_event_console
+  svc_voice --> pkg_tool_voice
+  svc_voice --> pkg_voice_call
+  svc_voice --> pkg_wechat
+  svc_voiceCall --> pkg_tool_voice_call
   svc_web --> pkg_tool_web
   svc_webApp --> pkg_harness_dev_context
   svc_webServer --> pkg_client_connection
@@ -809,6 +944,26 @@ flowchart LR
 | `ctx.deviceHub` | `service` | [`device-hub`](../packages/host/device-hub) | - | - | - | 将已认证的 Peer 与设备身份绑定，统计各设备的在线浏览器流，供所有者查看设备列表。 |
 | `ctx.remoteConfig` | `core` | [`remote-config`](../packages/boot/remote-config) | - | - | - | 在 Desktop 上默认获取并持久保存已校验的配置；消费者负责由此产生的产品行为。 |
 | `ctx.remoteConnection` | `service` | [`client-remote-connection`](../packages/client/remote-connection) | - | - | - | 管理二维码邀请、获批的配对申请、Remote 浏览器凭据和匿名登录文档；Client 提供审批控件及独立的 Token 链接入口。 |
+| `ctx.eventBus` | `service` | [`event-bus`](../packages/fork/event-bus) | - | [`event-ingest`](../packages/fork/event-ingest), [`github-sensor`](../packages/fork/github-sensor), [`qq`](../packages/fork/qq), [`qqbot`](../packages/fork/qqbot), [`tool-monitor`](../packages/fork/tool-monitor), [`tool-up`](../packages/fork/tool-up), [`tool-watch`](../packages/fork/tool-watch), [`wechat`](../packages/fork/wechat), [`wechat-guest`](../packages/fork/wechat-guest), [`event-console`](../packages/fork/event-console) | - | 负责去重、路由、批次和通知流程；传感器发布事件，工具修改路由。 |
+| `ctx.ownerNotifier` | `service` | [`wechat`](../packages/fork/wechat) | - | [`event-bus`](../packages/fork/event-bus), [`qq`](../packages/fork/qq), [`courses`](../packages/fork/courses), [`gmail`](../packages/fork/gmail), [`owner-memory`](../packages/fork/owner-memory), [`integrity-watch`](../packages/fork/integrity-watch), [`notify-learning`](../packages/fork/notify-learning), [`tool-watch`](../packages/fork/tool-watch), [`tool-voice`](../packages/fork/tool-voice), [`tool-wechat`](../packages/fork/tool-wechat), [`voice-call`](../packages/fork/voice-call) | - | 事件总线定义通道接口，微信通道提供实现。 |
+| `ctx.ownerRelay` | `service` | [`owner-relay`](../packages/fork/owner-relay) | - | [`event-bus`](../packages/fork/event-bus), [`wechat`](../packages/fork/wechat), [`qqbot`](../packages/fork/qqbot), [`wechat-guest`](../packages/fork/wechat-guest), [`bili`](../packages/fork/bili), [`time-gap`](../packages/fork/time-gap), [`notify-learning`](../packages/fork/notify-learning), [`voice-call`](../packages/fork/voice-call) | - | 通道在此注册并认领 Session；中继通过 Session 所属的通道发送每个最终回答。 |
+| `ctx.presence` | `service` | [`presence`](../packages/fork/presence) | - | [`wechat`](../packages/fork/wechat), [`courses`](../packages/fork/courses), [`event-console`](../packages/fork/event-console), [`voice-call`](../packages/fork/voice-call) | - | 把睡眠专注模式、每日时段和手动按钮合成一个状态。 |
+| `ctx.githubSensor` | `service` | [`github-sensor`](../packages/fork/github-sensor) | - | [`tool-watch`](../packages/fork/tool-watch), [`event-console`](../packages/fork/event-console) | - | 轮询并接收 GitHub 投递，发布到事件总线。 |
+| `ctx.courses` | `service` | [`courses`](../packages/fork/courses) | - | [`tool-courses`](../packages/fork/tool-courses), [`courses-settings`](../packages/fork/courses-settings) | - | 读取课程服务并发送截止提醒。 |
+| `ctx.gmail` | `service` | [`gmail`](../packages/fork/gmail) | - | [`tool-gmail`](../packages/fork/tool-gmail), [`gmail-settings`](../packages/fork/gmail-settings) | - | 读取并发送主人的 Gmail；发信可先留给主人确认。 |
+| `ctx.qq` | `service` | [`qq`](../packages/fork/qq) | - | [`tool-qq`](../packages/fork/tool-qq), [`qq-login`](../packages/fork/qq-login), [`speaking-style`](../packages/fork/speaking-style), [`event-console`](../packages/fork/event-console) | - | qq-recorder 服务的客户端；写群摘要并响应检索。 |
+| `ctx.qqBot` | `service` | [`qqbot`](../packages/fork/qqbot) | - | - | - | 持有官方机器人连接；没有其他包调用它。 |
+| `ctx.wechatGuest` | `service` | [`wechat-guest`](../packages/fork/wechat-guest) | - | - | - | 持有家人的 bot 账号和对话 Session；没有其他包调用它。 |
+| `ctx.voiceCall` | `service` | [`voice-call`](../packages/fork/voice-call) | - | [`tool-voice-call`](../packages/fork/tool-voice-call) | - | 通过 VoIP 推送呼叫 DSH Call app，经由通话 Session 用 WebRTC 和主人通话。 |
+| `ctx.speakingStyle` | `service` | [`speaking-style`](../packages/fork/speaking-style) | - | [`speaking-style-settings`](../packages/fork/speaking-style-settings), [`event-console`](../packages/fork/event-console) | - | 从 QQ、B 站和公开网页收集风格，并展示给挂载它的 preset。 |
+| `ctx.notifyLearning` | `service` | [`notify-learning`](../packages/fork/notify-learning) | - | - | - | 保存主动消息和 owner 的回复，每晚学习规则，并提供规则块和它的工具行。 |
+| `ctx.contentGuard` | `service` | [`content-guard`](../packages/fork/content-guard) | - | [`qq`](../packages/fork/qq), [`speaking-style`](../packages/fork/speaking-style), [`tool-up`](../packages/fork/tool-up) | - | 用模式、金丝雀、记忆重合和模型检查他人可读的文本，失败即拒绝。 |
+| `ctx.voice` | `service` | [`voice`](../packages/fork/voice) | - | [`tool-voice`](../packages/fork/tool-voice), [`wechat`](../packages/fork/wechat), [`event-console`](../packages/fork/event-console), [`voice-call`](../packages/fork/voice-call) | - | 调用语音和转写服务，返回文件或文字。 |
+| `ctx.claudeCodeSessions` | `service` | [`cc-admin`](../packages/fork/cc-admin) | - | [`event-console`](../packages/fork/event-console) | - | 为设置页面列出并启动服务账号的 Claude Code 会话。 |
+| `ctx.bili` | `service` | [`bili`](../packages/fork/bili) | - | [`tool-bili`](../packages/fork/tool-bili), [`speaking-style`](../packages/fork/speaking-style) | - | bili-svc 的轻量客户端；bili-svc 持有登录态并写入 B 站。 |
+| `ctx.biliHot` | `service` | [`bili`](../packages/fork/bili) | - | [`speaking-style`](../packages/fork/speaking-style) | - | 通过 bili-svc 读取热门视频。 |
+| `ctx.restartDrain` | `service` | [`restart-drain`](../packages/fork/restart-drain) | - | - | - | 部署脚本在重启前后通过 Remote API 调用它；没有插件消费它。 |
+| `ctx.biliEvidence` | `service` | [`tool-up`](../packages/fork/tool-up) | - | [`speaking-style`](../packages/fork/speaking-style) | - | 提供创作者账号工具的证据记录。 |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/interaction/action-cards) | - | [`creation-recommendations`](../packages/extensions/creation-recommendations), [`client-ui-action-cards`](../packages/client/ui-action-cards) | - | 负责卡片状态、用户操作和状态通知；各卡片种类注册自己的动作和处理器。 |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/extensions/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/client/ui-plugin-recommendations) | - | 读取官方插件卡片的当前目录文本，并在用户点击后通过配置插件管理器启用该插件。 |
 | `ctx.deepseekChatImport` | `service` | [`deepseek-chat-import`](../packages/account/deepseek-chat-import) | - | - | - | 提供仅 owner 可用的导入路由，把 DeepSeek 会话导出的每个对话导入为一个会话，来源是上传的文件或已登录的账号；并提供浏览器先读取的限制。 |

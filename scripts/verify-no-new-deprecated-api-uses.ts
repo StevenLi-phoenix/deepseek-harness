@@ -39,6 +39,9 @@ const EXCLUDED_SOURCE_GLOBS = [
   'packages/experimental/claude-code-mods/examples/**',
   'packages/*/*/benchmarks/**',
   '**/.*/**',
+  // Fork operator scripts (deploy helpers, prompt probes) run through tsx outside both product builds.
+  'fork/deploy/**',
+  'fork/probes/**',
 ] as const
 
 /** Existing deprecated API reference counts, keyed by repository path and API identity. */
