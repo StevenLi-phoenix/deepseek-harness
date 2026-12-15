@@ -88,6 +88,9 @@ export class EventQueue {
         : []
       const matched = matching.map(subscription => subscription.id)
       const outcome = reason !== undefined ? 'suppressed' : matched.length === 0 ? 'unmatched' : 'accepted'
+      if (input.text !== undefined && input.text.length > this.deps.maxTextChars) {
+        this.deps.logger.warn(`event-bus: ${id} text cut from ${input.text.length} to ${this.deps.maxTextChars} characters (bus maxTextChars)`)
+      }
       const record: BusEventRecord = {
         id,
         source: input.source,

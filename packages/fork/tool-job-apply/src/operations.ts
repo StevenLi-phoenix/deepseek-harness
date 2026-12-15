@@ -44,8 +44,14 @@ const ISSUE_THREAD = ISSUE.extend({ comments: z.array(COMMENT) })
 const MAX_COMMENTS = 20
 const TRACKER_BASE = 'https://mcp.lishuyu.app/api/jobtracker/'
 const TRACKER_MAX_RESPONSE = 50_000
-// A list without a status reads every row (about 1 KB each), so it gets a larger read cap than a write.
-const TRACKER_LIST_MAX_RESPONSE = 8_000_000
+// A list without a status reads every row (about 1 KB each), so it gets a larger read cap than a write. The table
+// passed 8 MB on 2026-12-13 (8,444 rows, 8.2 MB) and every company or id lookup failed at that cap, so it sits at
+// 16 MB and a read that outgrows even this falls back to the tracker's own pages (TRACKER_PAGE_ROWS).
+const TRACKER_LIST_MAX_RESPONSE = 16_000_000
+/** Rows per page for the paged fallback; the tracker refuses limit above 500 (validation_failed, 2026-12-13). */
+const TRACKER_PAGE_ROWS = 500
+/** Most pages one paged read walks, so a tracker that never reaches the end cannot hold the tool open. */
+const TRACKER_MAX_PAGES = 100
 const LIST_MAX_ROWS = 40
 const LIST_FULL_NOTES = 5
 const LIST_NOTE_CHARS = 300
@@ -60,6 +66,8 @@ const TRACKER_ROW = z.object({
 type TrackerRow = z.infer<typeof TRACKER_ROW>
 const TRACKER_LIST = z.union([z.array(TRACKER_ROW), z.object({ result: z.array(TRACKER_ROW) }).transform(value => value.result)])
 const WRITE_RESULT = z.object({ result: TRACKER_ROW })
+/** One page of a paged list answer; `full_notes` keeps the notes the row's own logic reads. */
+const TRACKER_PAGE = z.object({ result: z.object({ total: z.number().int().nonnegative().optional(), items: z.array(TRACKER_ROW) }) })
 // The tracker allows the whole account 200 reads an hour, and every lookup reads every row (2026-11-28 11:41 ET, HTTP 429
 // stopped every DSH lookup), so one read answers this process's lookups for two minutes and its own writes keep it current.
 const SHARED_READ_MS = 120_000
@@ -230,6 +238,8 @@ export function trackerCall(args: TrackerArguments): ['add_application' | 'updat
 }
 
 class TrackerResponseError extends Error {}
+/** The tracker answered more bytes than the read cap allows: a list read falls back to the tracker's pages. */
+class TrackerResponseTooLarge extends TrackerResponseError {}
 
 async function trackerResponse(response: Response, limit: number): Promise<string> {
   if (response.body === null) throw new TrackerResponseError('Jobtracker returned no response body.')
@@ -244,7 +254,7 @@ async function trackerResponse(response: Response, limit: number): Promise<strin
       bytes += chunk.value.byteLength
       if (bytes > limit) {
         await reader.cancel()
-        throw new TrackerResponseError('Jobtracker response exceeded the size limit.')
+        throw new TrackerResponseTooLarge('Jobtracker response exceeded the size limit.')
       }
       result += decoder.decode(chunk.value, { stream: true })
     }
@@ -287,6 +297,77 @@ export async function writeTrackerRow(
   return text
 }
 
+/**
+ * Read the rows a list body selects, in one answer when the answer fits the cap and through the tracker's pages
+ * when it does not. A REST list whose body names neither limit nor offset answers with every matching row as a bare
+ * array; the paged body the tracker accepts keeps the same filter and asks for full notes so a row's stored notes
+ * read here are the stored ones, not a page's cut copy.
+ * @param body The list body ({} for every row, {status} for one status).
+ * @param token Service-provisioned token.
+ * @param signal Cancellation from tool execution.
+ * @param request HTTP transport.
+ * @param unexpected The error to raise when the answer is not a list.
+ * @returns The rows, in the tracker's order.
+ */
+async function readApplicationRows(
+  body: string, token: string | undefined, signal: AbortSignal, request: typeof fetch,
+  unexpected = 'Jobtracker returned an unexpected list response.',
+): Promise<readonly TrackerRow[]> {
+  try {
+    const text = await callTracker('list_applications', body, token, signal, request, TRACKER_LIST_MAX_RESPONSE)
+    return parseApplicationRows(text, unexpected)
+  } catch (error) {
+    if (!(error instanceof TrackerResponseTooLarge)) throw error
+    return await pagedApplicationRows(body, token, signal, request, unexpected)
+  }
+}
+
+/** Parse one list answer: the REST bare array, or an envelope whose result is the array. */
+function parseApplicationRows(text: string, unexpected: string): readonly TrackerRow[] {
+  try {
+    return TRACKER_LIST.parse(JSON.parse(text))
+  } catch {
+    throw new Error(unexpected)
+  }
+}
+
+/**
+ * Read a list body's rows page by page, for a table whose whole answer no longer fits one response. Writes reorder
+ * rows, so a read that spans pages is a snapshot only in the sense the tracker gives: newest updated_at first, and
+ * each page continues from the offset after the rows it returned.
+ */
+async function pagedApplicationRows(
+  body: string, token: string | undefined, signal: AbortSignal, request: typeof fetch, unexpected: string,
+): Promise<readonly TrackerRow[]> {
+  const filter = JSON.parse(body) as Record<string, unknown>
+  const rows: TrackerRow[] = []
+  // A write moves its row to the top of the tracker's order while this read walks the pages, so a row can land in
+  // two pages; keep its first copy. A row moved the other way can be missed by the walk, which the tracker's own
+  // page contract accepts ("writes reorder rows"), so a paged read is exact only while nothing writes.
+  const seen = new Set<string>()
+  let offset = 0
+  for (let page = 0; page < TRACKER_MAX_PAGES; page += 1) {
+    const pageBody = JSON.stringify({ ...filter, limit: TRACKER_PAGE_ROWS, offset, full_notes: true })
+    const text = await callTracker('list_applications', pageBody, token, signal, request, TRACKER_LIST_MAX_RESPONSE)
+    let answer: z.infer<typeof TRACKER_PAGE>
+    try {
+      answer = TRACKER_PAGE.parse(JSON.parse(text))
+    } catch {
+      throw new Error(unexpected)
+    }
+    const items = answer.result.items
+    for (const item of items) {
+      if (seen.has(item.id)) continue
+      seen.add(item.id)
+      rows.push(item)
+    }
+    offset += items.length
+    if (items.length === 0) return rows
+    if (answer.result.total !== undefined && offset >= answer.result.total) return rows
+  }
+  throw new Error(`Jobtracker answered ${String(TRACKER_MAX_PAGES)} pages without reaching the end of the list; list by status or company instead.`)
+}
+
 /** The fields an update must send, taken from the row it names; undefined where the stored value cannot be used as is. */
 export interface StoredRow {
   readonly company: string
@@ -314,12 +395,8 @@ export async function storedTrackerRow(
     && now - sharedRead.at < SHARED_READ_MS ? sharedRead : undefined
   let rows: readonly TrackerRow[]
   if (shared === undefined) {
-    const text = await callTracker('list_applications', '{}', token, signal, request, TRACKER_LIST_MAX_RESPONSE)
-    try {
-      rows = TRACKER_LIST.parse(JSON.parse(text))
-    } catch {
-      throw new Error('Jobtracker returned an unexpected list response; give company, role, URL and status with the update.')
-    }
+    rows = await readApplicationRows('{}', token, signal, request,
+      'Jobtracker returned an unexpected list response; give company, role, URL and status with the update.')
     sharedRead = { token, request, at: Date.now(), rows }
   } else {
     rows = shared.rows
@@ -412,12 +489,7 @@ export async function listTrackerRows(
     && now - sharedRead.at < SHARED_READ_MS ? sharedRead : undefined
   let rows: readonly TrackerRow[]
   if (shared === undefined) {
-    const text = await callTracker('list_applications', body, token, signal, request, TRACKER_LIST_MAX_RESPONSE)
-    try {
-      rows = TRACKER_LIST.parse(JSON.parse(text))
-    } catch {
-      throw new Error('Jobtracker returned an unexpected list response.')
-    }
+    rows = await readApplicationRows(body, token, signal, request)
     if (every) sharedRead = { token, request, at: Date.now(), rows }
     log?.(`tool-job-apply: jobtracker list read ${rows.length} rows${every ? '' : ` (${String(status)})`}`)
   } else {
@@ -483,7 +555,8 @@ async function callTracker(
   } catch (error) {
     // Fetch errors can retain the entire request, including the authorization header, so only our own messages pass.
     signal.throwIfAborted()
-    if (error instanceof TrackerResponseError) throw new Error(`${error.message.replace(/\.$/u, '')}${unsure}`)
+    if (error instanceof TrackerResponseTooLarge) throw new TrackerResponseTooLarge(`${error.message.replace(/\.$/u, '')}${unsure}`)
+    if (error instanceof TrackerResponseError) throw new TrackerResponseError(`${error.message.replace(/\.$/u, '')}${unsure}`)
     throw new Error(`The fixed jobtracker request did not complete${unsure}`)
   }
   throw refused

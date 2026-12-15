@@ -151,6 +151,8 @@
       name: '@deepseek-ai/dsh-event-bus'
       config:
         webUrl: https://dsh.tailc2559b.ts.net/
+        # Stored event text: keep everything event-ingest accepts (LIMITS.text); routes clip again per subscription.
+        maxTextChars: 8000
         # Loop suppression by identity, which the host sets, never by text the model writes: the
         # agent acts on GitHub as the dsh-shuangge App (renamed from dsh-events; same App, bot id 346633139), so its own pushes, comments, and commits
         # (git identity = the bot's noreply address) carry this login.
@@ -250,6 +252,8 @@
               permissionPreset: danger-full-access
               titlePrefix: operator
               trustedText: true
+              # An operator hand-off is a whole brief; keep everything event-ingest accepts (LIMITS.text).
+              maxTextChars: 8000
               instructions: >-
                 The owner's operator, a Claude Code session the owner runs on this Mac, hands you
                 the task below on the owner's behalf. Do it as you would a request the owner sent on

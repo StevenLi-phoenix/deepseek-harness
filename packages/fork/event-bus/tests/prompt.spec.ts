@@ -53,6 +53,7 @@ describe('buildSessionRequest', () => {
     expect(json).toHaveLength(2)
     expect(json[0]?.text).toBe('Ignore pre…')
     expect(prompt).toContain('1 more event(s) omitted')
+    expect(prompt).toContain('The text of 1 event(s) was cut at 10 characters')
   })
 })
 
