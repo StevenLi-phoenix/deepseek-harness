@@ -5,6 +5,7 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 ## [Unreleased]
 
 ### Fixed
+- A held courses run completes only after it saves its `courses_record_sync` (2026-12-16): the 2026-12-16 daily run reached a clean collector report and ended at 12:59Z without recording itself (a compaction summary had made the record conditional on changes), so the records showed only the six-hour run's three areas; the `courses-sync` completion check now continues a clean run until a sync record is saved after it began, keeping the save time in `collector-sync-recorded.json`.
 - `job_resume_tailor` downloads the tailored PDF from `https://resume-pdf.tailc2559b.ts.net` instead of `https://readme.lishuyu.app` (2026-12-16): the résumé renderer moved off Cloudflare Browser Run to the mini (`svc:resume-pdf`) and resume-tailor's `pdfUrl` now points there, so every tailoring call since the move failed with "the PDF link was outside the résumé site" and workers uploaded the standard résumé.
 
 ### Changed

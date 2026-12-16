@@ -3,8 +3,9 @@
  * goal (`ctx.goals`) whose completion check reads the collector report on disk: while the report lists work the agent
  * owns (a field that differs from its record, an item to link or create, a backfill, a vanished record, an unread
  * item, a failed area, a change to read), `ctx.goals.complete()` refuses and the goal driver continues the Session
- * with that list; when nothing is left but items whose reason the agent recorded with `courses_accept_outstanding`, the
- * driver completes the goal. A report older than the run counts as no report.
+ * with that list; when nothing is left but items whose reason the agent recorded with `courses_accept_outstanding` and
+ * the run has saved its `courses_record_sync`, the driver completes the goal. A report older than the run counts as no
+ * report.
  */
 
 import { createHash } from 'node:crypto'
@@ -200,6 +201,41 @@ function covers(acceptance: Acceptance | undefined, entry: OutstandingEntry, sin
 }
 
 /**
+ * The file that keeps when the courses service last saved a `courses_record_sync`, beside the reports, so a restarted
+ * Host still knows whether a held run recorded itself.
+ * @param reportsDir - directory of the reports.
+ * @returns the path.
+ */
+export function syncRecordPath(reportsDir: string): string {
+  return join(reportsDir, 'collector-sync-recorded.json')
+}
+
+/**
+ * When the newest saved `courses_record_sync` was saved.
+ * @param path - the file of {@link syncRecordPath}.
+ * @returns epoch milliseconds, or 0 when the file is missing, cut by a crash, or not of version 1.
+ */
+export function readSyncRecordedAt(path: string): number {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
+    const at = isRecord(parsed) && parsed['version'] === 1 ? Date.parse(str(parsed['at'])) : Number.NaN
+    return Number.isNaN(at) ? 0 : at
+  } catch {
+    // No sync recorded yet, or a file cut by a crash: no run counts as recorded, so a held run asks for its record.
+    return 0
+  }
+}
+
+/**
+ * Keep the time of a saved `courses_record_sync`.
+ * @param reportsDir - directory of the reports.
+ * @param now - the time the courses service saved it.
+ */
+export async function noteSyncRecorded(reportsDir: string, now: Date): Promise<void> {
+  await writeFileAtomic(syncRecordPath(reportsDir), `${JSON.stringify({ version: 1, at: now.toISOString() })}\n`, { mode: 0o600, dirMode: 0o700 })
+}
+
+/**
  * Every piece of work a collector report leaves to the agent, in report order: items that are not unchanged,
  * vanished records, unread items, courses that failed or need a rendered page or action, and changes to read.
  * @param report - the parsed report JSON.
@@ -315,9 +351,12 @@ function entryBlock(entry: OutstandingEntry): string {
 }
 
 /**
- * Judge one held run from its report and the recorded acceptances.
+ * Judge one held run from its report, the recorded acceptances, and whether the run saved its sync record: a run whose
+ * report lists nothing outstanding stays open until a `courses_record_sync` was saved after the run began, because the
+ * records and the sync health see a run only through that record.
  * @param read - the report's entries, or the reason there is no usable report.
  * @param accepted - the acceptances of the report.
+ * @param recordedAt - when the newest `courses_record_sync` was saved, in epoch milliseconds; 0 for none.
  * @param goal - the held run's goal.
  * @param report - the report that judges it.
  * @param settings - the list bound and the report directory.
@@ -326,6 +365,7 @@ function entryBlock(entry: OutstandingEntry): string {
 export function judgeRun(
   read: ReadReport | { readonly problem: string },
   accepted: Acceptances,
+  recordedAt: number,
   goal: Pick<GoalView, 'createdAt'>,
   report: HeldReport,
   settings: Pick<CompletionSettings, 'listChars' | 'reportsDir'>,
@@ -350,7 +390,16 @@ export function judgeRun(
   }
   const keptLine = kept.length === 0 ? '' : `; ${kept.length} accepted with a reason: ${kept.join('; ')}`
   if (open.length === 0) {
-    return { outstanding: false, summary: `${file} (collector run at ${read.readAt}) lists nothing outstanding${keptLine}` }
+    const clean = `${file} (collector run at ${read.readAt}) lists nothing outstanding${keptLine}`
+    if (recordedAt >= goal.createdAt) return { outstanding: false, summary: clean }
+    return {
+      outstanding: true,
+      summary: `${clean}, but this sync, which started at ${started}, saved no courses_record_sync`,
+      continuation: `${file} (collector run at ${read.readAt}) lists nothing outstanding, but this sync has not recorded itself: no `
+        + `courses_record_sync was saved since it started at ${started}. Call courses_record_sync once now, starting from the report's `
+        + 'record_sync: the areas this run read as checked, the areas it could not read as failed, and in checked_ids the tasks it found '
+        + 'unchanged. The course records and the sync health show a run only through that record.',
+    }
   }
   const whole = `${join(settings.reportsDir, file)} has every item`
   const head = `${open.length} outstanding in ${file} (collector run at ${read.readAt}): ${countsLine(open)}`
@@ -390,7 +439,7 @@ export function evaluateHeldRun(
     read = { problem: errorText(error) }
   }
   const accepted = readAcceptances(acceptancesPath(settings.reportsDir, report))
-  const verdict = judgeRun(read, accepted, goal, report, settings)
+  const verdict = judgeRun(read, accepted, readSyncRecordedAt(syncRecordPath(settings.reportsDir)), goal, report, settings)
   if (!verdict.outstanding || counts === undefined || 'problem' in read || read.dryRun || Date.parse(read.readAt) < goal.createdAt) return verdict
   const open = read.entries.filter(entry => !covers(accepted[entry.key], entry, goal.createdAt)).length
   return counts(goal.id, { readAt: read.readAt, open }) ? verdict : { ...verdict, countsTowardLimit: false }
@@ -450,6 +499,8 @@ export type CollectorRerun = (args: Record<string, unknown>, signal: AbortSignal
 export interface HeldRunHooks {
   /** A task write was saved now, so the newest report may be stale. */
   wrote(): void
+  /** A `courses_record_sync` was saved now; a held run with a clean report completes only after one. */
+  recorded(): Promise<void>
   /**
    * Offer the collector run the completion check uses when task writes are newer than the report.
    * @param run - the run.
@@ -603,6 +654,9 @@ export function registerCompletion(ctx: Context, settings: CompletionSettings): 
   return {
     wrote: () => {
       lastWriteAt = Date.now()
+    },
+    recorded: async () => {
+      await noteSyncRecorded(settings.reportsDir, new Date())
     },
     offerRerun: (run) => {
       offers.add(run)

@@ -107,9 +107,11 @@ export function apply(ctx: Context, config: Config): void {
         if (operation === 'save_task_observation') await recordRefusal(reportsDir, body, error, new Date())
       },
       vet: heldWriteVet(ctx, reportsDir),
-      // A saved task write makes the report stale: the check reruns the collector before it judges the next round.
-      saved: (operation) => {
+      // A saved task write makes the report stale: the check reruns the collector before it judges the next round. A
+      // saved sync record lets a held run with a clean report complete.
+      saved: async (operation) => {
         if (operation === 'save_task_observation') hooks.wrote()
+        if (operation === 'record_sync') await hooks.recorded()
       },
     }
   }

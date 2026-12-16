@@ -30,6 +30,9 @@ import {
   outstandingOf,
   readAcceptances,
   readRefusals,
+  readSyncRecordedAt,
+  noteSyncRecorded,
+  syncRecordPath,
   reportReadAt,
   roundCounter,
   recordRefusal,
@@ -191,22 +194,23 @@ describe('what a collector report leaves to the agent', () => {
 describe('the verdict on a held run', () => {
   const settings = { listChars: 1000, reportsDir: '/data/courses' }
   const goal = { createdAt: Date.parse('2026-12-05T11:00:00Z') }
+  const recorded = Date.parse('2026-12-05T11:40:00Z')
   const fresh = outstandingOf(report('2026-12-05T11:13:50+00:00', [CHANGED, UNCHANGED, CREATE]))
 
   it('asks for a collector run when there is no usable report of this sync', () => {
-    expect(judgeRun({ problem: 'ENOENT' }, {}, goal, 'daily', settings)).toEqual({
+    expect(judgeRun({ problem: 'ENOENT' }, {}, recorded, goal, 'daily', settings)).toEqual({
       outstanding: true,
       summary: 'no usable collector-report.json: ENOENT',
       continuation: 'The courses check cannot read collector-report.json: ENOENT. Run courses_run_collector so the check can read this sync\'s result.',
     })
-    const stale = judgeRun(outstandingOf(report('2026-12-05T10:23:25+00:00', [])), {}, goal, 'assignments', settings)
+    const stale = judgeRun(outstandingOf(report('2026-12-05T10:23:25+00:00', [])), {}, recorded, goal, 'assignments', settings)
     expect(stale).toMatchObject({ outstanding: true, summary: 'the newest collector-report-assignments.json (collector run at 2026-12-05T10:23:25+00:00) is older than this sync, which started at 2026-12-05T11:00:00.000Z' })
     expect(stale.outstanding && stale.continuation).toContain('Run courses_run_collector with report "assignments"')
-    expect(judgeRun({ ...fresh, dryRun: true }, {}, goal, 'daily', settings)).toMatchObject({ outstanding: true, summary: 'the newest collector-report.json is a dry run' })
+    expect(judgeRun({ ...fresh, dryRun: true }, {}, recorded, goal, 'daily', settings)).toMatchObject({ outstanding: true, summary: 'the newest collector-report.json is a dry run' })
   })
 
   it('lists the outstanding entries with what differs, and how to resolve or account for them', () => {
-    const verdict = judgeRun(fresh, {}, goal, 'daily', settings)
+    const verdict = judgeRun(fresh, {}, recorded, goal, 'daily', settings)
     expect(verdict.outstanding).toBe(true)
     if (!verdict.outstanding) throw new Error('expected outstanding work')
     // The summary (the refusal and the final report) names each open entry with what is left in it.
@@ -220,7 +224,7 @@ describe('the verdict on a held run', () => {
     expect(verdict.continuation).toContain('\n  send: courses_observe {"id":"nyu-ml-hw5","expected_version":3,"url":"","observed":"Collector report of 2026-12-05T11:13:50+00:00: \\"Homework 5\\" as the platform shows it","due_at":"2026-12-06T23:59:00-05:00","requirements":"new"}\n- nyu-ml-quiz-9')
     expect(verdict.continuation).toContain('When the round ends, the check runs the collector again itself if you wrote tasks after this report; run courses_run_collector yourself only to see a result within the round.')
     expect(verdict.continuation).toContain('record why with courses_accept_outstanding')
-    const byHand = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'l', write: { step: 'send', args: { id: 'r' }, byHand: ['weight: no courses_observe argument writes it'] } }] }, {}, goal, 'daily', settings)
+    const byHand = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'l', write: { step: 'send', args: { id: 'r' }, byHand: ['weight: no courses_observe argument writes it'] } }] }, {}, recorded, goal, 'daily', settings)
     expect(byHand).toMatchObject({ continuation: expect.stringContaining('- k · l\n  send: courses_observe {"id":"r"}\n  by hand: weight: no courses_observe argument writes it\n') as string })
   })
 
@@ -232,32 +236,45 @@ describe('the verdict on a held run', () => {
       [change.key]: { reason: 'old reason', fingerprint: 'stale', at: '2026-12-05T11:30:00Z', refused: 'HTTP 400' },
     }
     // An acceptance of an entry a write resolves, with no refused write behind it, does not count.
-    expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: '2026-12-05T11:30:00Z' } }, goal, 'daily', settings))
+    expect(judgeRun(fresh, { [change.key]: { reason: 'r', fingerprint: fingerprintOf(change), at: '2026-12-05T11:30:00Z' } }, recorded, goal, 'daily', settings))
       .toMatchObject({ outstanding: true, summary: expect.stringMatching(/Open: nyu-ml-assignment-1 \(.*\); nyu-ml-quiz-9 \(/u) as string })
     // An acceptance an earlier run recorded does not count: each run accounts for its own entries.
-    expect(judgeRun({ ...fresh, entries: [quiz] }, { [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: '2026-12-04T11:30:00Z', refused: 'HTTP 400' } }, goal, 'daily', settings))
+    expect(judgeRun({ ...fresh, entries: [quiz] }, { [quiz.key]: { reason: 'the quiz list never renders', fingerprint: fingerprintOf(quiz), at: '2026-12-04T11:30:00Z', refused: 'HTTP 400' } }, recorded, goal, 'daily', settings))
       .toMatchObject({ outstanding: true })
-    expect(judgeRun(fresh, accepted, goal, 'daily', settings)).toEqual(expect.objectContaining({
+    expect(judgeRun(fresh, accepted, recorded, goal, 'daily', settings)).toEqual(expect.objectContaining({
       outstanding: true,
       summary: expect.stringMatching(new RegExp(String.raw`^1 outstanding in collector-report\.json \(collector run at 2026-12-05T11:13:50\+00:00\): `
         + String.raw`changed 1; 1 accepted\. Open: nyu-ml-assignment-1 \(changed · `, 'u')) as string,
     }))
     const onlyQuiz = { ...fresh, entries: [quiz] }
-    expect(judgeRun(onlyQuiz, accepted, goal, 'daily', settings)).toEqual({
+    expect(judgeRun(onlyQuiz, accepted, recorded, goal, 'daily', settings)).toEqual({
       outstanding: false,
       summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding; 1 accepted with a reason: nyu-ml-quiz-9 (the quiz list never renders)',
     })
-    expect(judgeRun({ ...fresh, entries: [] }, {}, goal, 'daily', settings)).toEqual({ outstanding: false, summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding' })
+    expect(judgeRun({ ...fresh, entries: [] }, {}, recorded, goal, 'daily', settings)).toEqual({ outstanding: false, summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding' })
+  })
+
+  it('keeps a clean run open until it saved a courses_record_sync after it began', () => {
+    const clean = { ...fresh, entries: [] }
+    for (const before of [0, Date.parse('2026-12-04T11:40:00Z')]) {
+      const verdict = judgeRun(clean, {}, before, goal, 'daily', settings)
+      expect(verdict).toMatchObject({
+        outstanding: true,
+        summary: 'collector-report.json (collector run at 2026-12-05T11:13:50+00:00) lists nothing outstanding, but this sync, which started at 2026-12-05T11:00:00.000Z, saved no courses_record_sync',
+      })
+      expect(verdict.outstanding && verdict.continuation).toContain('Call courses_record_sync once now, starting from the report\'s record_sync')
+    }
+    expect(judgeRun(clean, {}, goal.createdAt, goal, 'daily', settings)).toMatchObject({ outstanding: false })
   })
 
   it('bounds the list and says where the rest is', () => {
     const many = { ...fresh, entries: Array.from({ length: 200 }, (_, index) => ({ key: `item-${index}`, kind: 'backfill', line: `backfill · assignments/ml · "Item ${index}": ${'x'.repeat(40)}` })) }
-    const verdict = judgeRun(many, {}, goal, 'daily', settings)
+    const verdict = judgeRun(many, {}, recorded, goal, 'daily', settings)
     if (!verdict.outstanding) throw new Error('expected outstanding work')
     expect(verdict.continuation.length).toBeLessThan(settings.listChars + 1400)
     expect(verdict.continuation).toMatch(/… and \d+ more \(\/data\/courses\/collector-report.json has every item\)/u)
     expect(verdict.summary.length).toBeLessThan(settings.listChars + 300)
-    const tiny = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'x'.repeat(2000) }] }, {}, goal, 'daily', settings)
+    const tiny = judgeRun({ ...fresh, entries: [{ key: 'k', kind: 'changed', line: 'x'.repeat(2000) }] }, {}, recorded, goal, 'daily', settings)
     expect(tiny.outstanding && tiny.continuation).toContain('x'.repeat(2000))
   })
 })
@@ -272,6 +289,22 @@ describe('the run time of a report file', () => {
     expect(reportReadAt(path)).toBe(0)
     await writeFile(path, JSON.stringify(['not a report']))
     expect(reportReadAt(path)).toBe(0)
+  })
+})
+
+describe('the sync record time', () => {
+  it('keeps the newest saved time, and is 0 for a missing, broken or foreign file', async () => {
+    const path = syncRecordPath(dir)
+    expect(path).toBe(join(dir, 'collector-sync-recorded.json'))
+    expect(readSyncRecordedAt(path)).toBe(0)
+    await noteSyncRecorded(dir, new Date('2026-12-16T12:59:00Z'))
+    expect(readSyncRecordedAt(path)).toBe(Date.parse('2026-12-16T12:59:00Z'))
+    await writeFile(path, '{"version":1,')
+    expect(readSyncRecordedAt(path)).toBe(0)
+    await writeFile(path, JSON.stringify({ version: 2, at: '2026-12-16T12:59:00Z' }))
+    expect(readSyncRecordedAt(path)).toBe(0)
+    await writeFile(path, JSON.stringify({ version: 1, at: 'soon' }))
+    expect(readSyncRecordedAt(path)).toBe(0)
   })
 })
 
@@ -430,7 +463,8 @@ describe('a held courses sync with the goal service and driver', () => {
     const observe = async (args: unknown) => await call('courses_observe', args)
     const save_memo = async (args: unknown) => await call('courses_save_memo', args)
     const accept = async (args: unknown) => (await agent.ctx.tools.execute({ agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('accept'), name: 'courses_accept_outstanding', arguments: JSON.stringify(args) }] })).results[0]!.result
-    return { ctx, adapter, agent, deliver, accept, observe, save_memo, api }
+    const record = async () => await call('courses_record_sync', { detail: 'Assignments lists of 7 courses', checked: ['assignments'], url: 'https://brightspace.nyu.edu/d2l/home' })
+    return { ctx, adapter, agent, deliver, accept, observe, save_memo, record, api }
   }
 
   async function goalWhere(ctx: Context, agent: Parameters<Context['goals']['get']>[0], predicate: (goal: GoalView | undefined) => boolean): Promise<GoalView | undefined> {
@@ -445,12 +479,13 @@ describe('a held courses sync with the goal service and driver', () => {
     let refusal: unknown
     const test = await mount([
       'I ran the collector and read the changes, but have not written them; the sync is incomplete.',
-      () => {
+      async () => {
         try {
           test.ctx.goals.complete(test.agent, test.ctx.goals.get(test.agent)!)
         } catch (error: unknown) {
           refusal = error
         }
+        await test.record()
         return 'Wrote both records and ran the collector again.'
       },
     ], 4)
@@ -474,6 +509,33 @@ describe('a held courses sync with the goal service and driver', () => {
     expect(round).not.toContain('nyu-ml-assignment-2')
     expect(refusal).toMatchObject({ code: 'GOAL_COMPLETION_REFUSED', message: expect.stringMatching(/Open: nyu-ml-assignment-1 \(changed · .*\); nyu-ml-quiz-9 \(ambiguous · /u) as string })
     expect(test.agent.session.snapshotEvents().flatMap(event => event.type === 'goal/change' ? [event.data.operation] : [])).toEqual(['create', 'complete'])
+  })
+
+  it('continues a run whose report is clean until it records the sync, and logs a record time it cannot keep', async () => {
+    const test = await mount([
+      async () => {
+        const held = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'active')
+        writeReportNow(report(new Date(Math.max(Date.now(), held!.createdAt)).toISOString(), [UNCHANGED]))
+        return 'Nothing changed.'
+      },
+      async () => {
+        await test.record()
+        return 'Recorded the run.'
+      },
+    ], 4)
+    await writeReport(report('2026-12-04T11:00:00Z', [UNCHANGED]))
+    test.deliver(DAILY)
+
+    const final = await goalWhere(test.ctx, test.agent, goal => goal?.phase === 'complete')
+    expect(final?.roundsStarted).toBe(1)
+    expect(requestText(test.adapter.requests[1]!)).toContain('but this sync has not recorded itself: no courses_record_sync was saved since it started at')
+
+    const broken = await mount([], 1)
+    await rm(syncRecordPath(dir))
+    await mkdir(syncRecordPath(dir))
+    const warn = vi.spyOn(broken.ctx.logger, 'warn')
+    await expect(broken.record()).resolves.toMatchObject({ value: { id: 'saved' } })
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not note the saved record_sync'))
   })
 
   it('ends a run at its round cap with what is still outstanding', async () => {
@@ -504,6 +566,7 @@ describe('a held courses sync with the goal service and driver', () => {
         test.api.mockRejectedValueOnce(new Error('courses save_task_observation failed with HTTP 400'))
         answers.push(await test.observe({ expected_version: 0, url: CREATE.url, observed: 'Quiz page', course: 'ml', title: 'Quiz', due_at: 'none' }))
         answers.push(await test.accept({ items: [{ key: 'nyu-ml-quiz-9', reason: 'the courses service refuses the quiz with HTTP 400' }] }))
+        await test.record()
         return 'Synced; the courses service refuses the quiz.'
       },
     ], 4)
