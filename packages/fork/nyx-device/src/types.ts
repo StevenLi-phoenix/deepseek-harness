@@ -207,3 +207,18 @@ export interface NyxDeviceView {
   /** Native connections open on the link. */
   readonly channels: number
 }
+
+/** What the hub reads of an Agent to find the device serving it: its Session and, for a subagent, the parent Session. */
+export interface NyxChannelAgent {
+  /** The Agent's Session. */
+  readonly id: SessionId
+  /** The Session header. */
+  readonly session: {
+    readonly header: {
+      /** `subagent` for a subagent Session. */
+      readonly origin?: string
+      /** A subagent's parent Session. */
+      readonly parentSession?: SessionId
+    }
+  }
+}

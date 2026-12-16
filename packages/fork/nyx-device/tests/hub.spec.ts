@@ -3,7 +3,7 @@ import { NativeClient, NativeError } from '@deepseek-ai/dsh-cua/native-client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RemoteNativeChannel } from '../src/channel.ts'
-import { lineBudget } from '../src/index.ts'
+import { lineBudget } from '../src/budget.ts'
 import { DownlinkQueue } from '../src/queue.ts'
 import { attach, attachDevice, bind, collect, fakeAgent, hello, mountHub, NATIVE } from './helpers.ts'
 

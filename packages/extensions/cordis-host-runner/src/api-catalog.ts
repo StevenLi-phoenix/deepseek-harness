@@ -4179,7 +4179,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one row per device link.',
       },
       {
-        signature: 'openChannel(agent: Agent | undefined, config: NativeClientConfig): NativeChannel',
+        signature: 'openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel',
         description: 'Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a subagent. Fails at once, queueing nothing, when no device can take it.',
         parameters: [{ name: 'agent', description: 'the Agent whose tool call opens the connection; undefined outside a tool call.' }, { name: 'config', description: 'native bounds.' }],
         returns: 'the connection.',
@@ -12366,6 +12366,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NyxAckFrame',
     declaration: 'export interface NyxAckFrame {\n    readonly type: \'ack\';\n    readonly count: number;\n}',
+  },
+  {
+    name: 'NyxChannelAgent',
+    declaration: 'export interface NyxChannelAgent {\n    readonly id: SessionId;\n    readonly session: {\n        readonly header: {\n            readonly origin?: string;\n            readonly parentSession?: SessionId;\n        };\n    };\n}',
   },
   {
     name: 'NyxChannelClosedFrame',

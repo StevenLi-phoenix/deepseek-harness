@@ -93,6 +93,7 @@ The stream ends with `nyx/replaced` when the same device id attaches again, `nyx
 | [`src/index.ts`](src/index.ts) | The hub: `nyx/attach`, `nyx/devices`, link admission and replacement, `openChannel` |
 | [`src/link.ts`](src/link.ts) | One device link: generation, bound Sessions, targets, channels, acknowledgements |
 | [`src/channel.ts`](src/channel.ts) | One native connection as a `NativeChannel` over a link |
+| [`src/budget.ts`](src/budget.ts) | The line budget `welcome.maxLineBytes` carries |
 | [`src/queue.ts`](src/queue.ts) | The downlink queue; consecutive acknowledgements fold into one |
 | [`src/wire.ts`](src/wire.ts) | Validation of uplink items |
 | [`src/types.ts`](src/types.ts) | Wire types; the `./types` subpath |

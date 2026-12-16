@@ -348,6 +348,7 @@ export const FORK_TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   NativeChannel: 'CUA native connection contract used by ctx.nyxDevices.openChannel is owned by packages/experimental/cua/README.md',
   NativeClientConfig: 'CUA native bounds passed to ctx.nyxDevices.openChannel are owned by packages/experimental/cua/README.md',
   NyxDownlink: 'fork-local Nyx device wire type is owned by packages/fork/nyx-device/README.md',
+  NyxChannelAgent: 'fork-local Nyx channel caller is owned by packages/fork/nyx-device/README.md',
   NyxUplink: 'fork-local Nyx device wire type is owned by packages/fork/nyx-device/README.md',
   NyxDeviceView: 'fork-local Nyx device wire type is owned by packages/fork/nyx-device/README.md',
   NyxHelloFrame: 'fork-local Nyx device wire type is owned by packages/fork/nyx-device/README.md',

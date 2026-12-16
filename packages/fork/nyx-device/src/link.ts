@@ -11,8 +11,11 @@ export type LinkLog = (level: 'info' | 'debug' | 'warn', message: string) => voi
 
 /** A device link generation; the hub owns it from `hello` until the link ends. */
 export class DeviceLink {
+  /** This link's generation; a re-attach of the device gets a new one. */
   readonly generation = `g-${randomUUID()}`
+  /** When the device's `hello` was accepted, in epoch milliseconds. */
   readonly attachedAt = Date.now()
+  /** When the latest uplink item after `hello` arrived, in epoch milliseconds. */
   lastSeenAt = this.attachedAt
   private sessionIds: ReadonlySet<SessionId> = new Set()
   private targets: readonly NyxWindowTarget[] = []
@@ -110,7 +113,10 @@ export class DeviceLink {
    */
   detach(error: unknown): void { this.downlink.fail(error) }
 
-  /** @returns the link as `nyx/devices` lists it. */
+  /**
+   * Describe the link for `nyx/devices`.
+   * @returns the link as `nyx/devices` lists it.
+   */
   view(): NyxDeviceView {
     return {
       device: this.device, capabilities: this.capabilities, generation: this.generation, attachedAt: this.attachedAt,

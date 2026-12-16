@@ -93,6 +93,7 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 | [`src/index.ts`](src/index.ts) | 中枢：`nyx/attach`、`nyx/devices`、链路接入与替换、`openChannel` |
 | [`src/link.ts`](src/link.ts) | 一条设备链路：generation、绑定的 Session、窗口、通道、确认 |
 | [`src/channel.ts`](src/channel.ts) | 一条原生连接，作为链路上的 `NativeChannel` |
+| [`src/budget.ts`](src/budget.ts) | `welcome.maxLineBytes` 给出的单行预算 |
 | [`src/queue.ts`](src/queue.ts) | 下行队列；相邻的确认合并成一条 |
 | [`src/wire.ts`](src/wire.ts) | 上行条目校验 |
 | [`src/types.ts`](src/types.ts) | 线路类型；`./types` 子路径 |

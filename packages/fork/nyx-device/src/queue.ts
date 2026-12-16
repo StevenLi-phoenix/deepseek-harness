@@ -45,6 +45,7 @@ export class DownlinkQueue {
    * Read the items until the queue ends or `signal` aborts.
    * @param signal - the stream's cancellation.
    * @yields each queued item in order.
+   * @returns the generator of queued items, which throws the failure after the items queued before it.
    */
   async *drain(signal: AbortSignal): AsyncGenerator<NyxDownlink> {
     const abort = (): void => { this.signal() }

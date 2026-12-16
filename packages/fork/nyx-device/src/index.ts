@@ -9,14 +9,14 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import { NativeError, type NativeChannel, type NativeClientConfig } from '@deepseek-ai/dsh-cua/native-client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { Remote, RemoteError, TypertRemoteService, type RemoteStream, type RemoteUplinkWindow } from '@deepseek-ai/dsh-typert-protocol'
 import z from '@deepseek-ai/schemastery'
+import { lineBudget } from './budget.ts'
 import { DeviceLink } from './link.ts'
 import { DownlinkQueue } from './queue.ts'
-import type { NyxDeviceView, NyxDownlink, NyxUplink } from './types.ts'
+import type { NyxChannelAgent, NyxDeviceView, NyxDownlink, NyxUplink } from './types.ts'
 import { parseUplink } from './wire.ts'
 
 export type * from './types.ts'
@@ -50,23 +50,8 @@ export interface Config {
   window: number
 }
 
-/** Room for the envelope of one uplink item beyond its `line`. */
-const FRAME_OVERHEAD = 1024
 /** Deepest subagent chain walked to find a bound ancestor. */
 const MAX_CHAIN = 32
-
-/**
- * The line budget that keeps `window` unacknowledged items, with every quote of a line escaped, inside the stream's
- * uplink capacity.
- * @param config - configured bounds.
- * @param capacity - the carrier's uplink capacity, when it has one.
- * @returns the longest `line` of one item, in UTF-8 bytes.
- */
-export function lineBudget(config: Pick<Config, 'maxLineBytes' | 'window'>, capacity: RemoteUplinkWindow | undefined): number {
-  if (capacity === undefined) return config.maxLineBytes
-  const perItem = Math.floor(capacity.maxBytes / (config.window + 2)) - capacity.frameOverheadBytes - FRAME_OVERHEAD
-  return Math.max(1024, Math.min(config.maxLineBytes, Math.floor(perItem / 2)))
-}
 
 /**
  * The Session chain an Agent can be served through: its own Session, then each parent of a subagent.
@@ -74,9 +59,9 @@ export function lineBudget(config: Pick<Config, 'maxLineBytes' | 'window'>, capa
  * @param agent - the Agent.
  * @returns Session ids from the Agent upward.
  */
-function sessionChain(agents: Pick<Context['agents'], 'get'>, agent: Agent): SessionId[] {
+function sessionChain(agents: Pick<Context['agents'], 'get'>, agent: NyxChannelAgent): SessionId[] {
   const chain: SessionId[] = [agent.id]
-  let current: Agent | undefined = agent
+  let current: NyxChannelAgent | undefined = agent
   while (current !== undefined && chain.length < MAX_CHAIN) {
     const header = current.session.header
     if (header.origin !== 'subagent' || header.parentSession === undefined) break
@@ -123,7 +108,9 @@ export class NyxDeviceHub extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   attach(signal: AbortSignal): RemoteStream<NyxDownlink, NyxUplink> {
     const invocation = this.ctx.invocation
-    if (invocation === undefined) throw new Error('nyx attach requires a Remote invocation')
+    if (invocation === undefined) {
+      throw /* plain-error: a programming error, since the Gateway always opens attach with an invocation */ new Error('nyx attach requires a Remote invocation')
+    }
     return this.serve(invocation.uplink(), signal, invocation.uplinkWindow)
   }
 
@@ -144,7 +131,7 @@ export class NyxDeviceHub extends TypertRemoteService {
    * @returns the connection.
    * @throws NativeError `DEVICE_OFFLINE` when no device is connected, `DEVICE_NOT_BOUND` when none serves the Session.
    */
-  openChannel(agent: Agent | undefined, config: NativeClientConfig): NativeChannel {
+  openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel {
     if (this.links.size === 0) {
       throw new NativeError('DEVICE_OFFLINE', 'No Nyx device is connected; ask the owner to open Nyx on their Mac')
     }

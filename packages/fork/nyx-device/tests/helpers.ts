@@ -1,10 +1,9 @@
 /** A device driven by the test: an uplink the test pushes to and the downlink the hub answers on. */
 import { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { NativeClientConfig } from '@deepseek-ai/dsh-cua/native-client'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { PeerId, RemoteInvocation, RemoteUplinkWindow } from '@deepseek-ai/dsh-typert-protocol'
-import NyxDeviceHub, { type Config, type NyxDownlink, type NyxHelloFrame } from '../src/index.ts'
+import NyxDeviceHub, { type Config, type NyxChannelAgent, type NyxDownlink, type NyxHelloFrame } from '../src/index.ts'
 
 /** A typed uplink whose return interrupts a pending read, matching the Gateway's invocation cleanup. */
 export function inputChannel<T>() {
@@ -36,9 +35,9 @@ export const NATIVE: NativeClientConfig = {
 }
 
 /** A minimal Agent: its Session id and, for a subagent, its parent. */
-export function fakeAgent(id: string, parent?: string): Agent {
-  const header = parent === undefined ? { origin: 'user' } : { origin: 'subagent', parentSession: parent }
-  return { id: id as SessionId, session: { header } } as unknown as Agent
+export function fakeAgent(id: string, parent?: string): NyxChannelAgent {
+  const header = parent === undefined ? { origin: 'user' } : { origin: 'subagent', parentSession: parent as SessionId }
+  return { id: id as SessionId, session: { header } }
 }
 
 /** A hello item for a device id. */
@@ -53,12 +52,12 @@ export function hello(id = 'mac-1'): NyxHelloFrame {
  * @param agents - Agents the registry knows.
  * @returns the root context and the hub.
  */
-export async function mountHub(config: Partial<Config> = {}, agents: Agent[] = []) {
+export async function mountHub(config: Partial<Config> = {}, agents: NyxChannelAgent[] = []) {
   const ctx = new Context()
   const byId = new Map(agents.map(agent => [agent.id, agent]))
   ctx.provide('agents', { get: (id: SessionId) => byId.get(id) } as never)
   await ctx.plugin(NyxDeviceHub, NyxDeviceHub.Config(config))
-  return { ctx, hub: ctx.nyxDevices, register: (agent: Agent) => { byId.set(agent.id, agent) } }
+  return { ctx, hub: ctx.nyxDevices, register: (agent: NyxChannelAgent) => { byId.set(agent.id, agent) } }
 }
 
 /**

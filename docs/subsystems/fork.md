@@ -849,10 +849,10 @@ The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `n
  * @returns the connection.
  * @throws NativeError `DEVICE_OFFLINE` when no device is connected, `DEVICE_NOT_BOUND` when none serves the Session.
  */
-openChannel(agent: Agent | undefined, config: NativeClientConfig): NativeChannel
+openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel
 ```
 
-Types: [Agent](core.md) · [RemoteStream](typert.md)
+Types: [RemoteStream](typert.md)
 
 Source: [`packages/fork/nyx-device/src/index.ts`](../../packages/fork/nyx-device/src/index.ts)
 
