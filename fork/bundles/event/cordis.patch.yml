@@ -593,6 +593,11 @@
               agentPreset: job-inbox
               permissionPreset: danger-full-access
               titlePrefix: 求职邮件
+              # Job-application work runs on GPT-6 Luna (Codex, ChatGPT subscription); only the WeChat main agent
+              # takes the profile's default model (owner's split, 2026-12-15).
+              model:
+                provider: codex
+                model: codex/gpt-6-luna
               result: main
               instructions: >-
                 New mail reached the owner's job address. Each event below names one thread ("Thread <id>");
@@ -1090,7 +1095,7 @@
             config:
               interrupt: false
               wait: false
-              rootRole: the job application lead (DeepSeek Flash)
+              rootRole: the job application lead (GPT-6 Luna)
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:
@@ -1299,7 +1304,7 @@
             config:
               interrupt: false
               wait: true
-              rootRole: the job application lead (DeepSeek Flash)
+              rootRole: the job application lead (GPT-6 Luna)
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'
             config:

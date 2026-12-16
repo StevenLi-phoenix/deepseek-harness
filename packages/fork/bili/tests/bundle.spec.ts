@@ -104,13 +104,20 @@ describe('event bundle', () => {
     expect(composedRoot().get(row.id)?.enabled).toBe(true)
   })
 
-  it('runs ci, the notification desk, and the QQ main Session on the cheap edge-gateway route, and no other Session', () => {
+  it('runs ci, the notification desk, and the QQ main Session on the cheap edge-gateway route, job mail on GPT-6 Luna, and no other Session pinned', () => {
     const bus = inserted.find(entry => entry.id === 'event-bus')!
     type Subscription = { id: string; session?: { model?: { provider: string; model: string } } }
     const subscriptions = (bus.config as { subscriptions: Subscription[] }).subscriptions
-    const pinned = subscriptions.filter(subscription => subscription.session?.model !== undefined)
-    expect(pinned.map(subscription => subscription.id).sort()).toEqual(['ci', 'notify-funnel', 'qq-main'])
-    for (const subscription of pinned) expect(subscription.session!.model).toEqual({ provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' })
+    const pinned = Object.fromEntries(subscriptions
+      .filter(subscription => subscription.session?.model !== undefined)
+      .map(subscription => [subscription.id, subscription.session!.model]))
+    const edge = { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' }
+    expect(pinned).toEqual({
+      'ci': edge,
+      'notify-funnel': edge,
+      'qq-main': edge,
+      'job-mail': { provider: 'codex', model: 'codex/gpt-6-luna' },
+    })
     // The chat agent and the Bilibili Sessions follow the profile default.
     const bili = inserted.find(entry => entry.id === 'bili')!
     expect(bili.config).not.toHaveProperty('model')
