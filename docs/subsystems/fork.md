@@ -818,6 +818,44 @@ Types: [Session](session.md) · [SessionEvent](session.md)
 
 Source: [`packages/fork/notify-learning/src/service.ts`](../../packages/fork/notify-learning/src/service.ts)
 
+<a id="ctxnyxdevices--nyxdevicehub"></a>
+
+### `ctx.nyxDevices` — `NyxDeviceHub`
+
+The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `nyx` preset's CUA provider uses.
+
+```ts cordis-catalog
+/**
+ * Hold one device link for as long as the stream lives. The first uplink item must be `hello`; the Host answers
+ * `welcome` with the link's generation, timing, and flow-control window. A second link of the same device id replaces
+ * this one, which then ends with `nyx/replaced`; silence longer than `deadlineMs` ends it with
+ * `nyx/heartbeat-timeout`, and an invalid item with `nyx/protocol`.
+ * @param signal - stream cancellation: the device's cancel or a closed socket.
+ * @returns the downlink: `welcome`, heartbeat answers, acknowledgements, and channel requests.
+ */
+@Remote({ mode: 'stream' }) attach(signal: AbortSignal): RemoteStream<NyxDownlink, NyxUplink>
+
+/**
+ * The online devices with their bound Sessions and published windows.
+ * @returns one row per device link.
+ */
+@Remote('devices') devices(): NyxDeviceView[]
+
+/**
+ * Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a
+ * subagent. Fails at once, queueing nothing, when no device can take it.
+ * @param agent - the Agent whose tool call opens the connection; undefined outside a tool call.
+ * @param config - native bounds.
+ * @returns the connection.
+ * @throws NativeError `DEVICE_OFFLINE` when no device is connected, `DEVICE_NOT_BOUND` when none serves the Session.
+ */
+openChannel(agent: Agent | undefined, config: NativeClientConfig): NativeChannel
+```
+
+Types: [Agent](core.md) · [RemoteStream](typert.md)
+
+Source: [`packages/fork/nyx-device/src/index.ts`](../../packages/fork/nyx-device/src/index.ts)
+
 <a id="ctxownernotifier--ownernotifier"></a>
 
 ### `ctx.ownerNotifier` — `OwnerNotifier`

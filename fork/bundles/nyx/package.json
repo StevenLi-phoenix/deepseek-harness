@@ -1,0 +1,13 @@
+{
+  "name": "@deepseek-ai/nyx",
+  "version": "0.2.2-rc.3",
+  "private": true,
+  "description": "Profile layer for the Nyx desktop companion: the device hub its Mac app attaches to and the `nyx` preset with computer use on the windows bound there.",
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml"
+      ]
+    }
+  }
+}

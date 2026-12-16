@@ -71,6 +71,8 @@ flowchart LR
   svc_biliHot["ctx.biliHot<br/>Bilibili trending reads"]
   pkg_restart_drain["restart-drain"]
   svc_restartDrain["ctx.restartDrain<br/>Restart drain for deploys"]
+  pkg_nyx_device["nyx-device"]
+  svc_nyxDevices["ctx.nyxDevices<br/>Nyx device links"]
   svc_biliEvidence["ctx.biliEvidence<br/>Bilibili reply evidence"]
   pkg_action_cards["action-cards"]
   svc_actionCards["ctx.actionCards<br/>Optional action cards"]
@@ -573,6 +575,7 @@ flowchart LR
   pkg_mcp_resources --> svc_mcpResources
   pkg_message_feedback --> svc_messageFeedback
   pkg_notify_learning --> svc_notifyLearning
+  pkg_nyx_device --> svc_nyxDevices
   pkg_office_kit --> svc_officeKit
   pkg_otel --> svc_otel
   pkg_owner_relay --> svc_ownerRelay
@@ -963,6 +966,7 @@ flowchart LR
 | `ctx.bili` | `service` | [`bili`](../packages/fork/bili) | - | [`tool-bili`](../packages/fork/tool-bili), [`speaking-style`](../packages/fork/speaking-style) | - | bili-svc 的轻量客户端；bili-svc 持有登录态并写入 B 站。 |
 | `ctx.biliHot` | `service` | [`bili`](../packages/fork/bili) | - | [`speaking-style`](../packages/fork/speaking-style) | - | 通过 bili-svc 读取热门视频。 |
 | `ctx.restartDrain` | `service` | [`restart-drain`](../packages/fork/restart-drain) | - | - | - | 部署脚本在重启前后通过 Remote API 调用它；没有插件消费它。 |
+| `ctx.nyxDevices` | `service` | [`nyx-device`](../packages/fork/nyx-device) | - | - | - | Nyx 应用经 Remote API 接入；nyx 预设的 CUA provider（本包的 ./cua 子路径）在这些链路上打开原生连接。 |
 | `ctx.biliEvidence` | `service` | [`tool-up`](../packages/fork/tool-up) | - | [`speaking-style`](../packages/fork/speaking-style) | - | 提供创作者账号工具的证据记录。 |
 | `ctx.actionCards` | `service` | [`action-cards`](../packages/interaction/action-cards) | - | [`creation-recommendations`](../packages/extensions/creation-recommendations), [`client-ui-action-cards`](../packages/client/ui-action-cards) | - | 负责卡片状态、用户操作和状态通知；各卡片种类注册自己的动作和处理器。 |
 | `ctx.pluginRecommendations` | `service` | [`plugin-recommendations`](../packages/extensions/plugin-recommendations) | - | [`client-ui-plugin-recommendations`](../packages/client/ui-plugin-recommendations) | - | 读取官方插件卡片的当前目录文本，并在用户点击后通过配置插件管理器启用该插件。 |

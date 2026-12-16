@@ -4703,6 +4703,29 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-notion -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-nyx-device -->
+<a id="deepseek-aidsh-nyx-device"></a>
+
+## `@deepseek-ai/dsh-nyx-device`
+
+- `inject`: `agents`
+- `source`: [`packages/fork/nyx-device/src/index.ts:42`](../packages/fork/nyx-device/src/index.ts)
+
+```ts config-catalog
+/** Link timing and flow control. */
+export interface Config {
+  /** How often the device sends `heartbeat`, in milliseconds. */
+  heartbeatMs: number
+  /** Silence after which the Host drops a link, in milliseconds. */
+  deadlineMs: number
+  /** Longest `line` of one uplink `channel-data` item in UTF-8 bytes; the stream's uplink capacity can lower it. */
+  maxLineBytes: number
+  /** Uplink `channel-data` items the device may have unacknowledged. */
+  window: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-nyx-device -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-office-kit -->
 <a id="deepseek-aidsh-office-kit"></a>
 

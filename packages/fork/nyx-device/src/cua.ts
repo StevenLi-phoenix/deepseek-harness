@@ -11,9 +11,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { installCua, type CuaConfig, type CuaStartupCapabilities } from '@deepseek-ai/dsh-cua'
 import { CuaConfigFields } from '@deepseek-ai/dsh-cua/config'
 import type { NativeChannelFactory } from '@deepseek-ai/dsh-cua/native-client'
-import { GUIDANCE } from '@deepseek-ai/dsh-cua-macos'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from './index.ts'
+import { MACOS_GUIDANCE } from './macos-guidance.ts'
 
 /**
  * The macOS provider's methods without `activate`, `launchApp`, `paste` and `toggleMouse`: the device refuses them,
@@ -42,15 +42,13 @@ export const WINDOW_RULES = `Remote Mac: the cua tool operates windows on the ow
 - On WINDOW_INVALIDATED, REQUIRES_FOREGROUND, UNSUPPORTED_SCOPE, WINDOW_REQUIRED or REQUIRES_KEY_WINDOW, stop: tell the owner what happened and what would let you continue (bind the window again, bring it forward). Never retry on another window or app.
 - DEVICE_OFFLINE, DEVICE_NOT_BOUND, DEVICE_LINK_LOST, DEVICE_LINK_REPLACED or DEVICE_CHANNEL_CLOSED mean Nyx is not connected, not bound to this conversation, or reconnected. Tell the owner; once Nyx is back, select the app again with getApp and observe the window before acting, since earlier handles and observations are void.`
 
-/** The macOS guidance paragraph about window activity notices, which remote connections do not deliver. */
-const ACTIVITY_PARAGRAPH = /\n\nAfter you read or act on a window, a notice identifies[^\n]*$/u
-
 /**
- * Model guidance: the official macOS operation guidance without the activity notices, then the remote window rules.
- * @returns the instructions for both tool forms.
+ * Model guidance: the official macOS operation guidance with activity notices and system input off (a snapshot, since
+ * the darwin-only provider package is absent on a Linux Host), then the remote window rules.
+ * @returns the instructions for the raw tool.
  */
 export function remoteGuidance(): string {
-  return `${GUIDANCE.replace(ACTIVITY_PARAGRAPH, '')}\n\n${WINDOW_RULES}`
+  return `${MACOS_GUIDANCE}\n\n${WINDOW_RULES}`
 }
 
 /** Loader plugin identity. */
@@ -77,9 +75,9 @@ export const REMOTE_HELPER = 'nyx-device:remote'
  * @param config - validated CUA bounds.
  */
 export function apply(ctx: Context, config: Config): void {
-  const calls = new AsyncLocalStorage<Agent>()
+  const calls = new AsyncLocalStorage<Agent | undefined>()
   // The native client is created inside the cua tool's call; this tells the factory whose call it is.
-  ctx.on('tools/execute', (exec, next) => exec.agent === undefined ? next() : calls.run(exec.agent, next))
+  ctx.on('tools/execute', (exec, next) => calls.run(exec.agent, next))
   const createChannel: NativeChannelFactory = (_owner, native) => ctx.nyxDevices.openChannel(calls.getStore(), native)
   const guidance = remoteGuidance()
   installCua(ctx, config, {

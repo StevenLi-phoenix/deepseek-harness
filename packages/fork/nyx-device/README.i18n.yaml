@@ -1,0 +1,49 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/fork/nyx-device/README.md
+/:
+  en: d9ebfd3b557b09d1
+  zh: dbcaf405c2a86bcf
+/deepseek-ai-dsh-nyx-device:
+  en: 7fb56478d6cbb59b
+  zh: 15964b8a55686ce4
+/deepseek-ai-dsh-nyx-device/summary:
+  en: 054f2cd137474064
+  zh: fcf1d25982f4901a
+/deepseek-ai-dsh-nyx-device/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 9f0336825ccdaacd
+/deepseek-ai-dsh-nyx-device/use-this-package:
+  en: d049ce0a02279519
+  zh: 7aa64f61f1f24c5d
+/deepseek-ai-dsh-nyx-device/use-this-package/the-nyx-attach-stream:
+  en: 122a1b6d83776ff6
+  zh: ff056481040dd9f2
+/deepseek-ai-dsh-nyx-device/understand-the-implementation:
+  en: 2dd201a08a01186d
+  zh: 591827739caa4fd2
+/deepseek-ai-dsh-nyx-device/further-exploration:
+  en: bbe8b12743e21118
+  zh: 176e671e1a77894f
+/deepseek-ai-dsh-nyx-device/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-nyx-device/model-experience/computer-use-on-the-bound-mac-windows:
+  en: aca4a77e3da693c8
+  zh: dfab1ef980da47ce
+/deepseek-ai-dsh-nyx-device/model-experience/computer-use-on-the-bound-mac-windows/what-the-model-sees:
+  en: 9469e4e2da4eb305
+  zh: 19004dd77a77036d
+/deepseek-ai-dsh-nyx-device/model-experience/computer-use-on-the-bound-mac-windows/token-effect:
+  en: 7c93236702cfc9e2
+  zh: ae789598681d20e5
+/deepseek-ai-dsh-nyx-device/model-experience/computer-use-on-the-bound-mac-windows/kv-cache-effect:
+  en: 2e568ba2a599ebc3
+  zh: e5f3bf711e3a3bf7
+/deepseek-ai-dsh-nyx-device/known-limitations-and-deferred-work:
+  en: b229f5f814ddba09
+  zh: c6d4103eebde3720
+/deepseek-ai-dsh-nyx-device/known-limitations-and-deferred-work/dev-note:
+  en: e13faa690073dd69
+  zh: 4a0ae07fc1e9cc75
