@@ -53,8 +53,8 @@ export interface WriteHooks {
   readonly refused?: RefusalSink
   /** Checks each built write before it is sent; its problem is the answer, and nothing is sent. */
   readonly vet?: WriteVet
-  /** Told of each write the courses service saved (not of a version conflict). */
-  readonly saved?: (operation: string) => void
+  /** Told of each write the courses service saved (not of a version conflict); its failure costs only a log line. */
+  readonly saved?: (operation: string) => Promise<void>
 }
 
 /**
@@ -84,7 +84,12 @@ export function registerWrite(scoped: Context, courses: Courses, spec: WriteSpec
         const request = given === '' ? requestId(spec.operation, body) : given
         const outcome = writeOutcome(await courses.api.call(spec.operation, { ...body, request_id: request }, exec.signal))
         scoped.logger.info(`tool-courses: ${spec.operation} ${String(body['id'])} (${request}): ${JSON.stringify(outcome)}`)
-        if (!(typeof outcome === 'object' && outcome !== null && !Array.isArray(outcome) && outcome['conflict'] === true)) saved?.(spec.operation)
+        const conflict = typeof outcome === 'object' && outcome !== null && !Array.isArray(outcome) && outcome['conflict'] === true
+        if (!conflict && saved !== undefined) {
+          await saved(spec.operation).catch((cause: unknown) => {
+            scoped.logger.warn(`tool-courses: could not note the saved ${spec.operation}: ${errorText(cause)}`)
+          })
+        }
         return outcome
       } catch (error: unknown) {
         scoped.logger.warn(`tool-courses: ${spec.operation} failed: ${errorText(error)}`)
