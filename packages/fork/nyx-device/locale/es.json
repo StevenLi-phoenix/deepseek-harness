@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conexiones de dispositivo Nyx",
+    "description": "Permite que el preset nyx use el control del equipo en un Mac conectado como dispositivo mediante la API remota."
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Nyx-Geräteverbindungen",
+    "description": "Lässt das Preset nyx Computer Use auf einem Mac nutzen, der sich über die Remote-API als Gerät verbindet."
+  }
+}

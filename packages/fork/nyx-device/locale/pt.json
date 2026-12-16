@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Conexões de dispositivo Nyx",
+    "description": "Permite que a predefinição nyx use o controle do computador em um Mac conectado como dispositivo pela API remota."
+  }
+}
