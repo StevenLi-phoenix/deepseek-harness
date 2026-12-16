@@ -61,7 +61,7 @@ interface Config {
 
 /** The résumé-tailoring defaults: the owner's service and résumé site. */
 const TAILOR_DEFAULTS = {
-  endpoint: 'https://api.lishuyu.app/resume-tailor/variants', siteOrigin: 'https://readme.lishuyu.app', fileName: 'Resume.pdf',
+  endpoint: 'https://api.lishuyu.app/resume-tailor/variants', siteOrigin: 'https://resume-pdf.tailc2559b.ts.net', fileName: 'Resume.pdf',
   timeoutMs: 240_000, requestTimeoutMs: 180_000, maxBytes: 2 * 1024 * 1024,
   writeEndpoint: 'https://api.lishuyu.app/resume-tailor/texts', writeTimeoutMs: 120_000,
 } as const

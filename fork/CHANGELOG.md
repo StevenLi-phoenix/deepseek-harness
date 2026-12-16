@@ -4,6 +4,9 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 
 ## [Unreleased]
 
+### Fixed
+- `job_resume_tailor` downloads the tailored PDF from `https://resume-pdf.tailc2559b.ts.net` instead of `https://readme.lishuyu.app` (2026-12-16): the résumé renderer moved off Cloudflare Browser Run to the mini (`svc:resume-pdf`) and resume-tailor's `pdfUrl` now points there, so every tailoring call since the move failed with "the PDF link was outside the résumé site" and workers uploaded the standard résumé.
+
 ### Changed
 - Job-mail triage Sessions run on GPT-6 Luna (Codex) instead of the profile default (2026-12-15): job-application work stays on Luna while the WeChat main agent takes the default DeepSeek Flash; the job lead's role line names Luna.
 - The Session Controller unloads the idle Sessions it loaded (2026-12-12): `idleUnloadMinutes` (30, 0 = off) after the last event, with an empty inbox, no loaded descendant, no armed goal and no resume in flight; 40 Agents had stayed loaded at once, every webhook Session of the last hours among them.
