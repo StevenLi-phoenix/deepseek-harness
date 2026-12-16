@@ -212,7 +212,7 @@ describe('job_resume_tailor tool', () => {
   const jd = 'Design and run data services for the platform team. '.repeat(8)
   const href = (url: string | URL | Request): string => (url instanceof Request ? url.url : url.toString())
   const service = () => vi.spyOn(globalThis, 'fetch').mockImplementation(async url => (href(url).startsWith('https://api.lishuyu.app/')
-    ? Response.json({ id, created: true, pdfUrl: `https://readme.lishuyu.app/api/resume.pdf?variant=${id}`, report: { mode: 'llm', keywords: { matched: [], missing: ['Terraform'] } } })
+    ? Response.json({ id, created: true, pdfUrl: `https://resume-pdf.tailc2559b.ts.net/api/resume.pdf?variant=${id}`, report: { mode: 'llm', keywords: { matched: [], missing: ['Terraform'] } } })
     : new Response(pdf, { headers: { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="Example_Resume.pdf"', 'x-resume-pages': '1', 'x-resume-variant': id } })))
 
   it('tailors with the Host credential against the default endpoint and site, and never shows or logs the credential', async () => {
@@ -226,7 +226,7 @@ describe('job_resume_tailor tool', () => {
     expect(result).toMatchObject({ isError: false, value: expect.stringContaining(`files ["dist/resumes/${id}/Example_Resume.pdf"]`) as string })
     expect(result).toMatchObject({ value: expect.stringContaining(`Tracker note line: resume: tailored ${id}`) as string })
     expect(request.mock.calls.map(([url]) => href(url))).toEqual([
-      'https://api.lishuyu.app/resume-tailor/variants', `https://readme.lishuyu.app/api/resume.pdf?variant=${id}`,
+      'https://api.lishuyu.app/resume-tailor/variants', `https://resume-pdf.tailc2559b.ts.net/api/resume.pdf?variant=${id}`,
     ])
     expect(await readFile(join(root, 'dist', 'resumes', id, 'Example_Resume.pdf'))).toEqual(pdf)
     expect(logs).toEqual([expect.stringMatching(new RegExp(`^info: tool-job-apply: resume tailored ${id} \\(llm, new variant`, 'u'))])
