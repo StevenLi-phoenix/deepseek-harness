@@ -16,7 +16,7 @@ import z from '@deepseek-ai/schemastery'
 import { lineBudget } from './budget.ts'
 import { DeviceLink } from './link.ts'
 import { DownlinkQueue } from './queue.ts'
-import type { NyxChannelAgent, NyxDeviceView, NyxDownlink, NyxUplink } from './types.ts'
+import type { NyxChannelAgent, NyxDeviceInfo, NyxDeviceView, NyxDownlink, NyxUplink, NyxWindowTarget } from './types.ts'
 import { parseUplink } from './wire.ts'
 
 export type * from './types.ts'
@@ -124,6 +124,25 @@ export class NyxDeviceHub extends TypertRemoteService {
   }
 
   /**
+   * The device that serves an Agent, as {@link openChannel} would pick it, with the windows bound for its Session.
+   * @param agent - the Agent.
+   * @returns the device and its windows, or undefined when no connected device serves the Agent.
+   */
+  boundWindows(agent: NyxChannelAgent): { device: NyxDeviceInfo; windows: readonly NyxWindowTarget[] } | undefined {
+    const served = this.serving(agent)
+    return served && { device: served.link.device, windows: served.link.windowsFor(served.sessionId) }
+  }
+
+  private serving(agent: NyxChannelAgent): { link: DeviceLink; sessionId: SessionId } | undefined {
+    const newest = [...this.links.values()].sort((a, b) => b.attachedAt - a.attachedAt)
+    for (const sessionId of sessionChain(this.ctx.agents, agent)) {
+      const link = newest.find(candidate => candidate.serves(sessionId))
+      if (link !== undefined) return { link, sessionId }
+    }
+    return undefined
+  }
+
+  /**
    * Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a
    * subagent. Fails at once, queueing nothing, when no device can take it.
    * @param agent - the Agent whose tool call opens the connection; undefined outside a tool call.
@@ -138,11 +157,8 @@ export class NyxDeviceHub extends TypertRemoteService {
     if (agent === undefined) {
       throw new NativeError('DEVICE_NOT_BOUND', 'Remote computer use runs only inside an Agent tool call')
     }
-    const newest = [...this.links.values()].sort((a, b) => b.attachedAt - a.attachedAt)
-    for (const sessionId of sessionChain(this.ctx.agents, agent)) {
-      const link = newest.find(candidate => candidate.serves(sessionId))
-      if (link !== undefined) return link.open(sessionId, agent.id, config)
-    }
+    const served = this.serving(agent)
+    if (served !== undefined) return served.link.open(served.sessionId, agent.id, config)
     throw new NativeError('DEVICE_NOT_BOUND', 'No connected Nyx device serves this Session; ask the owner to bind it in Nyx')
   }
 

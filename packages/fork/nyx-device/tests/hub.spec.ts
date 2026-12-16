@@ -29,14 +29,21 @@ describe('the link handshake', () => {
     expect(generation).toMatch(/^g-/)
     expect(rules).toEqual({ type: 'welcome', heartbeatMs: 10_000, deadlineMs: 30_000, maxLineBytes: 65_536, window: 4 })
     await bind(device, 's-1')
-    device.send({ type: 'targets', targets: [{ deviceId: 'mac-1', bundleId: 'com.apple.TextEdit', pid: 42, pidStartedAt: 1.5,
-      windowId: '7', title: 'Notes', bounds: { x: 0, y: 0, width: 640, height: 480 }, scale: 2, availability: 'available', sessionId: 's-1' }] })
+    const window = { deviceId: 'mac-1', bundleId: 'com.apple.TextEdit', appName: 'TextEdit', pid: 42, pidStartedAt: 1.5,
+      windowId: '7', title: 'Notes', bounds: { x: 0, y: 0, width: 640, height: 480 }, scale: 2, availability: 'available' as const }
+    device.send({ type: 'targets', targets: [{ ...window, sessionId: 's-1' }, { ...window, windowId: '8', sessionId: 's-2' },
+      { ...window, windowId: '9', bundleId: '', appName: 'Preview' }] })
     device.send({ type: 'heartbeat', seq: 1 })
     expect(await device.next()).toEqual({ type: 'heartbeat', seq: 1 })
     expect(hub.devices()).toEqual([expect.objectContaining({
       device: hello().device, capabilities: hello().capabilities, generation: device.welcome.type === 'welcome' && device.welcome.generation,
-      sessionIds: ['s-1'], channels: 0, targets: [expect.objectContaining({ windowId: '7', title: 'Notes' })],
+      sessionIds: ['s-1'], channels: 0, targets: [expect.objectContaining({ windowId: '7', title: 'Notes', appName: 'TextEdit' }),
+        expect.objectContaining({ windowId: '8' }), expect.objectContaining({ windowId: '9' })],
     })])
+    // A Session sees the windows bound for it and the unassigned ones; a Session no device serves sees none.
+    expect(hub.boundWindows(fakeAgent('s-1'))?.windows.map(target => target.windowId)).toEqual(['7', '9'])
+    expect(hub.boundWindows(fakeAgent('s-1'))?.device).toEqual(hello().device)
+    expect(hub.boundWindows(fakeAgent('s-3'))).toBeUndefined()
     device.end()
     expect(await device.ending()).toBeUndefined()
     expect(hub.devices()).toEqual([])

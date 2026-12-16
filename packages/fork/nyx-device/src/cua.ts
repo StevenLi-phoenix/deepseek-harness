@@ -14,6 +14,7 @@ import type { NativeChannelFactory } from '@deepseek-ai/dsh-cua/native-client'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from './index.ts'
 import { MACOS_GUIDANCE } from './macos-guidance.ts'
+import { boundWindowsText } from './windows.ts'
 
 /**
  * The macOS provider's methods without `activate`, `launchApp`, `paste` and `toggleMouse`: the device refuses them,
@@ -90,6 +91,13 @@ export function apply(ctx: Context, config: Config): void {
     permissionParameters: (_method, permission) => ({
       permission, settingsMessage: 'Grant the permission to Nyx in System Settings > Privacy & Security on the Mac.',
     }),
+  })
+  // Runtime context after the central positions (the last is 220): which windows this conversation may operate.
+  ctx.systemPrompt.context({
+    name: 'nyx:bound-windows',
+    order: 230,
+    interpolate: false,
+    text: ({ agent }) => agent === undefined ? '' : boundWindowsText(ctx.nyxDevices.boundWindows(agent)),
   })
   ctx.logger.info('nyx-cua: computer use on the bound Nyx device is ready for this preset')
 }

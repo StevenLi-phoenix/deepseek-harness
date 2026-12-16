@@ -43,7 +43,10 @@ export interface NyxWindowBounds {
 /** One window the owner bound on the device. */
 export interface NyxWindowTarget {
   readonly deviceId: string
+  /** Bundle identifier; empty when the device does not know it. */
   readonly bundleId: string
+  /** The application's display name, such as `TextEdit`. */
+  readonly appName: string
   readonly pid: number
   /** Process start time as the device reports it; with `pid` it names one process lifetime. */
   readonly pidStartedAt: number

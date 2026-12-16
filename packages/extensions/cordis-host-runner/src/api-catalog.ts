@@ -4179,6 +4179,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one row per device link.',
       },
       {
+        signature: 'boundWindows(agent: NyxChannelAgent): { device: NyxDeviceInfo; windows: readonly NyxWindowTarget[] } | undefined',
+        description: 'The device that serves an Agent, as openChannel would pick it, with the windows bound for its Session.',
+        parameters: [{ name: 'agent', description: 'the Agent.' }],
+        returns: 'the device and its windows, or undefined when no connected device serves the Agent.',
+      },
+      {
         signature: 'openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel',
         description: 'Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a subagent. Fails at once, queueing nothing, when no device can take it.',
         parameters: [{ name: 'agent', description: 'the Agent whose tool call opens the connection; undefined outside a tool call.' }, { name: 'config', description: 'native bounds.' }],
@@ -12453,7 +12459,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'NyxWindowTarget',
-    declaration: 'export interface NyxWindowTarget {\n    readonly deviceId: string;\n    readonly bundleId: string;\n    readonly pid: number;\n    readonly pidStartedAt: number;\n    readonly windowId: string;\n    readonly title: string;\n    readonly bounds: NyxWindowBounds;\n    readonly scale: number;\n    readonly availability: NyxWindowAvailability;\n    readonly sessionId?: SessionId | undefined;\n}',
+    declaration: 'export interface NyxWindowTarget {\n    readonly deviceId: string;\n    readonly bundleId: string;\n    readonly appName: string;\n    readonly pid: number;\n    readonly pidStartedAt: number;\n    readonly windowId: string;\n    readonly title: string;\n    readonly bounds: NyxWindowBounds;\n    readonly scale: number;\n    readonly availability: NyxWindowAvailability;\n    readonly sessionId?: SessionId | undefined;\n}',
   },
   {
     name: 'ObjectJsonSchema',

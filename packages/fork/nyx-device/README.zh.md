@@ -60,7 +60,7 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 | 上行 | `hello`（第一条，只发一次） | `protocol: 1`、`device {id, name, os, app}`、`capabilities {cua?: {runtime: 'dsh-cua-native', protocol: 1}, record?}` |
 | 下行 | `welcome` | `generation`、`heartbeatMs`、`deadlineMs`、`maxLineBytes`、`window` |
 | 上行 | `sessions` | `sessionIds`（最多 64 个）：这台设备服务的 Session，整体替换上一份 |
-| 上行 | `targets` | `targets`（最多 256 个）：绑定的窗口，供 `nyx/devices` 展示 |
+| 上行 | `targets` | `targets`（最多 256 个）：绑定的窗口（`deviceId`、`bundleId`（未知时为空串）、`appName`、`pid`、`pidStartedAt`、`windowId`、`title`、`bounds`、`scale`、`availability`、可选的 `sessionId`），供 `nyx/devices` 展示，也是给模型的窗口列表 |
 | 上行 / 下行 | `heartbeat` | `seq`；Host 原样回显 |
 | 下行 | `channel-open` | `channel`、`sessionId`（绑定的 Session）、`agentSessionId`、`config`（helper 协议 1 hello 的字段，`recentActivityWindowMs: 'off'`） |
 | 上行 | `channel-ready` | `channel`：helper 接受了 hello |
@@ -98,6 +98,7 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 | [`src/wire.ts`](src/wire.ts) | 上行条目校验 |
 | [`src/types.ts`](src/types.ts) | 线路类型；`./types` 子路径 |
 | [`src/cua.ts`](src/cua.ts) | `nyx` 预设的 CUA provider；`./cua` 子路径 |
+| [`src/windows.ts`](src/windows.ts) | `nyx:bound-windows` 运行时上下文的文字 |
 | [`src/macos-guidance.ts`](src/macos-guidance.ts) | 生成的官方 macOS 指引快照 |
 
 </details>
@@ -118,7 +119,7 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 
 #### 模型可见内容
 
-`nyx` 预设的 Agent 拿到官方原始 `cua` 工具和 [macOS provider 的指引](../../experimental/cua-macos/README.zh.md#model-experience)（关闭活动提示和系统输入），后面接一节 "Remote Mac"：只能操作在 Nyx 里绑定的窗口；始终传 `windowId`；没有 `activate`、`launchApp`、`paste`、`toggleMouse` 和系统输入；输入文字用 `setValue`，或先 `selectText` 再 `performAction(…, 'AXSelectedText', text)`；遇到 `WINDOW_INVALIDATED`、`REQUIRES_FOREGROUND`、`UNSUPPORTED_SCOPE`、`WINDOW_REQUIRED` 或 `REQUIRES_KEY_WINDOW` 就停下来告诉主人；`DEVICE_*` 错误之后重新 `getApp`。连接打不开时，模型收到的是官方工具的错误，带 `DEVICE_*` 码和说明。其他预设都看不到这些。
+`nyx` 预设的 Agent 拿到官方原始 `cua` 工具和 [macOS provider 的指引](../../experimental/cua-macos/README.zh.md#model-experience)（关闭活动提示和系统输入），后面接一节 "Remote Mac"：只能操作在 Nyx 里绑定的窗口；始终传 `windowId`；没有 `activate`、`launchApp`、`paste`、`toggleMouse` 和系统输入；输入文字用 `setValue`，或先 `selectText` 再 `performAction(…, 'AXSelectedText', text)`；遇到 `WINDOW_INVALIDATED`、`REQUIRES_FOREGROUND`、`UNSUPPORTED_SCOPE`、`WINDOW_REQUIRED` 或 `REQUIRES_KEY_WINDOW` 就停下来告诉主人；`DEVICE_*` 错误之后重新 `getApp`。运行时上下文条目 `nyx:bound-windows` 列出绑定到这段对话的窗口（应用名、加引号的标题、`windowId`、`pid`、可用状态；超过 120 个字符的标题截短，并注明是来自 Mac 的数据），或者说明还没有绑定窗口、没有设备服务这段对话。连接打不开时，模型收到的是官方工具的错误，带 `DEVICE_*` 码和说明。其他预设都看不到这些。
 
 #### Token 影响
 
@@ -126,13 +127,12 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 
 #### KV Cache 影响
 
-指引是预设固定的一段 system prompt，回合之间不变；结果追加到历史。
+指引是预设固定的一段 system prompt，回合之间不变。窗口列表是运行时上下文：主人绑定或关闭窗口、设备连上或断开时，下一个请求带上这一条的更新。结果追加到历史。
 
 ## 已知限制与延后工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **窗口列表不在 prompt 里**：指引只计算一次，所以模型通过 `listApps` 和 `listWindows` 了解绑定的窗口，由 Mac 过滤。
 - **没有活动提示**：helper 的近期活动监视是关的（`recentActivityWindowMs: 'off'`），主人碰过模型读过的窗口时，模型不会被告知。
 - **一个 Session 一台设备**：两台设备声明同一个 Session 时，以最新的链路为准。
 

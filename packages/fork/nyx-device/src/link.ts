@@ -114,6 +114,15 @@ export class DeviceLink {
   detach(error: unknown): void { this.downlink.fail(error) }
 
   /**
+   * The windows this link offers a Session: those bound for it, or for no particular Session.
+   * @param sessionId - the Session the link serves.
+   * @returns the published windows the Session may use.
+   */
+  windowsFor(sessionId: SessionId): readonly NyxWindowTarget[] {
+    return this.targets.filter(target => target.sessionId === undefined || target.sessionId === sessionId)
+  }
+
+  /**
    * Describe the link for `nyx/devices`.
    * @returns the link as `nyx/devices` lists it.
    */

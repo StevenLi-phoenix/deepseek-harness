@@ -60,7 +60,7 @@ The device authenticates like the Web client (launch token to cookie) and opens 
 | up | `hello` (first, once) | `protocol: 1`, `device {id, name, os, app}`, `capabilities {cua?: {runtime: 'dsh-cua-native', protocol: 1}, record?}` |
 | down | `welcome` | `generation`, `heartbeatMs`, `deadlineMs`, `maxLineBytes`, `window` |
 | up | `sessions` | `sessionIds` (at most 64): the Sessions this device serves, replacing the previous list |
-| up | `targets` | `targets` (at most 256): the bound windows, for `nyx/devices` |
+| up | `targets` | `targets` (at most 256): the bound windows (`deviceId`, `bundleId` (empty when unknown), `appName`, `pid`, `pidStartedAt`, `windowId`, `title`, `bounds`, `scale`, `availability`, optional `sessionId`), for `nyx/devices` and the model's window list |
 | up / down | `heartbeat` | `seq`; the Host echoes it |
 | down | `channel-open` | `channel`, `sessionId` (the bound Session), `agentSessionId`, `config` (the helper's protocol-1 hello fields, `recentActivityWindowMs: 'off'`) |
 | up | `channel-ready` | `channel`: the helper accepted the hello |
@@ -98,6 +98,7 @@ The stream ends with `nyx/replaced` when the same device id attaches again, `nyx
 | [`src/wire.ts`](src/wire.ts) | Validation of uplink items |
 | [`src/types.ts`](src/types.ts) | Wire types; the `./types` subpath |
 | [`src/cua.ts`](src/cua.ts) | The `nyx` preset's CUA provider; the `./cua` subpath |
+| [`src/windows.ts`](src/windows.ts) | The `nyx:bound-windows` runtime-context text |
 | [`src/macos-guidance.ts`](src/macos-guidance.ts) | Generated snapshot of the official macOS guidance |
 
 </details>
@@ -118,7 +119,7 @@ The stream ends with `nyx/replaced` when the same device id attaches again, `nyx
 
 #### What the model sees
 
-Agents of the `nyx` preset get the official raw `cua` tool and the [macOS provider's guidance](../../experimental/cua-macos/README.md#model-experience) with activity notices and system input off, followed by a "Remote Mac" section: operate only the windows bound in Nyx, always pass `windowId`, `activate`, `launchApp`, `paste`, `toggleMouse` and system input are unavailable, enter text with `setValue` or with `selectText` and then `performAction(…, 'AXSelectedText', text)`, stop and tell the owner on `WINDOW_INVALIDATED`, `REQUIRES_FOREGROUND`, `UNSUPPORTED_SCOPE`, `WINDOW_REQUIRED` or `REQUIRES_KEY_WINDOW`, and call `getApp` again after a `DEVICE_*` error. A connection that cannot open reaches the model as the official tool's error with its `DEVICE_*` code and message. No other preset sees any of it.
+Agents of the `nyx` preset get the official raw `cua` tool and the [macOS provider's guidance](../../experimental/cua-macos/README.md#model-experience) with activity notices and system input off, followed by a "Remote Mac" section: operate only the windows bound in Nyx, always pass `windowId`, `activate`, `launchApp`, `paste`, `toggleMouse` and system input are unavailable, enter text with `setValue` or with `selectText` and then `performAction(…, 'AXSelectedText', text)`, stop and tell the owner on `WINDOW_INVALIDATED`, `REQUIRES_FOREGROUND`, `UNSUPPORTED_SCOPE`, `WINDOW_REQUIRED` or `REQUIRES_KEY_WINDOW`, and call `getApp` again after a `DEVICE_*` error. A runtime-context entry `nyx:bound-windows` lists the windows bound to the conversation (app name, quoted title, `windowId`, `pid`, availability; titles over 120 characters shortened, marked as data from the Mac), says that no window is bound yet, or that no device serves the conversation. A connection that cannot open reaches the model as the official tool's error with its `DEVICE_*` code and message. No other preset sees any of it.
 
 #### Token effect
 
@@ -126,13 +127,12 @@ The tool schema and the guidance, with the Remote Mac section of about 1,520 cha
 
 #### KV Cache effect
 
-The guidance is a fixed system-prompt section of the preset and does not change between turns; results append to history.
+The guidance is a fixed system-prompt section of the preset and does not change between turns. The window list is runtime context: when the owner binds or closes a window, or the device connects or drops, the next request carries an update of that entry. Results append to history.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **The window list is not in the prompt** — the guidance is computed once, so the model learns the bound windows from `listApps` and `listWindows`, which the Mac filters.
 - **No activity notices** — the helper's recent-activity watch is off (`recentActivityWindowMs: 'off'`), so the model is not told when the owner touched a window it read.
 - **One device per Session** — when two devices declare the same Session, the newest link wins.
 

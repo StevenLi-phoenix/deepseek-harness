@@ -16,6 +16,7 @@ const finite = z.number()
 const Target = z.object({
   deviceId: text(128),
   bundleId: z.string().max(512),
+  appName: z.string().max(256),
   pid: z.number().int().positive(),
   pidStartedAt: finite,
   windowId: z.string().regex(/^[1-9][0-9]{0,9}$/u),

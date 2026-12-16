@@ -842,6 +842,13 @@ The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `n
 @Remote('devices') devices(): NyxDeviceView[]
 
 /**
+ * The device that serves an Agent, as {@link openChannel} would pick it, with the windows bound for its Session.
+ * @param agent - the Agent.
+ * @returns the device and its windows, or undefined when no connected device serves the Agent.
+ */
+boundWindows(agent: NyxChannelAgent): { device: NyxDeviceInfo; windows: readonly NyxWindowTarget[] } | undefined
+
+/**
  * Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a
  * subagent. Fails at once, queueing nothing, when no device can take it.
  * @param agent - the Agent whose tool call opens the connection; undefined outside a tool call.
