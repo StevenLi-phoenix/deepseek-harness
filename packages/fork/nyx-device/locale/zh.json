@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Nyx 设备连接",
+    "description": "让 nyx 预设通过远程 API 接入的 Mac 设备使用电脑操作。"
+  }
+}

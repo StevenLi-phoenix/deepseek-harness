@@ -75,12 +75,15 @@ const ROW_OWNER: Record<string, string> = {
   'speaking-style': 'style',
   'speaking-style-settings': 'style',
   'restart-drain': 'restart-drain',
+  'nyx-device': 'nyx',
+  'preset-nyx': 'nyx',
 }
 
 /** The order the profile mounts the layers in, after the skeleton. */
 const FEATURE_ORDER = [
   'github', 'headless-browser', 'provider-balance', 'subagent-activity', 'sysmon', 'memory', 'presence',
   'wechat', 'cc-admin', 'voice', 'bili', 'qq', 'courses', 'gmail', 'qqbot', 'wechat-guest', 'voice-call', 'integrity', 'guard', 'style', 'restart-drain',
+  'nyx',
 ]
 
 describe('fork bundle layers', () => {

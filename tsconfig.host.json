@@ -724,6 +724,7 @@
     { "path": "./packages/fork/reasoning-loop-guard" },
     { "path": "./packages/fork/time-gap" },
     { "path": "./packages/fork/restart-drain" },
+    { "path": "./packages/fork/nyx-device" },
     { "path": "./packages/fork/courses" },
     { "path": "./packages/fork/tool-courses" },
     { "path": "./packages/fork/courses-settings/tsconfig.host.json" },

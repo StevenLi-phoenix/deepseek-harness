@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Nyx device links",
+    "description": "Lets the nyx preset use computer use on a Mac that attaches as a device over the Remote API."
+  }
+}

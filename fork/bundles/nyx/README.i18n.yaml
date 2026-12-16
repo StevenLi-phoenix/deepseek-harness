@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write fork/bundles/nyx/README.md
+/:
+  en: e199eb220a5b1274
+  zh: 80c99bd82f8c1acb
+/deepseek-ai-nyx:
+  en: 39fcf6de885c37a2
+  zh: 31e486a11a6df5c0
+/deepseek-ai-nyx/summary:
+  en: 6e09d055219a1c3b
+  zh: 198e2aad23259252
+/deepseek-ai-nyx/table-of-contents:
+  en: 5db0ae01d50cb0e4
+  zh: da127c656e81b685
+/deepseek-ai-nyx/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-nyx/use-this-package/install-into-the-event-profile:
+  en: f7a0b48ecbfa185a
+  zh: 0d16f692f9bac262
+/deepseek-ai-nyx/use-this-package/what-you-get:
+  en: ca7d134af0261cbb
+  zh: 93ca7288051cfa81
+/deepseek-ai-nyx/use-this-package/what-it-needs:
+  en: d450d753d4665522
+  zh: dea330aa01946e40
+/deepseek-ai-nyx/understand-the-implementation:
+  en: c9c8b783020923fd
+  zh: 4476e5dbe430a809
+/deepseek-ai-nyx/further-exploration:
+  en: 90dbe028ee366939
+  zh: 439194ee995a3e0a
+/deepseek-ai-nyx/known-limitations-and-deferred-work:
+  en: 5baeec7119906269
+  zh: eccc92456c5151e4

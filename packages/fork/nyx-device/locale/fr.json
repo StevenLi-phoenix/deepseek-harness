@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Liens d’appareil Nyx",
+    "description": "Permet au préréglage nyx d’utiliser le contrôle de l’ordinateur sur un Mac connecté comme appareil via l’API distante."
+  }
+}

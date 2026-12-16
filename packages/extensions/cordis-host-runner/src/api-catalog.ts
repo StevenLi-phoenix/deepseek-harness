@@ -4162,6 +4162,38 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'nyxDevices',
+    summary: 'The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `nyx` preset\'s CUA provider uses.',
+    description: 'The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `nyx` preset\'s CUA provider uses.',
+    methods: [
+      {
+        signature: '@Remote({ mode: \'stream\' }) attach(signal: AbortSignal): RemoteStream<NyxDownlink, NyxUplink>',
+        description: 'Hold one device link for as long as the stream lives. The first uplink item must be `hello`; the Host answers `welcome` with the link\'s generation, timing, and flow-control window. A second link of the same device id replaces this one, which then ends with `nyx/replaced`; silence longer than `deadlineMs` ends it with `nyx/heartbeat-timeout`, and an invalid item with `nyx/protocol`.',
+        parameters: [{ name: 'signal', description: 'stream cancellation: the device\'s cancel or a closed socket.' }],
+        returns: 'the downlink: `welcome`, heartbeat answers, acknowledgements, and channel requests.',
+      },
+      {
+        signature: '@Remote(\'devices\') devices(): NyxDeviceView[]',
+        description: 'The online devices with their bound Sessions and published windows.',
+        parameters: [],
+        returns: 'one row per device link.',
+      },
+      {
+        signature: 'boundWindows(agent: NyxChannelAgent): { device: NyxDeviceInfo; windows: readonly NyxWindowTarget[] } | undefined',
+        description: 'The device that serves an Agent, as openChannel would pick it, with the windows bound for its Session.',
+        parameters: [{ name: 'agent', description: 'the Agent.' }],
+        returns: 'the device and its windows, or undefined when no connected device serves the Agent.',
+      },
+      {
+        signature: 'openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel',
+        description: 'Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a subagent. Fails at once, queueing nothing, when no device can take it.',
+        parameters: [{ name: 'agent', description: 'the Agent whose tool call opens the connection; undefined outside a tool call.' }, { name: 'config', description: 'native bounds.' }],
+        returns: 'the connection.',
+        throws: ['NativeError `DEVICE_OFFLINE` when no device is connected, `DEVICE_NOT_BOUND` when none serves the Session.'],
+      },
+    ],
+  },
+  {
     key: 'officeKit',
     summary: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
     description: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
@@ -12302,6 +12334,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
   },
   {
+    name: 'NativeChannel',
+    declaration: 'export interface NativeChannel {\n    readonly stdin: Writable;\n    readonly stdout: Readable;\n    readonly done: Promise<void>;\n    close(): void;\n    waitForClose(): Promise<void>;\n}',
+  },
+  {
+    name: 'NativeClientConfig',
+    declaration: 'export interface NativeClientConfig {\n    helperPath: string;\n    cwd: string;\n    timeoutMs: number;\n    connectTimeoutMs: number;\n    screenshotTimeoutMs: number;\n    axTimeoutMs: number;\n    maxRequestBytes: number;\n    maxResponseBytes: number;\n    graceMs: number;\n    textEventIntervalMs: number;\n    maxClickHoldMs: number;\n}',
+  },
+  {
     name: 'NativeFileApplication',
     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
   },
@@ -12328,6 +12368,98 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NpmFileSource',
     declaration: 'export type NpmFileSource = \'jsdelivr\' | \'unpkg\' | \'npmmirror\';',
+  },
+  {
+    name: 'NyxAckFrame',
+    declaration: 'export interface NyxAckFrame {\n    readonly type: \'ack\';\n    readonly count: number;\n}',
+  },
+  {
+    name: 'NyxChannelAgent',
+    declaration: 'export interface NyxChannelAgent {\n    readonly id: SessionId;\n    readonly session: {\n        readonly header: {\n            readonly origin?: string;\n            readonly parentSession?: SessionId;\n        };\n    };\n}',
+  },
+  {
+    name: 'NyxChannelClosedFrame',
+    declaration: 'export interface NyxChannelClosedFrame {\n    readonly type: \'channel-closed\';\n    readonly channel: string;\n    readonly reason?: string | undefined;\n}',
+  },
+  {
+    name: 'NyxChannelCloseFrame',
+    declaration: 'export interface NyxChannelCloseFrame {\n    readonly type: \'channel-close\';\n    readonly channel: string;\n}',
+  },
+  {
+    name: 'NyxChannelDataDownlink',
+    declaration: 'export interface NyxChannelDataDownlink {\n    readonly type: \'channel-data\';\n    readonly channel: string;\n    readonly line: string;\n}',
+  },
+  {
+    name: 'NyxChannelDataUplink',
+    declaration: 'export interface NyxChannelDataUplink {\n    readonly type: \'channel-data\';\n    readonly channel: string;\n    readonly line: string;\n    readonly more?: boolean | undefined;\n}',
+  },
+  {
+    name: 'NyxChannelOpenFrame',
+    declaration: 'export interface NyxChannelOpenFrame {\n    readonly type: \'channel-open\';\n    readonly channel: string;\n    readonly sessionId: SessionId;\n    readonly agentSessionId: SessionId;\n    readonly config: NyxNativeHelloConfig;\n}',
+  },
+  {
+    name: 'NyxChannelReadyFrame',
+    declaration: 'export interface NyxChannelReadyFrame {\n    readonly type: \'channel-ready\';\n    readonly channel: string;\n}',
+  },
+  {
+    name: 'NyxDeviceCapabilities',
+    declaration: 'export interface NyxDeviceCapabilities {\n    readonly cua?: {\n        readonly runtime: \'dsh-cua-native\';\n        readonly protocol: 1;\n    } | undefined;\n    readonly record?: boolean | undefined;\n}',
+  },
+  {
+    name: 'NyxDeviceInfo',
+    declaration: 'export interface NyxDeviceInfo {\n    readonly id: string;\n    readonly name: string;\n    readonly os: string;\n    readonly app: string;\n}',
+  },
+  {
+    name: 'NyxDeviceView',
+    declaration: 'export interface NyxDeviceView {\n    readonly device: NyxDeviceInfo;\n    readonly capabilities: NyxDeviceCapabilities;\n    readonly generation: string;\n    readonly attachedAt: number;\n    readonly lastSeenAt: number;\n    readonly sessionIds: readonly SessionId[];\n    readonly targets: readonly NyxWindowTarget[];\n    readonly channels: number;\n}',
+  },
+  {
+    name: 'NyxDownlink',
+    declaration: 'export type NyxDownlink = NyxWelcomeFrame | NyxHeartbeatAck | NyxAckFrame | NyxChannelOpenFrame | NyxChannelDataDownlink | NyxChannelCloseFrame;',
+  },
+  {
+    name: 'NyxHeartbeatAck',
+    declaration: 'export interface NyxHeartbeatAck {\n    readonly type: \'heartbeat\';\n    readonly seq: number;\n}',
+  },
+  {
+    name: 'NyxHeartbeatFrame',
+    declaration: 'export interface NyxHeartbeatFrame {\n    readonly type: \'heartbeat\';\n    readonly seq: number;\n}',
+  },
+  {
+    name: 'NyxHelloFrame',
+    declaration: 'export interface NyxHelloFrame {\n    readonly type: \'hello\';\n    readonly protocol: 1;\n    readonly device: NyxDeviceInfo;\n    readonly capabilities: NyxDeviceCapabilities;\n}',
+  },
+  {
+    name: 'NyxNativeHelloConfig',
+    declaration: 'export interface NyxNativeHelloConfig {\n    readonly maxRequestBytes: number;\n    readonly maxResponseBytes: number;\n    readonly axTimeoutMs: number;\n    readonly textEventIntervalMs: number;\n    readonly maxClickHoldMs: number;\n    readonly screenshotTimeoutMs: number;\n    readonly timeoutMs: number;\n    readonly graceMs: number;\n    readonly recentActivityWindowMs: \'off\';\n}',
+  },
+  {
+    name: 'NyxSessionsFrame',
+    declaration: 'export interface NyxSessionsFrame {\n    readonly type: \'sessions\';\n    readonly sessionIds: readonly SessionId[];\n}',
+  },
+  {
+    name: 'NyxTargetsFrame',
+    declaration: 'export interface NyxTargetsFrame {\n    readonly type: \'targets\';\n    readonly targets: readonly NyxWindowTarget[];\n}',
+  },
+  {
+    name: 'NyxUplink',
+    declaration: 'export type NyxUplink = NyxHelloFrame | NyxSessionsFrame | NyxTargetsFrame | NyxHeartbeatFrame | NyxChannelReadyFrame | NyxChannelDataUplink | NyxChannelClosedFrame;',
+  },
+  {
+    name: 'NyxWelcomeFrame',
+    declaration: 'export interface NyxWelcomeFrame {\n    readonly type: \'welcome\';\n    readonly generation: string;\n    readonly heartbeatMs: number;\n    readonly deadlineMs: number;\n    readonly maxLineBytes: number;\n    readonly window: number;\n}',
+  },
+  {
+    name: 'NyxWindowAvailability',
+    declaration: 'export type NyxWindowAvailability = \'available\' | \'minimized\' | \'hidden\' | \'offscreen\' | \'closed\' | \'protected\';',
+  },
+  {
+    name: 'NyxWindowBounds',
+    declaration: 'export interface NyxWindowBounds {\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n}',
+  },
+  {
+    name: 'NyxWindowTarget',
+    declaration: 'export interface NyxWindowTarget {\n    readonly deviceId: string;\n    readonly bundleId: string;\n    readonly appName: string;\n    readonly pid: number;\n    readonly pidStartedAt: number;\n    readonly windowId: string;\n    readonly title: string;\n    readonly bounds: NyxWindowBounds;\n    readonly scale: number;\n    readonly availability: NyxWindowAvailability;\n    readonly sessionId?: SessionId | undefined;\n}',
   },
   {
     name: 'ObjectJsonSchema',

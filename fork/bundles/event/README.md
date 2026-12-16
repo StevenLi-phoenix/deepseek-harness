@@ -84,6 +84,7 @@ The profile applies every layer's patch as one flattened list in the order `dsh.
 | `@deepseek-ai/guard` | `ctx.contentGuard`, Settings view | every writer of public text |
 | `@deepseek-ai/style` | speaking style, Settings → 说话风格 | `ctx.contentGuard`, the QQ and Bilibili reads it mines |
 | `@deepseek-ai/restart-drain` | the restart drain the deploy scripts call | — |
+| `@deepseek-ai/nyx` | the Nyx device hub (`nyx/attach`), preset `nyx` with computer use on the bound Mac windows | the Nyx app on the owner's Mac |
 
 -----
 

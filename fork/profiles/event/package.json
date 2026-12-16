@@ -28,7 +28,8 @@
         "@deepseek-ai/integrity",
         "@deepseek-ai/guard",
         "@deepseek-ai/style",
-        "@deepseek-ai/restart-drain"
+        "@deepseek-ai/restart-drain",
+        "@deepseek-ai/nyx"
       ]
     }
   }

@@ -35,6 +35,8 @@ done
 /usr/bin/grep -q "^- id: event-ingest$" "$WORK/fresh.yml" || fail "composition lacks event-ingest"
 /usr/bin/grep -q "@deepseek-ai/dsh-sysmon" "$WORK/fresh.yml" || fail "composition lacks sysmon"
 /usr/bin/grep -q "^- id: restart-drain\$" "$WORK/fresh.yml" || fail "composition lacks restart-drain"
+/usr/bin/grep -q "^- id: nyx-device\$" "$WORK/fresh.yml" || fail "composition lacks nyx-device"
+/usr/bin/grep -q "@deepseek-ai/dsh-nyx-device/cua" "$WORK/fresh.yml" || fail "nyx preset lacks the CUA provider"
 /usr/bin/grep -q "@deepseek-ai/dsh-owner-memory-admin" "$WORK/fresh.yml" || fail "composition lacks owner-memory-admin"
 /usr/bin/grep -q "@deepseek-ai/dsh-owner-memory/settings" "$WORK/fresh.yml" || fail "composition lacks the owner-memory settings route"
 /usr/bin/grep -q "@deepseek-ai/dsh-event-console" "$WORK/fresh.yml" || fail "composition lacks event-console"

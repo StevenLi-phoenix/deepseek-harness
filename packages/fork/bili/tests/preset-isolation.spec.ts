@@ -44,6 +44,11 @@ const fieldsOf = (row: Row): Record<string, unknown> => (Array.isArray(row.confi
 
 /** The only preset that faces the owner on WeChat: the chat Session, watches, reminders, and the owner memory. */
 const WECHAT_PRESET = 'unattended'
+/**
+ * The owner's desktop companion on their Mac: an interactive Web Session's rows plus computer use on the windows the
+ * owner bound in Nyx (packages/fork/nyx-device/tests/bundle.spec.ts owns its composition). Only the owner talks to it.
+ */
+const DESKTOP_PRESET = 'nyx'
 /** Presets that face Bilibili or QQ: strangers' text goes in, the persona's answer comes out. */
 const OUTSIDE_PRESETS = ['bili', 'up', 'qqbot', 'qq-digest'] as const
 /**
@@ -126,7 +131,7 @@ const ALLOWED: Record<(typeof NO_MEMORY_PRESETS)[number], string[]> = {
 
 describe('channel isolation of the event bundle\'s presets', () => {
   it('composes the presets this test knows, so a new one is looked at', () => {
-    expect([...presets.keys()].toSorted()).toEqual([WECHAT_PRESET, ...NO_MEMORY_PRESETS, ...JOB_PRESETS].toSorted())
+    expect([...presets.keys()].toSorted()).toEqual([WECHAT_PRESET, DESKTOP_PRESET, ...NO_MEMORY_PRESETS, ...JOB_PRESETS].toSorted())
   })
 
   it.each(JOB_PRESETS)('the %s preset carries no owner memory and reaches WeChat or Gmail only in a narrowed mode', (preset) => {
