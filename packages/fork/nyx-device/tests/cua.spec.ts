@@ -31,7 +31,7 @@ import { attachDevice, bind } from './helpers.ts'
 interface Row {
   id: string
   name: string
-  disabled?: unknown
+  disabled?: boolean | null
   config?: unknown
   insert?: Row[]
   [key: string]: unknown
