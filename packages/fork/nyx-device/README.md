@@ -109,8 +109,8 @@ The stream ends with `nyx/replaced` when the same device id attaches again, `nyx
 ## Further Exploration
 
 - [The `nyx` fork bundle](../../../fork/bundles/nyx/README.md)
-- [CUA tool](../../experimental/cua/README.md)
-- [macOS CUA provider](../../experimental/cua-macos/README.md)
+- [CUA tool](../../computer-use/cua/README.md)
+- [macOS CUA provider](../../computer-use/cua-macos/README.md)
 
 <a id="model-experience"></a>
 ## Model Experience
@@ -119,7 +119,7 @@ The stream ends with `nyx/replaced` when the same device id attaches again, `nyx
 
 #### What the model sees
 
-Agents of the `nyx` preset get the official raw `cua` tool and the [macOS provider's guidance](../../experimental/cua-macos/README.md#model-experience) with activity notices and system input off, followed by a "Remote Mac" section: operate only the windows bound in Nyx, always pass `windowId`, `activate`, `launchApp`, `paste`, `toggleMouse` and system input are unavailable, enter text with `setValue` or with `selectText` and then `performAction(…, 'AXSelectedText', text)`, stop and tell the owner on `WINDOW_INVALIDATED`, `REQUIRES_FOREGROUND`, `UNSUPPORTED_SCOPE`, `WINDOW_REQUIRED` or `REQUIRES_KEY_WINDOW`, and call `getApp` again after a `DEVICE_*` error. A runtime-context entry `nyx:bound-windows` lists the windows bound to the conversation (app name, quoted title, `windowId`, `pid`, availability; titles over 120 characters shortened, marked as data from the Mac), says that no window is bound yet, or that no device serves the conversation. A connection that cannot open reaches the model as the official tool's error with its `DEVICE_*` code and message. No other preset sees any of it.
+Agents of the `nyx` preset get the official raw `cua` tool and the [macOS provider's guidance](../../computer-use/cua-macos/README.md#model-experience) with activity notices and system input off, followed by a "Remote Mac" section: operate only the windows bound in Nyx, always pass `windowId`, `activate`, `launchApp`, `paste`, `toggleMouse` and system input are unavailable, enter text with `setValue` or with `selectText` and then `performAction(…, 'AXSelectedText', text)`, stop and tell the owner on `WINDOW_INVALIDATED`, `REQUIRES_FOREGROUND`, `UNSUPPORTED_SCOPE`, `WINDOW_REQUIRED` or `REQUIRES_KEY_WINDOW`, and call `getApp` again after a `DEVICE_*` error. A runtime-context entry `nyx:bound-windows` lists the windows bound to the conversation (app name, quoted title, `windowId`, `pid`, availability; titles over 120 characters shortened, marked as data from the Mac), says that no window is bound yet, or that no device serves the conversation. A connection that cannot open reaches the model as the official tool's error with its `DEVICE_*` code and message. No other preset sees any of it.
 
 #### Token effect
 

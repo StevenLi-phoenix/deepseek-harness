@@ -27,10 +27,10 @@
       "path": "../../computer-use/computer-use"
     },
     {
-      "path": "../../experimental/cua/tsconfig.host.json"
+      "path": "../../computer-use/cua/tsconfig.host.json"
     },
     {
-      "path": "../../experimental/cua-macos"
+      "path": "../../computer-use/cua-macos"
     }
   ]
 }

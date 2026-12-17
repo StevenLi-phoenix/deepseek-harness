@@ -60,7 +60,7 @@ jobs:
         # not enforce Landlock (the run-guard would turn the leg red) and
         # its macOS image is unverified, so those legs stay on GitHub's
         # images under every failover value — see
-        # .agents/notes/implemented/process/2026-09-09-blacksmith-failover-leg.md.
+        # .agents/notes/implemented/process/2026-07-26-ci-failover-runbook.md.
         # Fork: a push runs the three Linux legs; the nightly and requested
         # runs add Seatbelt on macos-latest, where a job sometimes never gets
         # a hosted runner.
