@@ -17718,10 +17718,10 @@ importers:
         version: link:../../computer-use/computer-use
       '@deepseek-ai/dsh-cua':
         specifier: workspace:*
-        version: link:../../experimental/cua
+        version: link:../../computer-use/cua
       '@deepseek-ai/dsh-cua-macos':
         specifier: workspace:*
-        version: link:../../experimental/cua-macos
+        version: link:../../computer-use/cua-macos
       '@deepseek-ai/dsh-llm':
         specifier: workspace:*
         version: link:../../llm/llm
