@@ -855,6 +855,17 @@ describe('JobLeadReports with forwards in flight', () => {
     await t.settle()
   })
 
+  it('warns when a CJK summary within the job_report bound is cut to the forward byte cap', async () => {
+    const t = await reports()
+    const summary = '投'.repeat(5000)
+    await t.subject.report({ summary, ownerItems: [] })
+    await vi.advanceTimersByTimeAsync(QUIET)
+    expect(t.calls[0]?.text).toContain('…[truncated')
+    expect(t.logs.some(line => line.startsWith('owner-relay: the summary') && line.includes('forwarded the first 8192'))).toBe(true)
+    t.calls[0]?.resolve()
+    await t.settle()
+  })
+
   it('names a resolved key once, drops it when listed again, and arms nothing once disposed', async () => {
     const t = await reports()
     await t.subject.report({ summary: 's1', ownerItems: [{ key: 'A', text: 'a' }, { key: 'B', text: 'b' }] })
