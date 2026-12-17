@@ -276,7 +276,12 @@ export class JobLeadReports {
   }
 
   private send(text: string, what: string, sent: () => void, failed: () => void): void {
-    this.deps.track(this.deps.tell(truncateForwardedText(text, this.deps.maxForwardBytes)).then(
+    const forwarded = truncateForwardedText(text, this.deps.maxForwardBytes)
+    // A CJK summary within job_report's 6000-character bound can pass the byte cap; say when the forward was cut.
+    if (forwarded !== text) {
+      this.deps.log.warn(`owner-relay: ${what} of the job lead is ${Buffer.byteLength(text)} bytes; forwarded the first ${this.deps.maxForwardBytes}`)
+    }
+    this.deps.track(this.deps.tell(forwarded).then(
       () => {
         this.deps.log.info(`owner-relay: forwarded ${what} of the job lead to the main agent`)
         sent()
