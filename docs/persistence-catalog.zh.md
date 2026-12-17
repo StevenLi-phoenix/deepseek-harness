@@ -5009,7 +5009,6 @@ SHA-256: `fab2bb09bc5e3b9db0685e8f5500b029af1a2b33e70bc703c1d5d0f596fbc1fd`
 
 来源：[`packages/sandbox/sandbox/src/index.ts`](../packages/sandbox/sandbox/src/index.ts)
 
-
 以下类型之一：
 
 - `"danger-full-access"`
@@ -7432,7 +7431,7 @@ SHA-256: `ec8b5ff7c77ca6893ac7ba5a0c5b2aefeb52f12c64450b7359660c2a7e8a53d7`
 
 SHA-256: `e28b379193c17ece77dcd78e027c6ceab86332972fc847425fae015d413fa813`
 
-来源：[`packages/browser-use/headless-browser/src/teach-tools.ts:27`](../packages/browser-use/headless-browser/src/teach-tools.ts)
+来源：[`packages/browser-use/headless-browser/src/teach-tools.ts`](../packages/browser-use/headless-browser/src/teach-tools.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

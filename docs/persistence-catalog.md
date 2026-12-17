@@ -5007,7 +5007,6 @@ SHA-256: `fab2bb09bc5e3b9db0685e8f5500b029af1a2b33e70bc703c1d5d0f596fbc1fd`
 
 Sources: [`packages/sandbox/sandbox/src/index.ts`](../packages/sandbox/sandbox/src/index.ts)
 
-
 One of:
 
 - `"danger-full-access"`
@@ -7430,7 +7429,7 @@ Sources: [`packages/core/session/src/types.ts`](../packages/core/session/src/typ
 
 SHA-256: `e28b379193c17ece77dcd78e027c6ceab86332972fc847425fae015d413fa813`
 
-Sources: [`packages/browser-use/headless-browser/src/teach-tools.ts:27`](../packages/browser-use/headless-browser/src/teach-tools.ts)
+Sources: [`packages/browser-use/headless-browser/src/teach-tools.ts`](../packages/browser-use/headless-browser/src/teach-tools.ts)
 
 | Property | Presence | Type |
 |---|---|---|
