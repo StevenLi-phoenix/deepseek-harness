@@ -512,7 +512,6 @@ export interface Config {
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/shell/bash-local/src/index.ts`](../packages/shell/bash-local/src/index.ts)
 
-
 ```ts config-catalog
 /** Validated plugin configuration with live command budgets. */
 export interface Config {
@@ -561,7 +560,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-bili`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/bili/src/index.ts:96`](../packages/fork/bili/src/index.ts)
+- `source`: [`packages/fork/bili/src/index.ts`](../packages/fork/bili/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -633,7 +632,7 @@ export interface ScoutConfig {
 
 ## `@deepseek-ai/dsh-cc-admin`
 
-- `source`: [`packages/fork/cc-admin/src/index.ts:31`](../packages/fork/cc-admin/src/index.ts)
+- `source`: [`packages/fork/cc-admin/src/index.ts`](../packages/fork/cc-admin/src/index.ts)
 
 ```ts config-catalog
 /** Settings; every default is the bridge's. */
@@ -664,7 +663,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-cc-bridge`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/cc-bridge/src/index.ts:36`](../packages/fork/cc-bridge/src/index.ts)
+- `source`: [`packages/fork/cc-bridge/src/index.ts`](../packages/fork/cc-bridge/src/index.ts)
 
 ```ts config-catalog
 /** Bridge settings. */
@@ -1164,7 +1163,6 @@ export interface Config {
 - `inject`: `llm` · `tokenMeter` · `sessions` · `sessionProjections`
 - `source`: [`packages/compaction/compaction-basic/src/types.ts`](../packages/compaction/compaction-basic/src/types.ts)
 
-
 ```ts config-catalog
 /** Basic compaction configuration with an optional exact-target policy table. */
 export interface BasicCompactionConfig extends CompactionPolicyConfig {
@@ -1235,7 +1233,7 @@ export interface ToolResultPruneConfig {
 
 ## `@deepseek-ai/dsh-content-guard`
 
-- `source`: [`packages/fork/content-guard/src/index.ts:40`](../packages/fork/content-guard/src/index.ts)
+- `source`: [`packages/fork/content-guard/src/index.ts`](../packages/fork/content-guard/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1323,7 +1321,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-courses`
 
 - `inject`: `storageDomain` · `credentials`
-- `source`: [`packages/fork/courses/src/index.ts:48`](../packages/fork/courses/src/index.ts)
+- `source`: [`packages/fork/courses/src/index.ts`](../packages/fork/courses/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1679,7 +1677,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-event-bus`
 
 - `inject`: `timer` · `storageDomain`
-- `source`: [`packages/fork/event-bus/src/index.ts:64`](../packages/fork/event-bus/src/index.ts)
+- `source`: [`packages/fork/event-bus/src/index.ts`](../packages/fork/event-bus/src/index.ts)
 
 ```ts config-catalog
 /** Bus configuration. */
@@ -1841,7 +1839,7 @@ export interface PersistentSessionAction {
 ## `@deepseek-ai/dsh-event-console`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/event-console/src/config.ts:6`](../packages/fork/event-console/src/config.ts)
+- `source`: [`packages/fork/event-console/src/config.ts`](../packages/fork/event-console/src/config.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -1885,7 +1883,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-event-ingest`
 
 - `inject`: `webServer` · `credentials` · `eventBus`
-- `source`: [`packages/fork/event-ingest/src/index.ts:41`](../packages/fork/event-ingest/src/index.ts)
+- `source`: [`packages/fork/event-ingest/src/index.ts`](../packages/fork/event-ingest/src/index.ts)
 
 ```ts config-catalog
 /** Route, sources, and body ceiling. */
@@ -2902,7 +2900,7 @@ export type Config = LocalConfig
 ## `@deepseek-ai/dsh-github-sensor`
 
 - `inject`: `timer` · `storageDomain` · `credentials` · `eventBus`
-- `source`: [`packages/fork/github-sensor/src/index.ts:92`](../packages/fork/github-sensor/src/index.ts)
+- `source`: [`packages/fork/github-sensor/src/index.ts`](../packages/fork/github-sensor/src/index.ts)
 
 ```ts config-catalog
 /** Sensor configuration. */
@@ -2976,7 +2974,7 @@ export type RepoStream = 'releases' | 'commits' | 'tags'
 ## `@deepseek-ai/dsh-gmail`
 
 - `inject`: `storageDomain` · `credentials` · `timer`
-- `source`: [`packages/fork/gmail/src/index.ts:82`](../packages/fork/gmail/src/index.ts)
+- `source`: [`packages/fork/gmail/src/index.ts`](../packages/fork/gmail/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -3039,7 +3037,6 @@ export interface MailWatch {
 - `inject`: `agents` · `sessionProjections`
 - `source`: [`packages/goal/goal/src/index.ts`](../packages/goal/goal/src/index.ts)
 
-
 ```ts config-catalog
 /** Deployment defaults for goal creation. */
 export interface Config {
@@ -3081,7 +3078,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-headless-browser`
 
 - `inject`: `tools`
-- `source`: [`packages/browser-use/headless-browser/src/config.ts:44`](../packages/browser-use/headless-browser/src/config.ts)
+- `source`: [`packages/browser-use/headless-browser/src/config.ts`](../packages/browser-use/headless-browser/src/config.ts)
 
 ```ts config-catalog
 /** Persistent profile, viewport, live-view, and screenshot settings. */
@@ -3785,7 +3782,7 @@ export type SessionCommandsLocale = 'zh' | 'en'
 
 ## `@deepseek-ai/dsh-integrity-watch`
 
-- `source`: [`packages/fork/integrity-watch/src/index.ts:29`](../packages/fork/integrity-watch/src/index.ts)
+- `source`: [`packages/fork/integrity-watch/src/index.ts`](../packages/fork/integrity-watch/src/index.ts)
 
 ```ts config-catalog
 /** Settings. */
@@ -4633,7 +4630,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-notify-learning`
 
-- `source`: [`packages/fork/notify-learning/src/index.ts:61`](../packages/fork/notify-learning/src/index.ts)
+- `source`: [`packages/fork/notify-learning/src/index.ts`](../packages/fork/notify-learning/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -4714,7 +4711,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-nyx-device`
 
 - `inject`: `agents`
-- `source`: [`packages/fork/nyx-device/src/index.ts:42`](../packages/fork/nyx-device/src/index.ts)
+- `source`: [`packages/fork/nyx-device/src/index.ts`](../packages/fork/nyx-device/src/index.ts)
 
 ```ts config-catalog
 /** Link timing and flow control. */
@@ -4838,7 +4835,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-owner-memory`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/owner-memory/src/config.ts:7`](../packages/fork/owner-memory/src/config.ts)
+- `source`: [`packages/fork/owner-memory/src/config.ts`](../packages/fork/owner-memory/src/config.ts)
 
 ```ts config-catalog
 /** Memory file and context budget. */
@@ -4875,7 +4872,7 @@ export type FeedbackScope = typeof FEEDBACK_SCOPES[number]
 
 ## `@deepseek-ai/dsh-owner-relay`
 
-- `source`: [`packages/fork/owner-relay/src/index.ts:28`](../packages/fork/owner-relay/src/index.ts)
+- `source`: [`packages/fork/owner-relay/src/index.ts`](../packages/fork/owner-relay/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration of the dedicated job-lead route. */
@@ -4900,7 +4897,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-owner-signature`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/owner-signature/src/index.ts:66`](../packages/fork/owner-signature/src/index.ts)
+- `source`: [`packages/fork/owner-signature/src/index.ts`](../packages/fork/owner-signature/src/index.ts)
 
 ```ts config-catalog
 /** Settings; every field is checked when the plugin loads. */
@@ -5121,7 +5118,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-presence`
 
 - `inject`: `storageDomain`
-- `source`: [`packages/fork/presence/src/index.ts:37`](../packages/fork/presence/src/index.ts)
+- `source`: [`packages/fork/presence/src/index.ts`](../packages/fork/presence/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -5158,7 +5155,7 @@ export interface QuietWindow {
 ## `@deepseek-ai/dsh-provider-balance`
 
 - `inject`: `credentials` · `connection`
-- `source`: [`packages/fork/provider-balance/src/index.ts:21`](../packages/fork/provider-balance/src/index.ts)
+- `source`: [`packages/fork/provider-balance/src/index.ts`](../packages/fork/provider-balance/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -5316,7 +5313,7 @@ export type Config = LocalConfig
 
 - `inject`: `sessionController` · `permissionPresets` · `sessionTitle` · `credentials` · `storageDomain`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/fork/qq/src/index.ts:53`](../packages/fork/qq/src/index.ts)
+- `source`: [`packages/fork/qq/src/index.ts`](../packages/fork/qq/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -5483,7 +5480,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-qqbot`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle` · `credentials`
-- `source`: [`packages/fork/qqbot/src/index.ts:59`](../packages/fork/qqbot/src/index.ts)
+- `source`: [`packages/fork/qqbot/src/index.ts`](../packages/fork/qqbot/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -5561,7 +5558,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-reasoning-loop-guard`
 
 - `inject`: `llm`
-- `source`: [`packages/fork/reasoning-loop-guard/src/index.ts:26`](../packages/fork/reasoning-loop-guard/src/index.ts)
+- `source`: [`packages/fork/reasoning-loop-guard/src/index.ts`](../packages/fork/reasoning-loop-guard/src/index.ts)
 
 ```ts config-catalog
 /** Thresholds, counted per response. */
@@ -5650,7 +5647,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-restart-drain`
 
 - `inject`: `agents` · `sessionController` · `storageDomain`
-- `source`: [`packages/fork/restart-drain/src/index.ts:55`](../packages/fork/restart-drain/src/index.ts)
+- `source`: [`packages/fork/restart-drain/src/index.ts`](../packages/fork/restart-drain/src/index.ts)
 
 ```ts config-catalog
 /** Settings of the drain and the resume. */
@@ -5916,7 +5913,6 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 - `source`: [`packages/session/session-persistence-jsonl/src/index.ts`](../packages/session/session-persistence-jsonl/src/index.ts)
 
-
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
 export interface Config {
@@ -5972,7 +5968,6 @@ export type Recovery = 'replace' | 'report'
 
 - `inject`: `storageDomain` · `sessionData` · `sessions`
 - `source`: [`packages/session/session-projection-cache/src/index.ts`](../packages/session/session-projection-cache/src/index.ts)
-
 
 ```ts config-catalog
 /**
@@ -6293,7 +6288,7 @@ export type PythonEnvironment = 'workspace-dependencies' | 'user'
 
 ## `@deepseek-ai/dsh-speaking-style`
 
-- `source`: [`packages/fork/speaking-style/src/index.ts:83`](../packages/fork/speaking-style/src/index.ts)
+- `source`: [`packages/fork/speaking-style/src/index.ts`](../packages/fork/speaking-style/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -6701,7 +6696,6 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
 - `source`: [`packages/subagent/subagent/src/index.ts`](../packages/subagent/subagent/src/index.ts)
 
-
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
 export interface Config {
@@ -6939,7 +6933,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-sysmon`
 
 - `inject`: `connection`
-- `source`: [`packages/fork/sysmon/src/index.ts:25`](../packages/fork/sysmon/src/index.ts)
+- `source`: [`packages/fork/sysmon/src/index.ts`](../packages/fork/sysmon/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -7211,7 +7205,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-time-gap`
 
 - `inject`: `agents` · `sessionProjections`
-- `source`: [`packages/fork/time-gap/src/index.ts:45`](../packages/fork/time-gap/src/index.ts)
+- `source`: [`packages/fork/time-gap/src/index.ts`](../packages/fork/time-gap/src/index.ts)
 
 ```ts config-catalog
 /** Settings, edited in Settings → 订阅与监控 through the All settings card. */
@@ -7448,7 +7442,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-courses`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-courses/src/index.ts:40`](../packages/fork/tool-courses/src/index.ts)
+- `source`: [`packages/fork/tool-courses/src/index.ts`](../packages/fork/tool-courses/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration; it only affects `courses_capture_pages` and `courses_run_collector`. */
@@ -7626,7 +7620,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-gmail`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-gmail/src/index.ts:24`](../packages/fork/tool-gmail/src/index.ts)
+- `source`: [`packages/fork/tool-gmail/src/index.ts`](../packages/fork/tool-gmail/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -7664,7 +7658,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-job-apply`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-job-apply/src/index.ts:21`](../packages/fork/tool-job-apply/src/index.ts)
+- `source`: [`packages/fork/tool-job-apply/src/index.ts`](../packages/fork/tool-job-apply/src/index.ts)
 
 ```ts config-catalog
 interface Config {
@@ -7798,7 +7792,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-push`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/fork/tool-push/src/index.ts:29`](../packages/fork/tool-push/src/index.ts)
+- `source`: [`packages/fork/tool-push/src/index.ts`](../packages/fork/tool-push/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration. */
@@ -7878,7 +7872,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-qq`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-qq/src/index.ts:28`](../packages/fork/tool-qq/src/index.ts)
+- `source`: [`packages/fork/tool-qq/src/index.ts`](../packages/fork/tool-qq/src/index.ts)
 
 ```ts config-catalog
 /** Which tools the plugin registers. */
@@ -8075,7 +8069,6 @@ export interface PresetSelectionConfig {
 - `inject`: `tools` · `subagents` · `agents` · `systemPrompt`
 - `source`: [`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts)
 
-
 ```ts config-catalog
 /** Optional subagent control tools. */
 export interface Config {
@@ -8152,7 +8145,7 @@ export interface ReminderConfig {
 ## `@deepseek-ai/dsh-tool-up`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/fork/tool-up/src/index.ts:52`](../packages/fork/tool-up/src/index.ts)
+- `source`: [`packages/fork/tool-up/src/index.ts`](../packages/fork/tool-up/src/index.ts)
 
 ```ts config-catalog
 /** Notes, evidence, and the Session they belong to. */
@@ -8189,7 +8182,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-voice-call`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-voice-call/src/index.ts:22`](../packages/fork/tool-voice-call/src/index.ts)
+- `source`: [`packages/fork/tool-voice-call/src/index.ts`](../packages/fork/tool-voice-call/src/index.ts)
 
 ```ts config-catalog
 /** Configuration. */
@@ -8206,7 +8199,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-watch`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/tool-watch/src/index.ts:36`](../packages/fork/tool-watch/src/index.ts)
+- `source`: [`packages/fork/tool-watch/src/index.ts`](../packages/fork/tool-watch/src/index.ts)
 
 ```ts config-catalog
 /** Defaults applied to watches the model creates. */
@@ -8246,7 +8239,6 @@ export interface Config {
 
 - `inject`: `tools` · `web` · `systemPrompt` · `agents`
 - `source`: [`packages/web/tool-web/src/index.ts`](../packages/web/tool-web/src/index.ts)
-
 
 ```ts config-catalog
 /** Plugin config: which web tools to register, search bounds, per-tool budgets, and the fetch output cap. */
@@ -8320,7 +8312,7 @@ export interface FetchDigestConfig {
 ## `@deepseek-ai/dsh-tool-wechat`
 
 - `inject`: `tools` · `agents`
-- `source`: [`packages/fork/tool-wechat/src/index.ts:37`](../packages/fork/tool-wechat/src/index.ts)
+- `source`: [`packages/fork/tool-wechat/src/index.ts`](../packages/fork/tool-wechat/src/index.ts)
 
 ```ts config-catalog
 /** Which WeChat tools a preset row exposes. */
@@ -8387,7 +8379,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-turn-taint`
 
 - `inject`: `tools`
-- `source`: [`packages/fork/turn-taint/src/index.ts:36`](../packages/fork/turn-taint/src/index.ts)
+- `source`: [`packages/fork/turn-taint/src/index.ts`](../packages/fork/turn-taint/src/index.ts)
 
 ```ts config-catalog
 /** Settings. */
@@ -8483,7 +8475,7 @@ export type ApprovalPolicy = 'ask' | 'never'
 ## `@deepseek-ai/dsh-voice`
 
 - `inject`: `credentials`
-- `source`: [`packages/fork/voice/src/index.ts:44`](../packages/fork/voice/src/index.ts)
+- `source`: [`packages/fork/voice/src/index.ts`](../packages/fork/voice/src/index.ts)
 
 ```ts config-catalog
 /** Voice configuration. Every field has a default, so a patch entry restates only what it changes. */
@@ -8576,7 +8568,7 @@ export type TtsProviderName = 'feiyu' | 'mac-mini'
 ## `@deepseek-ai/dsh-voice-call`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle` · `credentials` · `webServer`
-- `source`: [`packages/fork/voice-call/src/index.ts:140`](../packages/fork/voice-call/src/index.ts)
+- `source`: [`packages/fork/voice-call/src/index.ts`](../packages/fork/voice-call/src/index.ts)
 
 ```ts config-catalog
 /** Service configuration. */
@@ -8892,7 +8884,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-web-search-searxng`
 
 - `inject`: `web`
-- `source`: [`packages/fork/web-search-searxng/src/index.ts:22`](../packages/fork/web-search-searxng/src/index.ts)
+- `source`: [`packages/fork/web-search-searxng/src/index.ts`](../packages/fork/web-search-searxng/src/index.ts)
 
 ```ts config-catalog
 /** Settings of the SearXNG search provider. */
@@ -8947,7 +8939,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-wechat`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat/src/index.ts:106`](../packages/fork/wechat/src/index.ts)
+- `source`: [`packages/fork/wechat/src/index.ts`](../packages/fork/wechat/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -9042,7 +9034,7 @@ export interface ChatConfig {
 ## `@deepseek-ai/dsh-wechat-guest`
 
 - `inject`: `storageDomain` · `sessionController` · `permissionPresets` · `sessionTitle`
-- `source`: [`packages/fork/wechat-guest/src/index.ts:58`](../packages/fork/wechat-guest/src/index.ts)
+- `source`: [`packages/fork/wechat-guest/src/index.ts`](../packages/fork/wechat-guest/src/index.ts)
 
 ```ts config-catalog
 /** Channel configuration. */
@@ -9365,7 +9357,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-tool-bili` | `tools` | [`packages/fork/tool-bili/src/index.ts`](../packages/fork/tool-bili/src/index.ts) |
 | `@deepseek-ai/dsh-tool-call-timeout-policy` | `tools` | [`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts) |
 | `@deepseek-ai/dsh-tool-cordis` | `tools` · `cordisInspect` | [`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts) |
-
+| `@deepseek-ai/dsh-tool-monitor` | `tools` · `storageDomain` · `sessionController` · `sessionPersistence` | [`packages/fork/tool-monitor/src/index.ts`](../packages/fork/tool-monitor/src/index.ts) |
 | `@deepseek-ai/dsh-tool-schedule` | `tools` · `systemPrompt` | [`packages/schedule/tool-schedule/src/index.ts`](../packages/schedule/tool-schedule/src/index.ts) |
 | `@deepseek-ai/dsh-tool-session-control` | `tools` · `sessionController` · `workspaceRegistry` | [`packages/session/tool-session-control/src/index.ts`](../packages/session/tool-session-control/src/index.ts) |
 | `@deepseek-ai/dsh-tool-session-list` | `tools` · `sessions` · `sessionQuery` · `workspaceRegistry` · `sessionProjections` | [`packages/session-query/tool-session-list/src/index.ts`](../packages/session-query/tool-session-list/src/index.ts) |
@@ -9373,7 +9365,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-tools` | `systemPrompt` | [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts) |
 | `@deepseek-ai/dsh-user-questions` | — | [`packages/interaction/user-questions/src/index.ts`](../packages/interaction/user-questions/src/index.ts) |
 | `@deepseek-ai/dsh-webhook` | `agents` · `agentDefaultModel` · `agentPresets` · `permissionPresets` · `sessionTitle` · `workspaceRegistry` | [`packages/experimental/webhook/src/index.ts`](../packages/experimental/webhook/src/index.ts) |
-
+| `@deepseek-ai/dsh-wechat-settings` | — | [`packages/fork/wechat-settings/src/index.ts`](../packages/fork/wechat-settings/src/index.ts) |
 <!-- END GENERATED config-catalog:no-config -->
 
 ## Seam packages (not directly loadable)

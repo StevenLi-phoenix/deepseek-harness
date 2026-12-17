@@ -13159,13 +13159,28 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export abstract class PtcRuntime extends Service {\n    abstract readonly language: string;\n    abstract readonly isolation: string;\n    get programFormat(): PtcProgramFormat;\n    get retainsState(): boolean;\n    release(owner: object): Promise<void>;\n    registerEnvironmentInitializer(program: string): () => Promise<void>;\n    get executionInstructions(): string;\n    get sandboxMode(): SandboxMode | undefined;\n    get timeout(): {\n        defaultMs: number;\n        maxMs: number;\n    } | undefined;\n    constructor(ctx: Context);\n    abstract resolve(request: PtcRunRequest): PtcRunSpec;\n    abstract run(spec: PtcRunSpec): Promise<PtcRunResult>;\n}',
   },
   {
+    name: 'PublishOutcome',
+    declaration: 'export type PublishOutcome = \'accepted\' | \'duplicate\' | \'suppressed\' | \'unmatched\';',
+  },
+  {
+    name: 'QqConnection',
+    declaration: 'export interface QqConnection {\n    readonly state: \'connected\' | \'reconnecting\' | \'waiting-token\' | \'starting\' | \'recorder-down\' | \'protocol-mismatch\' | \'unknown\';\n    readonly since: number | null;\n    readonly attempt: number;\n    readonly lastError: string | null;\n    readonly selfId: string | null;\n}',
+  },
+  {
+    name: 'QqLoginReading',
+    declaration: 'export interface QqLoginReading {\n    readonly door: \'ok\' | \'napcat-down\' | \'unreachable\' | \'unauthorized\' | \'invalid\' | \'disabled\' | \'recorder-down\';\n    readonly state: QqLoginState | null;\n    readonly uin: string | null;\n    readonly nickname: string | null;\n    readonly error: string | null;\n    readonly qrUrl: string | null;\n}',
+  },
+  {
+    name: 'QqLoginState',
+    declaration: 'export type QqLoginState = \'online\' | \'offline\' | \'qr\' | \'scanned\' | \'logging-in\' | \'preparing\' | \'restarting\' | \'unknown\';',
+  },
+  {
     name: 'QuestionTimeoutEvent',
     declaration: 'export type QuestionTimeoutEvent = {\n    remainingMs: number;\n} | {\n    held: true;\n};',
   },
   {
     name: 'QuestionTimeoutId',
     declaration: 'export type QuestionTimeoutId = Branded<\'QuestionTimeoutId\'>;',
-
   },
   {
     name: 'QueueAction',
