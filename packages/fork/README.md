@@ -69,6 +69,8 @@ Talk to an always-on agent on WeChat and let it watch GitHub for you, without ed
 | [`tool-qq/`](tool-qq/README.md) | `qq_groups`, `qq_digest`, `qq_recent`, `qq_search` tools: the agent reads what the QQ observer recorded and digested |
 | [`tool-watch/`](tool-watch/README.md) | `watch_create`, `watch_list`, `watch_delete` tools: the agent manages its own watches; `flow_read`, `flow_edit`: it changes the whole notification flow |
 | [`tool-wechat/`](tool-wechat/README.md) | `wechat_send` and `wechat_send_file` tools: the agent messages the owner mid-turn and sends pictures, videos, and files |
+| [`tool-job-apply/`](tool-job-apply/README.md) | Job application tools: repository and tracker search, issue and cover-letter drafting, and résumé tailoring for the job presets |
+| [`tool-push/`](tool-push/README.md) | `owner_push` tool: the agent pushes an urgent message to the owner's phone, or queues one line for the daily digest |
 | [`voice/`](voice/README.md) | `ctx.voice`: text to speech (feiyu) and speech to text for audio files (asr-service, off by default) |
 | [`web-search-searxng/`](web-search-searxng/README.md) | `searxng` search provider for `ctx.web`: `web_search` against a self-hosted SearXNG instance, free, no account, no search cap; engines that all fail are reported as a failed search |
 | [`wechat/`](wechat/README.md) | WeChat (iLink bot) channel: owner chat Session, its answers through `owner-relay`, and `ctx.ownerNotifier`; a Settings section to bind by QR code, see its health, and unbind; exports the iLink building blocks `wechat-guest` reuses |

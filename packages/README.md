@@ -84,6 +84,7 @@ Every package lives in exactly one group; new packages join existing groups, and
 | [`client/`](client/README.md) | Web-GUI browser half: shell, wire, object services, slots, `ui-*` plugins |
 | [`test-support/`](test-support/README.md) | Test infrastructure (testkits, replay, Loader smokes) |
 | [`util/`](util/README.md) | Low-level utilities and data-only package lists shared across groups (`Branded<B>`, home/path helpers, timeout, retention, official bundle lists) |
+| [`fork/`](fork/README.md) | Fork-local packages: event sensors and the event bus, the WeChat and QQ channels, owner memory, and the fork's tools (see [fork subsystem](../docs/subsystems/fork.md)) |
 
 -----
 
