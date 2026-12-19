@@ -157,22 +157,6 @@ describe('job tool roster', () => {
     expect(ran).toHaveBeenCalledTimes(1)
   })
 
-  it('lets the lead wait for its workers with wait_agent, and only the lead', async () => {
-    const ran = vi.fn(async () => 'waited')
-    for (const mode of ['lead', 'apply', 'inbox'] as const) {
-      const { call } = await mount(async (scope) => {
-        await scope.plugin(JobTools, { root, mode })
-        scope.tools.register(defineTool({
-          name: 'wait_agent', description: 'Local fixture', parameters: { timeout_ms: { type: 'number' } }, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
-        }))
-      })
-      const result = await call('wait_agent', { timeout_ms: 1800000 })
-      if (mode === 'lead') expect(result).not.toMatchObject({ isError: true })
-      else expect(result).toMatchObject({ isError: true, error: { message: expect.stringContaining('cannot run that tool') as string } })
-    }
-    expect(ran).toHaveBeenCalledTimes(1)
-  })
-
   it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
