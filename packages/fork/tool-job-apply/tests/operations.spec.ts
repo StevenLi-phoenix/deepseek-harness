@@ -155,7 +155,7 @@ describe('narrow tracker calls', () => {
 
   it('names a tracker response over the size cap instead of reporting a failed request', async () => {
     const signal = new AbortController().signal
-    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('x'.repeat(8_000_001)))
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response('x'.repeat(32_000_001)))
     await expect(listTrackerRows({ status: 'applied' }, 'test-bearer', signal, request)).rejects.toThrow(/^Jobtracker response exceeded the size limit\.$/u)
     request.mockResolvedValueOnce(new Response('not json'))
     await expect(listTrackerRows({ status: 'applied' }, 'test-bearer', signal, request)).rejects.toThrow(/unexpected list response/u)
