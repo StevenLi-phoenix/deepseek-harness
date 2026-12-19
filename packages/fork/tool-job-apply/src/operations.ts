@@ -45,7 +45,9 @@ const MAX_COMMENTS = 20
 const TRACKER_BASE = 'https://mcp.lishuyu.app/api/jobtracker/'
 const TRACKER_MAX_RESPONSE = 50_000
 // A list without a status reads every row (about 1 KB each), so it gets a larger read cap than a write.
-const TRACKER_LIST_MAX_RESPONSE = 8_000_000
+// 2026-12-18: the tracker's full table passed 8.7 MB (8,788 rows), so an 8 MB cap failed every list
+// for two days; 32 MB leaves room for growth while still bounding a runaway response.
+const TRACKER_LIST_MAX_RESPONSE = 32_000_000
 const LIST_MAX_ROWS = 40
 const LIST_FULL_NOTES = 5
 const LIST_NOTE_CHARS = 300
