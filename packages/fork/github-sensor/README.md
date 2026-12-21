@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Watch any GitHub repository you can read, including ones where you cannot install a webhook, and hear about new releases, tags, commits, and notification updates within a minute. Repositories come from the configuration or from the agent itself through `watch_create`. Each poll is a conditional request, so an unchanged repository costs nothing against an authenticated rate limit. The first poll of a new watch only records what already exists, so adding a watch never floods you. Polling pauses on rate limits and resumes on its own.
+Watch any GitHub repository you can read, including ones where you cannot install a webhook, and hear about new releases, tags, commits, and notification updates within a minute. Repositories come from the configuration or from the agent itself through `watch_create`. Each poll is a conditional request, so an unchanged repository costs nothing against an authenticated rate limit. The first poll of a new watch only records what already exists, so adding a watch never floods you. Polling pauses on rate limits and resumes on its own, follows a repository that was renamed, and slows down on a stream that keeps failing.
 
 ## Table of Contents
 
@@ -103,18 +103,18 @@ With `@deepseek-ai/dsh-webhook` and `@deepseek-ai/dsh-webhook-github` mounted, t
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-One tick polls the union of configured and agent-created repositories, each stream once even when several watches name it, and never overlaps the previous tick; a watch created during a tick gets a follow-up tick right after it. Each stream keeps a cursor in the `github_sensor` storage domain, keyed `repo:<owner/name>:<kind>`, or `repo:<owner/name>:commits@<branch>` when a branch is set so two branches never share one: `ETag` and `Last-Modified` validators, the newest seen ids, a baseline flag, and the next allowed poll from `X-Poll-Interval`. A 304 changes nothing. A 200 publishes unseen items oldest first and only then advances the cursor; if a publish fails, the validators are dropped so the next poll refetches and the bus deduplicates what already arrived. A response for a stream unwatched while its request was in flight is discarded. Drafts are ignored rather than marked seen, so their later publication still counts. A 403 or 429 carrying `retry-after` or an exhausted `x-ratelimit-reset` pauses all streams until then. Agent watches live in the `watches` table of the same domain.
+One tick polls the union of configured and agent-created repositories, each stream once even when several watches name it, and never overlaps the previous tick; a watch created during a tick gets a follow-up tick right after it. Each stream keeps a cursor in the `github_sensor` storage domain, keyed `repo:<owner/name>:<kind>`, or `repo:<owner/name>:commits@<branch>` when a branch is set so two branches never share one: `ETag` and `Last-Modified` validators, the newest seen ids, a baseline flag, and the next allowed poll from `X-Poll-Interval`. A 304 changes nothing. A 200 publishes unseen items oldest first and only then advances the cursor; if a publish fails, the validators are dropped so the next poll refetches and the bus deduplicates what already arrived. A response for a stream unwatched while its request was in flight is discarded. Drafts are ignored rather than marked seen, so their later publication still counts. A 403 or 429 carrying `retry-after` or an exhausted `x-ratelimit-reset` pauses all streams until then. Requests follow redirects: when GitHub answers a renamed or transferred repository with a 301, the sensor reads its current name once, logs it, and polls that name until the process restarts, while stream ids and events keep the watched name, so existing subscriptions still match. A stream that fails (no response, an error status, or a malformed body) is retried at the normal period twice; from the third failure in a row the wait doubles up to an hour, each attempt logs one line with the count and the next try, and the first usable answer restores the normal period. Agent watches live in the `watches` table of the same domain.
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Service, configuration, run-time watches, probe, tick, conditional fetch, rate-limit backoff |
+| [`src/index.ts`](src/index.ts) | Service, configuration, run-time watches, probe, tick, conditional fetch, renames, rate-limit and failure backoff |
 | [`src/streams.ts`](src/streams.ts) | The repository streams and their cursor keys; the `./streams` subpath, which `tool-watch` imports |
 | [`src/github.ts`](src/github.ts) | Response parsing and event mapping |
 | [`src/webhook.ts`](src/webhook.ts) | Webhook delivery mapping and owner extraction |
 | [`src/owners.ts`](src/owners.ts) | Owner gate: the allowed accounts, their reload, and drop logging |
 | [`src/storage.ts`](src/storage.ts) | Cursor and watch tables |
 
-This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md). `tests/fake-github.ts` is a REST double with ETag, Last-Modified, X-Poll-Interval, and rate-limit behavior; the `@deepseek-ai/dsh-tool-watch` tests reuse it.
+This is a fork-local package; see [`../UPSTREAM.md`](../UPSTREAM.md). `tests/fake-github.ts` is a REST double with ETag, Last-Modified, X-Poll-Interval, redirect, and rate-limit behavior; the `@deepseek-ai/dsh-tool-watch` tests reuse it.
 
 </details>
 
@@ -153,6 +153,7 @@ Independent of polling: events only ever open new Sessions, which establish rath
 - **Bounded catch-up** — more than `perPage` new items in one stream between two polls are partly missed.
 - **Poll status is in memory** — `lastPoll` starts empty after a restart until each stream is polled again.
 - **No read marking** — notification threads stay unread on GitHub; each thread update is a new event.
+- **A renamed repository keeps its watched name in polled events** — webhook deliveries carry the new name, so a subscription that matches both names gets the same change twice until the watch names the new repository.
 - **Classic token for notifications** — GitHub's notifications API does not accept fine-grained tokens.
 - **Webhook commits are default-branch only** — a push to another branch is not an event, even when a watch follows that branch's commits by polling.
 

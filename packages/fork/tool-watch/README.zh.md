@@ -64,7 +64,7 @@ kind: "package-reference"
 ### 通知流程
 
 - `flow_read()`——从事件到主人的每条路由：接收什么、它的 Session 要做什么、回答去哪、最近情况如何；还有最近一天没有路由接收的事件类型，以及最新改动。
-- `flow_edit(op, id, note, ...)`——改一条路由，包括部署写好的路由。`set` 改给出的字段或新建路由；`remove`、`reset`、`pause`、`resume` 分别是移除、恢复默认、暂停、恢复。`result` 取 `notify`、`urgent`、`main`、`quiet` 或 `event`，`event` 路由的回答由写明 `flow.<id>.result` 的路由接收。改动立即生效，部署不会盖回；通知器不转发的 Session 做的改动还会给主人发一条消息。
+- `flow_edit(op, id, note, ...)`——改一条路由，包括部署写好的路由。`set` 改给出的字段或新建路由；`remove`、`reset`、`pause`、`resume` 分别是移除、恢复默认、暂停、恢复；`remove` 还会停掉 `watch_create` 以同一 id 建立的仓库轮询。`result` 取 `notify`、`urgent`、`main`、`quiet` 或 `event`，`event` 路由的回答由写明 `flow.<id>.result` 的路由接收。改动立即生效，部署不会盖回；通知器不转发的 Session 做的改动还会给主人发一条消息。
 
 -----
 
@@ -135,7 +135,7 @@ preset 挂载这个包的 Agent，每次请求在 watch 工具之外多一份固
 
 #### 模型看到什么
 
-每次调用一个无损 JSON 文本块。`flow_read` 返回 `routes`、`unrouted_kinds`（最近一天的种类、来源、次数）和 `history`（时间、操作、路由、Session、说明）。路由包含 `id`、`origin`、`action`、`sources`、`kinds`、`subjects`、`coalesce_seconds`、`max_per_hour`、`downstream`、`pending`、`batches_last_hour`，以及设置时才有的 `paused`、`removed`、`changed_at`、`result`、`result_kind`、`instructions`、`agent_preset`、`workspace_path`、`model`、`session_per` 和 `last_batch`。`flow_edit` 返回 `route`（移除后为 `null`）和 `warnings`，或带 `code`（`invalid_arguments`、`invalid_route`、`not_found`、`not_config`、`cycle`、`internal_error`）和 `message` 的拒绝。
+每次调用一个无损 JSON 文本块。`flow_read` 返回 `routes`、`unrouted_kinds`（最近一天的种类、来源、次数）和 `history`（时间、操作、路由、Session、说明）。路由包含 `id`、`origin`、`action`、`sources`、`kinds`、`subjects`、`coalesce_seconds`、`max_per_hour`、`downstream`、`pending`、`batches_last_hour`，以及设置时才有的 `paused`、`removed`、`changed_at`、`result`、`result_kind`、`instructions`、`agent_preset`、`workspace_path`、`model`、`session_per` 和 `last_batch`。`flow_edit` 返回 `route`（移除后为 `null`）和 `warnings`（例如该路由的仓库 watch 已一并停掉），或带 `code`（`invalid_arguments`、`invalid_route`、`not_found`、`not_config`、`cycle`、`internal_error`）和 `message` 的拒绝。
 
 #### Token 影响
 

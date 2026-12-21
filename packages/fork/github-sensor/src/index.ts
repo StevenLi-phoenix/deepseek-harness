@@ -144,6 +144,11 @@ const WEBHOOK_RULE_ID = 'github-sensor' as WebhookRuleId
 const REPO_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
 const NOTIFICATIONS_STREAM = 'notifications'
 
+/** Failures in a row of one stream after which its next polls are spaced out. */
+const FAILURES_BEFORE_BACKOFF = 3
+/** Longest pause between two polls of a failing stream, in milliseconds. */
+const MAX_FAILURE_BACKOFF_MS = 3_600_000
+
 /** One identified item of a stream response; the event is built only when the item is new. */
 interface StreamItem {
   id: string
@@ -155,8 +160,18 @@ interface Stream {
   id: string
   path: string
   token: string | undefined
+  /** Watched `owner/name`; unset for the notifications stream. */
+  repo?: string
   /** Items newest first, or undefined for a malformed body. */
   read: (body: unknown) => StreamItem[] | undefined
+}
+
+/** A stream whose latest polls all failed. */
+interface FailureRun {
+  /** Failed polls in a row. */
+  count: number
+  /** Earliest next poll, in Unix epoch milliseconds. */
+  retryAt: number
 }
 
 /**
@@ -270,6 +285,9 @@ export class GithubSensor extends Service {
   private stopping = false
   private readonly logged = new Set<string>()
   private readonly polls = new Map<string, PollStatus>()
+  private readonly failures = new Map<string, FailureRun>()
+  /** Current name of each watched repository GitHub redirected, by its watched name. */
+  private readonly renamed = new Map<string, string>()
 
   /**
    * @param ctx - Host services owning timers, storage, credentials, and the bus.
@@ -371,6 +389,8 @@ export class GithubSensor extends Service {
     }
     await watches.put(ref, record)
     if (previous !== undefined) await this.forgetStreams(domain, toRepoWatch(previous))
+    // A stream that was failing under another watch is polled right away for the new one.
+    for (const kind of record.watch) this.failures.delete(streamId(record, kind))
     this.ctx.logger.info(`github-sensor: watching ${record.repo} [${record.watch.join(', ')}]${record.branch === undefined ? '' : ` on ${record.branch}`} as ${ref}`)
     this.requestTick()
     return this.repoView(toRepoWatch(record), 'agent', record)
@@ -469,6 +489,7 @@ export class GithubSensor extends Service {
       const id = streamId(removed, kind)
       if (active.has(id)) continue
       this.polls.delete(id)
+      this.failures.delete(id)
       await domain.table('cursors').delete(id)
     }
   }
@@ -561,10 +582,15 @@ export class GithubSensor extends Service {
     ))
   }
 
-  /** Build one repository stream. */
+  /** Build one repository stream; a renamed repository is requested by its current name and keeps its watched one in ids and events. */
   private repoStream(watch: RepoWatch, kind: RepoStream, token: string | undefined): Stream {
+    const base = `/repos/${this.renamed.get(watch.repo) ?? watch.repo}/${kind}?per_page=${this.config.perPage}`
+    return { ...this.kindStream(watch, kind, base, token), repo: watch.repo }
+  }
+
+  /** Bind one repository stream's path to the parser and event of its kind. */
+  private kindStream(watch: RepoWatch, kind: RepoStream, base: string, token: string | undefined): Stream {
     const id = streamId(watch, kind)
-    const base = `/repos/${watch.repo}/${kind}?per_page=${this.config.perPage}`
     switch (kind) {
       case 'releases':
         return stream(id, base, token, parseReleases, release => String(release.id),
@@ -583,12 +609,56 @@ export class GithubSensor extends Service {
     this.polls.set(id, { at: Date.now(), ok, ...(detail === undefined ? {} : { detail }) })
   }
 
+  /** End a stream's run of failures: GitHub answered a poll usably. */
+  private endFailures(id: string): void {
+    const failed = this.failures.get(id)
+    if (failed === undefined) return
+    this.failures.delete(id)
+    this.ctx.logger.info(`github-sensor: ${id}: polling works again after ${failed.count} failure(s)`)
+  }
+
+  /**
+   * Record and log a poll GitHub did not answer usably. From the third failure in a row the wait before the
+   * next poll doubles up to an hour, and each attempt logs one line: a watch of a repository that is gone or
+   * unreadable logged the same warning every minute for days.
+   * @param id - stream id.
+   * @param startedAt - start of the failed poll, in Unix epoch milliseconds.
+   * @param detail - why it failed.
+   */
+  private recordFailure(id: string, startedAt: number, detail: string): void {
+    const { intervalMs } = this.config
+    const count = (this.failures.get(id)?.count ?? 0) + 1
+    const wait = count < FAILURES_BEFORE_BACKOFF
+      ? intervalMs
+      : Math.max(intervalMs, Math.min(intervalMs * 2 ** (count - FAILURES_BEFORE_BACKOFF + 1), MAX_FAILURE_BACKOFF_MS))
+    // Half a period early: the tick meant to retry can start a little sooner after its interval than this one did.
+    this.failures.set(id, { count, retryAt: startedAt + wait - intervalMs / 2 })
+    const retry = count < FAILURES_BEFORE_BACKOFF ? '' : ` (${count} failures in a row; next try in ${Math.round(wait / 1000)} s)`
+    this.ctx.logger.warn(`github-sensor: ${id}: ${detail}${retry}`)
+    this.recordPoll(id, false, detail)
+  }
+
+  /**
+   * Ask for the current name of a repository whose poll was redirected, so later polls skip the redirect,
+   * which costs a request against the rate limit where a 304 does not.
+   * @param repo - watched `owner/name`.
+   */
+  private async learnRename(repo: string): Promise<void> {
+    const current = this.renamed.get(repo) ?? repo
+    const probe = await this.probe(repo)
+    if (!probe.ok || probe.fullName === current) return
+    this.renamed.set(repo, probe.fullName)
+    this.ctx.logger.warn(`github-sensor: ${current} is now ${probe.fullName} on GitHub; polling it there. Events of this watch keep the subject ${repo}; name the new repository in the watch to change it`)
+  }
+
   /** Fetch one stream conditionally and publish its new items oldest first. */
   private async poll(domain: Domain<typeof sensorDomain>, spec: Stream): Promise<void> {
     if (this.stopping || Date.now() < this.backoffUntil) return
     const cursors = domain.table('cursors')
     const cursor: StreamCursor = cursors.get(spec.id) ?? { seen: [], initialized: false }
     if (cursor.nextPollAt !== undefined && Date.now() < cursor.nextPollAt) return
+    const startedAt = Date.now()
+    if (startedAt < (this.failures.get(spec.id)?.retryAt ?? 0)) return
 
     let response: Response
     try {
@@ -598,15 +668,16 @@ export class GithubSensor extends Service {
           ...(cursor.etag === undefined ? {} : { 'if-none-match': cursor.etag }),
           ...(cursor.lastModified === undefined ? {} : { 'if-modified-since': cursor.lastModified }),
         },
-        redirect: 'error',
+        // GitHub answers a renamed or transferred repository with a 301; fetch drops the token if one leaves this origin.
+        redirect: 'follow',
         signal: AbortSignal.any([AbortSignal.timeout(this.config.timeoutMs), this.abort.signal]),
       })
     } catch (error: unknown) {
       if (this.abort.signal.aborted) return
-      this.ctx.logger.warn(`github-sensor: ${spec.id}: request failed: ${errorText(error)}`)
-      this.recordPoll(spec.id, false, `request failed: ${errorText(error)}`)
+      this.recordFailure(spec.id, startedAt, `request failed: ${errorText(error)}`)
       return
     }
+    if (response.redirected && spec.repo !== undefined) await this.learnRename(spec.repo)
     // A watch removed while its request was in flight must not leave a cursor behind.
     if (spec.id !== NOTIFICATIONS_STREAM && !this.activeStreams().has(spec.id)) return
 
@@ -614,6 +685,7 @@ export class GithubSensor extends Service {
     const nextPollAt = pollInterval === undefined ? {} : { nextPollAt: Date.now() + pollInterval * 1000 }
     if (response.status === 304) {
       await cursors.put(spec.id, { ...cursor, ...nextPollAt })
+      this.endFailures(spec.id)
       this.recordPoll(spec.id, true)
       return
     }
@@ -622,16 +694,16 @@ export class GithubSensor extends Service {
       return
     }
     if (!response.ok) {
-      this.ctx.logger.warn(`github-sensor: ${spec.id}: HTTP ${response.status}`)
-      this.recordPoll(spec.id, false, `HTTP ${response.status}`)
+      this.recordFailure(spec.id, startedAt, `HTTP ${response.status}`)
       return
     }
     const items = spec.read(await response.json().catch(() => undefined))
     if (items === undefined) {
-      this.ctx.logger.warn(`github-sensor: ${spec.id}: unexpected response body`)
-      this.recordPoll(spec.id, false, 'unexpected response body')
+      this.recordFailure(spec.id, startedAt, 'unexpected response body')
       return
     }
+
+    this.endFailures(spec.id)
 
     const seen = new Set(cursor.seen)
     const fresh = items.filter(item => !seen.has(item.id))

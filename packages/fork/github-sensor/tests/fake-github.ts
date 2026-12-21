@@ -1,4 +1,4 @@
-/** In-memory GitHub REST double with ETag, Last-Modified, X-Poll-Interval, and rate-limit behavior. */
+/** In-memory GitHub REST double with ETag, Last-Modified, X-Poll-Interval, redirect, and rate-limit behavior. */
 import type { Commit, Release, Thread } from '../src/github.ts'
 
 /** One served resource; every `set()` bumps its validators. */
@@ -21,6 +21,7 @@ export interface RecordedRequest {
 export class FakeGitHub {
   readonly requests: RecordedRequest[] = []
   private readonly routes = new Map<string, Route>()
+  private readonly moves = new Map<string, string>()
   private version = 0
 
   constructor(readonly origin = 'https://api.github.test') {}
@@ -42,6 +43,15 @@ export class FakeGitHub {
     })
   }
 
+  /**
+   * Answer `from` with a 301 to `to`, as GitHub does for every path of a renamed repository.
+   * @param from - request path including the query string.
+   * @param to - path the redirect names.
+   */
+  move(from: string, to: string): void {
+    this.moves.set(from, to)
+  }
+
   /** Requests made to one path, oldest first. */
   requestsTo(path: string): RecordedRequest[] {
     return this.requests.filter(request => request.path === path)
@@ -52,6 +62,13 @@ export class FakeGitHub {
     const url = new URL(input instanceof Request ? input.url : String(input))
     const path = `${url.pathname}${url.search}`
     const headers = Object.fromEntries(new Headers(init?.headers).entries())
+    const target = this.moves.get(path)
+    if (target !== undefined) {
+      this.requests.push({ path, headers, status: 301 })
+      if (init?.redirect === 'error') throw new TypeError('fetch failed')
+      const followed = await this.fetch(`${this.origin}${target}`, init)
+      return Object.defineProperty(followed, 'redirected', { value: true })
+    }
     const route = url.origin === this.origin ? this.routes.get(path) : undefined
     const respond = (status: number, body: string | null, extra: Record<string, string> = {}): Response => {
       this.requests.push({ path, headers, status })
