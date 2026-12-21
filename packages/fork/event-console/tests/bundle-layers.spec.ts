@@ -149,6 +149,14 @@ describe('fork bundle layers', () => {
     expect(unattended?.config?.plugins?.find(row => row.id === 'time-context')?.config).toEqual({ timeZone: 'America/New_York' })
   })
 
+  it('sends github-pr-steward the repositories the agent works on as the App bot', () => {
+    // Webhook events carry a repository's current name: after a rename updated only the identity list, the steward took none for days.
+    const identity = JSON.parse(readFileSync(join(ROOT, 'fork/profiles/event/github-identity.json'), 'utf8')) as { bot: string[] }
+    const bus = entries('fork/bundles/event/cordis.patch.yml').flatMap(row => row.insert ?? []).find(row => row.id === 'event-bus')
+    const routes = (bus?.config as { subscriptions?: { id: string; subjects?: string[] }[] } | undefined)?.subscriptions
+    expect(routes?.find(route => route.id === 'github-pr-steward')?.subjects).toEqual(identity.bot)
+  })
+
   it('ships a translated README pair for every bundle', () => {
     for (const layer of forkBundleLayers()) {
       for (const name of ['README.md', 'README.zh.md', 'README.i18n.yaml']) {

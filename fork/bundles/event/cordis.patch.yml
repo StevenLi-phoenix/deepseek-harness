@@ -540,7 +540,7 @@
               - 'github.pull_request.opened'
               - 'github.pull_request.reopened'
               - 'github.pull_request.ready_for_review'
-            subjects: ['game-design-projects/final-project']
+            subjects: ['game-design-projects/donjon']
             action: session
             coalesceMs: 600000
             maxPerHour: 3
