@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Watch any GitHub repository you can read, including ones where you cannot install a webhook, and hear about new releases, tags, commits, and notification updates within a minute. Repositories come from the configuration or from the agent itself through `watch_create`. Each poll is a conditional request, so an unchanged repository costs nothing against an authenticated rate limit. The first poll of a new watch only records what already exists, so adding a watch never floods you. Polling pauses on rate limits and resumes on its own, follows a repository that was renamed, and slows down on a stream that keeps failing.
+Watch any GitHub repository you can read, including ones where you cannot install a webhook, and hear about new releases, tags, commits, and notification updates within a minute. Repositories come from the configuration or from the agent itself through `watch_create`. Each poll is a conditional request, so an unchanged repository costs nothing against an authenticated rate limit. The first poll of a new watch only records what already exists, so adding a watch never floods you. Polling pauses on rate limits and resumes on its own, follows renamed repositories, and slows down on a stream that keeps failing.
 
 ## Table of Contents
 

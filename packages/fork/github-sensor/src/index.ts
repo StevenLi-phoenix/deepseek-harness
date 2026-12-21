@@ -390,7 +390,7 @@ export class GithubSensor extends Service {
     await watches.put(ref, record)
     if (previous !== undefined) await this.forgetStreams(domain, toRepoWatch(previous))
     // A stream that was failing under another watch is polled right away for the new one.
-    for (const kind of record.watch) this.failures.delete(streamId(record, kind))
+    for (const kind of record.watch) this.failures.delete(streamId(toRepoWatch(record), kind))
     this.ctx.logger.info(`github-sensor: watching ${record.repo} [${record.watch.join(', ')}]${record.branch === undefined ? '' : ` on ${record.branch}`} as ${ref}`)
     this.requestTick()
     return this.repoView(toRepoWatch(record), 'agent', record)
