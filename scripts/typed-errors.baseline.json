@@ -4982,9 +4982,6 @@
   "packages/fork/speaking-style-settings/src/client/style.ts": {
     "50f2b6e896e7f2a3d66993cd0aa3120f60bd6cc569787753c45d9776b7df3b01": 1
   },
-  "packages/fork/speaking-style/src/bili.ts": {
-    "2bcdd162cb44bfb5002e26fc3c1030571939f29bea65963b5c63545c05f7710e": 1
-  },
   "packages/fork/speaking-style/src/hotwatch.ts": {
     "62ffc738309842e54ac1e6cd3d57e564248461cfeb11d8cc0fd5c05b72726878": 1
   },

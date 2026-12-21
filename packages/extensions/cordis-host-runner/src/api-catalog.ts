@@ -13600,7 +13600,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RunReport',
-    declaration: 'export interface RunReport {\n    readonly at: number;\n    readonly ms: number;\n    readonly trigger: \'schedule\' | \'manual\';\n    readonly qq: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\';\n        readonly groups: number;\n        readonly messages: number;\n    };\n    readonly bili: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\' | \'no-token\';\n        readonly comments: number;\n        readonly threads: number;\n        readonly error?: string;\n    };\n    readonly seen: number;\n    readonly accepted: number;\n    readonly added: number;\n    readonly retired: number;\n    readonly filtered: Readonly<Record<string, number>>;\n    readonly bySource: Readonly<Record<string, number>>;\n}',
+    declaration: 'export interface RunReport {\n    readonly at: number;\n    readonly ms: number;\n    readonly trigger: \'schedule\' | \'manual\';\n    readonly qq: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\';\n        readonly groups: number;\n        readonly messages: number;\n    };\n    readonly bili: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\' | \'no-token\';\n        readonly comments: number;\n        readonly threads: number;\n        readonly skipped?: number;\n        readonly error?: string;\n    };\n    readonly seen: number;\n    readonly accepted: number;\n    readonly added: number;\n    readonly retired: number;\n    readonly filtered: Readonly<Record<string, number>>;\n    readonly bySource: Readonly<Record<string, number>>;\n}',
   },
   {
     name: 'SampleRequest',

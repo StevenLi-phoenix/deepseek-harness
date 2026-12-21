@@ -67,7 +67,7 @@ kind: "package-reference"
 | `presets`、`answerPresets`、`timeZone`、`ticsFile` | `unattended`、`up`、`bili`、`qqbot`；`unattended`；`America/New_York`；integrity-watch 的 `tics.json` | 谁拿到内容块；统计谁的回答长度；每日轮换的时区；页面用的套话计数 |
 | `everyHours`、`maxChars`、`maxActive`、`maxOwner`、`maxPending`、`perRun`、`perGroup`、`maxAgeDays`、`identityMarkers`、`blocklist`、`qq.*`、`bili.*` | 见[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-speaking-style) | 语气收集：间隔、上限、过滤、QQ 时间窗、bili-svc 读取（`BILI_SVC_TOKEN_UP`、owner 账号 `maodeng`） |
 
-**语气样本**每天不经模型收集一次：一条 QQ 消息和引用它的回复（或来回对话中不带引用的回答），以及一条 B站评论和对它的回复；owner 手写的猫灯回复只有在 bili-svc 标明不是 Reply Gate 发的（`gate: false`）时才算。含链接、`@`、连续数字、个人信息、媒体、命令、对 AI 的指令、谈论 AI、身份标记、脏话或人设禁用套话的行都会被筛掉。
+**语气样本**每天不经模型收集一次：一条 QQ 消息和引用它的回复（或来回对话中不带引用的回答），以及一条 B站评论和对它的回复；owner 手写的猫灯回复只有在 bili-svc 标明不是 Reply Gate 发的（`gate: false`）时才算。评论已被删除或评论区已关闭的 B站楼会跳过并记日志，其余照常收集；登录失效、风控、限流或 bili-svc 自身故障会停止这一轮的 B站收集并上报。含链接、`@`、连续数字、个人信息、媒体、命令、对 AI 的指令、谈论 AI、身份标记、脏话或人设禁用套话的行都会被筛掉。
 
 **笔记。** `style_note({kind, term, meaning?, example, related?})` 只能由 `notes.sources` 里的 preset 调用；平台（`qq`、`bili` 或 `web`，没有别的）由 preset 决定，`example` 必须逐字出现在调用它的 Session 刚读过的内容里：摘要 Session 被展示的 QQ 消息（`ctx.qq.recentTextOf(sessionId)`），以及它自己 Session 日志里公开文本工具的结果（QQ 和 B站的读取；`web` 只认 `web_search` 和 `web_fetch`）。日志由 host 写入，模型伪造不了；owner 的消息、记忆、shell 和文件的结果从不算数。每个字段都过笔记过滤：个人信息（带称呼或别名的人名、QQ 号、UID、手机号、邮箱、地址、学校和单位、与人绑定的地点如「我在成都」、`@`）、链接、连续数字、脏话和涉未成年人的色情内容。重复写已有的词就是刷新。`related` 列出同一个梗圈里的其他说法，最多四个。性格描述的是群里的说话方式，从不描述某个成员，所以 `web` preset 只能记梗；不存任何关于成员的东西。
 

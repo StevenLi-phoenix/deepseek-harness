@@ -147,7 +147,7 @@ Prefix-stable while tool definitions and visibility are unchanged; results are a
 
 - **No speech** — the tools never comment, reply, post, send danmaku, upload, or message anyone on Bilibili; replies to viewers are the `up` preset's, behind bili-svc's Reply Gate, and the only answer this Session sends is its reply to the owner's own messages, which the account's DM channel carries.
 - **One fixed recipient off Bilibili** — `bili_tell_main_agent` reaches only the owner's main agent, through the WeChat channel, and no answer comes back to the Session.
-- **Actions can wait** — bili-svc spaces actions by a random 60–180 s gap, so an action call may take minutes (330 s at most) and one turn holds few actions.
+- **Actions can wait** — bili-svc spaces actions by a random 60–180 s gap, so an action call may take minutes (ten at most) and one turn holds few actions.
 
 <a id="dev-note"></a>
 ### Dev Note

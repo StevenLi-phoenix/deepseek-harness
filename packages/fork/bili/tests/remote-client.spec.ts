@@ -1,5 +1,7 @@
 /** The client of bili-svc: what it sends, how it reads bili-svc's outcomes, its deadlines, and its refusals. */
 import { readdirSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -104,10 +106,11 @@ describe('RemoteBiliClient', () => {
     await expect(client().call('nav')).rejects.toThrow('bili-svc answer is not JSON')
   })
 
-  it('gives a read 30 s and an action 330 s, since bili-svc may wait minutes for its sender slot', async () => {
+  it('gives a read 30 s and an action ten minutes, longer than bili-svc can wait for its sender slot and spacing', async () => {
     vi.useFakeTimers()
     expect(READ_TIMEOUT_MS).toBe(30_000)
-    expect(ACTION_TIMEOUT_MS).toBe(330_000)
+    // bili-svc: 330 s for the slot, 180 s of spacing, then the request to Bilibili.
+    expect(ACTION_TIMEOUT_MS).toBe(600_000)
     svc.answer('nav', 'hang')
     const read = client().call('nav').then(() => 'answered', (error: unknown) => error)
     await vi.advanceTimersByTimeAsync(29_000)
@@ -117,12 +120,51 @@ describe('RemoteBiliClient', () => {
 
     svc.answer('coin', 'hang')
     const action = client().call('coin', { form: { aid: '101', multiply: 1 } }).then(() => 'answered', (error: unknown) => error)
-    await vi.advanceTimersByTimeAsync(300_000)
+    await vi.advanceTimersByTimeAsync(599_000)
     expect(await Promise.race([action, Promise.resolve('pending')])).toBe('pending')
-    await vi.advanceTimersByTimeAsync(31_000)
+    await vi.advanceTimersByTimeAsync(1_500)
     const error = await action
     expect(error).toBeInstanceOf(BiliTransportError)
-    expect(String(error)).toContain('within 330000 ms')
+    expect(String(error)).toContain('within 600000 ms')
+  })
+
+  it('sends an action and an owner reply past Node\'s fetch, which gives up after 300 s, and reads through it', async () => {
+    vi.unstubAllGlobals()
+    const viaFetch: [string, boolean][] = []
+    const server = createServer((request, response) => {
+      let raw = ''
+      request.on('data', (chunk: Buffer) => { raw += chunk.toString() })
+      request.on('end', () => {
+        const body = JSON.parse(raw) as { endpoint?: string }
+        viaFetch.push([body.endpoint ?? String(request.url), 'sec-fetch-mode' in request.headers])
+        response.end(JSON.stringify(body.endpoint === undefined ? { status: 'sent', id: 'r1' } : { ok: true, code: 0, data: {}, outcome: 'sent', id: 'a1' }))
+      })
+    })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    try {
+      const real = new RemoteBiliClient({
+        baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, account: 'maomao', token: () => Promise.resolve('t'), debug: () => {}, info: () => {},
+      })
+      expect((await real.call('watchReport', { form: { aid: '101' } })).body).toMatchObject({ outcome: 'sent', id: 'a1' })
+      expect(await real.replyDm(1, 'hi')).toEqual({ status: 'sent', id: 'r1' })
+      await real.call('nav')
+      expect(viaFetch).toEqual([['watchReport', false], ['/v1/reply/dm', false], ['nav', true]])
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
+
+  it('names the system error of a failed request, or undici\'s cause, and sends the request once', async () => {
+    for (const [failure, name] of [
+      [Object.assign(new Error('read'), { code: 'ECONNRESET' }), 'ECONNRESET'],
+      [new TypeError('fetch failed', { cause: Object.assign(new Error('Headers Timeout Error'), { code: 'UND_ERR_HEADERS_TIMEOUT' }) }), 'UND_ERR_HEADERS_TIMEOUT'],
+    ] as const) {
+      svc.answer('coin', failure)
+      const before = svc.requests.length
+      await expect(client().call('coin', { form: { aid: '101', multiply: 1 } })).rejects.toThrow(`coin: bili-svc is unreachable (${name})`)
+      expect(svc.requests.length - before).toBeLessThanOrEqual(1)
+    }
   })
 
   it('sends nothing without the token, and nothing for a name outside the door\'s list', async () => {
