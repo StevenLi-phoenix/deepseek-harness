@@ -64,7 +64,7 @@ After a successful create or delete, the tool sends `🆕 watch created: <id>` o
 ### The notification flow
 
 - `flow_read()` — Every route from an event to the owner: what it takes, what its Session is told, where its answer goes, how it has been doing; event kinds no route took in the last day; and the latest changes.
-- `flow_edit(op, id, note, ...)` — Change a route, including one the deployment wrote. `set` changes the fields given or creates the route; `remove`, `reset`, `pause`, and `resume` do what they say. `result` is `notify`, `urgent`, `main`, `quiet`, or `event`, and an `event` route's answer is taken by a route naming `flow.<id>.result`. A change works at once and outlives deploys, and a change from a Session the notifier does not relay also sends the owner a message.
+- `flow_edit(op, id, note, ...)` — Change a route, including one the deployment wrote. `set` changes the fields given or creates the route; `remove`, `reset`, `pause`, and `resume` do what they say; `remove` also stops the repository poll `watch_create` started under the same id. `result` is `notify`, `urgent`, `main`, `quiet`, or `event`, and an `event` route's answer is taken by a route naming `flow.<id>.result`. A change works at once and outlives deploys, and a change from a Session the notifier does not relay also sends the owner a message.
 
 -----
 
@@ -135,7 +135,7 @@ Prefix-stable while tool definitions and visibility are unchanged. A configurati
 
 #### What the model sees
 
-One lossless JSON text block per call. `flow_read` returns `routes`, `unrouted_kinds` (kind, source, count over the last day), and `history` (time, op, route, Session, note). A route carries `id`, `origin`, `action`, `sources`, `kinds`, `subjects`, `coalesce_seconds`, `max_per_hour`, `downstream`, `pending`, `batches_last_hour`, and when set `paused`, `removed`, `changed_at`, `result`, `result_kind`, `instructions`, `agent_preset`, `workspace_path`, `model`, `session_per`, and `last_batch`. `flow_edit` returns `route` (`null` after a removal) and `warnings`, or a refusal with `code` (`invalid_arguments`, `invalid_route`, `not_found`, `not_config`, `cycle`, `internal_error`) and `message`.
+One lossless JSON text block per call. `flow_read` returns `routes`, `unrouted_kinds` (kind, source, count over the last day), and `history` (time, op, route, Session, note). A route carries `id`, `origin`, `action`, `sources`, `kinds`, `subjects`, `coalesce_seconds`, `max_per_hour`, `downstream`, `pending`, `batches_last_hour`, and when set `paused`, `removed`, `changed_at`, `result`, `result_kind`, `instructions`, `agent_preset`, `workspace_path`, `model`, `session_per`, and `last_batch`. `flow_edit` returns `route` (`null` after a removal) and `warnings` (for example that the route's repository watch was stopped with it), or a refusal with `code` (`invalid_arguments`, `invalid_route`, `not_found`, `not_config`, `cycle`, `internal_error`) and `message`.
 
 #### Token effect
 

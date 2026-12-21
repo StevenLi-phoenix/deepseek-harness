@@ -1,0 +1,3 @@
+### Fixed
+- `github-sensor` follows a renamed repository (2026-12-21): polls refused redirects, so a watch of a repository GitHub answers with a 301 failed every minute with `fetch failed`; the sensor now follows it, logs the new name once, and polls that name, with stream ids and event subjects unchanged. From the third failure in a row a stream waits twice as long each time, up to an hour, with one log line per attempt.
+- `flow_edit` `remove` also stops the repository poll `watch_create` started under the same id (2026-12-21): removing only the route left the sensor polling a repository whose events nobody took.

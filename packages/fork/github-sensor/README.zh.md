@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-关注任何你能读取的 GitHub 仓库，包括无法安装 webhook 的仓库，一分钟内得知新 release、tag、提交和通知更新。仓库来自配置，或由 agent 自己通过 `watch_create` 添加。每次轮询都是条件请求，未变化的仓库不消耗已认证的限额。新 watch 的第一次轮询只记录已有内容，所以添加 watch 不会刷屏。遇到限流时暂停轮询，之后自动恢复。
+关注任何你能读取的 GitHub 仓库，包括无法安装 webhook 的仓库，一分钟内得知新 release、tag、提交和通知更新。仓库来自配置，或由 agent 自己通过 `watch_create` 添加。每次轮询都是条件请求，未变化的仓库不消耗已认证的限额。新 watch 的第一次轮询只记录已有内容，所以添加 watch 不会刷屏。遇到限流时暂停轮询，之后自动恢复；仓库改名后继续跟踪，持续失败的流会放慢轮询。
 
 ## 目录
 
@@ -103,18 +103,18 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-每个 tick 轮询配置仓库与 agent 创建的仓库的并集，多个 watch 指向同一个流时只轮询一次，且不会与上一个 tick 重叠；tick 进行中创建的 watch 会在它之后紧接着再跑一个 tick。每个流在 `github_sensor` storage domain 里保存一个游标，键为 `repo:<owner/name>:<kind>`，设置了分支时为 `repo:<owner/name>:commits@<branch>`，两个分支不会共用游标：`ETag` 与 `Last-Modified` 校验值、最新的已见 id、基线标记，以及 `X-Poll-Interval` 给出的下次允许轮询时间。304 不改变任何东西。200 按从旧到新发布未见过的条目，之后才推进游标；如果发布失败，就丢弃校验值，让下次轮询重新拉取，已经到达的部分由总线去重。请求进行中被取消关注的流，其响应会被丢弃。草稿会被忽略而不是标为已见，所以之后正式发布仍算新条目。带 `retry-after` 或已耗尽 `x-ratelimit-reset` 的 403 或 429 会让所有流暂停到那个时间。agent 的 watch 存在同一个 domain 的 `watches` 表里。
+每个 tick 轮询配置仓库与 agent 创建的仓库的并集，多个 watch 指向同一个流时只轮询一次，且不会与上一个 tick 重叠；tick 进行中创建的 watch 会在它之后紧接着再跑一个 tick。每个流在 `github_sensor` storage domain 里保存一个游标，键为 `repo:<owner/name>:<kind>`，设置了分支时为 `repo:<owner/name>:commits@<branch>`，两个分支不会共用游标：`ETag` 与 `Last-Modified` 校验值、最新的已见 id、基线标记，以及 `X-Poll-Interval` 给出的下次允许轮询时间。304 不改变任何东西。200 按从旧到新发布未见过的条目，之后才推进游标；如果发布失败，就丢弃校验值，让下次轮询重新拉取，已经到达的部分由总线去重。请求进行中被取消关注的流，其响应会被丢弃。草稿会被忽略而不是标为已见，所以之后正式发布仍算新条目。带 `retry-after` 或已耗尽 `x-ratelimit-reset` 的 403 或 429 会让所有流暂停到那个时间。请求会跟随重定向：GitHub 对改名或转移的仓库回 301 时，传感器读取一次它的当前名字、记入日志，并在进程重启前一直用这个名字轮询；流 id 和事件仍用 watch 里的名字，所以现有订阅照样匹配。失败的流（没有响应、错误状态码或格式不对的响应体）先按正常周期重试两次；从连续第三次失败起，等待时间逐次翻倍，最长一小时，每次尝试只记一行日志，写明连续失败次数和下次尝试时间；第一次得到可用应答后恢复正常周期。agent 的 watch 存在同一个 domain 的 `watches` 表里。
 
 | 文件 | 作用 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 服务、配置、运行时 watch、probe、tick、条件请求、限流退避 |
+| [`src/index.ts`](src/index.ts) | 服务、配置、运行时 watch、probe、tick、条件请求、改名跟随、限流与失败退避 |
 | [`src/streams.ts`](src/streams.ts) | 仓库流及其游标键；`tool-watch` 导入的 `./streams` 子路径 |
 | [`src/github.ts`](src/github.ts) | 响应解析与事件映射 |
 | [`src/webhook.ts`](src/webhook.ts) | webhook 投递映射与 owner 提取 |
 | [`src/owners.ts`](src/owners.ts) | owner 闸门：放行账号集合、重新读取与丢弃日志 |
 | [`src/storage.ts`](src/storage.ts) | 游标表与 watch 表 |
 
-这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。`tests/fake-github.ts` 是带 ETag、Last-Modified、X-Poll-Interval 与限流行为的 REST 替身；`@deepseek-ai/dsh-tool-watch` 的测试复用了它。
+这是 fork 本地的包；见 [`../UPSTREAM.md`](../UPSTREAM.md)。`tests/fake-github.ts` 是带 ETag、Last-Modified、X-Poll-Interval 、重定向与限流行为的 REST 替身；`@deepseek-ai/dsh-tool-watch` 的测试复用了它。
 
 </details>
 
@@ -153,6 +153,7 @@ release 说明与提交信息占大头：每个事件最多 `maxTextChars` 个�
 - **追赶有上限**——两次轮询之间某个流的新条目超过 `perPage` 时，会漏掉一部分。
 - **轮询状态只在内存里**——重启后 `lastPoll` 为空，直到每个流再被轮询一次。
 - **不标记已读**——通知线程在 GitHub 上保持未读；每次线程更新都是一个新事件。
+- **改名后的仓库在轮询事件里仍用 watch 里的名字**——webhook 投递用的是新名字，所以同时匹配两个名字的订阅会收到两次同一变化，直到 watch 改用新仓库名。
 - **通知需要 classic token**——GitHub 的通知 API 不接受 fine-grained token。
 - **webhook 只报默认分支的提交**——推到其他分支不算事件，即使某个 watch 在用轮询跟踪那个分支的提交。
 

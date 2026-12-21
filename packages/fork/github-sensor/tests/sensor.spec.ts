@@ -324,3 +324,133 @@ describe('GithubSensor failure handling', () => {
     expect(gh.requestsTo('/repos/octo/repo/commits?per_page=20')).toHaveLength(1)
   })
 })
+
+/** Collect one logger level's messages from now on. */
+function logged(ctx: Context, level: 'info' | 'warn'): string[] {
+  const messages: string[] = []
+  vi.spyOn(ctx.logger, level).mockImplementation((message: unknown) => { messages.push(String(message)) })
+  return messages
+}
+
+describe('GithubSensor renamed repositories', () => {
+  const OLD_REL = '/repos/octo/old/releases?per_page=20'
+  const BY_ID = '/repositories/7/releases?per_page=20'
+  const repository = (fullName: string) => ({ full_name: fullName, private: false, default_branch: 'main' })
+
+  /** GitHub after `octo/old` became `octo/repo`: every path of the old name redirects to the numeric one. */
+  function renamedGitHub(): FakeGitHub {
+    const gh = new FakeGitHub()
+    gh.move(OLD_REL, BY_ID)
+    gh.move('/repos/octo/old', '/repositories/7')
+    gh.set('/repositories/7', repository('octo/repo'))
+    gh.set(BY_ID, [release(1)])
+    gh.set(REL, [release(1)])
+    return gh
+  }
+
+  it('follows the redirect, then polls the current name and keeps the watched subject', async () => {
+    const gh = renamedGitHub()
+    const { ctx, published } = await harness(gh, { config: { repos: [{ repo: 'octo/old', watch: ['releases'] }] } })
+    expect(ctx.githubSensor.pollStatus('repo:octo/old:releases')).toMatchObject({ ok: true })
+    expect(ctx.githubSensor.cursor('repo:octo/old:releases')).toMatchObject({ initialized: true, seen: ['1'] })
+
+    const warnings = logged(ctx, 'warn')
+    gh.set(REL, [release(2), release(1)])
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(gh.requestsTo(OLD_REL)).toHaveLength(1)
+    expect(gh.requestsTo('/repos/octo/old')).toHaveLength(1)
+    expect(gh.requestsTo(REL).map(request => request.status)).toEqual([200, 304])
+    expect(published.map(event => [event.key, event.subject])).toEqual([['octo/old:release:2', 'octo/old']])
+    expect(warnings).toEqual([])
+  })
+
+  it('names the rename once in the log and follows the next one', async () => {
+    const gh = new FakeGitHub()
+    gh.set(REL, [release(1)])
+    const { ctx } = await harness(gh)
+    const warnings = logged(ctx, 'warn')
+    const first = '/repos/octo/first/releases?per_page=20'
+    gh.move(REL, first)
+    gh.set(first, [release(1)])
+    gh.set('/repos/octo/repo', repository('octo/first'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(warnings).toEqual(['github-sensor: octo/repo is now octo/first on GitHub; polling it there. Events of this watch keep the subject octo/repo; name the new repository in the watch to change it'])
+
+    const second = '/repos/octo/second/releases?per_page=20'
+    gh.move(first, second)
+    gh.set(second, [release(1)])
+    gh.set('/repos/octo/repo', repository('octo/second'))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toContain('octo/first is now octo/second')
+    expect(gh.requestsTo(second).length).toBeGreaterThan(1)
+  })
+
+  it('keeps following the redirect while the current name cannot be read', async () => {
+    const gh = renamedGitHub()
+    gh.set('/repositories/7', { message: 'down' }, { status: 502 })
+    const { ctx } = await harness(gh, { config: { repos: [{ repo: 'octo/old', watch: ['releases'] }] } })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(gh.requestsTo(OLD_REL)).toHaveLength(2)
+    expect(ctx.githubSensor.pollStatus('repo:octo/old:releases')).toMatchObject({ ok: true })
+  })
+
+  it('does not look for a repository name when notifications are redirected', async () => {
+    const gh = new FakeGitHub()
+    gh.move(NOTIFICATIONS, '/moved')
+    gh.set('/moved', [thread('1', '2026-10-21T00:00:00Z')])
+    const { ctx } = await harness(gh, {
+      config: { notifications: true, repos: [] },
+      tokens: { GITHUB_SENSOR_NOTIFICATIONS_TOKEN: 'notif-token' },
+    })
+    expect(ctx.githubSensor.pollStatus('notifications')).toMatchObject({ ok: true })
+    expect(gh.requests.map(request => request.path)).toEqual([NOTIFICATIONS, '/moved'])
+  })
+})
+
+describe('GithubSensor failing streams', () => {
+  const GONE = '/repos/gone/repo/releases?per_page=20'
+  const gone = { config: { repos: [{ repo: 'gone/repo', watch: ['releases' as const] }] } }
+
+  it('doubles the wait from the third failure in a row up to an hour and logs one line per attempt', async () => {
+    const gh = new FakeGitHub()
+    const { ctx } = await harness(gh, gone)
+    const warnings = logged(ctx, 'warn')
+    // After the poll at start: minutes 1 and 2, then 2, 4, 8, 16, 32 and 60 minutes later.
+    const pollsByMinute: [minute: number, polls: number][] = [
+      [1, 2], [2, 3], [3, 3], [4, 4], [7, 4], [8, 5], [16, 6], [32, 7], [64, 8], [123, 8], [124, 9], [184, 10],
+    ]
+    for (const [minute, polls] of pollsByMinute) {
+      await vi.advanceTimersByTimeAsync(Date.UTC(2026, 9, 21, 0, minute) - Date.now())
+      expect([minute, gh.requestsTo(GONE).length]).toEqual([minute, polls])
+    }
+    expect(warnings).toHaveLength(9)
+    expect(warnings[0]).toBe('github-sensor: repo:gone/repo:releases: HTTP 404')
+    expect(warnings[1]).toBe('github-sensor: repo:gone/repo:releases: HTTP 404 (3 failures in a row; next try in 120 s)')
+    expect(warnings.at(-1)).toContain('next try in 3600 s')
+    expect(ctx.githubSensor.pollStatus('repo:gone/repo:releases')).toMatchObject({ ok: false, detail: 'HTTP 404' })
+  })
+
+  it('returns to the normal period once a poll works', async () => {
+    const gh = new FakeGitHub()
+    const { ctx } = await harness(gh, gone)
+    await vi.advanceTimersByTimeAsync(120_000)
+    const notes = logged(ctx, 'info')
+    gh.set(GONE, [release(1)])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(notes).toContain('github-sensor: repo:gone/repo:releases: polling works again after 3 failure(s)')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(gh.requestsTo(GONE).map(request => request.status)).toEqual([404, 404, 404, 200, 304])
+  })
+
+  it('polls at once when a watch names a stream that was failing', async () => {
+    const gh = new FakeGitHub()
+    const { ctx } = await harness(gh, gone)
+    await vi.advanceTimersByTimeAsync(120_000)
+    gh.set(GONE, [release(1)])
+    await ctx.githubSensor.watch('mine', { repo: 'gone/repo', watch: ['releases'] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(gh.requestsTo(GONE).at(-1)?.status).toBe(200)
+  })
+})
