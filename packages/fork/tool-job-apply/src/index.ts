@@ -237,8 +237,9 @@ const INBOX = new Set([
   'headless_browser_close',
 ])
 // The lead verifies the owner envelopes the operator relays (owner-signature, listed in the job-lead preset), and reports
-// to the main agent only through job_report.
-const LEAD = new Set([...COMMON, ...DELEGATION, 'job_report', 'owner_signature_verify'])
+// to the main agent only through job_report. It waits for its workers with wait_agent, which the job-lead preset
+// installs (`wait: true`) and its persona tells it to call; without it here every wait was refused (2026-12-02..21).
+const LEAD = new Set([...COMMON, ...DELEGATION, 'job_report', 'owner_signature_verify', 'wait_agent'])
 
 function makeRunner(root: string, commandPath: string): CommandRunner {
   return async (file, args, signal) => {
