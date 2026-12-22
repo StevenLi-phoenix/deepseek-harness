@@ -14,7 +14,7 @@ import { signatureDigests } from '../src/envelope.ts'
 import * as OwnerSignature from '../src/index.ts'
 import { OWNER_SIGNATURE_RULES } from '../src/rules.ts'
 import { parsePublicKey } from '../src/sshsig.ts'
-import { LEGACY_NAMESPACE, NAMESPACE, OTHER_KEY, OWNER_KEY, fixture } from './support.ts'
+import { LEGACY_NAMESPACE, NAMESPACE, OTHER_KEY, OWNER_KEY, fixture, testSigner } from './support.ts'
 
 const contexts: Context[] = []
 afterEach(async () => {
@@ -218,13 +218,37 @@ describe('start-up validation', () => {
     expect(parsePublicKey(OwnerSignature.Config({}).allowedSigners[0]!).blob).toHaveLength(68)
   })
 
-  it('ships the nine withdrawn signatures as the default revocation list', () => {
+  it('ships the withdrawn signatures as the default revocation list, the first nine among them', async () => {
     const { revokedSignatures } = OwnerSignature.Config({})
-    expect(revokedSignatures).toHaveLength(9)
-    expect(new Set(revokedSignatures).size).toBe(9)
+    expect(revokedSignatures).toHaveLength(239)
+    expect(new Set(revokedSignatures).size).toBe(239)
     for (const digest of revokedSignatures) expect(digest).toMatch(/^[0-9a-f]{64}$/u)
-    expect(revokedSignatures[0]).toBe('2ca6a03d12120674a159973eb6d81d4e4d93e1606eae1ebfa93f77dddb6d88c3')
-    expect(revokedSignatures[8]).toBe('7c71fe2e9b184912a05976a6aa6398e7da4fd0a87e1d9e49ef51b7b72d244190')
+    expect(revokedSignatures).toEqual(expect.arrayContaining([
+      '2ca6a03d12120674a159973eb6d81d4e4d93e1606eae1ebfa93f77dddb6d88c3',
+      'c760c760ac361c3358425c37beef9da6397172699efac971e3f35093106851e0',
+      'dcb5a2b177425ee70b1edaf90430f611d3a4c2987de41e5c34cea208882fc32a',
+      '1cd44a0896561b265b39ae6a4e3655da9d7825d552c358309b1130f58ce1c515',
+      'b752469117e8032cf034ec657c1764781d6b2e4aa7774da8f4efb6e233cd4fe3',
+      '1bb2c379dfb05348cbd6cb2a3f4263e462ef905463768204da9a1c63cb476ce1',
+      '499cc3ec620ff99c914cae857a5068d42d7cb5c1d64ad72573394ca832c8c0bf',
+      'f02b7126b7e1ed86f2949207329d93fa6c2287331f17072d78fa96c44e3c3e74',
+      '7c71fe2e9b184912a05976a6aa6398e7da4fd0a87e1d9e49ef51b7b72d244190',
+    ]))
+    expect((await bench()).logs).toContain('info owner-signature: 1 allowed signer(s), 239 revoked signature(s), namespaces owner-message, dsh-owner@lishuyu.app')
+  })
+
+  it('refuses a listed signature and accepts another by the same key, signed here with a key made for this test', async () => {
+    const key = testSigner()
+    const withdrawn = key.sign('signed by mistake')
+    const genuine = key.sign('deploy tomorrow')
+    const digest = signatureDigests(withdrawn.slice(withdrawn.indexOf('-----BEGIN SSH SIGNATURE-----')))[0]!
+    const b = await bench({ allowedSigners: [key.publicKey], revokedSignatures: [...OwnerSignature.Config({}).revokedSignatures, digest] })
+    const result = await b.verify(`${withdrawn}\n${genuine}`) as { value: { results: Record<string, unknown>[] } }
+    expect(result.value.results).toMatchObject([{ class: 'revoked' }, { class: 'owner', bodyPreview: 'deploy tomorrow' }])
+    expect(JSON.stringify(result.value.results[0])).not.toContain('signed by mistake')
+    // Without the entry the same envelope is the owner's: only the list refuses it.
+    const open = await bench({ allowedSigners: [key.publicKey] })
+    expect(await open.verify(withdrawn)).toMatchObject({ value: { results: [{ class: 'owner' }] } })
   })
 
   it('fails the load on an empty signer list, a line that is not an ed25519 key, or an empty or unusable namespace list', async () => {
