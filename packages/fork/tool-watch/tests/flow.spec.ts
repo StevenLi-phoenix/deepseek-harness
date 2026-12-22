@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeGitHub } from '../../github-sensor/tests/fake-github.ts'
-import { NOTIFICATIONS, OCTO_RELEASES, disposeAll, harness } from './harness.ts'
+import { ACME, NOTIFICATIONS, OCTO_RELEASES, disposeAll, harness, repository } from './harness.ts'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -79,6 +79,30 @@ describe('flow_edit', () => {
     expect(notes.at(-1)).toMatchObject({ title: '通知流程改动：pause config-releases' })
     expect(notes.at(-1)?.body).toContain('too noisy')
     expect(ctx.eventBus.flowRoutes().find(route => route.id === 'config-releases')?.paused).toBe(true)
+  })
+})
+
+describe('flow_edit and repository watches', () => {
+  it('stops the repository poll of a route watch_create made when the route is removed', async () => {
+    const { call, gh, sensor } = await mount()
+    gh.set(ACME.repo, repository('acme/tool'))
+    gh.set(ACME.releases, [])
+    await call('watch_create', { id: 'acme', github_repo: 'acme/tool' })
+    await call('flow_edit', { op: 'pause', id: 'acme', note: 'quiet' })
+    expect(sensor.watchedRepos().map(repo => repo.ref)).toContain('acme')
+
+    const removed = await call('flow_edit', { op: 'remove', id: 'acme', note: 'done' }) as { value: { route: null; warnings: string[] } }
+    expect(removed.value).toEqual({ route: null, warnings: ['The repository watch "acme" is stopped too; watch_create starts one again.'] })
+    expect(sensor.watchedRepos().map(repo => repo.ref)).not.toContain('acme')
+    const polls = gh.requestsTo(ACME.releases).length
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(gh.requestsTo(ACME.releases)).toHaveLength(polls)
+  })
+
+  it('removes a route without a repository watch and says nothing more', async () => {
+    const { call } = await mount()
+    await call('flow_edit', { op: 'set', id: 'plain', note: 'n', sources: ['host'] })
+    expect(await call('flow_edit', { op: 'remove', id: 'plain', note: 'done' })).toMatchObject({ value: { route: null, warnings: [] } })
   })
 })
 

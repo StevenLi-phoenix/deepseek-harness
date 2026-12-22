@@ -150,7 +150,7 @@ describe('createBiliReader', () => {
     const reader = createBiliReader({ baseUrl: 'http://127.0.0.1:8097', token: 'tok', timeoutMs: 1000, fetch })
     expect(await reader.accounts()).toEqual([{ id: 'maodeng', mid: 401 }, { id: 'maomao', mid: 402 }])
     expect(await reader.comments(100)).toEqual([{ rpid: 10, mid: 7, ctime: 1, root: 0, parent: 0, text: '好看' }])
-    expect((await reader.thread(10)).replies).toEqual([{ rpid: 11, mid: 401, ctime: 2, root: 0, parent: 10, text: '谢谢', gate: false }])
+    expect(await reader.thread(10)).toMatchObject({ replies: [{ rpid: 11, mid: 401, ctime: 2, root: 0, parent: 10, text: '谢谢', gate: false }] })
     expect(calls.map(call => call.auth)).toEqual(['Bearer tok', 'Bearer tok', 'Bearer tok'])
     expect(calls[1]!.url).toBe('http://127.0.0.1:8097/v1/comments?unreplied=0&limit=100')
   })
@@ -220,6 +220,57 @@ describe('StyleCollector', () => {
     expect(report.added).toBe(1)
     expect(logger.warn).not.toHaveBeenCalled()
     expect(second.logger.warn).toHaveBeenCalledWith(expect.stringMatching(/Bilibili collection failed/u))
+  })
+
+  /** bili-svc over HTTP with three due threads; `failure` answers the middle one (comment 30). */
+  function biliSvc(failure: { status: number; body: unknown }) {
+    const C = T0 / 1000
+    const asked: string[] = []
+    const comment = (rpid: number, mid: number, ctime: number, parent: number, text: string) =>
+      ({ rpid, mid, ctime, root: parent, parent, gate: false, untrusted: { text } })
+    const fetch: typeof globalThis.fetch = async (url) => {
+      const path = new URL(url as string).pathname
+      if (path === '/v1/status') return Response.json({ accounts: [{ id: 'maodeng', mid: 401 }] })
+      if (path === '/v1/comments') return Response.json({ comments: [comment(20, 7, C + 2, 0, '一'), comment(30, 7, C + 1, 0, '二'), comment(40, 7, C, 0, '三')] })
+      asked.push(path)
+      const rpid = Number(path.split('/')[3])
+      if (rpid === 30) return Response.json(failure.body, { status: failure.status })
+      return Response.json({ root: comment(rpid, 7, C, 0, '更新了吗'), replies: [comment(rpid + 1, 401, C, rpid, `刚剪完${rpid}`)] })
+    }
+    return { asked, bili: createBiliReader({ baseUrl: 'http://bili', token: 't', timeoutMs: 1000, fetch }) }
+  }
+
+  it('skips a thread whose comment was deleted, collects the others, and does not ask for it again', async () => {
+    const { asked, bili } = biliSvc({ status: 502, body: { error: 'bilibili_error', code: 12_006, message: '没有该评论' } })
+    const { store, logger, collector } = await setup({ bili })
+    const report = await collector.run('schedule')
+    expect(asked).toEqual(['/v1/comments/20/thread', '/v1/comments/30/thread', '/v1/comments/40/thread'])
+    expect(report.bili).toEqual({ status: 'ok', comments: 3, threads: 2, skipped: 1 })
+    expect((await store.live()).map(record => record.reply).toSorted()).toEqual(['刚剪完20', '刚剪完40'])
+    expect(logger.info).toHaveBeenCalledWith('speaking-style: skipped Bilibili thread 30 (comment 30): code 12006 没有该评论')
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('2 threads, 1 skipped'))
+    expect(logger.warn).not.toHaveBeenCalledWith(expect.stringMatching(/Bilibili/u))
+    await collector.run('schedule')
+    expect(asked).toHaveLength(3)
+  })
+
+  it.each([
+    ['a dead sign-in', 502, { error: 'bilibili_error', code: -101, message: '账号未登录' }, 'code -101'],
+    ['risk control', 502, { error: 'bilibili_error', code: -352, message: '风控校验失败' }, 'code -352'],
+    ['a rate limit', 502, { error: 'bilibili_error', code: -799, message: '请求过于频繁' }, 'code -799'],
+    ['a captcha', 502, { error: 'bilibili_error', code: 12_015, message: '需要验证码' }, 'code 12015'],
+    ['Bilibili being down', 502, { error: 'bilibili_error', code: null, message: 'HTTP 503' }, '(bilibili_error)'],
+    ['no session', 503, { error: 'session_unavailable' }, 'HTTP 503'],
+  ])('stops the run and reports it for %s', async (_name, status, body, words) => {
+    const { asked, bili } = biliSvc({ status, body })
+    const { logger, collector } = await setup({ bili })
+    const report = await collector.run('schedule')
+    expect(asked).toEqual(['/v1/comments/20/thread', '/v1/comments/30/thread'])
+    expect(report.bili).toMatchObject({ status: 'unavailable', error: expect.stringContaining(words) as string })
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Bilibili collection failed'))
+    // The thread that failed is asked for again by the next run; the one read before it is not.
+    await collector.run('schedule')
+    expect(asked.slice(2)).toEqual(['/v1/comments/30/thread'])
   })
 
   it('reports QQ as unavailable and goes on with the other sources while the recorder is down', async () => {

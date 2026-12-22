@@ -266,6 +266,11 @@ export function registerFlowTools(ctx: Context, config: Config): void {
       try {
         const { route, warnings } = await ctx.eventBus.editFlow(request, { ...(sessionId === undefined ? {} : { by: sessionId }), note })
         audit(sessionId, edit.id, `通知流程改动：${request.op} ${request.id}`, note)
+        // A route `watch_create` made has a repository poll under the same id. Removing only the route once left that poll
+        // running for weeks with nobody taking its events.
+        if (edit.op === 'remove' && await ctx.get('githubSensor')?.unwatch(edit.id) === true) {
+          warnings.push(`The repository watch "${edit.id}" is stopped too; watch_create starts one again.`)
+        }
         return { route: route === null ? null : routeView(route), warnings }
       } catch (error: unknown) {
         if (error instanceof FlowError) return { code: error.code, message: error.message }

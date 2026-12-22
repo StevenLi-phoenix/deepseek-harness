@@ -52,6 +52,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 | [`src/json-route.ts`](src/json-route.ts) | `readJsonAction`, `readJsonBody`, `jsonFailure`, `NO_STORE` |
 | [`src/model-call.ts`](src/model-call.ts) | `callModelOnce` |
 | [`src/tool-output.ts`](src/tool-output.ts) | `ERROR_SCHEMA`, `renderJson`, `renderWrapped` |
+| [`src/long-fetch.ts`](src/long-fetch.ts) | `longFetch`: one HTTP request over `node:http` whose only deadline is the caller's signal, for a service that answers after more than the 300 s Node's `fetch` waits |
 | [`src/error-text.ts`](src/error-text.ts) | `errorText` |
 | [`src/time-zone.ts`](src/time-zone.ts) | `assertTimeZone` |
 

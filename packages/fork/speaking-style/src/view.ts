@@ -83,7 +83,15 @@ export interface RunReport {
   readonly ms: number
   readonly trigger: 'schedule' | 'manual'
   readonly qq: { readonly status: 'ok' | 'off' | 'unavailable'; readonly groups: number; readonly messages: number }
-  readonly bili: { readonly status: 'ok' | 'off' | 'unavailable' | 'no-token'; readonly comments: number; readonly threads: number; readonly error?: string }
+  readonly bili: {
+    readonly status: 'ok' | 'off' | 'unavailable' | 'no-token'
+    readonly comments: number
+    /** Threads read. */
+    readonly threads: number
+    /** Threads left out because they cannot be read any more, for example after their comment was deleted; absent when none. */
+    readonly skipped?: number
+    readonly error?: string
+  }
   /** Candidate exchanges looked at. */
   readonly seen: number
   /** Exchanges that passed every filter. */

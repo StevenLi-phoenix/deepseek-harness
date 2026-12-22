@@ -46,14 +46,22 @@ export interface BiliComment {
   readonly gate?: boolean
 }
 
+/** One thread as read, or why it alone cannot be read any more, for example because its comment was deleted. */
+export type BiliThread =
+  | { readonly root: BiliComment | null; readonly replies: readonly BiliComment[] }
+  | { readonly gone: string }
+
 /** bili-svc's read API, as far as collection uses it. */
 export interface BiliReader {
   /** Accounts bili-svc knows, with their member ids. */
   accounts(signal?: AbortSignal): Promise<ReadonlyArray<{ readonly id: string; readonly mid: number | null }>>
   /** Newest comments under the owner's videos, not written by any of the owner's accounts. */
   comments(limit: number, signal?: AbortSignal): Promise<readonly BiliComment[]>
-  /** One thread (its first page): the root comment and the replies under it. */
-  thread(rpid: number, signal?: AbortSignal): Promise<{ readonly root: BiliComment | null; readonly replies: readonly BiliComment[] }>
+  /**
+   * One thread (its first page): the root comment and the replies under it, or `gone` when only this thread is
+   * unreadable. Rejects on a failure every request would meet.
+   */
+  thread(rpid: number, signal?: AbortSignal): Promise<BiliThread>
 }
 
 /** Two cleaned lines that form an exchange, before the filters. */
@@ -398,13 +406,21 @@ export class StyleCollector {
             .filter(([root, last]) => (state.threads[String(root)] ?? 0) < last.ctime)
             .toSorted((a, b) => b[1].ctime - a[1].ctime)
             .slice(0, settings.bili.maxThreads)
+          let skipped = 0
           for (const [root, last] of due) {
-            results.push(...biliPairs(await reader.thread(last.rpid, signal), { ownerMid, ownMids }))
+            const thread = await reader.thread(last.rpid, signal)
+            if ('gone' in thread) {
+              skipped += 1
+              logger.info(`speaking-style: skipped Bilibili thread ${String(root)} (comment ${String(last.rpid)}): ${thread.gone}`)
+            } else {
+              results.push(...biliPairs(thread, { ownerMid, ownMids }))
+            }
+            // A skipped thread counts as read too: it is asked for again only when a newer comment arrives in it.
             state.threads[String(root)] = Math.floor(now() / 1000)
           }
           const forgetBefore = Math.floor(now() / 1000) - 90 * 86_400
           for (const [root, at] of Object.entries(state.threads)) if (at < forgetBefore) Reflect.deleteProperty(state.threads, root)
-          bili = { status: 'ok', comments: comments.length, threads: due.length }
+          bili = { status: 'ok', comments: comments.length, threads: due.length - skipped, ...skipped === 0 ? {} : { skipped } }
         }
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error)
@@ -431,7 +447,7 @@ export class StyleCollector {
       seen: results.length, accepted: accepted.length, added: stored.added.length, retired: stored.retired + expired,
       filtered: Object.fromEntries(Object.entries(filtered).filter(([, count]) => count > 0)), bySource,
     }
-    logger.info(`speaking-style: ${trigger} run: ${String(report.seen)} exchanges seen (qq ${qq.status}, ${String(qq.groups)} groups, ${String(qq.messages)} messages; bili ${bili.status}, ${String(bili.threads)} threads), ${String(report.accepted)} passed, ${String(report.added)} added ${JSON.stringify(bySource)}, ${String(report.retired)} retired; filtered ${JSON.stringify(report.filtered)}`)
+    logger.info(`speaking-style: ${trigger} run: ${String(report.seen)} exchanges seen (qq ${qq.status}, ${String(qq.groups)} groups, ${String(qq.messages)} messages; bili ${bili.status}, ${String(bili.threads)} threads, ${String(bili.skipped ?? 0)} skipped), ${String(report.accepted)} passed, ${String(report.added)} added ${JSON.stringify(bySource)}, ${String(report.retired)} retired; filtered ${JSON.stringify(report.filtered)}`)
     state.lastRun = report
     await this.saveState(state)
     return report
