@@ -116,8 +116,9 @@ export interface EscalationWidening {
 /**
  * Read one call's escalation fields against its effective mode, before anything executes. Only a strictly wider
  * mode is an escalation, and it needs a non-empty justification; a repeated or narrower mode needs neither and the
- * call runs under its effective mode ({@link widensSandbox}). Without `sandbox_permissions`, a blank justification is
- * the same strict-schema filler and is ignored, while a non-empty one is rejected as unpaired. Violations throw
+ * call runs under its effective mode ({@link widensSandbox}). Both fields are strict-schema filler without a
+ * widening mode: a justification without `sandbox_permissions` drives nothing and is ignored (a model that filled
+ * only this field looped on the same call), so the call runs under its effective mode. Violations throw
  * {@link SandboxEscalationError} `SANDBOX_ESCALATION_INVALID_ARGUMENT`.
  * @param sandboxPermissions - the raw `sandbox_permissions` argument, if given.
  * @param justification - the raw `justification` argument, if given.
@@ -129,10 +130,7 @@ export function readEscalationArgs(
   justification: string | undefined,
   effectiveMode: SandboxMode | undefined,
 ): EscalationWidening | undefined {
-  if (sandboxPermissions === undefined) {
-    validateEscalationArgs(undefined, justification?.trim() === '' ? undefined : justification)
-    return undefined
-  }
+  if (sandboxPermissions === undefined) return undefined
   if (effectiveMode !== undefined && !widensSandbox(sandboxPermissions, effectiveMode)) return undefined
   validateEscalationArgs(sandboxPermissions, justification)
   return { mode: sandboxPermissions, justification: justification as string }
@@ -142,7 +140,9 @@ export function readEscalationArgs(
  * Validate the escalation argument pairing a tool schema cannot express:
  * `sandbox_permissions` and `justification` travel together — an approval
  * prompt without a reason, or a reason driving nothing, is a malformed ask —
- * and the justification must be a non-empty sentence.
+ * and the justification must be a non-empty sentence. {@link readEscalationArgs}
+ * applies it only to a call that names `sandbox_permissions` (a reason alone is
+ * filler and ignored there); direct callers pair the fields themselves.
  * A violation throws {@link SandboxEscalationError} `SANDBOX_ESCALATION_INVALID_ARGUMENT`.
  * @param sandboxPermissions - the raw `sandbox_permissions` argument, if given.
  * @param justification - the raw `justification` argument, if given.

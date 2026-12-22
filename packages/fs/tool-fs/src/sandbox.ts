@@ -79,11 +79,10 @@ export class FsSandboxController {
   /**
    * The policy each mutation of this call passes: an approved escalation grant (a
    * strictly wider retry resolved through `ctx.approval` before anything
-   * executes), else the Session's standing mode. An omitted, repeated or
-   * narrower mode permits an omitted or blank justification; neither a repeat
-   * nor a narrower mode needs approval, and the mutation runs under the
-   * standing mode. A strictly wider mode requires a non-empty justification,
-   * and a non-empty justification without a mode is rejected. A local call's
+   * executes), else the Session's standing mode. An omitted mode ignores the
+   * justification (any value is filler); a repeated or narrower mode needs
+   * neither and the mutation runs under the standing mode without approval. A
+   * strictly wider mode requires a non-empty justification. A local call's
    * workspace root is the original Session directory, or the deployment
    * fallback when absent.
    *
