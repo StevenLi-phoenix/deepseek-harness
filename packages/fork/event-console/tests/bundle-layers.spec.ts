@@ -10,7 +10,7 @@ interface Row {
   id: string
   name?: string
   insert?: Row[]
-  config?: { id?: string; plugins?: Row[] }
+  config?: { id?: string; plugins?: Row[]; revokedSignatures?: unknown }
   [key: string]: unknown
 }
 
@@ -147,6 +147,13 @@ describe('fork bundle layers', () => {
       }),
     })
     expect(unattended?.config?.plugins?.find(row => row.id === 'time-context')?.config).toEqual({ timeZone: 'America/New_York' })
+  })
+
+  it('mounts owner-signature with the shipped revocation list everywhere: a row that set its own would drop entries', () => {
+    const nested = (rows: Row[]): Row[] => rows.flatMap(row => [row, ...nested(row.insert ?? []), ...nested(row.config?.plugins ?? [])])
+    const mounts = forkBundleLayers().flatMap(layer => nested(entries(layer.file))).filter(row => row.name === '@deepseek-ai/dsh-owner-signature')
+    expect(mounts).toHaveLength(2)
+    for (const row of mounts) expect(row.config?.revokedSignatures).toBeUndefined()
   })
 
   it('ships a translated README pair for every bundle', () => {
