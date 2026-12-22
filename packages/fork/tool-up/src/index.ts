@@ -12,6 +12,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import { longFetch } from '@deepseek-ai/dsh-service-kit'
 import z from '@deepseek-ai/schemastery'
 import { BiliSvc, DEFAULT_BASE_URL, tokenReader, type Env } from './bili-svc.ts'
 import { CommentCache, type BiliEvidence } from './evidence.ts'
@@ -97,7 +98,7 @@ export const Config: z<Config> = z.object({
  */
 export function apply(ctx: Context, config: Config): void {
   // The global fetch is looked up per call, so a test can stub it.
-  const env: Env = { fetch: (...args) => fetch(...args), baseUrl: process.env['BILI_SVC_URL'] ?? DEFAULT_BASE_URL }
+  const env: Env = { fetch: (...args) => fetch(...args), longFetch, baseUrl: process.env['BILI_SVC_URL'] ?? DEFAULT_BASE_URL }
   const svc = new BiliSvc(env, tokenReader(ctx))
   const gate = sessionGate(ctx, config)
   const comments = new CommentCache(config.evidence.cacheSize)

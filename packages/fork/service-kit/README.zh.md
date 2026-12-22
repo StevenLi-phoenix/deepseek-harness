@@ -52,6 +52,7 @@ private readonly background = new BackgroundWork((error) => { this.ctx.logger.wa
 | [`src/json-route.ts`](src/json-route.ts) | `readJsonAction`、`readJsonBody`、`jsonFailure`、`NO_STORE` |
 | [`src/model-call.ts`](src/model-call.ts) | `callModelOnce` |
 | [`src/tool-output.ts`](src/tool-output.ts) | `ERROR_SCHEMA`、`renderJson`、`renderWrapped` |
+| [`src/long-fetch.ts`](src/long-fetch.ts) | `longFetch`：走 `node:http` 的一次 HTTP 请求，期限只由调用方的 signal 决定，用于回答时间可能超过 Node `fetch` 300 秒上限的服务 |
 | [`src/error-text.ts`](src/error-text.ts) | `errorText` |
 | [`src/time-zone.ts`](src/time-zone.ts) | `assertTimeZone` |
 

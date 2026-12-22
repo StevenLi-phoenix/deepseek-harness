@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BiliSvc, errorCode, tokenReader, untrusted, type Env } from '../src/bili-svc.ts'
+import { BiliSvc, REPLY_TIMEOUT_MS, errorCode, tokenReader, untrusted, type Env } from '../src/bili-svc.ts'
 import { OwnAccounts } from '../src/evidence-service.ts'
 import { sessionGate } from '../src/session-gate.ts'
 import { assertNever, int, str } from '../src/values.ts'
@@ -11,14 +11,19 @@ afterEach(() => {
 
 function env(answer: (url: string, init: RequestInit) => Response) {
   const seen: Array<{ url: string; init: RequestInit }> = []
+  const long: string[] = []
   const fake: Env = {
     baseUrl: 'http://svc.test',
     fetch: (async (url: string, init: RequestInit) => {
       seen.push({ url, init })
       return answer(url, init)
     }) as typeof fetch,
+    longFetch: async (url, init) => {
+      long.push(url)
+      return fake.fetch(url, init)
+    },
   }
-  return { fake, seen }
+  return { fake, seen, long }
 }
 
 describe('BiliSvc', () => {
@@ -33,12 +38,16 @@ describe('BiliSvc', () => {
     expect(seen[0]!.init.body).toBeUndefined()
   })
 
-  it('posts JSON for a reply', async () => {
-    const { fake, seen } = env(() => new Response('{"status":"sent"}', { status: 200 }))
+  it('posts JSON for a reply, through the request that can wait past fetch\'s 300 s', async () => {
+    const { fake, seen, long } = env(() => new Response('{"status":"sent"}', { status: 200 }))
     await new BiliSvc(fake, async () => 'tok').post('/v1/reply/dm', { talker: 1 })
     expect(seen[0]!.init.method).toBe('POST')
     expect(new Headers(seen[0]!.init.headers).get('content-type')).toBe('application/json')
     expect(seen[0]!.init.body).toBe('{"talker":1}')
+    await new BiliSvc(fake, async () => 'tok').get('/v1/status')
+    expect(long).toEqual(['http://svc.test/v1/reply/dm'])
+    // bili-svc: 300 s for the sender, 180 s of spacing, and its reviews.
+    expect(REPLY_TIMEOUT_MS).toBe(600_000)
   })
 
   it('answers a body that is not JSON as null, keeping the status', async () => {

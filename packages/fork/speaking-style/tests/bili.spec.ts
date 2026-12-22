@@ -35,6 +35,20 @@ describe('createBiliReader edge cases', () => {
     expect(await empty.thread(9)).toEqual({ root: null, replies: [] })
   })
 
+  it('tells a thread that is gone from a failure of every request', async () => {
+    const failing = (status: number, body: string) => createBiliReader({ baseUrl: 'http://bili', token: 't', timeoutMs: 1000, fetch: async () => new Response(body, { status }) }).thread(9)
+    await expect(failing(404, '{"error":"unknown_comment"}')).resolves.toEqual({ gone: 'bili-svc no longer stores the comment' })
+    await expect(failing(502, '{"error":"bilibili_error","code":-404}')).resolves.toEqual({ gone: 'code -404' })
+    await expect(failing(502, '{"error":"bilibili_error","code":12002,"message":"评论区已关闭"}')).resolves.toEqual({ gone: 'code 12002 评论区已关闭' })
+    for (const [status, body, words] of [
+      [404, '{"error":"not_found"}', 'HTTP 404 for /v1/comments/9/thread (not_found)'],
+      [502, '<html>', 'HTTP 502 for /v1/comments/9/thread'],
+      [502, '{"error":"bilibili_error","code":13000}', '(bilibili_error, code 13000)'],
+    ] as const) {
+      await expect(failing(status, body)).rejects.toThrow(words)
+    }
+  })
+
   it('combines the caller\'s signal with its own deadline', async () => {
     const seen: Array<RequestInit | undefined> = []
     const controller = new AbortController()
