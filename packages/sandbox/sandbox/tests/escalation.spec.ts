@@ -91,16 +91,20 @@ describe('widensSandbox and readEscalationArgs', () => {
       expect(readEscalationArgs('workspace-write', justification, 'danger-full-access')).toBeUndefined()
       expect(readEscalationArgs('danger-full-access', justification, 'danger-full-access')).toBeUndefined()
     }
-    expect(readEscalationArgs(undefined, undefined, 'workspace-write')).toBeUndefined()
-    expect(readEscalationArgs(undefined, '  ', 'workspace-write')).toBeUndefined()
   })
 
-  it('a widening request needs a non-empty reason, and a reason alone is unpaired', () => {
+  it('a justification without sandbox_permissions is filler and runs under the effective mode', () => {
+    // A model filled only the justification field on every call; refusing it made the identical call loop.
+    for (const justification of [undefined, '', '  ', 'orphan reason']) {
+      expect(readEscalationArgs(undefined, justification, 'workspace-write')).toBeUndefined()
+    }
+  })
+
+  it('a widening request needs a non-empty reason', () => {
     expect(readEscalationArgs('danger-full-access', 'needs the network', 'workspace-write'))
       .toEqual({ mode: 'danger-full-access', justification: 'needs the network' })
     expect(() => readEscalationArgs('danger-full-access', '', 'workspace-write')).toThrow(/non-empty sentence/)
     expect(() => readEscalationArgs('danger-full-access', undefined, 'workspace-write')).toThrow(/requires a justification/)
-    expect(() => readEscalationArgs(undefined, 'orphan reason', 'workspace-write')).toThrow(/only valid together with sandbox_permissions/)
   })
 
   it('without a confining mode the pairing rules still apply', () => {

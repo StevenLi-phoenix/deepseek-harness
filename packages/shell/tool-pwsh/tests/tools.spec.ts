@@ -653,7 +653,6 @@ describe('sandbox escalation through ctx.approval', () => {
 
     for (const args of [
       { command: 'Write-Output ok', description: 'd', sandbox_permissions: 'workspace-write' },
-      { command: 'Write-Output ok', description: 'd', justification: 'why' },
       { command: 'Write-Output ok', description: 'd', sandbox_permissions: 'workspace-write', justification: ' ' },
     ]) {
       expect((await call(ctx, 'pwsh', args)).isError).toBe(true)
@@ -698,6 +697,10 @@ describe('sandbox escalation through ctx.approval', () => {
       expect(result.isError, text(result)).toBe(false)
     }
     expect(bash.modes).toEqual(['danger-full-access', 'danger-full-access'])
+    // A justification without sandbox_permissions is filler too and asks for nothing.
+    const filler = await call(ctx, 'pwsh', { command: 'Write-Output ok', description: 'd', justification: 'why' }, await sandboxAgent('workspace-write'))
+    expect(filler.isError, text(filler)).toBe(false)
+    expect(bash.modes).toEqual(['danger-full-access', 'danger-full-access', 'workspace-write'])
     expect(prompted).not.toHaveBeenCalled()
 
     const malformed = await sandboxAgent()

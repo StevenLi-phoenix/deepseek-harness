@@ -1230,14 +1230,14 @@ describe('sandbox escalation API (write/edit)', () => {
     expect(text(result)).toContain('no agent to route it through')
   })
 
-  it('rejects the escalation argument pairing (one field without the other)', async () => {
+  it('rejects an escalation without a justification, and runs a justification without a mode under the standing mode', async () => {
     const { ctx } = await setupConfining()
     const missing = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access' }, await escalationAgent())
     expect(missing.isError).toBe(true)
     expect(text(missing)).toContain('sandbox_permissions requires a justification')
     const orphan = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', justification: 'why' }, await escalationAgent())
-    expect(orphan.isError).toBe(true)
-    expect(text(orphan)).toContain('justification is only valid together with sandbox_permissions')
+    expect(orphan.isError, text(orphan)).toBe(false)
+    expect(text(orphan)).toContain('Created file')
   })
 
   it.each([

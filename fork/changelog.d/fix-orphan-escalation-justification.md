@@ -1,0 +1,2 @@
+### Fixed
+- Sandbox tools treat a `justification` without `sandbox_permissions` as strict-schema filler (2026-12-22): an unpaired reason was refused as an invalid escalation, and a model that filled only that field repeated the identical bash call four times in one session; without `sandbox_permissions` the justification now asks for nothing and the call runs under the standing mode. A `sandbox_permissions` without a non-empty justification still fails, and a strictly wider mode still needs approval.
