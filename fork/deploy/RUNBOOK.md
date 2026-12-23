@@ -1095,8 +1095,8 @@ A dedicated ed25519 key in the volume opens one line of the owner's `authorized_
 |---|---|
 | Refused by the kernel | every file write, removal, mode, flag and attribute change (`/dev/null` excepted; there is no temporary directory), file locks, network including loopback and unix sockets, Mach services (Apple events, pasteboard, keychain, Spotlight), launchd (the command has no bootstrap port), signals and priority changes to other processes, setuid programs (`sudo`), programs and libraries outside the system volume |
 | Contents not readable | names under a dot directory or file (`.env*`, `.ssh`, `.aws`, agents' homes, shell history, `.git/config`), `~/Library` except `Logs`, temporary directories, photo and media libraries and media files, databases, and names that say token, secret, credential, password, key, cookie, history, settings or browser profile, on every volume. Sizes stay visible, except inside `~/.ssh`, keychains, Messages, Mail, browsers and chat applications, which do not list |
-| Outside the sandbox | two fixed programs `mini_ro.py` runs itself: `/bin/ps` for the list the `ps` shim prints (the program's path, no arguments), and `/usr/bin/log show` at the start of a command, from checked options, because `log` refuses any sandbox |
-| Limits | 300 s, 256 KiB of output, 1 GiB resident, two commands at once, 128 processes; `nice` 19 and throttled disk I/O. When a call ends or its caller hangs up, every process carrying its sandbox is killed, however it detached |
+| Outside the sandbox | two fixed programs `mini_ro.py` runs itself: `/bin/ps` for the list the `ps` shim prints (the program's path, no arguments), and `/usr/bin/log show` at the start of a command, from checked options, because `log` refuses any sandbox. Alone, `log show` ends with its own exit status and its diagnostics on stderr. With `\| <commands>` only its output goes down the pipe, the exit status is the last command's, as in a shell, and a failure of `log` itself is named on stderr and kept as `log_status` in the call log |
+| Limits | 300 s, 256 KiB of output, 1 GiB resident, two commands at once, 128 processes; `nice` 19 and throttled disk I/O. The limits hold until the command has ended, also when it has closed its output or the caller does not read. When a call ends or its caller hangs up, every process carrying its sandbox is killed, however it detached, and its slot is free |
 | Settings | on the mini, options of `mini_ro.py` in the `authorized_keys` line: `--timeout`, `--max-output`, `--max-memory`, `--slots`, `--state`, `--log`. In the container `MINI_RO_HOST` in `remote-services.env`; the key and `known_hosts` in `$DSH_HOME/mini-ro/` |
 | Log | one JSON line per call (time, source, command, outcome, status, seconds, bytes) in `~/srv/logs/mini-ro/calls.jsonl`, mode 0600, rotated once at 5 MiB |
 
@@ -1112,12 +1112,12 @@ The alternative, a separate low-privilege account, is the kernel's own answer to
 Install, in this order:
 
 1. In the container, once: `mkdir -m 700 -p $DSH_HOME/mini-ro && ssh-keygen -q -t ed25519 -N '' -C mini-ro-dsh -f $DSH_HOME/mini-ro/id_ed25519`. Only the `.pub` file leaves the volume.
-2. On the mini, as the owner's account, from a checkout: `fork/deploy/mini-ro/install.sh --authorize <that .pub file> --from <the container host's tailnet address>`. It installs `~/srv/opt/mini-ro`, runs `check_mini_ro.py` in the real sandbox (about two minutes) and adds the key only when every check passes.
+2. On the mini, as the owner's account, from a checkout: `fork/deploy/mini-ro/install.sh --authorize <that .pub file> --from <the container host's tailnet address>`. It puts a complete copy into its own directory under `~/srv/opt/mini-ro/versions`, runs that copy's `check_mini_ro.py` in the real sandbox (about three minutes), then points `~/srv/opt/mini-ro/current`, which the key's line runs, at it, and adds the key. When a check fails it adds nothing.
 3. In the container: write the mini's host key to `$DSH_HOME/mini-ro/known_hosts` as `mini-ro ssh-ed25519 <key>`, the key read on the mini from `/etc/ssh/ssh_host_ed25519_key.pub`.
 4. On the container host: set `MINI_RO_HOST` in `remote-services.env` and restart DSH.
 5. Check from the container: `mini-ro 'df -h /'` prints the disk; `mini-ro 'touch ~/x'` says `Operation not permitted`.
 
-Update: `install.sh` again without options; run it after every macOS update, for the checks. Off: `install.sh --revoke` on the mini, which removes the key's line.
+Update: `install.sh` again without options; run it after every macOS update, for the checks. Calls keep using the installed version until the new one has passed; then one rename switches, and a running call finishes with the files it began with. If the new version fails, the script checks the installed one again: it stays when it passes, and when it fails too (macOS changed what the sandbox enforces) `current` is removed and the key runs nothing until an install passes. If `authorized_keys` cannot be read, the script stops and leaves it as it was. Off: `install.sh --revoke` on the mini, which removes the key's line.
 
 ### Host DNS
 

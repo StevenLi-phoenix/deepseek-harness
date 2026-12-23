@@ -72,7 +72,7 @@ ams ctl restart <id>
 - **容器的内存是和 DSH 自己、浏览器共用的 5 GiB**：在这里对 `deepseek-harness` 跑全仓的 `pnpm install`、`pnpm run typecheck`、`build`、整套测试会把内存顶满，内核会杀进程，可能杀到 DSH 本身（2026-12-04 发生过一次，类型检查把容器顶到 4.8 GiB 后被杀）。DSH 自己的代码改动在这里只做轻的本地检查（改到的文件的 lint、单个不依赖构建的脚本测试），完整验证交给 CI：在分支上提交、推分支（容器的环境变量 `LEFTHOOK_EXCLUDE=typecheck` 让 pre-push hook 跳过全仓类型检查，其余检查照跑，不用 `--no-verify`）、开 pull request，`Fork CI` 全绿后再合并，红了就读失败的 job、在分支上改好再推。别的仓库先看它的测试要多少内存，拿不准就同样走 pull request。
 
 - **在 mini 上跑只读命令**：`mini-ro '<命令>'`，用 bash 在 mini 上执行，管道、循环、子 shell 都行。
-  - 例：`mini-ro 'df -h /System/Volumes/Data; du -xhd1 ~ 2>/dev/null | sort -hr | head -15'`；`mini-ro 'top'`（负载、内存、swap、占用最大的进程）；`mini-ro 'ps -m -o pid,rss,%cpu,command | head'`；`mini-ro 'lsof -nP +D <目录>'`；`mini-ro 'tail -50 ~/srv/logs/<服务>/stderr.log'`；`mini-ro "log show --last 10m --predicate 'process == \"kernel\"' | tail -50"`（`log show` 只能放在最前面，后面接管道）。
+  - 例：`mini-ro 'df -h /System/Volumes/Data; du -xhd1 ~ 2>/dev/null | sort -hr | head -15'`；`mini-ro 'top'`（负载、内存、swap、占用最大的进程）；`mini-ro 'ps -m -o pid,rss,%cpu,command | head'`；`mini-ro 'lsof -nP +D <目录>'`；`mini-ro 'tail -50 ~/srv/logs/<服务>/stderr.log'`；`mini-ro "log show --last 10m --predicate 'process == \"kernel\"' | tail -50"`（`log show` 只能放在最前面，后面接管道；接了管道时退出码是最后一个命令的，`log` 自己失败会写在 stderr）。
   - 只读由 mini 的内核强制：写、删、改权限、结束进程、联网、控制别的程序、sudo 都会报 `Operation not permitted`，这是预期，不用换写法重试。要改东西走 `service-ops` 或代码。
   - `.env`、密钥、凭据、浏览器、邮件和信息、数据库、点开头的目录、`~/Library`（日志除外）、照片和媒体文件读不到内容；除了邮件、信息、浏览器、密钥这几处，`du` 和 `ls` 照样能看大小。`ps` 只给程序路径，不给参数。
   - python、perl、ruby、osascript 在 mini 上不能运行，`awk`、`sed`、`jq`、`sqlite3` 可以；要用脚本处理就把输出取回容器再处理。没有临时目录，heredoc 用不了。

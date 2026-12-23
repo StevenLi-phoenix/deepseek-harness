@@ -7,7 +7,8 @@ by reading it: whatever the command is, the kernel refuses its writes, network, 
 
 Outside the sandbox only two fixed programs run, because neither works inside it: /bin/ps (setuid), whose list of
 processes without arguments the `ps` shim prints, and /usr/bin/log, which refuses any sandbox: `log show <options>` at
-the start of a command runs here from checked options, its output piped into the sandboxed rest of the command.
+the start of a command runs here from checked options. Alone it ends with its own exit status; with `| rest` its output
+goes to the sandboxed rest and the exit status is the rest's, as in a shell.
 
 Python 3.9 standard library only (the Command Line Tools' interpreter). Exit status: the command's own; 124 time limit,
 125 stopped at the output or memory limit, 126 refused (busy, no or oversized command, bad `log show` options), 70 this
@@ -24,7 +25,7 @@ import pwd
 import re
 import resource
 import secrets
-import selectors
+import select
 import shlex
 import shutil
 import signal
@@ -258,6 +259,74 @@ def sandbox_argv(command: str, run_dir: Path, marker: str) -> list[str]:
             "/bin/bash", "--noprofile", "--norc", "-c", command]
 
 
+class Stream:
+    """One output of a program on its way to the caller: read only when the caller has taken the last piece. The call does
+    not wait for the end of an `aside` one."""
+
+    def __init__(self, source, sink: int, aside: bool = False):
+        self.source, self.sink, self.aside, self.pending = source, sink, aside, b""
+
+
+def write_some(sink: int, data: bytes) -> bytes:
+    """Write what the non-blocking `sink` takes now; returns the rest."""
+    try:
+        return data[os.write(sink, data):]
+    except BlockingIOError:
+        return data
+
+
+def flush(streams: list[Stream], seconds: float) -> None:
+    """Hand over what was already read, to a caller that still reads."""
+    deadline = time.monotonic() + seconds
+    while any(s.pending for s in streams) and time.monotonic() < deadline:
+        _, writable, _ = select.select([], [s.sink for s in streams if s.pending], [], 0.1)
+        for stream in streams:
+            if stream.pending and stream.sink in writable:
+                stream.pending = write_some(stream.sink, stream.pending)
+
+
+def supervise(process: subprocess.Popen, streams: list[Stream], timeout: float, max_output: int, watch) -> tuple[str, int]:
+    """Forward the output until the program has ended and its pipes are closed. Returns (outcome, bytes read).
+
+    Every wait here is short and no write blocks, so the time limit and `watch` (memory, a caller that hung up) hold also
+    while the caller does not read, and after the program has closed its output but goes on."""
+    for stream in streams:
+        os.set_blocking(stream.sink, False)
+    total, deadline, next_watch = 0, time.monotonic() + timeout, 0.0
+    try:
+        while True:
+            reading = [s for s in streams if s.source and not s.pending]
+            writing = [s for s in streams if s.pending]
+            if not writing and all(s.aside for s in reading) and process.poll() is not None:
+                return "ok", total
+            now = time.monotonic()
+            if now >= deadline:
+                return "timeout", total
+            if now >= next_watch:
+                next_watch = now + WATCH_S
+                stop = watch()
+                if stop:
+                    return stop, total
+            pause = min(0.05 if all(s.aside for s in reading + writing) else WATCH_S, deadline - now)
+            readable, writable, _ = select.select([s.source for s in reading], [s.sink for s in writing], [], pause)
+            for stream in writing:
+                if stream.sink in writable:
+                    stream.pending = write_some(stream.sink, stream.pending)
+            for stream in reading:
+                if stream.source not in readable:
+                    continue
+                chunk = os.read(stream.source.fileno(), 65536)[:max_output - total]
+                if not chunk:
+                    stream.source = None
+                    continue
+                total += len(chunk)
+                stream.pending = write_some(stream.sink, chunk)
+                if total >= max_output:
+                    return "output-limit", total
+    except ConnectionError:
+        return "disconnected", total
+
+
 def run(command: str, args: argparse.Namespace, run_dir: Path, marker: str) -> tuple[int, str, dict]:
     """Run the command; returns (exit status, outcome, counts)."""
     log_show = split_log_show(command)
@@ -265,71 +334,80 @@ def run(command: str, args: argparse.Namespace, run_dir: Path, marker: str) -> t
     user = pwd.getpwuid(os.getuid())
     env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name, "SHELL": "/bin/bash", "TERM": "dumb", "LANG": "en_US.UTF-8",
            "PATH": f"{HERE / 'shims'}:/usr/bin:/bin:/usr/sbin:/sbin", "MINI_RO_PS": str(run_dir / "ps.tsv")}
-    logger = None
-    stdin = subprocess.DEVNULL
-    body = command
-    if log_show:
-        logger = subprocess.Popen(["/usr/bin/log", "show", *log_show[0]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  env={"PATH": "/usr/bin:/bin", "HOME": user.pw_dir, "LANG": "en_US.UTF-8"}, cwd="/", preexec_fn=lower_priority)
-        stdin, body = logger.stdout, log_show[1] or "exec /bin/cat"
-    process = subprocess.Popen(sandbox_argv(body, run_dir, marker), stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                               cwd=user.pw_dir, close_fds=True, preexec_fn=lambda: child_setup(mine + EXTRA_PROCESSES))
-    if logger:
-        logger.stdout.close()
-
-    selector = selectors.DefaultSelector()
-    selector.register(process.stdout, selectors.EVENT_READ, sys.stdout.buffer)
-    selector.register(process.stderr, selectors.EVENT_READ, sys.stderr.buffer)
+    parent = os.getppid()
+    logger = process = None
+    streams: list[Stream] = []
     counts = {"bytes": 0}
-    outcome, deadline, next_watch = "ok", time.monotonic() + args.timeout, 0.0
+
+    def watch() -> str:
+        # The caller hung up: sshd leaves the wrapper running, with another parent.
+        if os.getppid() != parent or parent == 1:
+            return "disconnected"
+        outside = [logger.pid] if logger and logger.poll() is None else []
+        return "memory-limit" if resident_bytes(sandboxed_pids(marker) + outside) > args.max_memory else ""
+
     try:
-        while selector.get_map():
-            now = time.monotonic()
-            if now >= deadline:
-                outcome = "timeout"
-                break
-            if now >= next_watch:
-                next_watch = now + WATCH_S
-                # The caller hung up: sshd leaves the wrapper running, reparented.
-                if os.getppid() == 1:
-                    outcome = "disconnected"
-                    break
-                if resident_bytes(sandboxed_pids(marker)) > args.max_memory:
-                    outcome = "memory-limit"
-                    break
-            for key, _ in selector.select(timeout=min(WATCH_S, deadline - now)):
-                chunk = os.read(key.fileobj.fileno(), 65536)
-                if not chunk:
-                    selector.unregister(key.fileobj)
-                    continue
-                chunk = chunk[:args.max_output - counts["bytes"]]
-                counts["bytes"] += len(chunk)
-                key.data.write(chunk)
-                key.data.flush()
-                if counts["bytes"] >= args.max_output:
-                    outcome = "output-limit"
-                    break
-            if outcome != "ok":
-                break
-        if outcome == "ok":
-            # Both pipes are closed; a command that closed them itself still has the rest of its time.
-            try:
-                process.wait(timeout=max(0.1, deadline - time.monotonic()))
-            except subprocess.TimeoutExpired:
-                outcome = "timeout"
-    except BrokenPipeError:
-        outcome = "disconnected"
+        if log_show:
+            logger = subprocess.Popen(["/usr/bin/log", "show", *log_show[0]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      env={"PATH": "/usr/bin:/bin", "HOME": user.pw_dir, "LANG": "en_US.UTF-8"}, cwd="/", preexec_fn=lower_priority)
+        if log_show and log_show[1] is None:
+            # Nothing of the caller's runs, so no sandboxed shell stands between `log` and its exit status.
+            process, streams = logger, [Stream(logger.stdout, 1), Stream(logger.stderr, 2)]
+        else:
+            process = subprocess.Popen(sandbox_argv(log_show[1] if log_show else command, run_dir, marker), stdin=logger.stdout if logger else subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=user.pw_dir, close_fds=True,
+                                       preexec_fn=lambda: child_setup(mine + EXTRA_PROCESSES))
+            streams = [Stream(process.stdout, 1), Stream(process.stderr, 2)]
+            if logger:
+                logger.stdout.close()
+                streams.append(Stream(logger.stderr, 2, aside=True))
+        outcome, counts["bytes"] = supervise(process, streams, args.timeout, args.max_output, watch)
+        if outcome == "ok" and logger and process is not logger:
+            log_pipeline_status(logger, counts)
     finally:
-        if logger:
+        if logger and logger.poll() is None:
             logger.kill()
-            logger.wait()
         counts["left"] = kill_call(marker)
         # Between fork and exec the child is not in the sandbox yet, so the marker does not find it.
-        if process.poll() is None:
-            process.kill()
-        process.wait()
+        for child in (process, logger):
+            if child:
+                if child.poll() is None:
+                    child.kill()
+                child.wait()
+    if outcome != "disconnected":
+        # The slot stays taken these two seconds at most, whatever the caller does with the output.
+        try:
+            flush(streams, 2.0)
+        except ConnectionError:
+            outcome = "disconnected"
     status = {"ok": process.returncode, "timeout": 124, "output-limit": 125, "memory-limit": 125, "disconnected": 125}[outcome]
     return 128 - status if status < 0 else status, outcome, counts
+
+
+def log_pipeline_status(logger: subprocess.Popen, counts: dict) -> None:
+    """As in any shell pipeline the exit status is the last command's. `log`'s diagnostics go to the caller's stderr, not
+    down the pipe, and a failure of its own is named there and in the call log, so an empty result does not pass for one."""
+    try:
+        logger.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        return  # Still writing to a command that has seen enough (`| head`).
+    error = logger.stderr.read(4096)
+    if error:
+        tell(error.decode("utf-8", "replace").rstrip("\n"))
+    if logger.returncode not in (0, -signal.SIGPIPE):
+        counts["log_status"] = logger.returncode
+        tell(f"mini-ro: log show 自己失败了（退出码 {logger.returncode}），管道后面的命令没有拿到完整的日志")
+
+
+def tell(text: str) -> None:
+    """One message to the caller's stderr, given up after a second when nobody reads."""
+    message = Stream(None, 2)
+    message.pending = text.encode() + b"\n"
+    try:
+        os.set_blocking(2, False)
+        flush([message], 1.0)
+    except OSError:
+        pass
 
 
 def main() -> int:
@@ -383,17 +461,10 @@ def main() -> int:
     except OSError as error:
         note = note or f"调用日志写不进去：{error}"
     if note:
-        try:
-            print(f"mini-ro: {note}", file=sys.stderr, flush=True)
-        except BrokenPipeError:
-            pass
+        tell(f"mini-ro: {note}")
     return status
 
 
 if __name__ == "__main__":
-    code = main()
-    try:
-        sys.stdout.flush()
-    except BrokenPipeError:
-        pass
-    os._exit(code)
+    # Not sys.exit: nothing is buffered, and the interpreter's own flush could wait for a caller that does not read.
+    os._exit(main())

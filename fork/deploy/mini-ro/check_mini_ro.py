@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Checks of mini-ro. Everywhere (Fork CI, Linux): how `log show` is split and checked, and the refusals. On macOS also the
-real sandbox: writes, signals, launchd, Apple events, network, sudo, other processes' environments and fake secrets must
+"""Checks of mini-ro. Everywhere (Fork CI, Linux): how `log show` is split and checked, the forwarding loop, install.sh in a
+stand-in home, and the agent's client. On macOS also the real sandbox: writes, signals, launchd, Apple events, network, sudo, other processes' environments and fake secrets must
 fail in the kernel, and the read-only tools must work. It writes only its own temporary directory, removed at the end.
 
 usage: python3 fork/deploy/mini-ro/check_mini_ro.py   (on the mini: MINI_RO_CHECK_DIR=<a directory on /Volumes or in the home>)
@@ -11,9 +11,12 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -53,6 +56,146 @@ class LogShow(unittest.TestCase):
                      '"a\\"b" == process', "process.length == 3", "@avg.x == 1", "NOFUNC()"):
             with self.assertRaises(mini_ro.Refused, msg=text):
                 mini_ro.check_predicate(text)
+
+
+class Supervise(unittest.TestCase):
+    """The forwarding loop, with ordinary programs: no sandbox needed."""
+
+    def supervise(self, command: str, timeout: float = 30, max_output: int = 10 ** 7, watch=lambda: "", drain: bool = True):
+        read_end, write_end = os.pipe()
+        self.addCleanup(os.close, read_end)
+        process = subprocess.Popen(["/bin/bash", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(lambda: (process.stdout.close(), process.stderr.close()))
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        taken = []
+        if drain:
+            thread = threading.Thread(target=lambda: taken.extend(iter(lambda: os.read(read_end, 65536), b"")))
+            thread.start()
+        started = time.monotonic()
+        try:
+            outcome, total = mini_ro.supervise(process, [mini_ro.Stream(process.stdout, write_end), mini_ro.Stream(process.stderr, write_end)], timeout, max_output, watch)
+        finally:
+            os.close(write_end)
+        if drain:
+            thread.join()
+        return outcome, total, b"".join(taken), time.monotonic() - started
+
+    def test_forwards_everything(self):
+        outcome, total, taken, _ = self.supervise("head -c 1000000 /dev/zero; echo end >&2")
+        self.assertEqual((outcome, total, len(taken)), ("ok", 1000004, 1000004))
+        self.assertIn(b"end\n", taken)
+
+    def test_watches_a_program_that_closed_its_output(self):
+        calls = []
+        outcome, _, _, seconds = self.supervise("exec >&- 2>&-; exec sleep 25", watch=lambda: calls.append(1) or ("memory-limit" if len(calls) > 2 else ""))
+        self.assertEqual(outcome, "memory-limit")
+        self.assertLess(seconds, 10)
+        self.assertEqual(self.supervise("exec >&- 2>&-; exec sleep 25", timeout=1)[0], "timeout")
+        self.assertEqual(self.supervise("exec >&- 2>&-; sleep 1; exit 3")[0], "ok")
+
+    def test_a_caller_that_does_not_read_blocks_no_check(self):
+        outcome, _, _, seconds = self.supervise("exec yes", timeout=2, drain=False)
+        self.assertEqual(outcome, "timeout")
+        self.assertLess(seconds, 5)
+        calls = []
+        self.assertEqual(self.supervise("exec yes", watch=lambda: calls.append(1) or ("disconnected" if len(calls) > 2 else ""), drain=False)[0], "disconnected")
+
+
+@unittest.skipUnless((HERE / "install.sh").exists(), "the installed copy has no installer")
+class Install(unittest.TestCase):
+    """install.sh with a stand-in home and checks that pass or fail as told; the real checks are the Sandbox tests."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="mini-ro-install."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.home, self.source, self.bin = self.dir / "home", self.dir / "source", self.dir / "bin"
+        (self.home / ".ssh").mkdir(parents=True)
+        self.keys = self.home / ".ssh/authorized_keys"
+        self.keys.write_text("ssh-ed25519 AAAAOTHER other\n")
+        shutil.copytree(HERE, self.source, ignore=shutil.ignore_patterns("__pycache__"))
+        self.bin.mkdir()
+        self.program("uname", "echo Darwin")
+        (self.dir / "key.pub").write_text("ssh-ed25519 AAAADEDICATED mini-ro-dsh\n")
+        self.version("one")
+
+    def program(self, name: str, body: str) -> None:
+        (self.bin / name).write_text(f"#!/bin/bash\n{body}\n")
+        (self.bin / name).chmod(0o755)
+
+    def version(self, name: str, check: str = "") -> None:
+        """A source whose runner prints its name and its neighbour's, and whose check runs `check`."""
+        (self.source / "mini_ro.py").write_text(f"from pathlib import Path\nprint({name!r}, (Path(__file__).resolve().parent / 'mini-ro.sb').read_text())\n")
+        (self.source / "mini-ro.sb").write_text(name)
+        (self.source / "check_mini_ro.py").write_text(f"import sys, subprocess, os\nfrom pathlib import Path\n{check}\n")
+
+    def install(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(self.source / "install.sh"), *args], capture_output=True, text=True, timeout=60,
+                              env={"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin"})
+
+    def authorized(self) -> str:
+        """What the key's line runs, as sshd would: through the login shell."""
+        line = [line for line in self.keys.read_text().splitlines() if line.endswith(" mini-ro-dsh")][0]
+        command = line.split('command="', 1)[1].split('"', 1)[0]
+        out = subprocess.run(["/bin/bash", "-c", command], capture_output=True, text=True, timeout=60, env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"})
+        return out.stdout.strip() if out.returncode == 0 else "off"
+
+    def test_authorize_update_and_revoke(self):
+        out = self.install("--authorize", str(self.dir / "key.pub"), "--from", "192.0.2.1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertRegex(self.keys.read_text(), r'^ssh-ed25519 AAAAOTHER other\nrestrict,from="192\.0\.2\.1",command="[^"]+" ssh-ed25519 AAAADEDICATED mini-ro-dsh\n$')
+        self.assertEqual(self.authorized(), "one one")
+        self.version("two")
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.authorized(), "two two")
+        self.assertEqual(self.install("--revoke").returncode, 0)
+        self.assertEqual(self.keys.read_text(), "ssh-ed25519 AAAAOTHER other\n")
+
+    def test_the_key_never_reaches_a_version_that_has_not_passed(self):
+        self.assertEqual(self.install("--authorize", str(self.dir / "key.pub")).returncode, 0)
+        seen = self.dir / "seen"
+        line = self.keys.read_text().splitlines()[-1]
+        command = line.split('command="', 1)[1].split('"', 1)[0]
+        # While the new version is being checked, and after it failed, the key still runs the old one, whole.
+        self.version("two", f"open({str(seen)!r}, 'w').write(subprocess.run(['/bin/bash', '-c', {command!r}], capture_output=True, text=True).stdout)\nsys.exit(1)")
+        out = self.install()
+        self.assertNotEqual(out.returncode, 0)
+        self.assertEqual(seen.read_text().strip(), "one one")
+        self.assertEqual(self.authorized(), "one one")
+
+    def test_an_installed_version_that_no_longer_passes_is_switched_off(self):
+        flag = self.dir / "macos-changed"
+        self.version("one", f"sys.exit(Path({str(flag)!r}).exists())")
+        self.assertEqual(self.install("--authorize", str(self.dir / "key.pub")).returncode, 0)
+        flag.touch()
+        self.assertNotEqual(self.install().returncode, 0)
+        self.assertEqual(self.authorized(), "off")
+        flag.unlink()
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual(self.authorized(), "one one")
+
+    def test_a_first_install_that_fails_adds_no_key(self):
+        self.version("one", "sys.exit(1)")
+        self.assertNotEqual(self.install("--authorize", str(self.dir / "key.pub")).returncode, 0)
+        self.assertEqual(self.keys.read_text(), "ssh-ed25519 AAAAOTHER other\n")
+
+    def test_a_read_error_keeps_authorized_keys(self):
+        self.assertEqual(self.install("--authorize", str(self.dir / "key.pub")).returncode, 0)
+        before = self.keys.read_text()
+        self.program("grep", "echo 'partial line'; echo 'grep: read error' >&2; exit 2")
+        for args in (("--revoke",), ("--authorize", str(self.dir / "key.pub"))):
+            self.assertNotEqual(self.install(*args).returncode, 0, args)
+            self.assertEqual(self.keys.read_text(), before)
+        (self.bin / "grep").unlink()
+        # No line left over is not an error.
+        self.keys.write_text(before.splitlines()[-1] + "\n")
+        self.assertEqual(self.install("--revoke").returncode, 0)
+        self.assertEqual(self.keys.read_text(), "")
+
+    def test_a_key_with_another_line_is_refused(self):
+        self.keys.write_text("ssh-ed25519 AAAADEDICATED mine\n")
+        self.assertNotEqual(self.install("--authorize", str(self.dir / "key.pub")).returncode, 0)
+        self.assertEqual(self.keys.read_text(), "ssh-ed25519 AAAADEDICATED mine\n")
 
 
 CLIENT = HERE.parents[1] / "skills/service-code/mini-ro"
@@ -168,8 +311,6 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.ro("mdfind -onlyin / kMDItemFSName=hosts").stdout, "")
 
     def test_no_network(self):
-        import socket
-        import threading
         server = socket.create_server(("127.0.0.1", 0))
         self.addCleanup(server.close)
         path = f"/tmp/mini-ro-{os.getpid()}.sock"
@@ -258,9 +399,56 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(os.stat(self.dir / "log/calls.jsonl").st_mode & 0o777, 0o600)
         self.assertEqual([p.name for p in (self.dir / "state").iterdir() if p.name.startswith("run-")], [])
 
+    def start(self, command: str, *flags: str, **kwargs) -> subprocess.Popen:
+        return subprocess.Popen(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl"), *flags],
+                                env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": command}, **kwargs)
+
+    def test_limits_hold_after_the_output_is_closed(self):
+        started = time.monotonic()
+        out = self.ro("exec >/dev/null 2>&1; a=x; while :; do a=$a$a; done", "--max-memory", str(64 * 1024 ** 2), "--timeout", "60")
+        self.assertEqual((out.returncode, self.last_log()["outcome"]), (125, "memory-limit"))
+        self.assertLess(time.monotonic() - started, 40)
+        self.assertEqual(self.ro("exec >&- 2>&-; sleep 40", "--timeout", "2").returncode, 124)
+        # The caller goes away: its shell dies and the runner gets another parent, as when sshd ends.
+        log = self.dir / "log/calls.jsonl"
+        shell = subprocess.Popen(["/bin/bash", "-c", '"$@" & wait', "x", "/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(log), "--timeout", "45"],
+                                 env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "exec >/dev/null 2>&1; sleep 41"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(4)
+        shell.send_signal(signal.SIGKILL)
+        shell.wait()
+        time.sleep(6)
+        self.assertEqual((self.last_log()["command"][-8:], self.last_log()["outcome"], self.last_log()["left"]), ("sleep 41", "disconnected", 0))
+
+    def test_a_caller_that_does_not_read_holds_nothing_up(self):
+        for command, flags, outcome in (("yes", ("--timeout", "3"), "timeout"), ("yes >&2", ("--timeout", "3"), "timeout"),
+                                        ("yes & a=x; while :; do a=$a$a; done", ("--timeout", "60", "--max-memory", str(64 * 1024 ** 2)), "memory-limit")):
+            with self.subTest(command):
+                call = self.start(command, "--slots", "1", "--max-output", str(4 * 1024 ** 2), *flags, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    call.wait(timeout=40)
+                finally:
+                    call.kill()
+                    call.wait()
+                    call.stdout.close()
+                    call.stderr.close()
+                self.assertEqual((self.last_log()["outcome"], self.last_log()["left"]), (outcome, 0))
+                self.assertEqual(self.ro("echo free", "--slots", "1").stdout, "free\n")
+
+    def test_log_show_reports_its_own_failure(self):
+        bad = "log show --last 1m --predicate 'process =='"
+        out = self.ro(bad)
+        self.assertNotIn(out.returncode, (0, 70, 124, 125, 126))
+        self.assertEqual((out.stdout, self.last_log()["status"]), ("", out.returncode))
+        self.assertTrue(out.stderr.strip())
+        # A pipeline ends with the last command's status; the failure is on stderr and in the call log.
+        piped = self.ro(f"{bad} | wc -l")
+        self.assertEqual((piped.returncode, piped.stdout.strip(), self.last_log().get("log_status")), (0, "0", out.returncode))
+        self.assertIn("log show", piped.stderr)
+        good = self.ro("log show --last 1m --style compact | head -2")
+        self.assertEqual((good.returncode, good.stderr, self.last_log().get("log_status")), (0, "", None))
+
     def test_calls_at_once_are_limited(self):
-        holder = subprocess.Popen(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl"), "--slots", "1", "--timeout", "40"],
-                                  env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "sleep 90"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        holder = self.start("sleep 90", "--slots", "1", "--timeout", "40", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2)
         try:
             out = self.ro("echo x", "--slots", "1")
@@ -269,8 +457,7 @@ class Sandbox(unittest.TestCase):
             holder.wait()
 
     def test_runs_at_low_priority(self):
-        call = subprocess.Popen(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl")],
-                                env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "exec sleep 6.25"})
+        call = self.start("exec sleep 6.25")
         time.sleep(3)
         listing = subprocess.run(["/bin/ps", "-axo", "nice=,args="], capture_output=True, text=True, errors="replace").stdout
         call.wait()
