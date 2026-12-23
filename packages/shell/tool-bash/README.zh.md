@@ -49,6 +49,7 @@ kind: "package-reference"
 |---|---|---|
 | `enableRunInBackground` | `true` | 组合中有 job 注册表时暴露 `run_in_background`；为 `false` 时拒绝强制后台调用 |
 | `promoteOnTimeout` | `true` | 到达超时的前台命令继续作为它的后台任务运行，而不是杀掉它 |
+| `promotedMaxRuntimeMs` | `3600000` | 这样保留的命令在超时之后再运行这么多毫秒仍未结束时将其杀掉（1 到 2147483647）；`run_in_background` 命令没有此上限 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-tool-bash)是每个受支持字段及其 JSDoc 的穷尽式真源；生成的[工具目录](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-bash)携带完整参数 schema。
 
@@ -63,7 +64,7 @@ kind: "package-reference"
 
 ### 前台命令即任务
 
-组合中有 job 注册表时，前台命令一启动就登记到 `ctx.jobs`，调用等待该任务：命令在运行期间始终被列出、经 `job.list` 与 `job.follow` 流式观看，并可从 Web 任务列表停止。在超时内完成的命令返回普通前台结果，其任务记录随结果一起离开注册表，模型从不看到 id。超过超时仍在运行的命令继续作为它本来就是的那个任务运行，调用返回 `[still running after <timeoutMs>ms; moved to background job <id>]`，并以一次消费式读取带上目前为止的输出——`job_output` 恰好从此处接续。来自调用之外的杀停（人在界面上停止任务）会让前台结果在信号标记之前带上 `[stopped: <reason>]`，模型读到的是原因而不是命令失败；取消调用本身则杀掉任务。登记是尽力而为的：`promoteOnTimeout: false`、缺少 job 注册表，或注册表在启动时拒绝该任务（持有者的任务上限、没有控制器）都会改为在执行器的 deadline 杀下运行命令，`timeoutMs` 参数描述也只在交接语义成立时才宣传它。
+组合中有 job 注册表时，前台命令一启动就登记到 `ctx.jobs`，调用等待该任务：命令在运行期间始终被列出、经 `job.list` 与 `job.follow` 流式观看，并可从 Web 任务列表停止。在超时内完成的命令返回普通前台结果，其任务记录随结果一起离开注册表，模型从不看到 id。超过超时仍在运行的命令继续作为它本来就是的那个任务运行，调用返回 `[still running after <timeoutMs>ms; moved to background job <id>; it will be stopped after another <promotedMaxRuntimeMs>ms]`，并以一次消费式读取带上目前为止的输出——`job_output` 恰好从此处接续。如果该任务此时已在停止，标记改为 `[still running after <timeoutMs>ms; background job <id> is already being stopped: <reason>]`。结构化的 `promoted` 结果用两个字段之一给出同一事实：从转后台起计的 `promotedMaxRuntimeMs`，或停止原因 `stopping`。任务在该超时之后再运行 `promotedMaxRuntimeMs` 仍未结束时会被杀掉，其完成通知带有 `reached the <promotedMaxRuntimeMs>ms limit for a command moved to the background`；卸载或重新加载本插件不会取消该上限。来自调用之外的杀停（人在界面上停止任务）会让前台结果在信号标记之前带上 `[stopped: <reason>]`，模型读到的是原因而不是命令失败；取消调用本身则杀掉任务。登记是尽力而为的：`promoteOnTimeout: false`、缺少 job 注册表，或注册表在启动时拒绝该任务（持有者的任务上限、没有控制器）都会改为在执行器的 deadline 杀下运行命令，`timeoutMs` 参数描述也只在交接语义成立时才宣传它。
 
 ### 沙箱执行与升权
 
@@ -244,7 +245,7 @@ renderer 输出依数据而定的 stdout 尾部，再输出可选的 `[stderr]` 
 
 - **回放的退出 pill 从结果文本解析**——输出最后一行恰好是 `[exit code: N]` / `[killed by signal: …]` 时，会话回放会显示错误的 pill 并从卡片正文丢失该行，因为解析把它当作要消费的标记；这是仅影响显示的已知残留。
 - **`bash` 工具不参与 `timeout-policy` 预算**——它保留执行器自有的 `BASH_TIMEOUT` 路径；参见 [`dsh-tool-call-timeout-policy`](../../guard/timeout-policy/README.zh.md)。
-- **后台进程没有执行器超时**——工作不再需要时，调用方必须使用 `job_kill`，或依赖持有者／服务的释放；登记为任务的前台命令同样没有，它的超时只限定等待时长。
+- **后台进程没有执行器超时**——工作不再需要时，调用方必须使用 `job_kill`，或依赖持有者／服务的释放；前台命令的超时只限定等待时长，此后由 `promotedMaxRuntimeMs` 限制其任务。
 - **远程约束由目标机器负责**——本工具只发送策略并报告目标机器观察到的事实；在那台机器上施加约束的机制属于执行主机 daemon（本版本在 Linux 上是 bubblewrap）。无法施加受限模式的目标机器以 `SANDBOX_UNAVAILABLE` 使调用失败，因此任何模式都不会以更弱的形态被执行。
 - **远程约束只授予远程工作区**——远程调用不会携带显式的 `additionalWritableRoots`：它们是本机授予的目录，施加策略的那台机器没有对应目录。远程 `workspace-write` 调用只能写目标目录与目标机器自己的临时区域。
 - **超时的远程调用不报告拒绝**——目标机器只在命令退出后返回输出，因此被杀掉的调用报告它发送的模式与 `denied: false`，而不报告命令可能尝试过的文件效果。

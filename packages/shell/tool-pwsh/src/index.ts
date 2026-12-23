@@ -37,7 +37,7 @@ import { subprocessSpawnFailure } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { parseExitStatus } from '@deepseek-ai/dsh-shell'
-import { processJob, processOutcome, processSources, ringDelta } from './background.ts'
+import { limitPromotedRuntime, processJob, processOutcome, processSources, ringDelta } from './background.ts'
 import type { ProcessJobHooks } from './background.ts'
 import { renderPwshJobRead, renderPwshPromoted, renderPwshResult } from './render.ts'
 import type { RenderablePwshResult } from './render.ts'
@@ -50,6 +50,9 @@ declare module '@deepseek-ai/dsh-jobs' {
 
 export const name = 'tool-pwsh'
 export const inject = ['tools', 'shell', 'systemPrompt', 'shellEnv', 'workingDirectory']
+
+/** Default runtime allowed after a timed-out foreground command moves to the background: one hour. */
+const DEFAULT_PROMOTED_MAX_RUNTIME_MS = 3_600_000
 
 /* jscpd:ignore-start -- the pwsh Config mirrors tool-bash's by design, like render/background. */
 /** Configuration for the pwsh tool. */
@@ -69,12 +72,22 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
+  /**
+   * How long a foreground command that timed out may keep running as a
+   * background job, in whole milliseconds counted from that timeout (default
+   * 3600000, at most 2147483647). A command still running then is killed and
+   * its owner gets the completion notice with the reason. Commands started
+   * with `run_in_background` have no such limit.
+   */
+  promotedMaxRuntimeMs?: number
 }
 
 /** Runtime configuration schema for the pwsh tool plugin. */
 export const Config: z<Config> = z.object({
   enableRunInBackground: z.boolean().default(true),
   promoteOnTimeout: z.boolean().default(true),
+  // The upper bound is the longest delay a Node timer holds without firing at once.
+  promotedMaxRuntimeMs: z.number().step(1).min(1).max(2_147_483_647).default(DEFAULT_PROMOTED_MAX_RUNTIME_MS),
 })
 /* jscpd:ignore-end */
 
@@ -262,6 +275,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Keeping a timed-out command needs the whole background surface: the job
   // tools to collect and stop it, and the registry itself at execution time.
   const promoteOnTimeout = (config.promoteOnTimeout ?? true) && backgroundEnabled
+  const promotedMaxRuntimeMs = config.promotedMaxRuntimeMs ?? DEFAULT_PROMOTED_MAX_RUNTIME_MS
   const defaultMode = ctx.shell.sandboxMode
   const escalationModes: readonly SandboxMode[] = defaultMode === undefined ? [] : ESCALATION_TARGETS
   const sandboxPolicy: SandboxPolicyService | undefined = defaultMode === undefined ? undefined : ctx.get('sandboxPolicy')
@@ -380,7 +394,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         await stop('tool call aborted')
         throw toolAborted()
       }
-      if ((view.status === 'running' || view.status === 'stopping') && attached.process() === undefined) {
+      const process = attached.process()
+      if ((view.status === 'running' || view.status === 'stopping') && process === undefined) {
         // The wait expired while preparation still ran: nothing is running
         // to keep, so this is the deadline's preparation timeout, with the
         // settled empty result the executor's own deadline would have given.
@@ -398,7 +413,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...spec.sandboxPolicy !== undefined ? { sandbox: { mode: spec.sandboxPolicy.mode, denied: false } } : {},
         }
       }
-      if (view.status === 'running' || view.status === 'stopping') {
+      if (process !== undefined && (view.status === 'running' || view.status === 'stopping')) {
+        limitPromotedRuntime(registry, { id: attached.id, owner, process }, promotedMaxRuntimeMs, ctx.logger)
         // The wait timed out: the job keeps running. One consuming read seeds
         // the result with the output so far, so `job_output` continues exactly
         // where this result stops.
@@ -409,15 +425,16 @@ export function apply(ctx: Context, config: Config = {}): void {
           jobId: attached.id,
           timeoutMs,
           output: renderPwshJobRead(
-            ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], attached.process()?.sandbox, escalationModes,
+            ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], process.sandbox, escalationModes,
           ),
+          // An earlier kill whose process has not exited yet: the runtime limit no longer applies.
+          ...view.status === 'stopping' ? { stopping: attached.stopped() ?? 'no reason given' } : { promotedMaxRuntimeMs },
         }
       }
       // Settled while the call waited: the model never saw the id, so the
       // record leaves the registry with this result. The process handle keeps
       // the split streams and classification the foreground result needs.
       registry.remove(attached.id, owner)
-      const process = attached.process()
       // No process was published: the starter failed before the spawn. The
       // original error keeps its class and code, exactly as the foreground
       // projection would have rejected; a kill before the spawn has only its detail.
@@ -488,6 +505,8 @@ export function apply(ctx: Context, config: Config = {}): void {
                 jobId: { type: 'string', required: true },
                 timeoutMs: { type: 'number', required: true },
                 output: { type: 'string', required: true },
+                promotedMaxRuntimeMs: { type: 'number' },
+                stopping: { type: 'string' },
               },
             },
             {

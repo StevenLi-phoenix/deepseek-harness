@@ -7409,6 +7409,14 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
+  /**
+   * How long a foreground command that timed out may keep running as a
+   * background job, in whole milliseconds counted from that timeout (default
+   * 3600000, at most 2147483647). A command still running then is killed and
+   * its owner gets the completion notice with the reason. Commands started
+   * with `run_in_background` have no such limit.
+   */
+  promotedMaxRuntimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-bash -->
@@ -7839,6 +7847,14 @@ export interface Config {
    * controller) also runs under the deadline kill.
    */
   promoteOnTimeout?: boolean
+  /**
+   * How long a foreground command that timed out may keep running as a
+   * background job, in whole milliseconds counted from that timeout (default
+   * 3600000, at most 2147483647). A command still running then is killed and
+   * its owner gets the completion notice with the reason. Commands started
+   * with `run_in_background` have no such limit.
+   */
+  promotedMaxRuntimeMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-pwsh -->

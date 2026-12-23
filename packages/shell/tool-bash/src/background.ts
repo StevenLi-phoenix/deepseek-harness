@@ -6,10 +6,12 @@
  * @module @deepseek-ai/dsh-tool-bash/background
  */
 
+import type { Context } from '@deepseek-ai/cordis'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import { escalationHintMarker, sandboxDenialMarker } from '@deepseek-ai/dsh-sandbox'
 import type { ShellProcess, ShellSandboxInfo } from '@deepseek-ai/dsh-shell'
-import type { JobChunk, JobHooks, JobOutcome, JobOutputSource } from '@deepseek-ai/dsh-jobs'
+import { JobError } from '@deepseek-ai/dsh-jobs'
+import type { JobChunk, JobHooks, JobId, JobOutcome, JobOutputSource, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
 
 /** Job hooks plus the original error of a job that failed before its process produced an outcome. */
 export interface ProcessJobHooks extends JobHooks {
@@ -144,4 +146,37 @@ export function processJob(
     done,
     failure: () => failure,
   }
+}
+
+/**
+ * Stop a job that a timed-out foreground call handed over once it has run
+ * `maxRuntimeMs` past the hand-over. The registry kill, unlike a wait, leaves
+ * the settlement unawaited, so the owner still gets its completion notice.
+ *
+ * The timer belongs to the job, not to a plugin effect: the job outlives a
+ * reload of this plugin, and must keep the limit its call announced.
+ * @param registry - the registry that holds the job.
+ * @param job - the job's id, its owner session, and its published process.
+ * @param maxRuntimeMs - the runtime allowed after the hand-over, in milliseconds.
+ * @param logger - receives a kill that failed on a still-registered job.
+ */
+export function limitPromotedRuntime(
+  registry: JobRegistry,
+  job: { readonly id: JobId; readonly owner: JobView['owner']; readonly process: Pick<ShellProcess, 'done'> },
+  maxRuntimeMs: number,
+  logger: Pick<Context['logger'], 'warn'>,
+): void {
+  const timer = setTimeout(() => {
+    try {
+      // A job already stopping keeps the reason of the kill that came first.
+      if (registry.get(job.id, job.owner).status !== 'running') return
+      registry.kill(job.id, job.owner, `reached the ${maxRuntimeMs}ms limit for a command moved to the background`)
+    } catch (error: unknown) {
+      // The owner's or the registry's teardown can drop the record before the process exits.
+      if (error instanceof JobError && error.code === 'JOB_NOT_FOUND') return
+      logger.warn(`bash: could not stop job ${job.id} at its runtime limit: ${String(error)}`)
+    }
+  }, maxRuntimeMs)
+  timer.unref()
+  void job.process.done.then(() => { clearTimeout(timer) })
 }
