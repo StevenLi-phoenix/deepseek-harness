@@ -116,7 +116,7 @@ Prefix-stable while tool definitions and visibility are unchanged; mounting or d
 
 #### What the model sees
 
-`up_reply_comment(rpid, message)` and `up_reply_dm(talker, message)`. The description gives the length limits (140 and 100 characters), asks for plain friendly text without links or contact details, and says the Gate answers only `sent`, `held`, or `blocked` with an id, that a call may take minutes, and that a held or blocked reply is never retried or rephrased. The result is `{ "status": "sent" | "held" | "blocked", "id"? , "error"? }`; `error` appears only with a `held` that bili-svc did not decide.
+`up_reply_comment(rpid, message)` and `up_reply_dm(talker, message)`. The description gives the length limits (140 and 100 characters), asks for a line that is funny or informative, in plain text without links or contact details, and says the Gate answers only `sent`, `held`, or `blocked` with an id, that a call may take minutes, and that a held or blocked reply is never retried or rephrased. The result is `{ "status": "sent" | "held" | "blocked", "id"? , "error"? }`; `error` appears only with a `held` that bili-svc did not decide.
 
 #### Token effect
 

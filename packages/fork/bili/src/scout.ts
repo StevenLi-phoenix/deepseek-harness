@@ -6,7 +6,8 @@
  *
  * The day's plan is stored before it is due, so a restart never runs a wake twice. A due wake waits
  * while the Session is in a turn or the owner's messages wait for an answer, and is `missed` once the
- * next wake comes due or the window ends. A wake whose turn read or graded fewer than the watch floor
+ * next wake comes due or the window ends. A message from the owner stops a wake's turn; the wake goes
+ * on once the owner is quiet. A wake whose turn read or graded fewer than the watch floor
  * is prompted once more to keep browsing; the host counts the structured tool calls of the turn
  * (subtitle pages `bili_video` returned, `bili_candidate` grades, coin writes) and never reads its answer.
  */
@@ -66,7 +67,10 @@ export function assertScoutConfig(config: ScoutConfig): { start: number; end: nu
   return { start, end }
 }
 
-/** The wake whose turn runs; `due` holds what a continuation still asks for until it is prompted. */
+/**
+ * The wake whose turn runs; `due` holds what a continuation still asks for until it is prompted,
+ * `yielded` that its turn is being stopped for the owner.
+ */
 interface RunningWake {
   key: string
   sessionId: string
@@ -74,6 +78,7 @@ interface RunningWake {
   counts: WakeCounts
   continued: boolean
   due?: string
+  yielded?: boolean
 }
 
 /** The scouting wakes' schedule, counts, and bookkeeping. */
@@ -97,7 +102,9 @@ export class ScoutWakes {
     const now = this.host.now()
     await this.settleLost(now)
     if (this.running?.due !== undefined) {
-      await this.continueWake(this.running, this.running.due)
+      const hold = this.host.holdReason(now, await this.host.ready)
+      if (hold === undefined) await this.continueWake(this.running, this.running.due)
+      else this.waits(this.running.key, hold)
       return
     }
     if (this.config.wakes === 0) return
@@ -239,8 +246,17 @@ export class ScoutWakes {
   }
 
   /**
+   * The Session's turn is about to be stopped for the owner's messages.
+   * @param sessionId - the account's Session.
+   */
+  yieldTurn(sessionId: string): void {
+    if (this.running?.sessionId === sessionId) this.running.yielded = true
+  }
+
+  /**
    * The DM channel saw the running wake's turn end. Below the watch floor the first time, the Session
-   * is prompted once to keep browsing; otherwise the wake is settled.
+   * is prompted once to keep browsing; otherwise the wake is settled. A turn stopped for the owner's
+   * messages goes on later and does not use up that one prompt.
    * @param sessionId - the account's Session.
    * @param completed - whether the turn completed (not stopped, failed, or cut).
    */
@@ -251,6 +267,19 @@ export class ScoutWakes {
       return
     }
     const counts = this.countText(running.counts)
+    const yielded = running.yielded === true
+    delete running.yielded
+    if (!completed && yielded) {
+      const rest = this.shortfall(running.counts)
+      if (rest === undefined) {
+        this.running = undefined
+        await this.settle(running.key, running.row, 'done', `${counts}; stopped for the owner's messages`)
+        return
+      }
+      running.due = rest
+      this.host.logger.info(`bili: scouting wake ${running.key} stopped for the owner's messages (${counts}); it goes on once the owner is quiet`)
+      return
+    }
     if (!completed) {
       this.running = undefined
       await this.settle(running.key, running.row, 'failed', `the turn did not complete (${counts})`)
@@ -297,7 +326,8 @@ export class ScoutWakes {
     for (const [key, row] of [...domain.table('scout_wakes').entries()]) {
       if (row.outcome !== undefined) continue
       if (row.firedAt !== undefined) {
-        if (now - row.firedAt < SCOUT_TURN_MS) continue
+        // A wake waiting to go on has no turn to lose.
+        if (now - row.firedAt < SCOUT_TURN_MS || (this.running?.key === key && this.running.due !== undefined)) continue
         if (this.running?.key === key) this.running = undefined
         await this.settle(key, row, 'failed', `its turn did not end within ${SCOUT_TURN_MS / 60_000} min (DSH restarted, or the turn hung)`)
       } else if (row.day !== today) {

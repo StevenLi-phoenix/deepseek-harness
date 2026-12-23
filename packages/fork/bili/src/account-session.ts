@@ -10,13 +10,23 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
 // Type-only: ctx.ownerRelay, which a new Session is claimed with.
 import type {} from '@deepseek-ai/dsh-owner-relay'
-import { openPresetSession, unavailableReason } from '@deepseek-ai/dsh-service-kit'
+import { openPresetSession, pause, unavailableReason, type WakeSlot } from '@deepseek-ai/dsh-service-kit'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 // Type-only: ctx.workspaceRegistry, whose archived Session ids the account's Session is checked against.
 import type {} from '@deepseek-ai/dsh-workspace'
 import { BILI_RELAY_CHANNEL, type DmChannel, type TurnKind } from './dm.ts'
 import type { biliDomain } from './storage.ts'
+
+/** How long the owner's messages wait for a stopped scouting turn to end; past it they wait for the next check. */
+export const YIELD_WAIT_MS = 30_000
+
+/** What stopping a turn needs of the Session's agent. */
+interface BusyAgent {
+  readonly status?: string
+  cancel(cause: { kind: 'user' }, options: { keepInbox: true }): void
+  whenIdle(): Promise<void>
+}
 
 /** How the account's Session is created. */
 export interface SessionConfig {
@@ -43,7 +53,14 @@ export interface AccountSessionHost {
   /** Aborted when the account stops. */
   readonly signal: AbortSignal
   /** The DM channel, which learns before each prompt what the turn's answer is. */
-  readonly dm: Pick<DmChannel, 'expectReply' | 'expectShare' | 'expectScout' | 'dropReply'>
+  readonly dm: Pick<DmChannel, 'expectReply' | 'expectShare' | 'expectScout' | 'dropReply' | 'turnKind'>
+  /** The Session's scouting turn is about to be stopped for the owner's messages; the wake goes on later. */
+  yieldScout(sessionId: string): void
+}
+
+/** Whether the Session is in a turn. */
+function busy(agent: BusyAgent): boolean {
+  return agent.status !== undefined && agent.status !== 'idle'
 }
 
 /** The account's Session: finding or creating it, and prompting it. */
@@ -53,7 +70,8 @@ export class AccountSession {
 
   /**
    * Prompt the account's Session unless it is in a turn, marking what its answer is: the reply to
-   * the owner's messages, the daily share, or a scouting wake's (kept).
+   * the owner's messages, the daily share, or a scouting wake's (kept). The owner's messages do not
+   * wait for a scouting turn: it is stopped, and its wake goes on once the owner is quiet.
    * @param text - the prompt.
    * @param kind - what the turn's answer is.
    * @returns the Session id, or undefined when the Session is in a turn.
@@ -64,8 +82,10 @@ export class AccountSession {
     const sessionId = await this.current()
     const resolved = await ctx.sessionController.resolveAgent(sessionId)
     if ('error' in resolved) throw resolved.error
-    const status = (resolved.agent as { status?: string }).status
-    if (status !== undefined && status !== 'idle') {
+    const agent = resolved.agent as unknown as BusyAgent
+    if (kind === 'reply' && busy(agent) && this.host.dm.turnKind(sessionId) === 'scout') await this.stopScouting(sessionId, agent)
+    const { status } = agent
+    if (busy(agent)) {
       ctx.logger.info(`bili: Session ${sessionId} is ${status}; ${kind === 'reply' ? 'the owner\'s messages wait for the next check' : `the ${kind} waits`}`)
       return undefined
     }
@@ -87,6 +107,16 @@ export class AccountSession {
     }
     if (kind === 'reply') ctx.logger.info(`bili: the owner's messages prompted Session ${sessionId} (${text.length} chars)`)
     return sessionId
+  }
+
+  /** Stop the running scouting turn so the owner's messages go in now; wait for it to end, for {@link YIELD_WAIT_MS} at most. */
+  private async stopScouting(sessionId: SessionId, agent: BusyAgent): Promise<void> {
+    this.host.ctx.logger.info(`bili: the owner's messages stop the scouting turn of Session ${sessionId}`)
+    this.host.yieldScout(sessionId)
+    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    const slot: WakeSlot = { wake: undefined }
+    void agent.whenIdle().then(() => slot.wake?.())
+    await pause(YIELD_WAIT_MS, this.host.signal, slot)
   }
 
   /** The account's Session: the stored one while it resolves, otherwise a new one. */

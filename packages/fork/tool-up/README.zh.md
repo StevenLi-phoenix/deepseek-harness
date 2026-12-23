@@ -116,7 +116,7 @@ bili-svc 没有按 id 取单条评论的端点，所以证据校验先从这个�
 
 #### 模型看到什么
 
-`up_reply_comment(rpid, message)` 和 `up_reply_dm(talker, message)`。描述给出长度上限（140 和 100 个字符），要求纯文本、友好、不带链接和联系方式，并说明闸门只回答 `sent`、`held` 或 `blocked` 加一个 id，调用可能耗时几分钟，被 held 或 blocked 的回复绝不重试、不改写重发。结果是 `{ "status": "sent" | "held" | "blocked", "id"?, "error"? }`；`error` 只出现在 bili-svc 没有做出决定的 `held` 里。
+`up_reply_comment(rpid, message)` 和 `up_reply_dm(talker, message)`。描述给出长度上限（140 和 100 个字符），要求写有趣或有信息的话，纯文本、不带链接和联系方式，并说明闸门只回答 `sent`、`held` 或 `blocked` 加一个 id，调用可能耗时几分钟，被 held 或 blocked 的回复绝不重试、不改写重发。结果是 `{ "status": "sent" | "held" | "blocked", "id"?, "error"? }`；`error` 只出现在 bili-svc 没有做出决定的 `held` 里。
 
 #### Token 影响
 
