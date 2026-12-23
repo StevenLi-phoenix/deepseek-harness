@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-voice",
   "description": "Model-facing speak tool: turn text into speech and send the audio to the owner over the fork WeChat channel",
-  "version": "0.3.0-rc.4",
+  "version": "0.4.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },
