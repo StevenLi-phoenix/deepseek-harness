@@ -596,6 +596,7 @@ describe('runtime limit of a command moved to the background', () => {
       status: 'idle',
       ctx,
       send: () => {},
+      wake: () => {},
       followup: (message) => { notices.push(message) },
       steer: () => {},
       inject: (message) => { notices.push(message) },

@@ -467,12 +467,14 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...spec.sandboxPolicy !== undefined ? { sandbox: { mode: spec.sandboxPolicy.mode, denied: false } } : {},
         }
       }
+      if (process !== undefined && (view.status === 'running' || view.status === 'stopping')) {
+        limitPromotedRuntime(registry, { id: attached.id, owner, process }, promotedMaxRuntimeMs, ctx.logger)
+      }
       if (view.status === 'running' || view.status === 'stopping') {
         // The wait timed out: promote the job into the background roster. One
         // consuming read seeds the result with the output so far, so
         // `job_output` continues exactly where this result stops.
         registry.detach(attached.id, owner)
-        if (process !== undefined) limitPromotedRuntime(registry, { id: attached.id, owner, process }, promotedMaxRuntimeMs, ctx.logger)
         const read = registry.read(attached.id, owner)
         return {
           kind: 'promoted' as const,
