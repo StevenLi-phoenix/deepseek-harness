@@ -58,7 +58,7 @@ class LogShow(unittest.TestCase):
     def test_refuses_whatever_is_not_a_checked_option(self):
         for tail in ("", "--last 5m --archive /x", "--last 5m /x.logarchive", "--last 5m --file x", "--last '5m;id'", "--last 5m; id", "--last 5m && id",
                      "--last 5m || id", "--last 5m > /tmp/x", "--last 5m $(id)", "--last 5m `id`", "--last 5m |", "--last 5m & id", "--last '5m", "--last",
-                     "--last 5m --mach-continuous-time", "--last 5m\nid"):
+                     "--last 5m --mach-continuous-time", "--last 5m\nid", "--process=--last"):
             self.refused(f"log show {tail}")
 
     def test_predicates_only_compare_fields_with_literals(self):
@@ -130,7 +130,11 @@ m.process_list = lambda path: 0
 m.child_setup = lambda limit: None
 m.sandbox_argv = lambda command, run_dir, marker: ["/bin/bash", "-c", command]
 m.resident_bytes = lambda pids: 0
-m.sandboxed_pids = lambda marker: [999999999] if os.path.exists(os.environ["FAKE_LEFT"]) else []
+def listed(marker):
+    if os.environ.get("FAKE_BLIND"):
+        raise OSError("proc_listpids failed")
+    return [999999999] if os.path.exists(os.environ["FAKE_LEFT"]) else []
+m.sandboxed_pids = listed
 if os.environ.get("FAKE_UNKILLABLE"):
     subprocess.Popen.kill = lambda self: None
     os.kill = lambda pid, number: None
@@ -169,6 +173,13 @@ class Leftover(unittest.TestCase):
             self.assertEqual((refused.returncode, refused.stdout), (126, ""))
         self.left.unlink()
         self.assertEqual((self.call("echo free; exit 7").returncode, self.call("echo free").stdout), (7, "free\n"))
+
+    def test_processes_that_cannot_be_listed_are_not_gone(self):
+        self.assertEqual(self.call("exit 7", FAKE_BLIND="1").returncode, 70)
+        self.assertIn("mini-ro.", (self.dir / "state/slot-0").read_text())
+        # Listed again, and nothing left: the slot is free by itself.
+        self.assertEqual(self.call("exit 7").returncode, 7)
+        self.assertEqual((self.dir / "state/slot-0").read_text(), "")
 
     def test_the_runner_ends_with_a_child_that_does_not(self):
         began = time.monotonic()

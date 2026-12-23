@@ -109,6 +109,7 @@ def split_log_show(command: str) -> tuple[list[str], str | None] | None:
     except ValueError as error:
         raise Refused(f"log show 的引号不完整：{error}") from None
     args: list[str] = []
+    names: set[str] = set()
     words.reverse()
     while words:
         name, eq, value = words.pop().partition("=")
@@ -127,7 +128,8 @@ def split_log_show(command: str) -> tuple[list[str], str | None] | None:
         elif not pattern.fullmatch(value):
             raise Refused(f"log show {name} 的值不对：{value[:60]!r}")
         args += [name, value]
-    if not {"--last", "--start"} & set(args):
+        names.add(name)
+    if not {"--last", "--start"} & names:
         raise Refused("log show 要带 --last 或 --start：不限时间会扫完整个日志库")
     return args, rest
 
@@ -170,8 +172,10 @@ def sandboxed_pids(marker: str) -> list[int]:
 
     pids = (ctypes.c_int * 16384)()
     size = libc.proc_listpids(4, os.getuid(), pids, ctypes.sizeof(pids))  # PROC_UID_ONLY
+    if size <= 0:  # The list always holds this process, so an empty one is a failed call, not a call without processes.
+        raise OSError(ctypes.get_errno(), "proc_listpids failed")
     decoy = f"mini-ro.decoy.{secrets.token_hex(8)}"
-    return [pid for pid in pids[:max(size, 0) // 4] if pid > 0 and pid != os.getpid()
+    return [pid for pid in pids[:size // 4] if pid > 0 and pid != os.getpid()
             and sandbox.sandbox_check(pid, None, 0) == 1 and allowed(pid, marker) and not allowed(pid, decoy)]
 
 
@@ -193,19 +197,22 @@ def resident_bytes(pids: list[int]) -> int:
 
 def kill_call(marker: str, seconds: float) -> int:
     """Kill every process of the call, again until none is left (a fork can race one round) or the time is up. Returns how
-    many remain."""
+    many remain, 1 when the processes could not be listed."""
     deadline = time.monotonic() + seconds
     while True:
-        left = sandboxed_pids(marker)
-        if not left:
+        try:
+            left = sandboxed_pids(marker)
+        except OSError:
+            left = None
+        if left == []:
             return 0
-        for pid in left:
+        for pid in left or []:
             try:
                 os.kill(pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
         if time.monotonic() >= deadline:
-            return len(left)
+            return len(left) if left else 1
         time.sleep(0.02)
 
 
