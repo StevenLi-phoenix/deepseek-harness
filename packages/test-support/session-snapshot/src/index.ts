@@ -17,6 +17,7 @@
  * @module @deepseek-ai/dsh-session-snapshot
  */
 
+export { runCleanups } from './cleanup.ts'
 export {
   redactSessionSnapshotIds,
 } from './identity.ts'

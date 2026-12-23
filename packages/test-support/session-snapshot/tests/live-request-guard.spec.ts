@@ -29,4 +29,10 @@ describe('live request guard', () => {
       await guard.close()
     }
   })
+
+  it('rejects closing a guard that already stopped', async () => {
+    const guard = await startLiveRequestGuard()
+    await guard.close()
+    await expect(guard.close()).rejects.toMatchObject({ code: 'ERR_SERVER_NOT_RUNNING' })
+  })
 })

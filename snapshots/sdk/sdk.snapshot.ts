@@ -33,6 +33,7 @@ import {
   refreshFixtureReplacements,
   reconcileCatalogCreationTimes,
   REPLAY_CREDENTIAL_ENV,
+  runCleanups,
   restorePinnedToolSchemas,
   scrubModelRequestBulk,
   scrubSessionSnapshot,
@@ -962,6 +963,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     ...onUserQuestion === undefined ? {} : { onUserQuestion },
   })
   let harness = createHarness()
+  let failure: { readonly error: unknown } | undefined
   try {
     const notifications: HarnessNotification[] = []
     const observedMethods = new Set<string>()
@@ -1155,13 +1157,21 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     liveRequests?.assertUnused(scenario.name)
     return { results, notifications, observedMethods, logs, initialWorkspace, finalWorkspace, cwd, modelRequests }
   } catch (error) {
-    liveRequests?.assertUnused(scenario.name, error)
+    failure = { error }
+    try {
+      liveRequests?.assertUnused(scenario.name, error)
+    } catch (liveRequest) {
+      failure = { error: liveRequest }
+      throw liveRequest
+    }
     throw error
   } finally {
-    await harness.close()
-    await liveRequests?.close()
-    await mcpDemo?.close()
-    await rm(cwd, { recursive: true, force: true })
+    await runCleanups([
+      () => harness.close(),
+      () => liveRequests?.close(),
+      () => mcpDemo?.close(),
+      () => rm(cwd, { recursive: true, force: true }),
+    ], failure)
   }
 }
 
