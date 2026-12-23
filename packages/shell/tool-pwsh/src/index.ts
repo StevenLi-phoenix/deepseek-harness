@@ -534,7 +534,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         }
         const approvedMode = widening === undefined
           ? undefined
-          : await approvePwshEscalation(widening.mode, widening.justification, exec, standingPolicy)        const policy = approvedMode === undefined
+          : await approvePwshEscalation(widening.mode, widening.justification, exec, standingPolicy)
+        const policy = approvedMode === undefined
           ? standingPolicy
           : { ...(standingPolicy as SandboxExecutionPolicy), mode: approvedMode }
         const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)

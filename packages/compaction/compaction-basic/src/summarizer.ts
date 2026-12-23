@@ -213,7 +213,6 @@ export async function summarizeWithLlm(
     }
   }
 
-  const assembler = new BlockAssembler()
   const messages: RequestMessage[] = [
     ...input.messages,
     deepFreeze({

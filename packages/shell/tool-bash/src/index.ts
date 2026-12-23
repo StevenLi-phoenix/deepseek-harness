@@ -18,7 +18,7 @@ import type { JobId, JobRegistry, JobSpec, JobView } from '@deepseek-ai/dsh-jobs
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-shell-env'
 import type { EscalationHost, EscalationWidening, SandboxExecutionPolicy, SandboxMode } from '@deepseek-ai/dsh-sandbox'
-import { ESCALATION_SCHEMA_FIELDS, ESCALATION_TARGETS, approveEscalation, readEscalationArgs, sandboxPermissionsDescription } from '@deepseek-ai/dsh-sandbox'
+import { ESCALATION_SCHEMA_FIELDS, ESCALATION_TARGETS, approveEscalation, readEscalationArgs } from '@deepseek-ai/dsh-sandbox'
 import { subprocessSpawnFailure } from '@deepseek-ai/dsh-subprocess'
 import type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 import { DSH_ENV_PREFIX } from '@deepseek-ai/dsh-shell'

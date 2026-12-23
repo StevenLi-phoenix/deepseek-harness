@@ -281,7 +281,8 @@ export class SubagentRuntime extends TypertRemoteService {
     if (this.ctx.get('agents')?.get(spec.parent.id) !== spec.parent) {
       throw new SubagentError('subagent creation requires the exact live parent agent', 'UNAUTHORIZED')
     }
-    spec = withFreshChildRoute(spec, provider, this.config.freshChildRoute)    if (provider.continuable === true) {
+    spec = withFreshChildRoute(spec, provider, this.config.freshChildRoute)
+    if (provider.continuable === true) {
       return manager.startLocal(spec, () => {
         this.assertProviderCurrent(provider)
         return provider
