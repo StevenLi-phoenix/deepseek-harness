@@ -480,7 +480,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           jobId: attached.id,
           timeoutMs,
           output: renderJobRead(
-            ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], process.sandbox, escalationModes,
+            ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], attached.process()?.sandbox, escalationModes,
           ),
           // An earlier kill whose process has not exited yet: the runtime limit no longer applies.
           ...view.status === 'stopping' ? { stopping: attached.stopped() ?? 'no reason given' } : { promotedMaxRuntimeMs },
