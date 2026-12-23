@@ -1,0 +1,3 @@
+### Added
+- `mini-ro '<command>'` runs any command on the mini read-only from the agent's container (2026-12-23): a dedicated SSH key bound to `fork/deploy/mini-ro/mini_ro.py`, which runs it in a deny-by-default macOS sandbox. The kernel refuses writes, signals, launchd, Apple events, network, `sudo` and the contents of secrets, private data and photo libraries; time, output, memory and concurrency are limited and every call is logged. Until the key is installed (RUNBOOK "Read-only commands on the mini") it says it is not set up.
+- The `ams-repair` and `service-code` skills name `mini-ro` as the way to look at the mini itself.

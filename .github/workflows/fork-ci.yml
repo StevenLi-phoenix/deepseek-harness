@@ -458,6 +458,7 @@ jobs:
           python3 -I fork/deploy/host-services/host-services.py check
           python3 fork/deploy/service-ops/check_service_ops.py
           python3 fork/deploy/service-ops/check_service_ops_client.py
+          python3 fork/deploy/mini-ro/check_mini_ro.py
           fork/courses-collector/run-bs-tests.sh
           node fork/ci/changelog.mjs self-test
           node fork/ci/changelog.mjs check

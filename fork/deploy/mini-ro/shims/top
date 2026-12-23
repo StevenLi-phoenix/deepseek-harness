@@ -1,0 +1,8 @@
+#!/bin/bash
+# `top` inside mini-ro (the real one is setuid): load, memory, swap, and the largest processes from the `ps` list.
+set -euo pipefail
+uptime
+memory_pressure | grep -E 'free percentage' || true
+sysctl vm.swapusage
+echo
+ps -m -o pid,user,rss,%cpu,time,command | sed -n '1,21p'

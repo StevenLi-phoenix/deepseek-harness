@@ -134,6 +134,11 @@ if [ -f "$PREFIX/fork/skills/service-code/service-ops" ]; then
   mkdir -p "$HOME_DIR/bin"
   ln -sfn "$PREFIX/fork/skills/service-code/service-ops" "$HOME_DIR/bin/service-ops"
 fi
+# `mini-ro` beside it: read-only commands on the mini (fork/deploy/mini-ro).
+if [ -f "$PREFIX/fork/skills/service-code/mini-ro" ]; then
+  mkdir -p "$HOME_DIR/bin"
+  ln -sfn "$PREFIX/fork/skills/service-code/mini-ro" "$HOME_DIR/bin/mini-ro"
+fi
 # GitHub identity per profile (fork/deploy/github-identity.py): `gh` on PATH and git's github.com credential helper
 # resolve who acts on each repository from the profile's github-identity.json, which ships with the build and is
 # refreshed here. The owner's gh login stays in place and serves every repository the map leaves to the owner;
