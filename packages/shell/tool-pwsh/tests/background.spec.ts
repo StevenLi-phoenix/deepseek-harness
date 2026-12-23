@@ -767,6 +767,22 @@ describe('runtime limit of a command moved to the background', () => {
     expect((await until(() => settled[0])).job.detail).toBe('signal: SIGTERM; cancelled by the user')
   })
 
+  it.each([
+    { reason: 'cancelled by the user', shown: 'cancelled by the user', detail: 'signal: SIGTERM; cancelled by the user' },
+    { reason: undefined, shown: 'no reason given', detail: 'signal: SIGTERM' },
+  ])('promises no limit when the wait expires on a job already stopping ($shown)', async ({ reason, shown, detail }) => {
+    const { ctx, settled, settle } = await setupLimited(50, true)
+    const pending = call(ctx, { command: 'slow', description: 'test command', timeoutMs: 250 })
+    const job = await until(() => ctx.jobs.list()[0])
+    ctx.jobs.kill(job.id, undefined, reason)
+    expect((await pending).content).toEqual([{
+      type: 'text',
+      text: `[still running after 250ms; background job ${job.id} is already being stopped: ${shown}]`,
+    }])
+    settle('killed')
+    expect((await until(() => settled[0])).job.detail).toBe(detail)
+  })
+
   it('ignores a job that left the registry and reports a kill that throws', async () => {
     const { ctx } = await setupLimited(50)
     const warn = vi.fn()

@@ -493,6 +493,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           output: renderJobRead(
             ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], process.sandbox, escalationModes,
           ),
+          // An earlier kill whose process has not exited yet: the runtime limit no longer applies.
+          ...view.status === 'stopping' ? { stopping: attached.stopped() ?? 'no reason given' } : {},
         }
       }
       // Settled while the call waited: the model never saw the id, so the
@@ -561,6 +563,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 jobId: { type: 'string', required: true },
                 timeoutMs: { type: 'number', required: true },
                 output: { type: 'string', required: true },
+                stopping: { type: 'string' },
               },
             },
             {

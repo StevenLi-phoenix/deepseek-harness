@@ -91,14 +91,20 @@ export function renderPwshResult(
  * point, so `job_output` continues exactly after it), then the still-running
  * marker. The `tool:jobs` system-prompt section explains how to follow up.
  * @param promoted - the promoted result value: the job id, the wait that
- *   expired, and the output so far.
+ *   expired, the output so far, and the kill reason of a job already stopping.
  * @param maxRuntimeMs - how long the job may keep running before it is stopped.
  * @returns the model-facing text for a promoted call.
  */
-export function renderPwshPromoted(promoted: { jobId: string; timeoutMs: number; output: string }, maxRuntimeMs: number): string {
+export function renderPwshPromoted(
+  promoted: { jobId: string; timeoutMs: number; output: string; stopping?: string },
+  maxRuntimeMs: number,
+): string {
   const body = promoted.output.length > 0
     ? promoted.output.endsWith('\n') ? promoted.output : `${promoted.output}\n`
     : ''
+  if (promoted.stopping !== undefined) {
+    return `${body}[still running after ${promoted.timeoutMs}ms; background job ${promoted.jobId} is already being stopped: ${promoted.stopping}]`
+  }
   return `${body}[still running after ${promoted.timeoutMs}ms; moved to background job ${promoted.jobId}; it will be stopped after another ${maxRuntimeMs}ms]`
 }
 

@@ -304,6 +304,7 @@ interface ToolOutputMap {
     jobId: string;
     timeoutMs: number;
     output: string;
+    stopping?: string;
   } | {
     kind: "foreground";
     cwd: string;
