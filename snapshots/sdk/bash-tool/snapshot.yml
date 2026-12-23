@@ -8,3 +8,4 @@ header:
   pin: true
   systemPromptSource: text-turn
   toolSchemasSource: session/text-turn
+platform: posix

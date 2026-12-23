@@ -41,12 +41,14 @@ import {
   systemPromptPrecedesRequests,
   sessionFixtureNames,
   sessionHeaderVersion,
+  startLiveRequestGuard,
   writerSnapshotName,
   stabilizeFixtureMessageIds,
   stabilizeRefreshLog,
   tokenizeSessionFixtureCwd,
   writesCurrentSessionFixtures,
   materializeProfilePatch,
+  materializeSessionFixtureCwd,
   formatSystemPromptSnapshot,
   formatToolSchemasSnapshot,
   latestPersistedSessionPaths,
@@ -521,7 +523,7 @@ async function hydrateReplayFixtures(scenario: CorpusScenario, cwd: string): Pro
   await mkdir(root, { recursive: true })
   return Promise.all((await fixtureFiles(scenario)).map(async (source) => {
     const destination = join(root, basename(source))
-    await writeFile(destination, (await readFile(source, 'utf8')).replaceAll('{{cwd}}', cwd))
+    await writeFile(destination, materializeSessionFixtureCwd(await readFile(source, 'utf8'), cwd))
     return destination
   }))
 }
@@ -903,9 +905,12 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   if (firstTurn !== undefined) await prepareTurnReplay(firstTurn.turn)
   const mcpDemo = assertions.mcpDemo === undefined ? undefined : await startHttpMcpFixture()
   if (mcpDemo !== undefined) await seedMcpGrants(dshHome, mcpDemo.url, assertions.mcpDemo!.oauthCredentialKeys)
+  // The SDK server mounts the live DeepSeek adapter when llm-replay is not serving the route.
+  const liveRequests = recording ? undefined : await startLiveRequestGuard()
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)) as Record<string, string>,
     ...recording ? {} : REPLAY_CREDENTIAL_ENV,
+    ...liveRequests?.env,
     // A runtime that receives a prompt without a zone, such as an SDK subagent child, samples this process zone.
     TZ: SNAPSHOT_TIME_ZONE,
     DSH_SNAPSHOT: mode,
@@ -1068,6 +1073,7 @@ async function runScenario(scenario: CorpusScenario): Promise<{
           result = outcome
         }
         results.push(result)
+        liveRequests?.assertUnused(scenario.name)
         if (titleSubscription !== undefined) {
           const expected = expectedTitles[results.length - 1]?.data as JsonObject | undefined
           expect(expected, 'each turn has a recorded provider title').toBeDefined()
@@ -1146,9 +1152,14 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     }
     if (planReviews !== undefined) expect(planReviews).toEqual([])
     if (mcpDemo !== undefined) expect(mcpDemo.calls).toEqual(assertions.mcpDemo!.calls)
+    liveRequests?.assertUnused(scenario.name)
     return { results, notifications, observedMethods, logs, initialWorkspace, finalWorkspace, cwd, modelRequests }
+  } catch (error) {
+    liveRequests?.assertUnused(scenario.name, error)
+    throw error
   } finally {
     await harness.close()
+    await liveRequests?.close()
     await mcpDemo?.close()
     await rm(cwd, { recursive: true, force: true })
   }
@@ -1292,7 +1303,8 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
   })
 
   for (const scenario of sdkScenarios) {
-    const scenarioTest = recording
+    const scenarioTest = scenario.manifest.platform === 'posix' && process.platform === 'win32'
+      || recording
       && (scenario.manifest.recording === 'authored' || scenario.manifest.sessionFormat !== undefined)
       ? it.skip
       : it

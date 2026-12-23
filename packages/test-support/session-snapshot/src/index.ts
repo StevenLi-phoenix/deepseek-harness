@@ -32,6 +32,11 @@ export {
   type RunResult,
 } from './harness.ts'
 export {
+  LIVE_REQUEST_MESSAGE,
+  startLiveRequestGuard,
+  type LiveRequestGuard,
+} from './live-request-guard.ts'
+export {
   launchAcpTestAgent,
   materializeProfilePatch,
   type AcpTestLaunchOptions,
@@ -40,6 +45,7 @@ export {
 } from './launcher.ts'
 export {
   extractSnapshotSpillPaths,
+  materializeSessionFixtureCwd,
   normalizeSessionFormatMetadata,
   normalizeSessionLog,
   normalizeSessionSnapshot,

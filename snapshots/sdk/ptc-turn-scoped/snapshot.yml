@@ -5,3 +5,4 @@ composition: ptc
 recording: authored
 header:
   class: ptc-scoped
+platform: posix
