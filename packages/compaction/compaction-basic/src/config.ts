@@ -60,7 +60,6 @@ const POLICY_CONFIG_KEYS = [
   'summaryToolResultLimits',
   'maxPressureFailures',
   'maxOverflowRetries',
-  'compactionRetries',
 ] as const
 
 /** Complete public top-level configuration key set. */
@@ -157,7 +156,6 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     summaryToolResultLimits,
     maxPressureFailures: config.maxPressureFailures ?? 3,
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
-    compactionRetries: config.compactionRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
   })
@@ -197,7 +195,6 @@ export function resolveTargetPolicy(
     summaryToolResultLimits: mergeToolResultLimits(config.summaryToolResultLimits, override?.summaryToolResultLimits),
     maxPressureFailures: override?.maxPressureFailures ?? config.maxPressureFailures,
     maxOverflowRetries: override?.maxOverflowRetries ?? config.maxOverflowRetries,
-    compactionRetries: override?.compactionRetries ?? config.compactionRetries,
   })
 }
 
@@ -285,7 +282,6 @@ export function resolveCompactSpec(
     minSummaryTokens: policy.minSummaryTokens,
     maxSummaryOmissions: policy.maxSummaryOmissions,
     summaryToolResultLimits: policy.summaryToolResultLimits,
-    compactionRetries: policy.compactionRetries,
     maxPressureFailures: policy.maxPressureFailures,
     maxOverflowRetries: policy.maxOverflowRetries,
   })
@@ -393,7 +389,6 @@ function validatePolicy(
   const summaryToolResultLimits = config.summaryToolResultLimits
   const maxPressureFailures = config.maxPressureFailures
   const maxOverflowRetries = config.maxOverflowRetries
-  const compactionRetries = config.compactionRetries
   if (thresholdRatio !== undefined) assertRatio(`${name}.thresholdRatio`, thresholdRatio)
   if (headroomTokens !== undefined) assertNonNegativeInteger(`${name}.headroomTokens`, headroomTokens)
   if (retainTail !== undefined) assertBoolean(`${name}.retainTail`, retainTail)
@@ -428,7 +423,6 @@ function validatePolicy(
   if (maxOverflowRetries !== undefined) {
     assertNonNegativeInteger(`${name}.maxOverflowRetries`, maxOverflowRetries)
   }
-  if (compactionRetries !== undefined) assertNonNegativeInteger(`${name}.compactionRetries`, compactionRetries)
 
   validateSummarizationPair(config, name)
 }

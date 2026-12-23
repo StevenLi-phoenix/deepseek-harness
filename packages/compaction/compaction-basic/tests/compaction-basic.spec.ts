@@ -854,6 +854,7 @@ describe('compact configuration and defaults', () => {
       [{ modelPolicies: [{ provider: MODEL, model: MODEL }, { provider: MODEL, model: MODEL }] }, /duplicate model policy/],
       [{ models: { [MODEL]: { retainTokens: 10 } } }, /BasicCompactionConfig: unknown key "models"/],
       [{ thresholdRato: 0.5 }, /BasicCompactionConfig: unknown key "thresholdRato"/],
+      [{ compactionRetries: 1 }, /BasicCompactionConfig: unknown key "compactionRetries"/],
     ] as Array<[unknown, RegExp]>
 
     for (const [config, pattern] of bad) {
@@ -1709,23 +1710,6 @@ describe('pressure measurement and retention', () => {
       .rejects.toThrow(/compaction still above threshold \(\d+ estimated tokens >= threshold 300\)/)
     expect(compact.calls).toHaveLength(1)
     expect(session.deriveMessages().map(message => message.source.kind)).toEqual(['compact-checkpoint'])
-  })
-
-  it('halves the verbatim tail on a retry, so a tail that lands above threshold still compacts', async () => {
-    // Full retention keeps more than the threshold leaves room for, as on a route that bills replayed reasoning
-    // the node prices miss: the first checkpoint lands above threshold, and the retry must shadow new nodes
-    // rather than summarize that checkpoint again.
-    const ctx = createContext()
-    const compact = service({ auto: false, thresholdRatio: 0.5, retainTokens: 450 }, ctx)
-    const session = await conversation(fixtureCtx, 8)
-    const info = vi.spyOn(ctx.logger, 'info')
-
-    const result = await compactIfNeeded(compact, session)
-
-    expect(result).not.toBeNull()
-    expect(compact.calls).toHaveLength(2)
-    expect(ctx.tokenMeter.measure(session, session.requestHeader()).totalTokens).toBeLessThan(500)
-    expect(info.mock.calls.flat().join('\n')).toMatch(/after attempt 1; retrying with a 225-token verbatim tail/)
   })
 
   it('rounds the range end head-ward past an unanswered tool call', async () => {

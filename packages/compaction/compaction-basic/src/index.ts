@@ -470,49 +470,35 @@ export class BasicCompactionEngine extends CompactionEngine {
     if (measurement.totalTokens < spec.thresholdTokens) return null
     if (summaryPaused) return null
 
-    let result: CompactionResult | null = null
-    for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      // Node prices count visible content only, and a route can bill more for the same nodes (replayed
-      // encrypted reasoning, for one), so a tail kept at full retention can cost more than the threshold
-      // leaves room for. Each further attempt halves the tail, so a retry shadows new nodes instead of
-      // summarizing the previous checkpoint again.
-      const retainTokens = Math.floor(spec.retainTokens / 2 ** attempt)
-      if (attempt > 0) {
-        this.ctx.logger.info(
-          `compaction: ${measurement.totalTokens} estimated tokens still >= threshold ${spec.thresholdTokens} `
-          + `after attempt ${attempt}; retrying with a ${retainTokens}-token verbatim tail`,
-        )
-      }
-      const range = selectCompactableRange(agent.session, measurement, retainTokens, true)
-      if (range === null) {
-        if (result === null && !requireBelowThreshold) return null
-        throw new Error(
-          'no safe compaction range can reduce context below threshold '
-          + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
-        )
-      }
-      result = await this.compactRange(
-        range.start,
-        range.end,
-        agent,
-        {
-          owner: 'current-turn',
-          stability: 'whole-surface',
-          quoteTokens: spec.quoteTokens,
-          quoteBeforeSummary: spec.quoteBeforeSummary,
-          includeFailedToolCalls: spec.includeFailedToolCalls,
-          checkpointLimitTokens: spec.thresholdTokens - (measurement.totalTokens - range.tokens),
-          maxSummaryOmissions: spec.maxSummaryOmissions,
-          toolResultLimits: spec.summaryToolResultLimits,
-        },
-        signal,
+    const range = selectCompactableRange(agent.session, measurement, spec.retainTokens, true)
+    if (range === null) {
+      if (!requireBelowThreshold) return null
+      throw new Error(
+        'no safe compaction range can reduce context below threshold '
+        + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
       )
-      measurement = meter.measure(agent.session, header)
-      if (measurement.totalTokens < spec.thresholdTokens) return result
     }
+    const result = await this.compactRange(
+      range.start,
+      range.end,
+      agent,
+      {
+        owner: 'current-turn',
+        stability: 'whole-surface',
+        quoteTokens: spec.quoteTokens,
+        quoteBeforeSummary: spec.quoteBeforeSummary,
+        includeFailedToolCalls: spec.includeFailedToolCalls,
+        checkpointLimitTokens: spec.thresholdTokens - (measurement.totalTokens - range.tokens),
+        maxSummaryOmissions: spec.maxSummaryOmissions,
+        toolResultLimits: spec.summaryToolResultLimits,
+      },
+      signal,
+    )
+    measurement = meter.measure(agent.session, header)
+    if (measurement.totalTokens < spec.thresholdTokens) return result
 
     throw /* plain-error: Both callers report any failure by its message; the model-switch caller supplies the code. */ new Error(
-      `compaction still above threshold after ${spec.compactionRetries + 1} compaction attempts `
+      'compaction still above threshold '
       + `(${measurement.totalTokens} estimated tokens >= threshold ${spec.thresholdTokens})`,
     )
   }

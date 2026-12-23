@@ -909,6 +909,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainTokens: 131072
+                  retainTail: true
                   maxTokens: 32768
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
@@ -1027,6 +1028,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainRatio: 0.24
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -1146,6 +1148,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainRatio: 0.24
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -1271,6 +1274,7 @@
                   thresholdRatio: 0.45
                   headroomTokens: 8192
                   retainRatio: 0.1
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'

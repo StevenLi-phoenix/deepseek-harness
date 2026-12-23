@@ -87,10 +87,10 @@ describe('Node compatibility self-hosted routing', () => {
     expect(route({ repository: '' })).toBe('ubuntu-latest')
   })
 
-  it('admits a master push to the persistent pool only during Linux failover', () => {
+  it('admits a main push to the persistent pool only during Linux failover', () => {
     for (const [ref, mode, expected] of [
-      ['refs/heads/master', 'selfhosted', labels],
-      ['refs/heads/master', '', 'ubuntu-latest'],
+      ['refs/heads/main', 'selfhosted', labels],
+      ['refs/heads/main', '', 'ubuntu-latest'],
       ['refs/heads/topic', 'selfhosted', 'ubuntu-latest'],
     ] as const) {
       expect(evaluate(job['runs-on'], {

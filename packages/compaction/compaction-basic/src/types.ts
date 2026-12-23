@@ -48,11 +48,6 @@ export interface CompactionPolicyConfig {
   /** Provider generation cap for summarization. Defaults to the resolved `headroomTokens`; an explicit cap must be positive. */
   maxTokens?: number
   /**
-   * Extra attempts after the first compaction when pressure remains above threshold, each keeping half the
-   * previous verbatim tail. Defaults to `1`.
-   */
-  compactionRetries?: number
-  /**
    * Smallest output cap a summary request is sent with; an input that leaves less in the summary model's context
    * window is made smaller first. Defaults to `16384`, or `maxTokens` when lower; an explicit value must be positive
    * and at most `maxTokens`.
@@ -124,7 +119,6 @@ interface ResolvedPolicyFields {
   readonly summaryToolResultLimits: ToolResultLimits
   readonly maxPressureFailures: number
   readonly maxOverflowRetries: number
-  readonly compactionRetries: number
 }
 
 /** Validated immutable config whose target-specific defaults remain unresolved. */
