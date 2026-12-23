@@ -73,13 +73,14 @@ export function renderResult(
  * marker. The `tool:jobs` system-prompt section explains how to follow up.
  * @param promoted - the promoted result value: the job id, the wait that
  *   expired, and the output so far.
+ * @param maxRuntimeMs - how long the job may keep running before it is stopped.
  * @returns the model-facing text for a promoted call.
  */
-export function renderPromoted(promoted: { jobId: string; timeoutMs: number; output: string }): string {
+export function renderPromoted(promoted: { jobId: string; timeoutMs: number; output: string }, maxRuntimeMs: number): string {
   const body = promoted.output.length > 0
     ? promoted.output.endsWith('\n') ? promoted.output : `${promoted.output}\n`
     : ''
-  return `${body}[still running after ${promoted.timeoutMs}ms; moved to background job ${promoted.jobId}]`
+  return `${body}[still running after ${promoted.timeoutMs}ms; moved to background job ${promoted.jobId}; it will be stopped after another ${maxRuntimeMs}ms]`
 }
 
 /**
