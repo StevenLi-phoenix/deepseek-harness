@@ -150,7 +150,7 @@ export class BiliAccount extends Service {
       permissionPreset: z.string().default('danger-full-access').description('Permission preset set on the account Session.'),
       title: z.string().default('B站').description('Title of the account Session.'),
     }),
-    inboxPollMs: z.natural().min(120_000).default(600_000).description('Owner-message check period, in milliseconds; checks cost no model tokens.'),
+    inboxPollMs: z.natural().min(60_000).default(120_000).description('Owner-message check period, in milliseconds; checks cost no model tokens.'),
     share: z.object({
       enabled: z.boolean().default(true).description('Whether the account messages the owner once a day with a video it watched and a recent 热梗; the switch in Settings wins.'),
       start: z.string().default('19:00').description('Start of the daily share window, HH:MM in timeZone.'),
@@ -281,6 +281,7 @@ export class BiliAccount extends Service {
       timeZone: config.timeZone,
       signal: this.abort.signal,
       dm: this.dm,
+      yieldScout: (sessionId) => { this.scout.yieldTurn(sessionId) },
     })
     this.ownerInbox = new OwnerInbox({
       ready,
