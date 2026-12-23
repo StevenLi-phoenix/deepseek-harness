@@ -78,7 +78,8 @@ it('keeps the Session a moved new-Session task reserved for its pending delivery
 it('tells the live new Session about each moved task and does nothing on a repeat', async () => {
   const test = await setup()
   const next = await agentFor(test.ctx, NEW)
-  await test.ctx.agents.register(next)
+  test.ctx.agents.enter(next)
+  await test.ctx.agents.announce(next, 'startup')
   const reminder = await test.create('Weekly homework', OLD)
   const before = await test.service.view({ id: reminder.id })
 

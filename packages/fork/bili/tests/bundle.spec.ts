@@ -58,9 +58,9 @@ const ROOT_TOOL_ROWS_WITHOUT_TOOLS = new Set([
 describe('event bundle', () => {
   it('keeps what this service did before upstream changed its defaults', () => {
     const edit = (id: string) => bundle.find(row => row.id === id && row.insert === undefined)
-    const root = composedRoot()
+    const composed = composedRoot()
     // Read-before-write and the search limits stay as the agents have them; search goes to the self-hosted SearXNG.
-    expect(root.get('fs-observation-policy')?.enabled).toBe(true)
+    expect(composed.get('fs-observation-policy')?.enabled).toBe(true)
     expect(edit('web')?.config).toEqual({ searchProvider: 'searxng', fetchProvider: 'http' })
     // run_code programs and workflow-ptc scripts keep a top-level `return`.
     expect(edit('ptc-runtime')?.config).toEqual({ executionMode: 'per-call' })
@@ -68,7 +68,7 @@ describe('event bundle', () => {
     const toolWeb = unattended.config!.plugins!.find(row => row.id === 'tool-web')!
     expect(toolWeb.config).toMatchObject({ searchMaxQueries: 4, searchMaxResults: 8 })
     // Agent Teams stays out: no task tools, no per-Session switch in the menu.
-    for (const id of ['agent-team', 'tool-agent-team', 'ui-agent-team']) expect(root.get(id)?.enabled, id).toBe(false)
+    for (const id of ['agent-team', 'tool-agent-team', 'ui-agent-team']) expect(composed.get(id)?.enabled, id).toBe(false)
   })
 
   it('mounts the account at the root as a client of bili-svc, with a valid configuration and without the owner\'s UID', () => {

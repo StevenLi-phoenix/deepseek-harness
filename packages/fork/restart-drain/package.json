@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-restart-drain",
   "description": "Restart drain for deploys: every turn stops at a step boundary before the process restarts, is recorded under the service home, and continues from that boundary after the start",
-  "version": "0.3.0-rc.4",
+  "version": "0.4.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },
