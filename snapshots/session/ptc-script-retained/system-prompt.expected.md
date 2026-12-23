@@ -209,6 +209,8 @@ tools.bash: (args: {
   jobId: string;
   timeoutMs: number;
   output: string;
+  promotedMaxRuntimeMs?: number;
+  stopping?: string;
 } | {
   kind: "foreground";
   cwd: string;
