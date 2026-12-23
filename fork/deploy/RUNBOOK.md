@@ -1041,7 +1041,7 @@ Names: compose's project network answers DNS at `127.0.0.11` and forwards what i
 
 #### Operating the mini's services from the container (service-ops)
 
-The container has no shell on the mini. It operates the mini's services through `service-ops`, an AMS service on the mini (`fork/deploy/service-ops/`) that answers four verbs for an allow-listed service and nothing else. The agent calls it with `service-ops <service> status | logs | restart [dry-run] | deploy <full sha>` (`fork/skills/service-code/service-ops`, linked into `$DSH_HOME/bin` by `setup-profile.sh`); the `service-code` skill says how the agent uses the results.
+The container has no shell on the mini that can change anything (read-only commands: "Read-only commands on the mini" below). It operates the mini's services through `service-ops`, an AMS service on the mini (`fork/deploy/service-ops/`) that answers four verbs for an allow-listed service and nothing else. The agent calls it with `service-ops <service> status | logs | restart [dry-run] | deploy <full sha>` (`fork/skills/service-code/service-ops`, linked into `$DSH_HOME/bin` by `setup-profile.sh`); the `service-code` skill says how the agent uses the results.
 
 | Item | Value |
 |---|---|
@@ -1084,6 +1084,40 @@ service-manager (`StevenLi-phoenix/service-manager`, private) replaces AMS, `jou
 | Events | the hub's `dsh` sink posts to `https://dsh.tailc2559b.ts.net/hooks/events` as source `service-manager` with `EVENT_INGEST_TOKEN_SERVICE_MANAGER` (`$DSH_HOME/.env`; the same value in the hub's `secrets/hub/EVENT_INGEST_TOKEN_SERVICE_MANAGER`), kinds `service-manager.<event type>`. Fired alerts and warning events (`log.error`, `deployment.failed`, `node.oom_kill`, `external.warn`, ...) go to `repair` beside `host.ams.finding`; resolved and acknowledged alerts, `operation.*` and `data.*` go to `notify-funnel`. Without the token the source is skipped and the hub's posts get 401 |
 
 At the cutover (service-manager `docs/plan.md`, step 5): put the binary into the volume; mint the token and write it and `EVENT_INGEST_TOKEN_SERVICE_MANAGER` into `$DSH_HOME/.env` (backup beside it) and restart DSH so event-ingest reads the new token; set `SERVICE_MANAGER_HUB`; check from the container with the flag for one call, `SERVICE_OPS_BACKEND=service-manager service-ops asr status` (`ok`, exit 0), and with a test event from the hub (202, it reaches the desk or the repair queue); then add `SERVICE_OPS_BACKEND=service-manager` to `$DSH_HOME/.env`. Back: delete that line (or set it to `ams`) and start the service-ops unit again. Until service-manager has `deploy`, a fix for a mini service ends at `needs-owner` with the commit pushed.
+
+#### Read-only commands on the mini (mini-ro)
+
+`mini-ro '<command>'` in the agent's shell runs any bash command line on the mini, read-only: the agent finds out itself what fills a disk or the memory. The kernel enforces it, not a list of allowed commands and not the prompt, because the agent reads mail and web pages and must be assumed steerable. Code: [`mini-ro/`](mini-ro/) (`mini-ro.sb` the sandbox profile, `mini_ro.py` the runner, `shims/`), client `fork/skills/service-code/mini-ro`, linked into `$DSH_HOME/bin` by `setup-profile.sh`.
+
+A dedicated ed25519 key in the volume opens one line of the owner's `authorized_keys` on the mini, `restrict,command="… mini_ro.py"`: no terminal, forwarding or other command. `mini_ro.py` runs the command it was sent as `/bin/bash -c` under `sandbox-exec` with a deny-by-default profile.
+
+| Item | Value |
+|---|---|
+| Refused by the kernel | every file write, removal, mode, flag and attribute change (`/dev/null` excepted; there is no temporary directory), file locks, network including loopback and unix sockets, Mach services (Apple events, pasteboard, keychain, Spotlight), launchd (the command has no bootstrap port), signals and priority changes to other processes, setuid programs (`sudo`), programs and libraries outside the system volume |
+| Contents not readable | names under a dot directory or file (`.env*`, `.ssh`, `.aws`, agents' homes, shell history, `.git/config`), `~/Library` except `Logs`, temporary directories, photo and media libraries and media files, databases, and names that say token, secret, credential, password, key, cookie, history, settings or browser profile, on every volume. Sizes stay visible, except inside `~/.ssh`, keychains, Messages, Mail, browsers and chat applications, which do not list |
+| Outside the sandbox | two fixed programs `mini_ro.py` runs itself: `/bin/ps` for the list the `ps` shim prints (the program's path, no arguments), and `/usr/bin/log show` at the start of a command, from checked options, because `log` refuses any sandbox |
+| Limits | 300 s, 256 KiB of output, 1 GiB resident, two commands at once, 128 processes; `nice` 19 and throttled disk I/O. When a call ends or its caller hangs up, every process carrying its sandbox is killed, however it detached |
+| Settings | on the mini, options of `mini_ro.py` in the `authorized_keys` line: `--timeout`, `--max-output`, `--max-memory`, `--slots`, `--state`, `--log`. In the container `MINI_RO_HOST` in `remote-services.env`; the key and `known_hosts` in `$DSH_HOME/mini-ro/` |
+| Log | one JSON line per call (time, source, command, outcome, status, seconds, bytes) in `~/srv/logs/mini-ro/calls.jsonl`, mode 0600, rotated once at 5 MiB |
+
+What it does not hold back:
+
+- Names decide what is private. A secret in an ordinary file with an ordinary name (`notes.txt`, a service's `.yaml`, a log line) reads. Everything the command prints reaches the model.
+- `KERN_PROCARGS2` gives any process the environment of every process of the same user, and no sandbox rule covers it (macOS 27.2). The profile therefore refuses every interpreter that can make raw C calls (Python, Perl, Ruby, Tcl, `osascript`, `lldb`, `vim`) and everything outside the system volume. A new system tool with such an ability would reopen it: read the list in `mini-ro.sb` after a major macOS update.
+- `sandbox-exec` is deprecated and undocumented. If it stops working the command does not run; `check_mini_ro.py` shows whether it still holds.
+- It costs CPU and disk reads, at low priority.
+
+The alternative, a separate low-privilege account, is the kernel's own answer to the second point, but by itself it still writes to `/tmp` and shared directories, reaches the network and local sockets and needs the same sandbox; it also takes an administrator to create, access entries on the owner's private directories to read anything, and a second channel as the owner to size the rest. service-manager's command channel was not extended: its controller holds Full Disk Access and the operate token, and it would have to be rebuilt and signed on every node to run arbitrary commands.
+
+Install, in this order:
+
+1. In the container, once: `mkdir -m 700 -p $DSH_HOME/mini-ro && ssh-keygen -q -t ed25519 -N '' -C mini-ro-dsh -f $DSH_HOME/mini-ro/id_ed25519`. Only the `.pub` file leaves the volume.
+2. On the mini, as the owner's account, from a checkout: `fork/deploy/mini-ro/install.sh --authorize <that .pub file> --from <the container host's tailnet address>`. It installs `~/srv/opt/mini-ro`, runs `check_mini_ro.py` in the real sandbox (about two minutes) and adds the key only when every check passes.
+3. In the container: write the mini's host key to `$DSH_HOME/mini-ro/known_hosts` as `mini-ro ssh-ed25519 <key>`, the key read on the mini from `/etc/ssh/ssh_host_ed25519_key.pub`.
+4. On the container host: set `MINI_RO_HOST` in `remote-services.env` and restart DSH.
+5. Check from the container: `mini-ro 'df -h /'` prints the disk; `mini-ro 'touch ~/x'` says `Operation not permitted`.
+
+Update: `install.sh` again without options; run it after every macOS update, for the checks. Off: `install.sh --revoke` on the mini, which removes the key's line.
 
 ### Host DNS
 

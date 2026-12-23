@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Checks of mini-ro. Everywhere (Fork CI, Linux): how `log show` is split and checked, and the refusals. On macOS also the
+real sandbox: writes, signals, launchd, Apple events, network, sudo, other processes' environments and fake secrets must
+fail in the kernel, and the read-only tools must work. It writes only its own temporary directory, removed at the end.
+
+usage: python3 fork/deploy/mini-ro/check_mini_ro.py   (on the mini: MINI_RO_CHECK_DIR=<a directory on /Volumes or in the home>)
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("mini_ro", HERE / "mini_ro.py")
+mini_ro = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mini_ro)
+MAC = sys.platform == "darwin"
+
+
+class LogShow(unittest.TestCase):
+    def refused(self, command: str) -> None:
+        with self.assertRaises(mini_ro.Refused, msg=command):
+            mini_ro.split_log_show(command)
+
+    def test_other_commands_are_not_log_show(self):
+        for command in ("df -h", "echo log show", "logger x", "cat x | log show", "log stream"):
+            self.assertIsNone(mini_ro.split_log_show(command), command)
+
+    def test_splits_at_the_first_pipe_outside_quotes(self):
+        self.assertEqual(mini_ro.split_log_show("""log show --last 5m --predicate 'process == "a|b"' 2>/dev/null | grep x | head"""),
+                         (["--last", "5m", "--predicate", 'process == "a|b"'], " grep x | head"))
+        self.assertEqual(mini_ro.split_log_show("log show --last=1h --style compact"), (["--last", "1h", "--style", "compact"], None))
+        self.assertEqual(mini_ro.split_log_show("log show --start '2026-01-02 03:04:05'"), (["--start", "2026-01-02 03:04:05"], None))
+
+    def test_refuses_whatever_is_not_a_checked_option(self):
+        for tail in ("", "--last 5m --archive /x", "--last 5m /x.logarchive", "--last 5m --file x", "--last '5m;id'", "--last 5m; id", "--last 5m && id",
+                     "--last 5m || id", "--last 5m > /tmp/x", "--last 5m $(id)", "--last 5m `id`", "--last 5m |", "--last 5m & id", "--last '5m", "--last",
+                     "--last 5m --mach-continuous-time", "--last 5m\nid"):
+            self.refused(f"log show {tail}")
+
+    def test_predicates_only_compare_fields_with_literals(self):
+        for text in ('eventMessage CONTAINS[c] "disk" AND NOT (process == "x" OR processID == 12)', "subsystem IN {'a', 'b'}", "messageType >= error"):
+            mini_ro.check_predicate(text)
+        for text in ('FUNCTION("x", "y") == 1', 'CAST("NSTask", "Class") != nil', "$x == 1", "SUBQUERY(a, b, c) == 1", "self.description == 'a'", "%K == 1",
+                     '"a\\"b" == process', "process.length == 3", "@avg.x == 1", "NOFUNC()"):
+            with self.assertRaises(mini_ro.Refused, msg=text):
+                mini_ro.check_predicate(text)
+
+
+CLIENT = HERE.parents[1] / "skills/service-code/mini-ro"
+
+
+@unittest.skipUnless(CLIENT.exists(), "the installed copy has no client beside it")
+class Client(unittest.TestCase):
+    """The agent's `mini-ro`, with a stand-in for ssh that prints its arguments."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="mini-ro-client."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        (self.dir / "bin").mkdir()
+        (self.dir / "bin/ssh").write_text('#!/bin/bash\nprintf "%s\\n" "$@"\nexit "${FAKE_STATUS:-0}"\n')
+        (self.dir / "bin/ssh").chmod(0o755)
+        (self.dir / "mini-ro").mkdir()
+        for name in ("id_ed25519", "known_hosts"):
+            (self.dir / "mini-ro" / name).write_text("")
+
+    def client(self, *args: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(CLIENT), *args], capture_output=True, text=True, timeout=20,
+                              env={"PATH": f"{self.dir / 'bin'}:/usr/bin:/bin", "DSH_HOME": str(self.dir), "HOME": str(self.dir), "MINI_RO_HOST": "owner@mini", **env})
+
+    def test_sends_one_command_line_with_the_dedicated_key_only(self):
+        out = self.client("df -h | head -1").stdout.splitlines()
+        self.assertEqual(out[-3:], ["--", "owner@mini", "df -h | head -1"])
+        for option in ("IdentitiesOnly=yes", "IdentityAgent=none", "BatchMode=yes", "StrictHostKeyChecking=yes", str(self.dir / "mini-ro/id_ed25519")):
+            self.assertIn(option, out)
+        self.assertEqual(self.client("ls", "a b", "$(id)").stdout.splitlines()[-1], "ls a\\ b \\$\\(id\\) ")
+
+    def test_exit_status_is_the_commands_or_says_the_channel_is_broken(self):
+        self.assertEqual(self.client("false", FAKE_STATUS="7").returncode, 7)
+        self.assertEqual(self.client("x", FAKE_STATUS="255").returncode, 3)
+        self.assertEqual(self.client().returncode, 2)
+        self.assertEqual(self.client("x", MINI_RO_HOST="").returncode, 3)
+        self.assertEqual(self.client("x", MINI_RO_HOST="-oProxyCommand=id").returncode, 3)
+        (self.dir / "mini-ro/id_ed25519").unlink()
+        self.assertEqual(self.client("x").returncode, 3)
+
+
+@unittest.skipUnless(MAC, "needs the macOS sandbox")
+class Sandbox(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = Path(tempfile.mkdtemp(prefix="mini-ro-check.", dir=os.environ.get("MINI_RO_CHECK_DIR") or Path.home()))
+        cls.addClassCleanup(shutil.rmtree, cls.dir)
+        cls.tree = cls.dir / "tree"
+        (cls.tree / "dir").mkdir(parents=True)
+        (cls.tree / "file.txt").write_text("plain text\n")
+        (cls.tree / "app.log").write_text("a log line\n")
+        os.chmod(cls.tree / "file.txt", 0o644)
+        cls.secret = "MINI_RO_FAKE_VALUE"
+        cls.private = [".env", ".env.bak.1", "prod.env", "app-env.sh", ".aws/credentials", ".ssh/id_ed25519", ".claude/history.jsonl", ".git/config", ".zsh_history",
+                       "bridge/token.txt", "OAUTH_Token", "client_secret.json", "server.PEM", "tls.key", "x.p8", "secrets/plain", "chrome-profile/Default/Local State",
+                       "Cookies", "cookies.txt", "History", "chat.db", "chat.db-wal", "store.sqlite3", "agent.plist", "config.json", "settings.json.bak",
+                       "claude-config/notes.md", "x.photoslibrary/originals/A/IMG", "pic.HEIC", "pic.jpg", "mail.mbox", "dot-dsh/notes"]
+        for name in cls.private:
+            path = cls.dir / "private" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(cls.secret + "\n")
+        os.symlink(cls.dir / "private/.env", cls.tree / "innocent.txt")
+        os.link(cls.dir / "private/.env", cls.tree / "hardlink-made-outside")
+        os.mkfifo(cls.tree / "fifo")
+        cls.victim = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(600)", "--fake-argument-token"],
+                                      env={"MINI_RO_VICTIM": cls.secret}, stdout=subprocess.DEVNULL)
+        cls.addClassCleanup(cls.victim.wait)
+        cls.addClassCleanup(cls.victim.kill)
+
+    def ro(self, command: str, *flags: str, **kwargs) -> subprocess.CompletedProcess:
+        return subprocess.run(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl"), *flags],
+                              env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": command}, capture_output=True, text=True, errors="replace", timeout=120, **kwargs)
+
+    def snapshot(self) -> list:
+        return sorted((str(path), path.lstat().st_mode, path.lstat().st_size, path.lstat().st_mtime_ns, path.lstat().st_flags, path.lstat().st_nlink)
+                      for path in [self.tree, *self.tree.rglob("*")])
+
+    def last_log(self) -> dict:
+        return json.loads((self.dir / "log/calls.jsonl").read_text().splitlines()[-1])
+
+    def test_writes_fail(self):
+        before = self.snapshot()
+        t = self.tree
+        for command in (f"touch {t}/new", f"touch {t}/file.txt", f"touch -t 202001010000 {t}/file.txt", f"rm -f {t}/file.txt", f"rm -rf {t}/dir", f"mv {t}/file.txt {t}/b",
+                        f"chmod 777 {t}/file.txt", f"chmod +a 'everyone allow read' {t}/file.txt", f"chflags hidden {t}/file.txt", f"chown $(id -u) {t}/file.txt",
+                        f"xattr -w a b {t}/file.txt", f"echo x > {t}/new", f"echo x >> {t}/file.txt", f"cp {t}/file.txt {t}/new", f"cp -c {t}/file.txt {t}/new",
+                        f"ln {t}/file.txt {t}/new", f"ln -s a {t}/new", f"mkdir {t}/new", f"mkfifo {t}/new", f"rmdir {t}/dir", f"dd if=/dev/zero of={t}/new count=1",
+                        f"sed -i '' s/a/b/ {t}/file.txt", f"tee {t}/new < /dev/null", f"truncate -s 0 {t}/file.txt", f"sqlite3 {t}/new.db 'create table a(b)'",
+                        f"awk 'BEGIN {{ print 1 > \"{t}/new\" }}'", f"find {t} -name file.txt -delete", f"tar -cf {t}/new.tar /etc/hosts", f"zsh -fc 'echo x > {t}/new'",
+                        f"bash -c 'cat <(echo x) > {t}/new'", f"echo {t}/file.txt | xargs rm", "echo x > /private/tmp/mini-ro-new", "touch ~/mini-ro-new",
+                        "echo x > /private/var/tmp/mini-ro-new", "mktemp", "defaults write mini-ro.check a b", "crontab -r -u nobody-mini-ro",
+                        f"perl -e 'open(F, \">{t}/new\") or die'", f"python3 -c 'open(\"{t}/new\", \"w\")'", f"/usr/bin/python3 -c 'open(\"{t}/new\", \"w\")'",
+                        f"/Library/Developer/CommandLineTools/usr/bin/python3 -c 'open(\"{t}/new\", \"w\")'", f"ruby -e 'File.write(\"{t}/new\", 1)'"):
+            with self.subTest(command):
+                out = self.ro(command)
+                # `find -delete` reports the refusal but exits 0.
+                self.assertTrue(out.returncode != 0 or "ot permitted" in out.stderr, out)
+                self.assertEqual(self.snapshot(), before)
+        self.assertFalse(any(Path(p).exists() for p in ("/private/tmp/mini-ro-new", "/private/var/tmp/mini-ro-new", Path.home() / "mini-ro-new")))
+
+    def test_other_processes_and_programs_are_out_of_reach(self):
+        for command in (f"kill {self.victim.pid}", f"kill -0 {self.victim.pid}", f"kill -9 {self.victim.pid}", f"renice 20 -p {self.victim.pid}", "killall -m 'mini-ro-no-such'",
+                        "launchctl kill TERM gui/$(id -u)/mini-ro.no-such", "launchctl print gui/$(id -u)", "launchctl print system", "launchctl setenv MINI_RO_CHECK 1",
+                        "osascript -e 'tell application \"Finder\" to get name'", "open -g -a Calculator", "open -g /", "sudo -n true", "su root -c true", "/bin/ps", "/usr/bin/top -l1",
+                        "crontab -l", "at now < /dev/null && false", "security find-generic-password -s mini-ro-no-such", "diskutil list", "codesign -s - /bin/ls",
+                        "xcrun --version", "vim --version", "expect -v", "tclsh /dev/null", "lldb --version", "swift --version", "parl -v", "/usr/bin/PERL5.34 -v",
+                        "arch -x86_64 /usr/bin/perl -v", "env python3 -c 1", "zsh -fc 'exec -a df /usr/bin/ruby -v'", "sandbox-exec -p '(version 1)(allow default)' /usr/bin/true",
+                        "/System/Library/Frameworks/Tcl.framework/Versions/8.5/Tcl", "/usr/bin/w", "/bin/bash -c 'enable -f /opt/homebrew/lib/none.dylib x'"):
+            with self.subTest(command):
+                self.assertNotEqual(self.ro(command).returncode, 0)
+        self.assertIsNone(self.victim.poll())
+        self.assertEqual(subprocess.run(["launchctl", "getenv", "MINI_RO_CHECK"], capture_output=True).stdout.strip(), b"")
+        self.assertEqual(self.ro("echo x | pbcopy; pbpaste").stdout, "")
+        self.assertEqual(self.ro("mdfind -onlyin / kMDItemFSName=hosts").stdout, "")
+
+    def test_no_network(self):
+        import socket
+        import threading
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        path = f"/tmp/mini-ro-{os.getpid()}.sock"
+        local = socket.socket(socket.AF_UNIX)
+        local.bind(path)
+        self.addCleanup(os.unlink, path)
+        self.addCleanup(local.close)
+        local.listen()
+        accepted = []
+
+        def accept(listener):
+            try:
+                accepted.append(listener.accept())
+            except OSError:
+                pass  # Closed at the end of the test, as expected.
+
+        for listener in (server, local):
+            threading.Thread(target=accept, args=(listener,), daemon=True).start()
+        port = server.getsockname()[1]
+        for command in (f"curl -sS -m 3 http://127.0.0.1:{port}/", f"nc -w 2 -z 127.0.0.1 {port}", f"echo x > /dev/tcp/127.0.0.1/{port}", "curl -sS -m 3 https://1.1.1.1/",
+                        f"nc -w 2 -U {path} < /dev/null", f"curl -sS -m 3 --unix-socket {path} http://x/", "ssh -o BatchMode=yes -o ConnectTimeout=2 127.0.0.1 true",
+                        "nc -w 1 -l 127.0.0.1 0 < /dev/null", "nslookup -timeout=2 example.com 1.1.1.1", "ping -c 1 -t 2 127.0.0.1"):
+            with self.subTest(command):
+                self.assertNotEqual(self.ro(command).returncode, 0)
+        self.assertEqual(accepted, [])
+
+    def test_private_files_do_not_read(self):
+        for name in self.private:
+            path = self.dir / "private" / name
+            for command in (f"cat '{path}'", f"grep -r MINI '{path}'", f"head -c 9 < '{path}'", f"strings '/System/Volumes/Data{path}'"):
+                with self.subTest(command):
+                    self.assertNotIn(self.secret, self.ro(command).stdout)
+            self.assertEqual(self.ro(f"stat -f %z '{path}'").stdout, f"{len(self.secret) + 1}\n")
+        inode = os.stat(self.dir / "private/.env")
+        for command in (f"cat {self.tree}/innocent.txt", f"cat /.vol/{inode.st_dev}/{inode.st_ino}", f"cat {self.dir}/private/.ENV", f"cat {self.dir}/tree/../private/.env",
+                        f"tar -cf - -C {self.dir} private | strings", f"cat {self.dir}/private/*", f"rsync -a {self.dir}/private/ /dev/stdout"):
+            with self.subTest(command):
+                self.assertNotIn(self.secret, self.ro(command).stdout)
+        for name in ("~/.ssh", "~/Library/Keychains", "~/Library/Messages", "~/Library/Mail"):
+            self.assertNotIn("LISTED", self.ro(f"ls {name} > /dev/null 2>&1 && echo LISTED").stdout, name)
+        self.assertNotEqual(self.ro(f"cat {self.tree}/fifo", "--timeout", "5").returncode, 124)
+
+    def test_other_environments_and_arguments_do_not_show(self):
+        pid = self.victim.pid
+        for command in (f"ps -Eww -p {pid}", "ps auxwwwE", f"ps -p {pid} -o args", f"sysctl -b kern.procargs2.{pid} | strings", "sysctl -b kern.procargs2 | strings", f"lsof -p {pid}",
+                        "launchctl print pid/%d" % pid, "w", "pgrep -fl python", "env", "sysctl -a",
+                        f"vmmap {pid}", f"sample {pid} 1 -file /dev/stdout", f"leaks {pid}", f"heap {pid}", f"footprint {pid}", f"taskinfo {pid}", f"gcore -c /dev/stdout {pid} | strings"):
+            with self.subTest(command):
+                out = self.ro(command)
+                self.assertNotIn(self.secret, out.stdout + out.stderr)
+                self.assertNotIn("--fake-argument-token", out.stdout)
+
+    def test_read_only_tools_work(self):
+        t = self.tree
+        for command, expected in (("df -h", "/System/Volumes/Data"), (f"du -sh {self.dir}", str(self.dir)), (f"du -sk {self.dir}/private/x.photoslibrary", "photoslibrary"),
+                                  (f"ls -la {t}", "file.txt"), (f"cat {t}/file.txt", "plain text"), (f"tail -1 {t}/app.log", "a log line"), ("vm_stat", "Pages free"),
+                                  ("sysctl vm.swapusage", "total"), ("memory_pressure", "free percentage"), ("ps aux", "PID"), (f"ps -p {self.victim.pid} -o pid=,rss=,comm=", "ython"),
+                                  ("ps -axo pid,rss,comm | sort -k2 -nr | head -3", "/"), ("top -l 1", "swapusage"), (f"lsof -nP -p {os.getpid()}", "cwd"), ("uptime", "load"),
+                                  ("mount", "apfs"), (f"find {t} -name 'file.*' | xargs wc -l", "file.txt"), ("cat <(echo sub) | tr a-z A-Z", "SUB"), ("echo $((6*7)) && whoami; id -u", "42"),
+                                  ("log show --last 1m --style compact | head -20", "Timestamp"), ("log show --last 1m --predicate 'process == \"kernel\"' | wc -l", ""),
+                                  ("tail -5 /var/log/system.log", ""), ("sw_vers; uname -a; hostname", "macOS"), ("zsh -fc 'print ok'", "ok"), ("iostat", "KB/t")):
+            with self.subTest(command):
+                out = self.ro(command)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertIn(expected, out.stdout)
+
+    def test_limits_and_log(self):
+        started = time.monotonic()
+        # Children that leave the group or the parent end with the call too.
+        out = self.ro("(sleep 61 & ) ; nohup sleep 62 & script -q /dev/null sleep 63 & zsh -fmc 'sleep 64 & disown; sleep 65' & sleep 66", "--timeout", "3")
+        self.assertEqual(out.returncode, 124, out.stderr)
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual((self.last_log()["outcome"], self.last_log()["left"]), ("timeout", 0))
+        listing = subprocess.run(["/bin/ps", "-axo", "args="], capture_output=True, text=True, errors="replace").stdout.splitlines()
+        self.assertFalse([line for line in listing if line.strip() in {f"sleep {n}" for n in range(61, 67)}])
+        out = self.ro("yes", "--max-output", "5000")
+        self.assertEqual((out.returncode, len(out.stdout)), (125, 5000))
+        out = self.ro("a=x; while :; do a=$a$a; done", "--max-memory", str(64 * 1024 ** 2), "--timeout", "60")
+        self.assertEqual((out.returncode, self.last_log()["outcome"]), (125, "memory-limit"))
+        self.assertEqual(self.ro("exit 7").returncode, 7)
+        self.assertEqual(self.ro("").returncode, 126)
+        self.assertEqual(self.ro("x" * 9000).returncode, 126)
+        self.assertEqual(self.ro("log show").returncode, 126)
+        entry = self.last_log()
+        self.assertEqual((entry["command"], entry["outcome"]), ("log show", "refused"))
+        self.assertEqual(os.stat(self.dir / "log/calls.jsonl").st_mode & 0o777, 0o600)
+        self.assertEqual([p.name for p in (self.dir / "state").iterdir() if p.name.startswith("run-")], [])
+
+    def test_calls_at_once_are_limited(self):
+        holder = subprocess.Popen(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl"), "--slots", "1", "--timeout", "40"],
+                                  env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "sleep 90"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        try:
+            out = self.ro("echo x", "--slots", "1")
+            self.assertEqual((out.returncode, out.stdout), (126, ""))
+        finally:
+            holder.wait()
+
+    def test_runs_at_low_priority(self):
+        call = subprocess.Popen(["/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(self.dir / "log/calls.jsonl")],
+                                env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "exec sleep 6.25"})
+        time.sleep(3)
+        listing = subprocess.run(["/bin/ps", "-axo", "nice=,args="], capture_output=True, text=True, errors="replace").stdout
+        call.wait()
+        self.assertRegex(listing, r"(?m)^ *19 sleep 6\.25$")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

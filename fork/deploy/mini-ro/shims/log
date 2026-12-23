@@ -1,0 +1,4 @@
+#!/bin/bash
+# macOS `log` refuses to run in any sandbox; mini_ro.py runs it instead when the command starts with it.
+echo 'log: 在 mini-ro 里 `log show ...` 只能放在整条命令的最前面，后面可以接 `| 命令`' >&2
+exit 64
