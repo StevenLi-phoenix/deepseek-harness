@@ -26,7 +26,7 @@ export type { BalanceKey } from './locales.ts'
 const NS = 'provider-balance'
 
 /** Required services: the slot registry, locale, and the account Remote. */
-export const inject = ['slots', 'locale', 'remote', 'remote.account']
+export const inject = ['slots', 'locale', 'remote', 'remote:account']
 
 /**
  * Register the dictionaries and the Account page entry over one shared store.

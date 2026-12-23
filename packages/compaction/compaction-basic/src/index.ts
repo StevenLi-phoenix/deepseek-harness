@@ -351,8 +351,11 @@ export class BasicCompactionEngine extends CompactionEngine {
         `compaction summary on ${target.provider}/${target.model} failed: ${errorChain(error)}; `
         + `retrying on the selected model ${selected.provider}/${selected.model}`,
       )
-      return summarizeWithLlm(this.ctx, resolveTargetPolicy(this.config, selected), input, agent, withRoutedEffort(selected, agent.session), signal)
-    }  }
+      return summarizeWithLlm(
+        this.ctx, resolveTargetPolicy(this.config, selected), input, agent, withRoutedEffort(selected, agent.session), signal,
+      )
+    }
+  }
 
   /**
    * Compact for replayed step-boundary pressure or one provider-confirmed context

@@ -39,6 +39,7 @@ function agentOn(session: Session): Agent {
     id: session.id, options: {}, session, inbox: unsupportedInbox(), model: { current: () => undefined, select: () => {} }, status: 'running',
     ctx: new Context(),
     send: () => {},
+    wake: () => {},
     followup: () => {},
     steer: () => {},
     inject: () => {},

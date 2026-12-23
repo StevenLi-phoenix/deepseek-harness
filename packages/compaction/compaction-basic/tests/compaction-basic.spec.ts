@@ -4217,7 +4217,7 @@ describe('a summary request that fails', () => {
   it('is tried again when the provider failed it', async () => {
     const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER')
-    expect((await compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).summary).toHaveLength(1)
+    expect((await compact.runSummarize({ messages: [], inputTokens: 0 }, agent(await conversation(ctx, 1)))).summary).toHaveLength(1)
     expect(calls()).toBe(2)
     expect(waits).toHaveBeenCalledTimes(1)
     expect(waits.mock.calls[0]?.[0]).toBe(10_000)
@@ -4226,7 +4226,7 @@ describe('a summary request that fails', () => {
   it('gives up after three more tries and throws what the last one answered', async () => {
     const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'SERVER', 99)
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [], inputTokens: 0 }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(4)
     expect(waits.mock.calls.map(call => call[0])).toEqual([10_000, 30_000, 60_000])
   })
@@ -4241,14 +4241,14 @@ describe('a summary request that fails', () => {
       cancel.abort()
       await waiting
     })
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(compact.runSummarize({ messages: [], inputTokens: 0 }, agent(await conversation(ctx, 1)), cancel.signal)).rejects.toMatchObject({ name: 'AbortError' })
     expect(calls()).toBe(1)
   })
 
   it('is not tried again when the request itself is wrong', async () => {
     const { ctx, adapter, compact } = await summarizerHarness([{ type: 'text', text: 'summary' }])
     const calls = failingOnce(adapter, 'INVALID_REQUEST')
-    await expect(compact.runSummarize({ messages: [] }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
+    await expect(compact.runSummarize({ messages: [], inputTokens: 0 }, agent(await conversation(ctx, 1)))).rejects.toThrow('upstream broke')
     expect(calls()).toBe(1)
   })
 })
