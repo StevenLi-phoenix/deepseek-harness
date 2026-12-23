@@ -30,6 +30,8 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     name: Azure OpenAI Responses + Anthropic Messages
+    # This fork runs no real-API test in CI (packages/fork/UPSTREAM.md); run the suite locally instead.
+    if: false
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1

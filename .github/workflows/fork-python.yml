@@ -92,8 +92,6 @@ jobs:
     with:
       targets: node24-linux-x64,node24-win-x64
       ci: true
-    secrets:
-      DEEPSEEK_API_KEY_EXTERNAL: ${{ secrets.DEEPSEEK_API_KEY_EXTERNAL }}
 
   # One verdict for the Python lanes, whether they ran or were skipped for a pull request outside their paths.
   python-checks-passed:
