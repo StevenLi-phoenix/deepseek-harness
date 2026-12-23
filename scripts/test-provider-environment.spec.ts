@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { PROVIDER_DATA } from '../packages/llm/llm-pi-ai/src/provider-data.generated.ts'
 import { clearProviderEnvironment, TEST_PROVIDER_SETUP_FILE } from './test-provider-environment.ts'
 
 const provider = {
@@ -14,6 +15,17 @@ describe('clearProviderEnvironment', () => {
     const env: NodeJS.ProcessEnv = { ...kept, ...provider }
     expect(clearProviderEnvironment(env)).toEqual(Object.keys(provider).sort())
     expect(env).toEqual(kept)
+  })
+
+  it('removes every name the provider catalog declares and keeps toolchain names', () => {
+    const declared = Object.values(PROVIDER_DATA).flatMap(data => [data?.env, data?.baseURLEnv]).flatMap(names => names ?? [])
+    expect(declared).toEqual(expect.arrayContaining([
+      'ANTHROPIC_OAUTH_TOKEN', 'COPILOT_GITHUB_TOKEN', 'HF_TOKEN', 'AWS_SECRET_ACCESS_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
+    ]))
+    const kept = { PATH: '/bin', HOME: '/home', NODE_OPTIONS: '', CI: 'true', GITHUB_TOKEN: 'placeholder', npm_config_registry: 'r' }
+    const env: NodeJS.ProcessEnv = { ...kept, ...Object.fromEntries(declared.map(name => [name, 'placeholder'])) }
+    clearProviderEnvironment(env)
+    expect(Object.keys(env).sort()).toEqual(Object.keys(kept).sort())
   })
 
   it('keeps the live provider for a recording', () => {
