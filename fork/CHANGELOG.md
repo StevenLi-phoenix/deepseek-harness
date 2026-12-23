@@ -5,7 +5,6 @@ Fork-local changes on top of upstream DeepSeek Harness. Format: [Keep a Changelo
 ## [Unreleased]
 
 ### Fixed
-- A foreground `bash` or `pwsh` command that times out and moves to the background is stopped after an hour there (2026-12-23, #165): it had no limit of its own, so an unattended Session left a recursive `grep` using a full core for 14 hours. `promotedMaxRuntimeMs` (3600000) on `tool-bash` and `tool-pwsh` sets the limit, the owner gets the completion notice with the reason, and `run_in_background` commands stay unlimited.
 - A held courses run completes only after it saves its `courses_record_sync` (2026-12-16): the 2026-12-16 daily run reached a clean collector report and ended at 12:59Z without recording itself (a compaction summary had made the record conditional on changes), so the records showed only the six-hour run's three areas; the `courses-sync` completion check now continues a clean run until a sync record is saved after it began, keeping the save time in `collector-sync-recorded.json`.
 - `job_resume_tailor` downloads the tailored PDF from `https://resume-pdf.tailc2559b.ts.net` instead of `https://readme.lishuyu.app` (2026-12-16): the résumé renderer moved off Cloudflare Browser Run to the mini (`svc:resume-pdf`) and resume-tailor's `pdfUrl` now points there, so every tailoring call since the move failed with "the PDF link was outside the résumé site" and workers uploaded the standard résumé.
 

@@ -580,6 +580,8 @@ describe('runtime limit of a command moved to the background', () => {
       type: 'text',
       text: `[still running after 20ms; moved to background job ${jobId}; it will be stopped after another 100ms]`,
     }])
+    if (result.isError) throw new Error('expected a promoted result')
+    expect(result.value).toEqual({ kind: 'promoted', cwd: process.cwd(), jobId, timeoutMs: 20, output: '', promotedMaxRuntimeMs: 100 })
     const event = await until(() => settled[0])
     expect(event).toMatchObject({
       cause: 'kill',
@@ -648,10 +650,13 @@ describe('runtime limit of a command moved to the background', () => {
     const pending = call(ctx, { command: 'slow', description: 'test command', timeoutMs: 250 })
     const job = await until(() => ctx.jobs.list()[0])
     ctx.jobs.kill(job.id, undefined, reason)
-    expect((await pending).content).toEqual([{
+    const result = await pending
+    expect(result.content).toEqual([{
       type: 'text',
       text: `[still running after 250ms; background job ${job.id} is already being stopped: ${shown}]`,
     }])
+    if (result.isError) throw new Error('expected a promoted result')
+    expect(result.value).toEqual({ kind: 'promoted', cwd: process.cwd(), jobId: job.id, timeoutMs: 250, output: '', stopping: shown })
     settle('killed')
     expect((await until(() => settled[0])).job.detail).toBe(detail)
   })
@@ -682,13 +687,13 @@ describe('runtime limit of a command moved to the background', () => {
 
 describe('renderPromoted', () => {
   it('pins the promoted text with and without pre-promotion output', () => {
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 120_000, output: '' }, 3_600_000)).toBe(
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 120_000, output: '', promotedMaxRuntimeMs: 3_600_000 })).toBe(
       '[still running after 120000ms; moved to background job bash-7; it will be stopped after another 3600000ms]',
     )
     // A partial line gains the separating newline exactly once.
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'partial' }, 3_600_000))
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'partial', promotedMaxRuntimeMs: 3_600_000 }))
       .toContain('partial\n[still running after 250ms; moved to background job bash-7;')
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'line\n' }, 3_600_000))
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'line\n', promotedMaxRuntimeMs: 3_600_000 }))
       .toContain('line\n[still running after 250ms')
   })
 })

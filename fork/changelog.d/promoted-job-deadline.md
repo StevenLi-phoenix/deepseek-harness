@@ -1,0 +1,2 @@
+### Fixed
+- A foreground `bash` or `pwsh` command that times out and moves to the background is stopped after an hour there (2026-12-23, #165): it had no limit of its own, so an unattended Session left a recursive `grep` using a full core for 14 hours. `promotedMaxRuntimeMs` (3600000) on `tool-bash` and `tool-pwsh` sets the limit, the owner gets the completion notice with the reason, and `run_in_background` commands stay unlimited.

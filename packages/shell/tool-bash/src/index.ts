@@ -494,7 +494,7 @@ export function apply(ctx: Context, config: Config = {}): void {
             ringDelta(read.chunks), read.lossy, read.job.output.spillPaths ?? [], process.sandbox, escalationModes,
           ),
           // An earlier kill whose process has not exited yet: the runtime limit no longer applies.
-          ...view.status === 'stopping' ? { stopping: attached.stopped() ?? 'no reason given' } : {},
+          ...view.status === 'stopping' ? { stopping: attached.stopped() ?? 'no reason given' } : { promotedMaxRuntimeMs },
         }
       }
       // Settled while the call waited: the model never saw the id, so the
@@ -563,6 +563,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                 jobId: { type: 'string', required: true },
                 timeoutMs: { type: 'number', required: true },
                 output: { type: 'string', required: true },
+                promotedMaxRuntimeMs: { type: 'number' },
                 stopping: { type: 'string' },
               },
             },
@@ -615,7 +616,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         },
         render: (_args, value) => {
           if (value.kind === 'background') return [{ type: 'text', text: `started background job ${value.jobId}` }]
-          if (value.kind === 'promoted') return [{ type: 'text', text: renderPromoted(value, promotedMaxRuntimeMs) }]
+          if (value.kind === 'promoted') return [{ type: 'text', text: renderPromoted(value) }]
           return [{
             type: 'text',
             text: renderResult(value as { kind: 'foreground' } & ShellRunResult, escalationModes),
