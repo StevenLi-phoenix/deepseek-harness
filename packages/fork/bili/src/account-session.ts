@@ -82,7 +82,7 @@ export class AccountSession {
     const sessionId = await this.current()
     const resolved = await ctx.sessionController.resolveAgent(sessionId)
     if ('error' in resolved) throw resolved.error
-    const agent = resolved.agent as unknown as BusyAgent
+    const agent: BusyAgent = resolved.agent
     if (kind === 'reply' && busy(agent) && this.host.dm.turnKind(sessionId) === 'scout') await this.stopScouting(sessionId, agent)
     const { status } = agent
     if (busy(agent)) {
