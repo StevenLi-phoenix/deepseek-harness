@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -26,6 +27,17 @@ spec = importlib.util.spec_from_file_location("mini_ro", HERE / "mini_ro.py")
 mini_ro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mini_ro)
 MAC = sys.platform == "darwin"
+
+
+def until(done, seconds: float = 30):
+    """Wait for a condition instead of a guessed time; returns its value, or fails."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = done()
+        if value:
+            return value
+        time.sleep(0.1)
+    raise AssertionError(f"not within {seconds} s")
 
 
 class LogShow(unittest.TestCase):
@@ -62,29 +74,34 @@ class Supervise(unittest.TestCase):
     """The forwarding loop, with ordinary programs: no sandbox needed."""
 
     def supervise(self, command: str, timeout: float = 30, max_output: int = 10 ** 7, watch=lambda: "", drain: bool = True):
-        read_end, write_end = os.pipe()
-        self.addCleanup(os.close, read_end)
+        """Returns (outcome, bytes read, what the caller got on stdout and on stderr, seconds)."""
         process = subprocess.Popen(["/bin/bash", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(lambda: (process.stdout.close(), process.stderr.close()))
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
-        taken = []
-        if drain:
-            thread = threading.Thread(target=lambda: taken.extend(iter(lambda: os.read(read_end, 65536), b"")))
-            thread.start()
+        pipes, taken, threads = [os.pipe(), os.pipe()], [b"", b""], []
+
+        def read_all(index: int) -> None:
+            taken[index] = b"".join(iter(lambda: os.read(pipes[index][0], 65536), b""))
+
+        for index, (read_end, _) in enumerate(pipes):
+            self.addCleanup(os.close, read_end)
+            if drain:
+                threads.append(threading.Thread(target=read_all, args=(index,)))
+                threads[-1].start()
         started = time.monotonic()
         try:
-            outcome, total = mini_ro.supervise(process, [mini_ro.Stream(process.stdout, write_end), mini_ro.Stream(process.stderr, write_end)], timeout, max_output, watch)
+            outcome, total = mini_ro.supervise(process, [mini_ro.Stream(process.stdout, pipes[0][1]), mini_ro.Stream(process.stderr, pipes[1][1])], timeout, max_output, watch)
         finally:
-            os.close(write_end)
-        if drain:
+            for _, write_end in pipes:
+                os.close(write_end)
+        for thread in threads:
             thread.join()
-        return outcome, total, b"".join(taken), time.monotonic() - started
+        return outcome, total, taken, time.monotonic() - started
 
     def test_forwards_everything(self):
-        outcome, total, taken, _ = self.supervise("head -c 1000000 /dev/zero; echo end >&2")
-        self.assertEqual((outcome, total, len(taken)), ("ok", 1000004, 1000004))
-        self.assertIn(b"end\n", taken)
+        outcome, total, (out, error), _ = self.supervise("head -c 1000000 /dev/zero; echo end >&2")
+        self.assertEqual((outcome, total, len(out), error), ("ok", 1000004, 1000000, b"end\n"))
 
     def test_watches_a_program_that_closed_its_output(self):
         calls = []
@@ -100,6 +117,84 @@ class Supervise(unittest.TestCase):
         self.assertLess(seconds, 5)
         calls = []
         self.assertEqual(self.supervise("exec yes", watch=lambda: calls.append(1) or ("disconnected" if len(calls) > 2 else ""), drain=False)[0], "disconnected")
+
+
+# The runner with stand-ins for its macOS calls. While the file FAKE_LEFT exists a process of the call "cannot be killed".
+STAND_IN = """
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("mini_ro", sys.argv.pop(1))
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.IS_MAC, m.CLEANUP_S, m.SLOT_WAIT_S = True, 0.5, 0.5
+m.process_list = lambda path: 0
+m.child_setup = lambda limit: None
+m.sandbox_argv = lambda command, run_dir, marker: ["/bin/bash", "-c", command]
+m.resident_bytes = lambda pids: 0
+m.sandboxed_pids = lambda marker: [999999999] if os.path.exists(os.environ["FAKE_LEFT"]) else []
+if os.environ.get("FAKE_UNKILLABLE"):
+    subprocess.Popen.kill = lambda self: None
+    os.kill = lambda pid, number: None
+os._exit(m.main())
+"""
+
+
+class Leftover(unittest.TestCase):
+    """A call whose processes cannot be killed: a fault, whose slot stays taken until they are gone."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="mini-ro-leftover."))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.left = self.dir / "left"
+        self.argv = [sys.executable, "-B", "-c", STAND_IN, str(HERE / "mini_ro.py"), "--slots", "1", "--state", str(self.dir / "state"), "--log", str(self.dir / "calls.jsonl")]
+
+    def env(self, command: str, **env: str) -> dict:
+        return {"PATH": "/usr/bin:/bin", "FAKE_LEFT": str(self.left), "SSH_ORIGINAL_COMMAND": command, **env}
+
+    def call(self, command: str, *flags: str, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run([*self.argv, *flags], env=self.env(command, **env), capture_output=True, text=True, timeout=60)
+
+    def log(self) -> list:
+        path = self.dir / "calls.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_is_a_fault_and_holds_its_slot_until_gone(self):
+        self.left.touch()
+        out = self.call("echo out; exit 7")
+        self.assertEqual((out.returncode, out.stdout), (70, "out\n"))
+        self.assertIn("还有 1 个进程", out.stderr)
+        self.assertEqual([(e["status"], e["outcome"], e["left"]) for e in self.log()], [(70, "leftover", 1)])
+        self.assertIn("还有 1 个进程", self.log()[0]["note"])
+        for _ in range(2):
+            refused = self.call("echo must not run")
+            self.assertEqual((refused.returncode, refused.stdout), (126, ""))
+        self.left.unlink()
+        self.assertEqual((self.call("echo free; exit 7").returncode, self.call("echo free").stdout), (7, "free\n"))
+
+    def test_the_runner_ends_with_a_child_that_does_not(self):
+        began = time.monotonic()
+        out = self.call(f"echo $$ > {self.dir}/pid; exec sleep 60", "--timeout", "1", FAKE_UNKILLABLE="1")
+        pid = int((self.dir / "pid").read_text())
+        try:
+            self.assertEqual((out.returncode, self.log()[-1]["left"]), (70, 1))
+            self.assertLess(time.monotonic() - began, 30)
+            # It carries no sandbox marker here, as `log` never does; the slot knows it all the same.
+            self.assertEqual(self.call("echo must not run", FAKE_UNKILLABLE="1").returncode, 126)
+        finally:
+            os.kill(pid, 9)
+        self.assertEqual(until(lambda: self.call("echo free").stdout), "free\n")
+
+    def test_a_caller_that_hung_up_changes_neither(self):
+        self.left.touch()
+        shell = subprocess.Popen(["/bin/bash", "-c", '"$@" & wait', "x", *self.argv], env=self.env(f"touch {self.dir}/started; exec sleep 15"),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until((self.dir / "started").exists)
+        shell.kill()
+        shell.wait()
+        until(self.log)
+        self.assertEqual([(e["status"], e["outcome"], e["left"]) for e in self.log()], [(70, "leftover", 1)])
+        self.assertEqual(self.call("echo must not run").returncode, 126)
+        self.left.unlink()
+        self.assertEqual(self.call("echo free").stdout, "free\n")
 
 
 @unittest.skipUnless((HERE / "install.sh").exists(), "the installed copy has no installer")
@@ -272,6 +367,10 @@ class Sandbox(unittest.TestCase):
         return sorted((str(path), path.lstat().st_mode, path.lstat().st_size, path.lstat().st_mtime_ns, path.lstat().st_flags, path.lstat().st_nlink)
                       for path in [self.tree, *self.tree.rglob("*")])
 
+    def running(self) -> list:
+        """The calls that hold a slot now: each has its directory from then to its end."""
+        return list((self.dir / "state").glob("run-*"))
+
     def last_log(self) -> dict:
         return json.loads((self.dir / "log/calls.jsonl").read_text().splitlines()[-1])
 
@@ -413,10 +512,10 @@ class Sandbox(unittest.TestCase):
         log = self.dir / "log/calls.jsonl"
         shell = subprocess.Popen(["/bin/bash", "-c", '"$@" & wait', "x", "/usr/bin/python3", "-I", str(HERE / "mini_ro.py"), "--state", str(self.dir / "state"), "--log", str(log), "--timeout", "45"],
                                  env={"PATH": "/usr/bin:/bin", "SSH_ORIGINAL_COMMAND": "exec >/dev/null 2>&1; sleep 41"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(4)
+        until(self.running)
         shell.send_signal(signal.SIGKILL)
         shell.wait()
-        time.sleep(6)
+        until(lambda: self.last_log()["command"].endswith("sleep 41"))
         self.assertEqual((self.last_log()["command"][-8:], self.last_log()["outcome"], self.last_log()["left"]), ("sleep 41", "disconnected", 0))
 
     def test_a_caller_that_does_not_read_holds_nothing_up(self):
@@ -449,7 +548,7 @@ class Sandbox(unittest.TestCase):
 
     def test_calls_at_once_are_limited(self):
         holder = self.start("sleep 90", "--slots", "1", "--timeout", "40", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(2)
+        until(self.running)
         try:
             out = self.ro("echo x", "--slots", "1")
             self.assertEqual((out.returncode, out.stdout), (126, ""))
@@ -458,10 +557,14 @@ class Sandbox(unittest.TestCase):
 
     def test_runs_at_low_priority(self):
         call = self.start("exec sleep 6.25")
-        time.sleep(3)
-        listing = subprocess.run(["/bin/ps", "-axo", "nice=,args="], capture_output=True, text=True, errors="replace").stdout
+
+        def niceness() -> list:
+            listing = subprocess.run(["/bin/ps", "-axo", "nice=,args="], capture_output=True, text=True, errors="replace").stdout
+            return re.findall(r"(?m)^ *(\d+) sleep 6\.25$", listing)
+
+        found = until(niceness, 6)
         call.wait()
-        self.assertRegex(listing, r"(?m)^ *19 sleep 6\.25$")
+        self.assertEqual(found, ["19"])
 
 
 if __name__ == "__main__":

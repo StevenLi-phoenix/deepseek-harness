@@ -41,6 +41,9 @@ LOG_COMMAND_MAX = 2000
 # Processes a command may add to the user's: a fork bomb must not use up the limit the services share.
 EXTRA_PROCESSES = 128
 WATCH_S = 1.0
+# How long the end of a call tries to clear its processes, and how long a new call waits for a slot.
+CLEANUP_S = 5.0
+SLOT_WAIT_S = 20.0
 
 libc = ctypes.CDLL(None, use_errno=True)
 IS_MAC = sys.platform == "darwin"
@@ -188,10 +191,11 @@ def resident_bytes(pids: list[int]) -> int:
     return total
 
 
-def kill_call(marker: str) -> int:
-    """Kill every process of the call, again until none is left (a fork can race one round). Returns how many remain."""
-    left: list[int] = []
-    for _ in range(50):
+def kill_call(marker: str, seconds: float) -> int:
+    """Kill every process of the call, again until none is left (a fork can race one round) or the time is up. Returns how
+    many remain."""
+    deadline = time.monotonic() + seconds
+    while True:
         left = sandboxed_pids(marker)
         if not left:
             return 0
@@ -200,8 +204,9 @@ def kill_call(marker: str) -> int:
                 os.kill(pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+        if time.monotonic() >= deadline:
+            return len(left)
         time.sleep(0.02)
-    return len(left)
 
 
 # ---- one call --------------------------------------------------------------------------------------------------------
@@ -229,19 +234,60 @@ def process_list(path: Path) -> int:
     return mine
 
 
-def take_slot(state: Path, slots: int, wait_s: float):
-    """Hold one of the call slots until this process ends; a killed wrapper frees its slot with its file."""
-    deadline = time.monotonic() + wait_s
+def started(pid: int) -> str:
+    """When the process began, "" when there is none: with the pid it names one process, also after the pid is reused."""
+    return subprocess.run(["/bin/ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, timeout=20, env={"LC_ALL": "C"}).stdout.strip()
+
+
+def clear_earlier(records: str) -> bool:
+    """Try again to kill what the call recorded in a slot's file left behind; true when nothing of it is left."""
+    clear = True
+    for line in records.splitlines():
+        try:
+            earlier = json.loads(line)
+        except ValueError:
+            continue  # Cut short by a full disk: a call whose first line did not get written never ran.
+        stuck = [int(pid) for pid, began in earlier["stuck"].items() if began and started(int(pid)) == began]
+        for pid in stuck:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        if stuck or kill_call(earlier["marker"], 0):
+            clear = False
+    return clear
+
+
+def record_call(slot, marker: str, stuck: dict) -> None:
+    slot.write(json.dumps({"marker": marker, "stuck": stuck}) + "\n")
+    slot.flush()
+
+
+def take_slot(state: Path, slots: int, marker: str):
+    """Hold one of the call slots until this process ends; a killed wrapper frees its slot with its file.
+
+    The slot's file names the call that holds it and is emptied only when that call left no process. A name found there is
+    a call that could not clear up (or whose wrapper was killed): its slot stays taken until its processes are gone, which
+    every later call tries again."""
+    deadline = time.monotonic() + SLOT_WAIT_S
     while True:
         for index in range(slots):
-            handle = open(state / f"slot-{index}", "a")
+            handle = open(state / f"slot-{index}", "a+")
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return handle
             except OSError:
                 handle.close()
+                continue
+            handle.seek(0)
+            earlier = handle.read()
+            if earlier and not clear_earlier(earlier):
+                handle.close()
+                continue
+            handle.truncate(0)
+            record_call(handle, marker, {})
+            return handle
         if time.monotonic() >= deadline:
-            raise Refused(f"已有 {slots} 条命令在跑，稍后再试")
+            raise Refused(f"{slots} 个并发槽都占着（命令还在跑，或上次的进程还没清掉），稍后再试")
         time.sleep(0.25)
 
 
@@ -367,19 +413,27 @@ def run(command: str, args: argparse.Namespace, run_dir: Path, marker: str) -> t
     finally:
         if logger and logger.poll() is None:
             logger.kill()
-        counts["left"] = kill_call(marker)
-        # Between fork and exec the child is not in the sandbox yet, so the marker does not find it.
+        counts["left"] = kill_call(marker, CLEANUP_S)
+        # Between fork and exec the child is not in the sandbox yet, so the marker does not find it. The wait ends: a
+        # process the kernel cannot finish must not keep the wrapper.
         for child in (process, logger):
             if child:
                 if child.poll() is None:
                     child.kill()
-                child.wait()
+                try:
+                    child.wait(timeout=CLEANUP_S)
+                except subprocess.TimeoutExpired:
+                    counts["left"] = max(counts["left"], 1)
+                    # `log` and a child caught before its exec carry no marker, so the slot's file names them itself.
+                    counts["stuck"] = {**counts.get("stuck", {}), child.pid: started(child.pid)}
     if outcome != "disconnected":
         # The slot stays taken these two seconds at most, whatever the caller does with the output.
         try:
             flush(streams, 2.0)
         except ConnectionError:
             outcome = "disconnected"
+    if counts["left"]:
+        return 70, "leftover", counts
     status = {"ok": process.returncode, "timeout": 124, "output-limit": 125, "memory-limit": 125, "disconnected": 125}[outcome]
     return 128 - status if status < 0 else status, outcome, counts
 
@@ -441,12 +495,19 @@ def main() -> int:
             raise Refused("没有命令：mini-ro '<命令>'；没有交互式 shell")
         if len(command.encode()) > COMMAND_MAX or "\0" in command:
             raise Refused(f"命令超过 {COMMAND_MAX} 字节")
-        slot = take_slot(args.state, args.slots, 20)
+        marker = f"mini-ro.{call}"
+        slot = take_slot(args.state, args.slots, marker)
         run_dir.mkdir()
-        status, outcome, counts = run(command, args, run_dir, f"mini-ro.{call}")
+        status, outcome, counts = run(command, args, run_dir, marker)
+        stuck = counts.pop("stuck", None)
+        if stuck:
+            record_call(slot, marker, stuck)
+        if not counts["left"]:
+            slot.truncate(0)
         slot.close()
         note = {"timeout": f"超过 {args.timeout} 秒，已停止", "output-limit": f"输出超过 {args.max_output} 字节，已截断并停止",
-                "memory-limit": "命令占用的内存超过上限，已停止"}.get(outcome, "")
+                "memory-limit": "命令占用的内存超过上限，已停止",
+                "leftover": f"执行器出错：命令结束后还有 {counts['left']} 个进程杀不掉，它们退出之前这个并发槽停用"}.get(outcome, "")
     except Refused as refusal:
         status, outcome, note = 126, "refused", str(refusal)
     except Exception as error:  # Fail closed: whatever broke, the log says so and the caller sees a wrapper failure.
