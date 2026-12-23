@@ -71,7 +71,7 @@ describe('event bundle', () => {
     const group = plugins.find(isGroup)!
     // Isolated, so the preset's compaction settings do not touch the other presets' Sessions.
     expect(group.isolate).toEqual({ compaction: true })
-    expect(group.config).toEqual([{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { thresholdRatio: 0.25, retainRatio: 0.05 } }])
+    expect(group.config).toEqual([{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { thresholdRatio: 0.25, retainTail: true, retainRatio: 0.05 } }])
     // The ratios are valid together: the retained share is below the trigger.
     const ratios = group.config[0]!.config as { retainRatio: number; thresholdRatio: number }
     expect(ratios.retainRatio).toBeLessThan(ratios.thresholdRatio)
