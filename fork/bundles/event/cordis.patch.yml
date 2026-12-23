@@ -909,6 +909,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainTokens: 131072
+                  retainTail: true
                   maxTokens: 32768
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
@@ -939,12 +940,6 @@
                 config:
                   provider: fork
                   toolName: subagent_fork
-              - id: workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                config:
-                  provider: spawn
-              - id: tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:
@@ -1033,6 +1028,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainRatio: 0.24
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -1152,6 +1148,7 @@
                   thresholdRatio: 0.8
                   headroomTokens: 8192
                   retainRatio: 0.24
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -1277,6 +1274,7 @@
                   thresholdRatio: 0.45
                   headroomTokens: 8192
                   retainRatio: 0.1
+                  retainTail: true
                   maxTokens: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -1326,6 +1324,8 @@
         name: '@deepseek-ai/dsh-persona'
         config:
           prefix: You are a coding agent powered by the {{model}} model.
+      - id: progress-updates
+        name: '@deepseek-ai/dsh-progress-updates'
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
@@ -1401,36 +1401,22 @@
               thresholdChars: 8192
               headChars: 4096
               tailChars: 1024
-      - id: delegation
-        name: cordis:group
-        group: true
-        isolate:
-          workflowEngine: true
+      - id: tool-subagent-control
+        name: '@deepseek-ai/dsh-tool-subagent-control'
         config:
-          - id: tool-subagent-control
-            name: '@deepseek-ai/dsh-tool-subagent-control'
-            config:
-              interrupt: false
-          - id: tool-subagent
-            name: '@deepseek-ai/dsh-tool-subagent'
-            config:
-              provider: spawn
-              toolName: subagent
-              modelSelection: true
-              modelDiscovery: true
-          - id: tool-subagent-fork
-            name: '@deepseek-ai/dsh-tool-subagent'
-            config:
-              provider: fork
-              toolName: subagent_fork
-          - id: workflow-ptc
-            name: '@deepseek-ai/dsh-workflow-ptc'
-            disabled: true
-            config:
-              provider: spawn
-          - id: tool-workflow
-            name: '@deepseek-ai/dsh-tool-workflow'
-            disabled: true
+          interrupt: false
+      - id: tool-subagent
+        name: '@deepseek-ai/dsh-tool-subagent'
+        config:
+          provider: spawn
+          toolName: subagent
+          modelSelection: true
+          modelDiscovery: true
+      - id: tool-subagent-fork
+        name: '@deepseek-ai/dsh-tool-subagent'
+        config:
+          provider: fork
+          toolName: subagent_fork
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo

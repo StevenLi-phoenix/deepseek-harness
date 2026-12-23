@@ -5,7 +5,7 @@ import { SubagentRuntime } from '../src/index.ts'
 import { withFreshChildRoute } from '../src/fresh-child-route.ts'
 import type { AgentOptions } from '@deepseek-ai/dsh-agent'
 
-const capabilities = { agentOptions: true, agentPreset: true, outputSchema: true, depthLimit: true }
+const capabilities = { agentOptions: true, agentPreset: true, depthLimit: true }
 const fresh = { inheritsParentContext: false, capabilities }
 const forked = { ...fresh, inheritsParentContext: true }
 const route = { provider: 'codex', model: 'codex/gpt-6.2-sol', reasoningEffort: 'medium' }

@@ -75,6 +75,7 @@
                 config:
                   thresholdRatio: 0.25
                   retainRatio: 0.05
+                  retainTail: true
           # style_note (memes and the group's overall tone, each example copied exactly from the chat this turn read)
           # and persona_update for DSH's speaking style; no style block here, so digests do not learn from their own notes.
           - id: speaking-style-prompt

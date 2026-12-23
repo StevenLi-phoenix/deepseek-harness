@@ -73,6 +73,7 @@ function agentOn(session: Session): Agent {
     status: 'running',
     ctx: new Context(),
     send: () => {},
+    wake: () => {},
     followup: () => {},
     steer: () => {},
     inject: () => { throw new Error('owner-memory must enter through the pre-step decision') },
