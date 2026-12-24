@@ -149,7 +149,7 @@ describe('JobRepository.read', () => {
   it.each([
     '.agents/skills/job-apply/SKILL.md', '.agents/skills/job-apply/references/Guide v2.md',
     'answers.md', 'TODO.md', 'logs/nested/history.log', 'cover_letters/nested/Role.md', 'private/resume.txt',
-    'SKILL.md', 'jobtracker draft.md', 'references/Guide.md',
+    'SKILL.md', 'jobtracker draft.md', 'references/Guide.md', 'employers-blacklist.md', 'employer-limits.md',
   ])('reads allowlisted path %s', async (path) => {
     const file = join(root, path)
     await mkdir(dirname(file), { recursive: true })
@@ -439,6 +439,7 @@ describe('JobRepository targeted edits', () => {
 
   it.each([
     'SKILL.md', '.agents/skills/job-apply/SKILL.md', 'references/Guide.md', 'jobtracker draft.md',
+    'employers-blacklist.md', 'employer-limits.md',
     'private/resume.txt', 'private/resume.pdf', 'README.md', '.git/config', '/tmp/elsewhere',
     'logs/../TODO.md', 'logs/.git/config', 'cover_letters/Role.pdf', 'cover_letters/Role.docx',
   ])('refuses edits outside writable text paths: %s', async (path) => {
