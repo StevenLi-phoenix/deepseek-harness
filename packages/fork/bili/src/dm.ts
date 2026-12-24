@@ -101,6 +101,15 @@ export class DmChannel implements RelayChannel {
   }
 
   /**
+   * What the Session's next or running turn is.
+   * @param sessionId - the account's Session.
+   * @returns the mark, or undefined for a turn the account did not start (the owner in the Web UI).
+   */
+  turnKind(sessionId: string): TurnKind | undefined {
+    return this.owed.get(sessionId)
+  }
+
+  /**
    * Forget a mark whose prompt failed.
    * @param sessionId - the account's Session.
    */

@@ -58,4 +58,10 @@ describe('the ams-repair skill', () => {
     const serviceCode = readFileSync(join(import.meta.dirname, '../../../../fork/skills/service-code/SKILL.md'), 'utf8')
     for (const rule of ['`backend`', '`unsupported`', '`restart-unhealthy`', '退出码 3']) expect(serviceCode, rule).toContain(rule)
   })
+
+  it('names mini-ro as the read-only channel to the mini', () => {
+    expect(skill).toContain('只读命令 `mini-ro`')
+    const serviceCode = readFileSync(join(import.meta.dirname, '../../../../fork/skills/service-code/SKILL.md'), 'utf8')
+    for (const rule of ["`mini-ro '<命令>'`", '`Operation not permitted`', 'APFS 克隆', '两条通道']) expect(serviceCode, rule).toContain(rule)
+  })
 })

@@ -1,0 +1,3 @@
+### Changed
+- `bili` owner messages (2026-12-23): a message from the owner stops a running scouting turn instead of waiting for it to end; the wake goes on once the owner is quiet and keeps what it had read, graded, and coined. `inboxPollMs` defaults to 120000 (was 600000) and accepts 60000.
+- `up` preset (2026-12-23): a viewer gets a reply only when the line is funny (a joke, a meme, a twist of its own) or informative; thanks, agreement, and echoes are not sent, comments that read machine-written are never answered, and a thread where someone calls an account an AI is left alone. bili-svc's Reply Gate enforces the same test. The `up_reply_comment` and `up_reply_dm` descriptions say so.

@@ -1,0 +1,83 @@
+; Read-only sandbox of mini-ro (mini_ro.py; RUNBOOK "Read-only commands on the mini"). The kernel enforces it for the
+; command, its pipelines and every child, whatever they are called: nothing below decides by reading the command.
+;
+; Everything not allowed is denied: every file write, mode, flag and attribute change, network and unix sockets, Mach
+; services (Apple events, pasteboard, keychain, Spotlight, launchd's own port is removed by mini_ro.py), signals to
+; processes outside this sandbox, IOKit, shared memory, preferences, and executing setuid programs (sudo, ps, top).
+;
+; Parameters: HOME (canonical path), HOME_RE (the same, regex-escaped), SHIMS (the shims directory), RUN (this call's
+; directory with the process list), MARKER (a name unique to the call, see mini_ro.py `sandboxed_pids`).
+(version 1)
+(deny default)
+
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(allow process-info-listpids process-info-pidinfo process-info-pidfdinfo process-info-rusage)
+(allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
+
+; Never registered with launchd and unreachable without a bootstrap port: it only tells this call's processes apart.
+(allow mach-lookup (global-name (param "MARKER")))
+
+; ---- Programs -----------------------------------------------------------------------------------------------------
+; The sealed system volume's tools and the shims. Not a list of "safe commands": it exists because KERN_PROCARGS2 hands
+; one process the environment of any other process of the same user, services' tokens included, and no sandbox rule
+; covers that sysctl (measured on macOS 27.2: `sysctl-read`, `process-info*` and `syscall-unix` rules all leave it
+; open). Calling it takes a program that can make raw C calls, so interpreters with a foreign
+; function interface, and programs outside the system volume, do not run. Send the output back and process it there.
+(allow process-exec
+  (regex #"^/(bin|sbin|usr/bin|usr/sbin)/")
+  (literal "/usr/libexec/PlistBuddy")
+  (subpath (param "SHIMS")))
+(deny process-exec
+  (regex #"^/usr/bin/(perl|python|parl|parldyn|pp|ruby|irb|erb|tclsh|wish|expect|osascript|osacompile|automator|lldb|swift|jsc|php|java|jshell|vi|vim|vimdiff|ex|view|rview|rvim)([-.0-9][^/]*)?$")
+  ; Prints other processes' command lines.
+  (literal "/usr/bin/w"))
+; No library from outside the system volume either (`enable -f`, `.load`).
+(deny file-map-executable)
+(allow file-map-executable (subpath "/System") (subpath "/usr/lib") (regex #"^/(bin|sbin|usr/bin|usr/sbin)/"))
+
+; ---- Reading ------------------------------------------------------------------------------------------------------
+(allow file-read*)
+; A shared lock on a live database or lock file would stall its service.
+(deny file-lock)
+; A terminal, pipe or device read takes the bytes from whoever they were meant for.
+(deny file-read-data (vnode-type TTY) (vnode-type FIFO) (vnode-type SOCKET) (vnode-type CHARACTER-DEVICE) (vnode-type BLOCK-DEVICE))
+(allow file-read-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (subpath "/dev/fd"))
+
+; Size only: directories list and files stat (so `du` and `ls` work), contents and extended attributes do not read.
+(define (size-only . filters)
+  (deny file-read-data file-read-xattr (require-all (require-not (vnode-type DIRECTORY)) (apply require-any filters))))
+(define (home-regex tail) (regex (string-append "^" (param "HOME_RE") tail)))
+
+(size-only
+  ; Anything in or under a dot name: .env*, .aws, .config, .claude, .codex, .dsh, .netrc, shell history, .git/config ...
+  (regex #"^/(Users|Volumes)/(.*/)?\.[^/]+(/|$)")
+  ; Everything applications keep, except logs.
+  (require-all (home-regex "/Library/") (require-not (home-regex "/Library/Logs/")))
+  ; Other programs' temporary files (agents keep transcripts there).
+  (subpath "/private/tmp") (subpath "/private/var/tmp") (subpath "/private/var/folders")
+  (subpath "/Library/Keychains") (subpath "/private/etc/ssh")
+  ; Photo, music and video libraries, and media files anywhere outside the system.
+  (regex #"\.([pP]hotos?library|[mM]igrated[pP]hoto[lL]ibrary|[aA][pP][lL]ibrary|[iI][mM]ovie[lL]ibrary|[tT][vV][lL]ibrary|[mM]usic[lL]ibrary|fcpbundle)(/|$)")
+  (regex #"^/(Users|Volumes)/.*\.([hH][eE][iI][cCfF]|[jJ][pP][eE]?[gG]|[pP][nN][gG]|[gG][iI][fF]|[tT][iI][fF][fF]?|[dD][nN][gG]|[rR][aA][wW]|[cC][rR][23]|[nN][eE][fF]|[aA][rR][wW]|[wW][eE][bB][pP]|[mM][oO][vV]|[mM][pP]4|[mM]4[vVaA]|[aA][aA][eE])$"))
+
+; Secrets and private data by name, wherever the owner or a backup put them.
+(define (private-name pattern) (size-only (regex (string-append "^/(Users|Volumes|Library|opt|private)/(.*/)?" pattern))))
+(private-name "[^/]*([tT][oO][kK][eE][nN]|[sS][eE][cC][rR][eE][tT]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][aA][sS][sS][wW]|[oO][aA][uU][tT][hH]|[aA][pP][iI][-_ ]?[kK][eE][yY])[^/]*$")
+(private-name "([sS]ecrets?|[cC]redentials?|[tT]okens?|[cC]ookies|[pP]asswords?|[sS]essions?|dot-[^/]+|[^/]*([cC]laude|[cC]odex)[^/]*|[^/]*([cC]hrom|[fF]irefox|[bB]rowser|[eE]dge|[bB]rave)[^/]*[pP]rofile[^/]*|User Data)/")
+(private-name "[^/]*([cC]ookies?|[hH]istory|[eE][nN][vV])([-.][^/]*)?$")
+(private-name "([cC]onfig|[^/]*[sS]ettings|auth|id_[^/]+|authorized_keys|known_hosts)([-.][^/]*)?$")
+(private-name "[^/]*\.([kK][eE][yY]|[pP][eE][mM]|[pP]12|[pP]8|[pP][fF][xX]|jks|keystore|kdbx|ovpn|mobileprovision|plist|mbox|emlx?|vcf|ics)([-.][^/]*)?$")
+(private-name "[^/]*\.([dD][bB]3?|sqlite3?|SQLITE3?|store|realm|mdb)([-.][^/]*)?$")
+
+; Not even names: keys, keychains, messages, mail, browsers and address book.
+(deny file-read-data file-read-xattr
+  (home-regex "/\.(ssh|gnupg)(/|$)")
+  (home-regex "/Library/(Keychains|Messages|Mail|Cookies|Safari|Accounts|Calendars|Reminders|HTTPStorages|WebKit)(/|$)")
+  (home-regex "/Library/Application Support/(AddressBook|CallHistoryDB|CallHistoryTransactions|FaceTime|Knowledge|ComputerHistory|Google|Chromium|Firefox|Microsoft Edge|BraveSoftware|Arc|com\.apple\.TCC)(/|$)")
+  (home-regex "/Library/(Group )?Containers/[^/]*([mM]ail|MobileSMS|iChat|[nN]otes|Safari|[wW]e[cC]hat|xinWeChat|WhatsApp|Telegram|[qQ][qQ])[^/]*(/|$)"))
+
+; This call's process list, for the `ps` shim.
+(allow file-read-data (subpath (param "RUN")))
+(allow file-read-data (subpath (param "SHIMS")))
