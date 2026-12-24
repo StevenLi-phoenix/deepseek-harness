@@ -631,7 +631,7 @@ export class JobRepository {
     if (conflicted.length === 0) return
     await this.#git(['reset', '--hard', head], signal)
     await this.#git(['stash', 'pop'], signal)
-    throw new Error(`Pull was undone: uncommitted edits in ${conflicted.slice(0, 10).join(', ')} change the same lines as another runner's commits. `
+    throw /* plain-error: the worker reads the message, as every refusal of this class */ new Error(`Pull was undone: uncommitted edits in ${conflicted.slice(0, 10).join(', ')} change the same lines as another runner's commits. `
       + 'The clone is as it was before the pull and the edits are kept: commit them, then pull again.')
   }
 
