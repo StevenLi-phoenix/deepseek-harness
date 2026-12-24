@@ -500,7 +500,9 @@ function issueMarker(kind: string, ref: string): string {
     const name = /^[^=]+/u.exec(param)?.[0]
     return name !== undefined && !TRACKING_PARAM.test(name)
   }).join('&')
-  return `<!-- job-apply-key: ${kind}:https://${host}${path}${query ? `?${query}` : ''} -->`
+  // The key is posted in the issue body: an @ in it is encoded here, so it neither mentions anyone nor stops matching.
+  const key = `${host}${path}${query ? `?${query}` : ''}`.replaceAll('@', '%40')
+  return `<!-- job-apply-key: ${kind}:https://${key} -->`
 }
 
 /** Drop the oldest entries of an insertion-ordered map until one more entry fits under `bound`. */
@@ -612,6 +614,15 @@ function fit(prefix: string, text: string, max: number): string {
   return prefix + characters.join('')
 }
 
+/** An @ that names an account, with the slash before it in a link; the one inside an address such as cv@example.com is not. */
+const MENTION = /(\/)?(?<![A-Za-z0-9_-])@(?=[A-Za-z0-9])/gu
+
+/**
+ * Issue text as the job tools post it. They post under the owner's GitHub login, so a mention in it would be the owner
+ * calling on someone. A link keeps its target.
+ */
+const withoutMentions = (text: string): string => text.replace(MENTION, (_match, slash?: string) => slash === undefined ? '@ ' : '/%40')
+
 /** A deadline a title or body names: a date (with a time when given) after By, Deadline, Due or 截止. */
 const DUE = /(?:\bby\b|\bdeadline\b|\bdue\b|截止)[^0-9\n]{0,24}(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/iu
 
@@ -709,8 +720,18 @@ export class IssueItems {
   async comment(_session: string, number: number, text: string, signal: AbortSignal): Promise<string> {
     const body = validateText(text, 'text', 1500)
     await this.#current(number, signal)
-    await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+    await this.#post(number, body, signal)
     return `Commented on #${number}.`
+  }
+
+  /**
+   * Post one comment, marked as an agent's. Its author is the owner's login, and every reader of these issues takes a
+   * comment without 🤖 for the owner's own answer or approval; workers left the mark out of many (2026-12), so the host
+   * adds it.
+   */
+  async #post(number: number, text: string, signal: AbortSignal): Promise<void> {
+    const marked = withoutMentions(text.startsWith('🤖') ? text : `🤖 ${text}`)
+    await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${marked}`], signal)
   }
 
   /**
@@ -749,7 +770,7 @@ export class IssueItems {
     if (issue.state === 'CLOSED') {
       // Already closed: nothing to close, but a given outcome still goes on the issue.
       if (text === undefined) return `#${number} was already closed.`
-      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+      await this.#post(number, body, signal)
       return `#${number} was already closed; the outcome comment was added.`
     }
     // An issue this Session listed must still carry the label it was listed under; others need any workflow label.
@@ -758,7 +779,7 @@ export class IssueItems {
       throw new Error(`#${number} has no approval, question, owner, upload or browser label, so the job tools do not close it; comment on it instead.`)
     }
     try {
-      await this.run('gh', ['issue', 'comment', String(number), '-R', REPO, `--body=${body}`], signal)
+      await this.#post(number, body, signal)
     } catch (error) {
       throw new Error(`The outcome comment on #${number} did not post, so #${number} was left open; try the close again. `
         + `(${error instanceof Error ? error.message : String(error)})`, { cause: error })
@@ -863,7 +884,7 @@ export class IssueItems {
       if (existing.state !== 'OPEN') { closed ??= existing; continue }
       this.#vouch(session, existing, labelOf(other))
       const comment = validateText(fit('🤖 Same request again: ', `${safeTitle}: ${safeText}`, 1500), 'text', 1500)
-      await this.run('gh', ['issue', 'comment', String(existing.number), '-R', REPO, `--body=${comment}`], signal)
+      await this.#post(existing.number, comment, signal)
       return [`open ${existing.number}`, `#${existing.number} is already open for this posting (${other}), so this was added to it as a comment and no new issue was created.`].join('\n')
     }
     if (closed !== undefined) return `closed ${closed.number}`
@@ -878,7 +899,7 @@ export class IssueItems {
     }
     const assignee = kind === 'browser' ? [] : ['--assignee', '@me']
     const body = `${opening}${safeText}\n\n${marker}`
-    const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${safeTitle}`, `--body=${body}`, '--label', label, ...assignee], signal)
+    const output = await this.run('gh', ['issue', 'create', '-R', REPO, `--title=${withoutMentions(safeTitle)}`, `--body=${withoutMentions(body)}`, '--label', label, ...assignee], signal)
     const url = output.trim()
     const prefix = `https://github.com/${REPO}/issues/`
     const number = Number(url.slice(prefix.length))
