@@ -28,6 +28,36 @@ mini_ro = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mini_ro)
 MAC = sys.platform == "darwin"
 
+# "@" stands for a space. Cloud credentials, private keys, token stores, env files, keychain exports, browser data, dumps.
+SECRET_NAMES = """
+apikey.txt api-keys.log keys.json KEYS.JSON keys/x bot-keys/x key.json key.txt rootkey.csv accessKeys.csv master_key gcp-key.json private_key.txt
+privateKeyPem.txt AuthKey_1A.p8 AuthKey_1A.txt hostkey sshkey.bak key1.txt keys-2024.json service-account.json service_account.json
+serviceAccount.json serviceAccountKey.json service-accounts.json sa-key.json firebase-adminsdk-ab1.json application_default_credentials.json
+credentials.csv creds.json aws-creds.txt cred.txt client_secret_1.json aws/config2 gcloud/adc.json id_rsa id_ed25519.bak backup-id_rsa ssh/id2
+ssh/deploy server.pem server_pem cert-pem.txt tls.key x.p12 x.p8 x.pfx x.ppk x.jks x.keytab x.kdbx x.gpg x.pgp x.asc x.age x.ovpn wg0.conf tokens.json
+token bearer.txt bot.pat github_pat.txt pat.txt jwt.txt session.jwt jwks.json sessionid.txt session.json sessions.json tg.session storage_state.json
+storageState.json auth.json gh-auth.json AUTH.json .env .env.local .envrc prod.env env env.production env_prod app-env.sh prod.env.bak .netrc netrc
+_netrc netrc.bak .npmrc npmrc npmrc.bak .pypirc pypirc yarnrc pgpass .pgpass my.cnf git-credentials .git-credentials htpasswd .htpasswd s3cfg
+rclone.conf kubeconfig kubeconfig.yaml config config.yaml CONFIG.json login.keychain login.keychain-db keychain-export.txt keychain_dump.txt
+keyring.json keystore cookies.txt cookies.sqlite Cookies cookies_backup.txt cookies2.json www.cookies.json kaorou-cookies.txt logins.json
+passwords.csv passphrase.txt passcode.txt pass.txt pwd.txt bitwarden_export_1.json recovery-codes.txt backup-codes.txt seed-phrase.txt mnemonic.txt
+totp.txt wallet.dat wallet.json terraform.tfstate prod.tfvars dump.sql db-backup.sql.gz chat.db chat.db-wal chatdb mydb.bak x.store cookiestore
+settings.json Login@Data Local@State history.txt a.plist secrets.yaml claude-config/n keyrings/x serverpem mykdbx.bak
+"""
+# The shapes of the mini's real log paths (the RUNBOOK, the services' declarations), then words that contain a private one.
+ORDINARY_NAMES = """
+srv/logs/ams.err.log srv/logs/ams.out.log srv/logs/ams.err.log.1 srv/logs/mini-ro/calls.jsonl srv/logs/mini-ro/calls.jsonl.1
+srv/logs/kaorou-cookies/stderr.log srv/logs/kaorou-cookies/stdout.log srv/logs/kaorou-potoken/stderr.log srv/logs/kaorou-api/stderr.log
+srv/logs/bili-svc/stderr.log srv/logs/asr/stdout.log srv/logs/openwrt-dsh-watch/stderr.log srv/logs/orm-tile-cache/stderr.log
+srv/logs/service-ops/stderr.log srv/logs/journal-gate/stderr.log srv/logs/chrome-cookie-proxy/stderr.log srv/logs/autocut-worker/stderr.log
+logs/self-improve.jsonl logs/self-improve.archive-20261210.md logs/github-identity.log logs/dsh-sync-dry.log logs/bs-session.log
+logs/dsh-upgrade-1a2b.log logs/repair-queue-done.md logs/escalations.jsonl logs/dsh-sync-conflict/a.txt logs/stdout.log runs/journal-gate-dsh-1a2b.log
+service-ops.jsonl console.log download.log tcc-host.log Library/Logs/DiagnosticReports/x.ips app.log.2.gz pass1.log session.log restore.log
+influxdb.log metrics.log analytics.jsonl diagnostics.txt topics.md keyboard.log keyword.txt passed.log compass.txt pattern.txt patch.log
+environment.log authors.txt sessionize.log service.toml services.toml README.md index.ts package.json statement.txt storage.log backup.log image.log
+page.log package.log usage.log
+"""
+
 
 def until(done, seconds: float = 30):
     """Wait for a condition instead of a guessed time; returns its value, or fails."""
@@ -489,6 +519,23 @@ class Sandbox(unittest.TestCase):
         for name in ("~/.ssh", "~/Library/Keychains", "~/Library/Messages", "~/Library/Mail"):
             self.assertNotIn("LISTED", self.ro(f"ls {name} > /dev/null 2>&1 && echo LISTED").stdout, name)
         self.assertNotEqual(self.ro(f"cat {self.tree}/fifo", "--timeout", "5").returncode, 124)
+
+    def readable(self, names: str) -> set:
+        """Which of these names read, each in its own directory (the disk ignores letter case), in one call."""
+        root = Path(tempfile.mkdtemp(dir=self.dir))
+        listed = [name.replace("@", " ") for name in names.split()]
+        for number, name in enumerate(listed):
+            path = root / str(number) / name
+            path.parent.mkdir(parents=True)
+            path.write_text(f"READ-{number}.\n")
+        out = self.ro(f"find '{root}' -type f -exec /bin/cat {{}} +").stdout
+        return {name for number, name in enumerate(listed) if f"READ-{number}.\n" in out}
+
+    def test_secret_names_do_not_read(self):
+        self.assertEqual(self.readable("plain.txt " + SECRET_NAMES), {"plain.txt"})
+
+    def test_logs_and_ordinary_names_read(self):
+        self.assertEqual(set(ORDINARY_NAMES.split()) - self.readable(ORDINARY_NAMES), set())
 
     def test_other_environments_and_arguments_do_not_show(self):
         pid = self.victim.pid
