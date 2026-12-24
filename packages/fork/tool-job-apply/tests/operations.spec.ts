@@ -411,9 +411,11 @@ describe('narrow issue calls', () => {
 
   it('marks every comment as an agent\'s and mentions nobody, since the owner\'s login posts it', async () => {
     const signal = new AbortController().signal
-    const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'view'
-      ? JSON.stringify({ number: 7, state: 'OPEN', title: 'Approve', body: '', labels: [{ name: 'needs-approval' }] })
-      : args[1] === 'create' ? 'https://github.com/StevenLi-phoenix/jobapplication/issues/8' : '[]')
+    const answers = new Map([
+      ['view', JSON.stringify({ number: 7, state: 'OPEN', title: 'Approve', body: '', labels: [{ name: 'needs-approval' }] })],
+      ['create', 'https://github.com/StevenLi-phoenix/jobapplication/issues/8'],
+    ])
+    const run = vi.fn(async (_file: string, args: readonly string[]) => answers.get(args[1] ?? '') ?? '[]')
     const issues = new IssueItems(run)
     const posted = async (text: string): Promise<string | undefined> => {
       await issues.comment('job-1', 7, text, signal)
