@@ -56,7 +56,7 @@ The rows depend on no other feature layer, so they mount last. The preset's comp
 ## Further Exploration
 
 - [Nyx device package](../../../packages/fork/nyx-device/README.md)
-- [CUA tool](../../../packages/experimental/cua/README.md)
+- [CUA tool](../../../packages/computer-use/cua/README.md)
 
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work

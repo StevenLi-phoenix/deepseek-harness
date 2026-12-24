@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-tool-up",
   "description": "Model-facing up_* tools for the creator account's reads and Reply Gate replies (bili-svc)",
-  "version": "0.3.0-rc.1",
+  "version": "0.4.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },

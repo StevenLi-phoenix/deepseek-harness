@@ -116,9 +116,12 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
-  // Agent notifications must use the installed Agent and scope dispatch implementation; a side conversation's
-  // setup installs model selection into the installed Agent scope.
-  '@deepseek-ai/dsh-agent': ['emitAgentEvent', 'installModelSelection'],
+  // A native group registers its children in the running Loader’s entry tree.
+  '@deepseek-ai/cordis-plugin-loader': ['Group'],
+  // Agent notifications must use the installed Agent and scope dispatch implementation.
+  '@deepseek-ai/dsh-agent': ['emitAgentEvent'],
+  // Task declarations and selection use the profile's installed auxiliary service.
+  '@deepseek-ai/dsh-auxiliary-model': ['AuxiliaryModel'],
   // File queries and launches use the Host's installed desktop integration.
   '@deepseek-ai/dsh-native-command': [
     'canOpenNativePath', 'nativeFileManager', 'nativeFileApplications', 'openNativeFileApplication',
@@ -139,11 +142,12 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-credentials': ['credentialKey'],
   // The two login issuers share the directory's display fields and requested browser hints.
   '@deepseek-ai/dsh-device-hub/identity': ['newDeviceId', 'readBrowserDeviceDetails', 'BROWSER_DEVICE_HINTS'],
-  // `instanceof` checks need the translator's own class instance.
-  '@deepseek-ai/dsh-experimental-translator': ['TranslationError'],
-  // Stateless; a safe classification would turn the forge panel's forge and worktree peers into dependencies.
+  // The controller shares the installed translator's error identity and provider migration rules.
+  '@deepseek-ai/dsh-experimental-translator': ['default', 'TranslationError'],
+  // Stateless; a safe classification would turn the forge panel's forge peer into a dependency.
   '@deepseek-ai/dsh-experimental-forge': ['changeRequestKey'],
-  '@deepseek-ai/dsh-experimental-worktree': ['generatedWorktreeName', 'CREATED_RECORD', 'createdWorktreeSchema'],
+  // `instanceof` checks need the worktree service's own class instance.
+  '@deepseek-ai/dsh-experimental-worktree': ['WorktreeError'],
   // Stateless; the injected WebServer remains a peer. The adaptive directory picker's boot resolution hands only a
   // scalar address text to isLoopbackHost, a pure predicate; it shares no WebServer instance through it.
   '@deepseek-ai/dsh-host-webserver': ['isLoopbackHost', 'normalizeBindAddress'],
@@ -161,10 +165,10 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-gmail/oauth': ['OAUTH_PATH'],
   '@deepseek-ai/dsh-scope': ['carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeTarget'],
   // The DeepSeek chat importer writes its seed header with the installed Session format version.
-  // The side conversation's fork seed and offsets follow the installed Session log's event validation.
+  // The side conversation's log offsets follow the installed Session log's event validation.
   // The Session Store declares the definition package as a peer: it checks, folds, and forks logs with the installed copy.
   '@deepseek-ai/dsh-session': [
-    'SESSION_FORMAT_VERSION', 'SessionLogOffset', 'buildForkSeed',
+    'SESSION_FORMAT_VERSION', 'SessionLogOffset',
     'MESSAGE_PROJECTION_EVENT_TYPES', 'SessionSeq', 'assertSourceEventReferences', 'checkSessionLog',
     'deriveEventMessage', 'needsInheritedSeedMarker', 'validateSessionEventData', 'validateSurfaceMetadata',
   ],

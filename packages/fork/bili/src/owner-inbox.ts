@@ -2,7 +2,7 @@
  * The owner-message check: no model is involved. It reads the owner's conversation when something
  * is unread (the first look only records a baseline), queues new messages durably, checks every
  * minute while the owner is messaging, and hands queued messages to the account's Session, oldest
- * first, while the Session is idle. It also stores the owner's main account set in Settings.
+ * first, while the Session is idle or only scouting. It also stores the owner's main account set in Settings.
  */
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
@@ -198,7 +198,7 @@ export class OwnerInbox {
 
   /**
    * The owner sent a message: check messages every minute until 15 minutes
-   * after the latest one, so a conversation does not wait for the 10-minute check.
+   * after the latest one, so a conversation does not wait for the regular check.
    */
   private ownerSpoke(now: number): void {
     const quiet = this.conversationUntil <= now

@@ -61,7 +61,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-每个工具就是带 `up` token 的一次对 bili-svc 的 HTTP 调用。读工具返回 bili-svc 给的 JSON，截到 12,000 个字符，包进 `<bilibili_data trust="untrusted">`，块内的 `<` 和 `>` 都被转义，任何评论都关不掉这个块。两个回复工具提交 `{rpid, message}` 或 `{talker, message}`，只接受 bili-svc 返回的 `sent`、`held`、`blocked`；其他任何结果（HTTP 错误、超时、缺 token、未知状态）都变成带宿主错误文字的 `held`，绝不会是 `sent`。回复调用可能要等闸门的随机间隔几分钟，所以超时设为 330 秒。
+每个工具就是带 `up` token 的一次对 bili-svc 的 HTTP 调用。读工具返回 bili-svc 给的 JSON，截到 12,000 个字符，包进 `<bilibili_data trust="untrusted">`，块内的 `<` 和 `>` 都被转义，任何评论都关不掉这个块。两个回复工具提交 `{rpid, message}` 或 `{talker, message}`，只接受 bili-svc 返回的 `sent`、`held`、`blocked`；其他任何结果（HTTP 错误、超时、缺 token、未知状态）都变成带宿主错误文字的 `held`，绝不会是 `sent`。回复调用可能要等发送槽和闸门的随机间隔几分钟，所以超时设为十分钟，并走 `dsh-service-kit` 的 `longFetch`：Node 的 `fetch` 300 秒就放弃，会把仍然发出的回复报成 `held`。
 
 频道笔记存在这个包自己的 JSON 文件里（权限 0600），其他插件都不读不写：不会进入 owner-memory，`unattended`（微信）preset 也从不挂载这个包。添加时先规范化（NFKC、合并空白），以下情况拒绝：为空、太长、重复、列表已满，或含个人信息：姓名（称谓、自我介绍、拉丁全名）、UID 或任意五位以上连续数字、电话或联系账号、邮箱、地址、学校或单位、与个人相关的地点、@ 账号。本地规则放行的笔记再交给共享的文本守卫（`ctx.contentGuard`，purpose 为 `bili-channel-note`，audience 为 `channel`）：守卫拒绝时，回答里只给守卫的公开原因（触发的规则留在主机日志里）；守卫出错或没有挂载时，所有笔记都被拒绝（失败即关闭），直到它恢复；删除笔记不需要守卫。笔记以一条 `<bili_channel_notes trust="untrusted-derived">` 用户消息（source `tool-up`，form `notice`）进入 Session：第一次请求时、每次压缩之后、以及笔记有变化后的下一轮开始时。
 
@@ -116,7 +116,7 @@ bili-svc 没有按 id 取单条评论的端点，所以证据校验先从这个�
 
 #### 模型看到什么
 
-`up_reply_comment(rpid, message)` 和 `up_reply_dm(talker, message)`。描述给出长度上限（140 和 100 个字符），要求纯文本、友好、不带链接和联系方式，并说明闸门只回答 `sent`、`held` 或 `blocked` 加一个 id，调用可能耗时几分钟，被 held 或 blocked 的回复绝不重试、不改写重发。结果是 `{ "status": "sent" | "held" | "blocked", "id"?, "error"? }`；`error` 只出现在 bili-svc 没有做出决定的 `held` 里。
+`up_reply_comment(rpid, message)` 和 `up_reply_dm(talker, message)`。描述给出长度上限（140 和 100 个字符），要求写有趣或有信息的话，纯文本、不带链接和联系方式，并说明闸门只回答 `sent`、`held` 或 `blocked` 加一个 id，调用可能耗时几分钟，被 held 或 blocked 的回复绝不重试、不改写重发。结果是 `{ "status": "sent" | "held" | "blocked", "id"?, "error"? }`；`error` 只出现在 bili-svc 没有做出决定的 `held` 里。
 
 #### Token 影响
 

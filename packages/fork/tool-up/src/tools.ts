@@ -150,7 +150,7 @@ const READ_TOOLS: readonly ReadSpec[] = [
 const REPLY_TOOLS: readonly ReplySpec[] = [
   {
     name: 'up_reply_comment',
-    description: 'Reply to one comment under a video of the channel, speaking as the cat (魔女的猫猫). At most 140 characters, friendly and short, plain text, no links, no contact details, at most one @. Each comment gets at most one reply.',
+    description: 'Reply to one comment under a video of the channel, speaking as the cat (魔女的猫猫). Only a line that is funny or tells the reader something: thanks, agreement, and echoes are blocked. At most 140 characters, plain text, no links, no contact details, at most one @. Each comment gets at most one reply.',
     parameters: {
       rpid: { type: 'integer', required: true, description: 'Comment id from up_comments.' },
       message: { type: 'string', required: true, description: 'The reply text.' },
@@ -161,7 +161,7 @@ const REPLY_TOOLS: readonly ReplySpec[] = [
   },
   {
     name: 'up_reply_dm',
-    description: 'Reply to the latest private message of one conversation, speaking as the cat (魔女的猫猫). At most 100 characters, plain text, no links, no contact details, no @. Only conversations awaiting a reply, with someone the cat follows back.',
+    description: 'Reply to the latest private message of one conversation, speaking as the cat (魔女的猫猫). Only a line that is funny or tells them something. At most 100 characters, plain text, no links, no contact details, no @. Only conversations awaiting a reply, with someone the cat follows back.',
     parameters: {
       talker: { type: 'integer', required: true, description: 'The other person\'s id from up_dm_sessions.' },
       message: { type: 'string', required: true, description: 'The reply text.' },

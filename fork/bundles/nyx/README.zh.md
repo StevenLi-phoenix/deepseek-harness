@@ -56,7 +56,7 @@ kind: "package-bundle"
 ## 延伸阅读
 
 - [Nyx 设备包](../../../packages/fork/nyx-device/README.zh.md)
-- [CUA 工具](../../../packages/experimental/cua/README.zh.md)
+- [CUA 工具](../../../packages/computer-use/cua/README.zh.md)
 
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与后续工作

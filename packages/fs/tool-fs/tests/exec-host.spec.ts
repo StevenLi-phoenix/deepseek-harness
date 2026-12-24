@@ -199,8 +199,9 @@ describe('file tools on a non-local exec host', () => {
     expect(asked).toEqual([reason, reason])
 
     const orphan = await callIn(ctx, 'write', { file_path: 'd.txt', content: 'x', justification: 'needs access' }, target, agent)
-    expect(orphan.error).toMatchObject({ info: { code: 'SANDBOX_ESCALATION_INVALID_ARGUMENT' } })
-    expect((await readdir(dir)).sort()).toEqual(['a.txt', 'b.txt'])
+    expect(orphan.isError, JSON.stringify(orphan.content)).toBe(false)
+    expect(asked).toEqual([reason, reason])
+    expect((await readdir(dir)).sort()).toEqual(['a.txt', 'b.txt', 'd.txt'])
   })
 
   it('reads an exec-host file in one RPC, emits observations, and falls back to streaming at streamMinSize', async (context) => {

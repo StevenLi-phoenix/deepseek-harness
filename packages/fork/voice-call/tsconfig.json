@@ -30,7 +30,7 @@
       "path": "../../util/home-paths"
     },
     {
-      "path": "../../host/webserver"
+      "path": "../../host/webserver/tsconfig.host.json"
     },
     {
       "path": "../owner-relay"

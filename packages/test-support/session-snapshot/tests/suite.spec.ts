@@ -76,6 +76,9 @@ function stabilize(
 }
 const RECORD_SRC = fileURLToPath(new URL('./fixtures/record-suite', import.meta.url))
 
+/** Every cwd the harness generated for the scenario that fixes its cwd text length. */
+const fixedLengthCwds: string[] = []
+
 // Replay pins explicit header classes; recording covers the default fallback.
 const REPLAY_SCENARIOS: Scenario[] = [
   {
@@ -112,7 +115,14 @@ const REPLAY_SCENARIOS: Scenario[] = [
       writeFileSync(join(cwd, 'seed.txt'), 'prepared at runtime')
     },
   },
-  { name: 'no-model', hasModelTurn: false, recorded: false, headerClass: 'main' },
+  {
+    name: 'no-model',
+    hasModelTurn: false,
+    recorded: false,
+    headerClass: 'main',
+    cwdTextLength: 192,
+    prepareWorkspace: (cwd) => { fixedLengthCwds.push(cwd) },
+  },
   { name: 'blocked-log', hasModelTurn: false, comparesLog: true, recorded: false, headerClass: 'main' },
   { name: 'authored-error', hasModelTurn: true, recorded: false, overridden: true, headerClass: 'main' },
 ]
@@ -182,6 +192,13 @@ describe('defineAcpSnapshotSuite: record mode', () => {
 
 describe('defineAcpSnapshotSuite: refresh mode', () => {
   defineAcpSnapshotSuite({ agent: AGENT, snapshotsDir: refreshDir, scenarios: REPLAY_SCENARIOS, mode: 'refresh' })
+})
+
+describe('defineAcpSnapshotSuite: fixed cwd text length', () => {
+  it('generates the scenario cwd at the declared JSON-quoted length in replay and refresh', () => {
+    expect(fixedLengthCwds).toHaveLength(2)
+    for (const cwd of fixedLengthCwds) expect(JSON.stringify(cwd)).toHaveLength(192)
+  })
 })
 
 describe('defineAcpSnapshotSuite: refresh write-back', () => {
@@ -482,10 +499,25 @@ describe('shared snapshot content', () => {
     ])
     expect(() => {
       assertUniqueSnapshotContents('prompt', [
-        { path: 'one/system-prompt.expected.md', content: 'same\n' },
         { path: 'two/system-prompt.expected.md', content: 'same\n' },
+        { path: 'one/system-prompt.expected.md', content: 'same\n' },
       ])
-    }).toThrow(/identical prompt snapshots appear in one\/system-prompt\.expected\.md and two\/system-prompt\.expected\.md/)
+    }).toThrow(
+      'session-snapshot: identical prompt snapshots appear at multiple paths (reuse one source):\n'
+      + '  one/system-prompt.expected.md, two/system-prompt.expected.md',
+    )
+    expect(() => {
+      assertUniqueSnapshotContents('system-prompt.expected.md', [
+        { path: 'web/d/system-prompt.expected.md', content: 'group-b\n' },
+        { path: 'web/b/system-prompt.expected.md', content: 'group-a\n' },
+        { path: 'session/c/system-prompt.expected.md', content: 'group-b\n' },
+        { path: 'session/a/system-prompt.expected.md', content: 'group-a\n' },
+      ], 'header.systemPromptSource')
+    }).toThrow(
+      'session-snapshot: identical system-prompt.expected.md snapshots appear at multiple paths (reuse one source via header.systemPromptSource):\n'
+      + '  session/a/system-prompt.expected.md, web/b/system-prompt.expected.md\n'
+      + '  session/c/system-prompt.expected.md, web/d/system-prompt.expected.md',
+    )
   })
 })
 

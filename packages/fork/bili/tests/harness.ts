@@ -61,6 +61,12 @@ export function fakeSessions() {
     injected: [] as [string, string][],
     live: new Set<string>(),
     status: new Map<string, string>(),
+    /** Sessions whose turn was cancelled, with the cause and options. */
+    cancelled: [] as [string, unknown, unknown][],
+    /** What a cancel does; a spec ends the turn and sets the Session idle here. */
+    onCancel: undefined as ((sessionId: string) => void) | undefined,
+    /** Waiters of `whenIdle`, per call. */
+    idle: [] as (() => void)[],
     /** The model route of each Session's last request. */
     headers: new Map<string, { provider: string; model: string }>(),
     /** An explicit model pick not yet used, per Session. */
@@ -82,7 +88,9 @@ export function fakeSessions() {
           requestHeader: () => { const config = state.headers.get(sessionId); return config === undefined ? undefined : { config } },
         },
         model: { current: () => state.picks.get(sessionId) },
-        status: state.status.get(sessionId) ?? 'idle',
+        get status() { return state.status.get(sessionId) ?? 'idle' },
+        cancel: (cause: unknown, options: unknown) => { state.cancelled.push([sessionId, cause, options]); state.onCancel?.(sessionId) },
+        whenIdle: () => (state.status.has(sessionId) ? new Promise<void>((resolve) => { state.idle.push(resolve) }) : Promise.resolve()),
         inject: (message: { content: { type: string; text?: string }[] }) => { state.injected.push([sessionId, message.content[0]?.text ?? '']) },
       } }
       : { error: Object.assign(new Error(`session/not-found: ${sessionId}`), { code: 'session/not-found' }) }),

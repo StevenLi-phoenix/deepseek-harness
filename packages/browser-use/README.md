@@ -27,6 +27,7 @@ Choose one provider and mount the shared registration service.
 | Package | Role | ctx key |
 |---|---|---|
 | [`browser-use`](browser-use/README.md) | Exclusive named provider registration | `ctx.browserUse` |
+| [`headless-browser`](headless-browser/README.md) | Headless Chromium browser provider: CDP sessions, capture, and the take-over client | `ctx.browserUse` |
 
 <a id="related-documentation"></a>
 ## Related documentation

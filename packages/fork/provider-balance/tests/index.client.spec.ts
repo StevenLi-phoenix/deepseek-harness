@@ -55,7 +55,7 @@ afterEach(() => {
 
 describe('provider-balance browser entry', () => {
   it('needs the slot registry, locale, and the account Remote', () => {
-    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote.account'])
+    expect(inject).toEqual(['slots', 'locale', 'remote', 'remote:account'])
   })
 
   it('registers the eight dictionaries and the card in the Account balances area', () => {

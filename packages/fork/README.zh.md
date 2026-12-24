@@ -69,6 +69,8 @@ kind: "package-group"
 | [`tool-qq/`](tool-qq/README.zh.md) | `qq_groups`、`qq_digest`、`qq_recent`、`qq_search` 工具：agent 读取 QQ 观察者记录和摘要的内容 |
 | [`tool-watch/`](tool-watch/README.zh.md) | `watch_create`、`watch_list`、`watch_delete` 工具：agent 自己管理监控；`flow_read`、`flow_edit`：它自己改整条通知流程 |
 | [`tool-wechat/`](tool-wechat/README.zh.md) | `wechat_send` 与 `wechat_send_file` 工具：agent 在一轮中途给 owner 发消息，以及发图片、视频和文件 |
+| [`tool-job-apply/`](tool-job-apply/README.zh.md) | 求职工具：仓库与投递跟踪器搜索、issue 与 cover letter 起草、简历改写，供求职预设使用 |
+| [`tool-push/`](tool-push/README.zh.md) | `owner_push` 工具：agent 把紧急消息推到主人手机，或为每日摘要排一行 |
 | [`voice/`](voice/README.zh.md) | `ctx.voice`：文字转语音（feiyu）与音频文件转文字（asr-service，默认关闭） |
 | [`web-search-searxng/`](web-search-searxng/README.zh.md) | `ctx.web` 的 `searxng` 搜索提供者：`web_search` 查询自建的 SearXNG 实例，免费、无需账号、不限搜索次数；所有引擎都失败时报告为搜索失败 |
 | [`wechat/`](wechat/README.zh.md) | 微信（iLink bot）通道：主人对话 Session、经 `owner-relay` 送达的回答，以及 `ctx.ownerNotifier`；设置页可扫码绑定、查看通道健康和解绑；导出 `wechat-guest` 复用的 iLink 构件 |

@@ -15,15 +15,12 @@
     - button "Request permission"
 - region "Preferences":
   - heading "Preferences" [level=3]
-  - strong: Show live previews
-  - paragraph: Show live previews of automated app windows inside DeepSeek Harness.
-  - switch "Show live previews" [checked]
   - strong: Show operation animations
   - paragraph: Animate the virtual cursor during actions. Adds a brief delay to pointer actions and uses extra resources; turn off for better performance.
   - switch "Show operation animations" [checked]
   - strong: Allow requests to use the system mouse and keyboard
   - paragraph: Let the agent request control of your mouse and keyboard during a session. Your manual approval is still required once per session.
-  - switch "Allow requests to use the system mouse and keyboard"
+  - switch "Allow requests to use the system mouse and keyboard" [checked]
 - region "Saved application permissions":
   - heading "Saved application permissions" [level=3]
   - heading "Always allow" [level=4]

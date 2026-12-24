@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { type SessionId } from '@deepseek-ai/dsh-session'
-import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { SessionId, UserMessage } from '@deepseek-ai/dsh-session'
+import { createUnpublishedSession, MemorySessionDataService, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session/types'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED } from '@deepseek-ai/dsh-tools'
@@ -17,14 +17,14 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { unsupportedModel, provideWorkingDirectoryFixture, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
-import type { JobId } from '@deepseek-ai/dsh-jobs'
+import type { JobEvent, JobId } from '@deepseek-ai/dsh-jobs'
 import * as ToolTasks from '@deepseek-ai/dsh-tool-jobs'
 import type { ShellExecution, ShellProcess } from '@deepseek-ai/dsh-shell'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as ToolBash from '@deepseek-ai/dsh-tool-bash'
-import { processSources, ringDelta } from '../src/background.ts'
+import { limitPromotedRuntime, processSources, ringDelta } from '../src/background.ts'
 import { renderPromoted } from '../src/render.ts'
 import * as BashEnvPlugin from '@deepseek-ai/dsh-shell-env'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -38,8 +38,8 @@ const silentReader = { readFrom: (fromByte: number) => ({ text: '', nextOffset: 
 const testToolSignal = new AbortController().signal
 const spillDir = mkdtempSync(join(tmpdir(), 'dsh-tool-bash-background-spec-'))
 
-/** Job harness with a fast registry pump for tests. */
-async function setup() {
+/** Job harness with a fast registry pump for tests, plus the tool plugin's own fiber. */
+async function setupTool(config: ToolBash.Config = {}) {
   const ctx = new Context()
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(MemorySessionDataService)
@@ -54,8 +54,12 @@ async function setup() {
   ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
   await ctx.plugin(BashEnvPlugin)
   await ctx.plugin(LocalBashExecutor, { timeoutMs: 10_000, graceMs: 200 })
-  await ctx.plugin(ToolBash)
-  return ctx
+  const tool = await ctx.plugin(ToolBash, config)
+  return { ctx, tool }
+}
+
+async function setup() {
+  return (await setupTool()).ctx
 }
 
 let callCounter = 0
@@ -112,6 +116,17 @@ describe('background bash output', () => {
     const consumed = jobs.read(job!.id).chunks.map(chunk => chunk.text).join('')
     expect(consumed).toContain('line-1')
     expect(consumed).toContain('line-2')
+  })
+
+  it('omits job description when a background bash call omits description', async () => {
+    const ctx = await setup()
+    const ack = await call(ctx, { command: 'printf "ok\\n"', run_in_background: true })
+    expect(text(ack)).toContain('started background job')
+    const job = ctx.jobs.list()[0]
+    expect(job).toBeDefined()
+    expect(job?.label).toBe('printf "ok\\n"')
+    expect(job?.description).toBeUndefined()
+    await until(() => ctx.jobs.get(job!.id).status === 'completed' ? true : undefined)
   })
 
   it('a killed background job settles killed with the kill reason merged into its detail', async () => {
@@ -226,22 +241,30 @@ describe('foreground commands as jobs', () => {
         timeoutMs: 250,
       })
       await until(() => execution?.observed.stdout.readFrom(0).text.includes('early-output') ? true : undefined, task.timeout)
-      // The job exists from the start: the command is listed while the call still waits.
+      // The job exists from the start, attached to the foreground wait until timeout promotes it.
       const jobId = ctx.jobs.list()[0]?.id
       expect(jobId).toMatch(/^bash-[0-9a-f]{16}$/)
-      expect(ctx.jobs.list()[0]).toMatchObject({ id: jobId, kind: 'bash', status: 'running', label: 'printf "early-output\\n"; sleep 30' })
+      expect(ctx.jobs.list()[0]).toMatchObject({
+        id: jobId,
+        kind: 'bash',
+        status: 'running',
+        attached: true,
+        label: 'printf "early-output\\n"; sleep 30',
+        description: 'test command',
+      })
       await vi.advanceTimersByTimeAsync(250)
       const result = await pending
       vi.useRealTimers()
       const body = text(result)
       expect(body).toContain('early-output')
-      expect(body).toContain(`[still running after 250ms; moved to background job ${jobId}]`)
-      expect(body.endsWith(`moved to background job ${jobId}]`)).toBe(true)
+      expect(body).toContain(`[still running after 250ms; moved to background job ${jobId}; it will be stopped after another 3600000ms]`)
+      expect(body.endsWith('stopped after another 3600000ms]')).toBe(true)
       expect(body.indexOf('early-output')).toBeLessThan(body.indexOf('[still running'))
 
       const jobs = ctx.jobs
       const job = jobs.list()[0]
       expect(job).toMatchObject({ id: jobId, status: 'running' })
+      expect(job?.attached).toBeUndefined()
       // The hand-over was one consuming read: the next read repeats nothing.
       expect(jobs.read(job!.id).chunks).toEqual([])
       expect(jobs.kill(job!.id, undefined, 'test cleanup')).toBe('requested')
@@ -377,10 +400,26 @@ describe('foreground commands as jobs', () => {
       arguments: { command: 'sleep 30', description: 'test command', timeoutMs: 100 },
     })
     const job = await until(() => ctx.jobs.list()[0])
+    expect(job.attached).toBe(true)
+    const detached: string[] = []
+    ctx.jobs.events.subscribe({ owners: 'all' }, (event) => {
+      if (event.type === 'detached') detached.push(event.job.id)
+    })
     controller.abort()
     const result = await pending
     expect(result.isError).toBe(true)
-    expect(ctx.jobs.get(job.id).status).toBe('stopping')
+    const lingering = ctx.jobs.get(job.id)
+    expect(lingering.status).toBe('stopping')
+    expect(lingering.attached).toBeUndefined()
+    expect(detached).toEqual([job.id])
+    const listed = await executeToolFixture(ctx, {
+      signal: testToolSignal,
+      callId: brandString<ToolCallId>('background-call-aborted-slow-kill-list'),
+      name: 'job_list',
+      arguments: {},
+    })
+    expect(listed.isError).toBe(false)
+    expect(text(listed)).toContain(job.id)
     finish()
     await until(() => ctx.jobs.get(job.id).status === 'killed' ? true : undefined)
   })
@@ -414,13 +453,14 @@ describe('foreground commands as jobs', () => {
       ctx,
       send: () => {},
       followup: () => {},
+      wake: () => {},
       steer: () => {},
       inject: () => {},
       cancel: () => {},
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(owner)
+    registerTestAgent(ctx, owner)
     const result = await executeToolFixture(ctx, {
       signal: testToolSignal,
       callId: brandString<ToolCallId>('background-promote-owned'),
@@ -503,15 +543,195 @@ describe('foreground commands as jobs', () => {
   })
 })
 
+describe('runtime limit of a command moved to the background', () => {
+  /** A process that runs until the test finishes it or, unless `stubborn`, until it is killed. */
+  function runningProcess(stubborn = false) {
+    let resolveDone: () => void = () => {}
+    const settle = (status: 'completed' | 'killed'): void => {
+      proc.status = status
+      if (status === 'completed') proc.exitCode = 0
+      else proc.signal = 'SIGTERM'
+      resolveDone()
+    }
+    const proc: ShellExecution = {
+      status: 'running',
+      exitCode: null,
+      signal: null,
+      done: new Promise<void>((resolve) => { resolveDone = resolve }),
+      readOutput: () => ({ delta: '', lossy: false }),
+      observed: { stdout: silentReader, stderr: silentReader },
+      kill: () => {
+        if (!stubborn) settle('killed')
+        return true
+      },
+      result: () => Promise.reject(new Error('foreground projection unused')),
+    }
+    return { proc, settle }
+  }
+
+  type Settled = Extract<JobEvent, { type: 'settled' }>
+
+  /** Compose the tool over a fake process and record every settlement. */
+  async function setupLimited(promotedMaxRuntimeMs: number, stubborn = false) {
+    const { ctx, tool } = await setupTool({ promotedMaxRuntimeMs })
+    const scripted = runningProcess(stubborn)
+    vi.spyOn(ctx.shell, 'execute').mockResolvedValue(scripted.proc)
+    const settled: Settled[] = []
+    ctx.jobs.events.subscribe({ owners: 'all' }, (event) => { if (event.type === 'settled') settled.push(event) })
+    return { ctx, tool, settled, settle: scripted.settle }
+  }
+
+  it('stops the command at the limit and notifies its owner with the reason', async () => {
+    const { ctx, settled } = await setupLimited(100)
+    const ownerId = brandString<SessionId>('bash-limit-owner')
+    const notices: UserMessage[] = []
+    const owner: Agent = {
+      id: ownerId,
+      options: {},
+      session: await createUnpublishedSession(ctx, {
+        id: ownerId, header: { version: SESSION_FORMAT_VERSION, id: ownerId, createdAt: 0, cwd: process.cwd(), isSeeded: false },
+      }),
+      model: unsupportedModel(),
+      inbox: unsupportedInbox(),
+      status: 'idle',
+      ctx,
+      send: () => {},
+      wake: () => {},
+      followup: (message) => { notices.push(message) },
+      steer: () => {},
+      inject: (message) => { notices.push(message) },
+      cancel: () => {},
+      runMaintenance: task => task(new AbortController().signal),
+      whenIdle: () => Promise.resolve(),
+    }
+    ctx.agents.enter(owner)
+    await ctx.agents.announce(owner, 'startup')
+    const result = await executeToolFixture(ctx, {
+      signal: testToolSignal,
+      callId: brandString<ToolCallId>('bash-limit-owned'),
+      name: 'bash',
+      arguments: { command: 'slow', description: 'test command', timeoutMs: 20 },
+      agent: owner,
+    })
+    const jobId = ctx.jobs.list(ownerId)[0]!.id
+    expect(result.content).toEqual([{
+      type: 'text',
+      text: `[still running after 20ms; moved to background job ${jobId}; it will be stopped after another 100ms]`,
+    }])
+    if (result.isError) throw new Error('expected a promoted result')
+    expect(result.value).toEqual({ kind: 'promoted', cwd: process.cwd(), jobId, timeoutMs: 20, output: '', promotedMaxRuntimeMs: 100 })
+    const event = await until(() => settled[0])
+    expect(event).toMatchObject({
+      cause: 'kill',
+      awaited: false,
+      job: { id: jobId, status: 'killed', detail: 'signal: SIGTERM; reached the 100ms limit for a command moved to the background' },
+    })
+    expect(notices).toHaveLength(1)
+    expect(JSON.stringify(notices[0]!.content)).toContain('reached the 100ms limit for a command moved to the background')
+  })
+
+  it('leaves a command that exits before the limit alone and drops the timer', async () => {
+    const { ctx, settled, settle } = await setupLimited(60_000)
+    const kill = vi.spyOn(LocalJobRegistry.prototype, 'kill')
+    const arm = vi.spyOn(globalThis, 'setTimeout')
+    const clear = vi.spyOn(globalThis, 'clearTimeout')
+    try {
+      await call(ctx, { command: 'slow', description: 'test command', timeoutMs: 20 })
+      const armed = arm.mock.calls.findIndex(args => args[1] === 60_000)
+      expect(armed).toBeGreaterThanOrEqual(0)
+      const timer = arm.mock.results[armed]!.value as NodeJS.Timeout
+      expect(timer.hasRef()).toBe(false)
+      settle('completed')
+      const event = await until(() => settled[0])
+      expect(event).toMatchObject({ cause: 'producer', awaited: false, job: { status: 'completed', detail: 'exit code: 0' } })
+      expect(clear).toHaveBeenCalledWith(timer)
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+      arm.mockRestore()
+      clear.mockRestore()
+    }
+  })
+
+  it('does not limit a command started with run_in_background', async () => {
+    const { ctx, settled, settle } = await setupLimited(20)
+    await call(ctx, { command: 'slow', description: 'test command', run_in_background: true })
+    await new Promise(resolve => setTimeout(resolve, 150))
+    expect(ctx.jobs.list()[0]).toMatchObject({ status: 'running' })
+    settle('completed')
+    expect(await until(() => settled[0])).toMatchObject({ cause: 'producer', job: { status: 'completed' } })
+  })
+
+  it('still stops the command after the tool plugin unloads', async () => {
+    const { ctx, tool, settled } = await setupLimited(200)
+    await call(ctx, { command: 'slow', description: 'test command', timeoutMs: 20 })
+    await tool.dispose()
+    expect(ctx.tools.get('bash')).toBeUndefined()
+    expect(settled).toEqual([])
+    expect(await until(() => settled[0])).toMatchObject({ cause: 'kill', awaited: false, job: { status: 'killed' } })
+  })
+
+  it('keeps the reason of an earlier kill whose process has not exited yet', async () => {
+    const { ctx, settled, settle } = await setupLimited(50, true)
+    await call(ctx, { command: 'slow', description: 'test command', timeoutMs: 20 })
+    ctx.jobs.kill(ctx.jobs.list()[0]!.id, undefined, 'cancelled by the user')
+    await new Promise(resolve => setTimeout(resolve, 150))
+    settle('killed')
+    expect((await until(() => settled[0])).job.detail).toBe('signal: SIGTERM; cancelled by the user')
+  })
+
+  it.each([
+    { reason: 'cancelled by the user', shown: 'cancelled by the user', detail: 'signal: SIGTERM; cancelled by the user' },
+    { reason: undefined, shown: 'no reason given', detail: 'signal: SIGTERM' },
+  ])('promises no limit when the wait expires on a job already stopping ($shown)', async ({ reason, shown, detail }) => {
+    const { ctx, settled, settle } = await setupLimited(50, true)
+    const pending = call(ctx, { command: 'slow', description: 'test command', timeoutMs: 250 })
+    const job = await until(() => ctx.jobs.list()[0])
+    ctx.jobs.kill(job.id, undefined, reason)
+    const result = await pending
+    expect(result.content).toEqual([{
+      type: 'text',
+      text: `[still running after 250ms; background job ${job.id} is already being stopped: ${shown}]`,
+    }])
+    if (result.isError) throw new Error('expected a promoted result')
+    expect(result.value).toEqual({ kind: 'promoted', cwd: process.cwd(), jobId: job.id, timeoutMs: 250, output: '', stopping: shown })
+    settle('killed')
+    expect((await until(() => settled[0])).job.detail).toBe(detail)
+  })
+
+  it('ignores a job that left the registry and reports a kill that throws', async () => {
+    const { ctx } = await setupLimited(50)
+    const warn = vi.fn()
+    const running = { done: new Promise<void>(() => {}) }
+    limitPromotedRuntime(ctx.jobs, { id: brandString<JobId>('bash-gone'), owner: undefined, process: running }, 10, { warn })
+    const id = ctx.jobs.start({
+      kind: 'bash',
+      label: 'unstoppable',
+      run: () => ({ cancel: () => { throw new Error('cancel failed') }, done: new Promise(() => {}) }),
+    })
+    limitPromotedRuntime(ctx.jobs, { id, owner: undefined, process: running }, 20, { warn })
+    await until(() => warn.mock.calls.length > 0 ? true : undefined)
+    expect(warn.mock.calls).toEqual([[`bash: could not stop job ${id} at its runtime limit: Error: cancel failed`]])
+  })
+
+  it('accepts whole milliseconds a timer can hold and defaults to one hour', () => {
+    expect(new ToolBash.Config({}).promotedMaxRuntimeMs).toBe(3_600_000)
+    expect(new ToolBash.Config({ promotedMaxRuntimeMs: 2_147_483_647 }).promotedMaxRuntimeMs).toBe(2_147_483_647)
+    for (const promotedMaxRuntimeMs of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
+      expect(() => new ToolBash.Config({ promotedMaxRuntimeMs })).toThrow()
+    }
+  })
+})
+
 describe('renderPromoted', () => {
   it('pins the promoted text with and without pre-promotion output', () => {
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 120_000, output: '' })).toBe(
-      '[still running after 120000ms; moved to background job bash-7]',
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 120_000, output: '', promotedMaxRuntimeMs: 3_600_000 })).toBe(
+      '[still running after 120000ms; moved to background job bash-7; it will be stopped after another 3600000ms]',
     )
     // A partial line gains the separating newline exactly once.
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'partial' }))
-      .toContain('partial\n[still running after 250ms; moved to background job bash-7]')
-    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'line\n' }))
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'partial', promotedMaxRuntimeMs: 3_600_000 }))
+      .toContain('partial\n[still running after 250ms; moved to background job bash-7;')
+    expect(renderPromoted({ jobId: 'bash-7', timeoutMs: 250, output: 'line\n', promotedMaxRuntimeMs: 3_600_000 }))
       .toContain('line\n[still running after 250ms')
   })
 })
@@ -532,13 +752,14 @@ describe('owned background output', () => {
       ctx,
       send: () => {},
       followup: () => {},
+      wake: () => {},
       steer: () => {},
       inject: () => {},
       cancel: () => {},
       runMaintenance: task => task(new AbortController().signal),
       whenIdle: () => Promise.resolve(),
     }
-    ctx.agents.register(owner)
+    registerTestAgent(ctx, owner)
     await executeToolFixture(ctx, {
       signal: testToolSignal,
       callId: brandString<ToolCallId>('background-owned-1'),

@@ -36,7 +36,7 @@ Mount one row at the profile root, where its tool reaches every preset and its l
 |---|---|---|
 | `allowedSigners` | the owner's published key | `ssh-ed25519 <base64>` lines whose signatures can make an envelope valid; an empty list or a line that is not an ed25519 key fails the plugin at load |
 | `namespaces` | `owner-message`, `dsh-owner@lishuyu.app` | SSHSIG namespaces a signature may be made for: `owner-message` is the one the owner's hook signs under, `dsh-owner@lishuyu.app` the one it signed under before the format dropped its DSH prefix. Letters, digits and `. _ @ + -` only; an empty list fails the plugin at load |
-| `revokedSignatures` | nine withdrawn signatures | sha256 hex digests of signatures the owner withdrew (see [Revoke a signature](#revoke-a-signature)); an envelope carrying one is `revoked`. Setting the field replaces the default list; an entry that is not 64 hex characters fails the plugin at load |
+| `revokedSignatures` | the list in [`src/revoked-signatures.ts`](src/revoked-signatures.ts) | sha256 hex digests of signatures the owner withdrew (see [Revoke a signature](#revoke-a-signature)); an envelope carrying one is `revoked`. Setting the field replaces the default list; an entry that is not 64 hex characters fails the plugin at load |
 | `previewChars` | `200` | Characters of each envelope's body shown in the tool result (20 to 2000) |
 | `maxEnvelopes` | `20` | Envelopes reported from one text; the rest are only counted (1 to 100) |
 | `maxTextChars` | `200000` | Longest text the tool checks (at least 1000); a longer text is refused with advice to pass only the envelope |
@@ -112,7 +112,7 @@ A signed envelope stays valid after it is signed, so a signature that should nev
 printf '%s' "$(sed -n '/^-----BEGIN SSH SIGNATURE-----$/,/^-----END SSH SIGNATURE-----$/p' envelope.txt)" | shasum -a 256
 ```
 
-Add the digest to `revokedSignatures` (copy the default entries along, since the field replaces the list). The scanner also looks the block up with each line trimmed and joined by `\n`, which is what the signature parser reads, so a withdrawn signature re-sent with Windows line endings or padded lines is still `revoked`. A revoked envelope shows no body, signer, time or channel: nothing in it is trusted.
+Add the digest to the list in [`src/revoked-signatures.ts`](src/revoked-signatures.ts), which every mount takes. The `revokedSignatures` field replaces that list, so a row that sets it has to copy the entries along. The scanner also looks the block up with each line trimmed and joined by `\n`, which is what the signature parser reads, so a withdrawn signature re-sent with Windows line endings or padded lines is still `revoked`. A revoked envelope shows no body, signer, time or channel: nothing in it is trusted.
 
 ### Check an envelope by hand
 
@@ -160,6 +160,7 @@ Each tool call logs one info line, `owner-signature: <n> envelope(s): owner <a>,
 | [`src/index.ts`](src/index.ts) | Plugin: configuration, the tool, the rule listener |
 | [`src/envelope.ts`](src/envelope.ts) | Envelope scanning, revocation lookup, header parsing, classification |
 | [`src/sshsig.ts`](src/sshsig.ts) | SSHSIG and ed25519 key reading and verification |
+| [`src/revoked-signatures.ts`](src/revoked-signatures.ts) | Digests of the signatures the owner withdrew, the default of `revokedSignatures` |
 | [`src/terms.ts`](src/terms.ts) | The two declaration sentences and the terms version |
 | [`src/rules.ts`](src/rules.ts) | The standing rule and the tool description |
 | [`tests/fixtures/generate.sh`](tests/fixtures/generate.sh) | Regenerates the test envelopes with throwaway keys |

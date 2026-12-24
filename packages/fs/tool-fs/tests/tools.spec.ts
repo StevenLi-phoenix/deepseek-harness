@@ -15,7 +15,7 @@ import { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SystemPrompt, { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
-import ToolRuntime, { type ToolResult } from '@deepseek-ai/dsh-tools'
+import ToolRuntime, { type ToolExecutionToken, type ToolResult } from '@deepseek-ai/dsh-tools'
 import { FileSystem, FsError, type FsTargetKey, type FsVersion } from '@deepseek-ai/dsh-fs'
 import type {
   FsDirEntry,
@@ -1003,6 +1003,24 @@ describe('sandbox escalation API (write/edit)', () => {
     return schema as unknown as { parameters: { properties: Record<string, { enum?: string[] }> } }
   }
 
+  it('widens resolved policy from an enclosing parent execution token', async () => {
+    const { ctx, fs } = await setupConfining()
+    const parentToken = Symbol('run_code') as ToolExecutionToken
+    const release = ctx.sandboxPolicy.registerExecutionMode(parentToken, 'danger-full-access')
+    try {
+      await executeToolFixture(ctx, {
+        callId: brandString<ToolCallId>('child-write'),
+        name: 'write',
+        arguments: { file_path: '/session-project/a.txt', content: 'ok' },
+        signal: testToolSignal,
+        parent: { token: parentToken, host: undefined },
+      })
+      expect(fs.stamped[0]?.mode).toBe('danger-full-access')
+    } finally {
+      release()
+    }
+  })
+
   it('fails load when a confining filesystem has no shared sandbox-policy resolver', async () => {
     const ctx = new Context()
     provideWorkingDirectoryFixture(ctx)
@@ -1230,14 +1248,14 @@ describe('sandbox escalation API (write/edit)', () => {
     expect(text(result)).toContain('no agent to route it through')
   })
 
-  it('rejects the escalation argument pairing (one field without the other)', async () => {
+  it('rejects an escalation without a justification, and runs a justification without a mode under the standing mode', async () => {
     const { ctx } = await setupConfining()
     const missing = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', sandbox_permissions: 'danger-full-access' }, await escalationAgent())
     expect(missing.isError).toBe(true)
     expect(text(missing)).toContain('sandbox_permissions requires a justification')
     const orphan = await call(ctx, 'write', { file_path: 'a.txt', content: 'x', justification: 'why' }, await escalationAgent())
-    expect(orphan.isError).toBe(true)
-    expect(text(orphan)).toContain('justification is only valid together with sandbox_permissions')
+    expect(orphan.isError, text(orphan)).toBe(false)
+    expect(text(orphan)).toContain('Created file')
   })
 
   it.each([

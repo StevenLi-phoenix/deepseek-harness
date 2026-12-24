@@ -10,7 +10,7 @@ interface Row {
   id: string
   name?: string
   insert?: Row[]
-  config?: { id?: string; plugins?: Row[] }
+  config?: { id?: string; plugins?: Row[]; revokedSignatures?: unknown }
   [key: string]: unknown
 }
 
@@ -147,6 +147,25 @@ describe('fork bundle layers', () => {
       }),
     })
     expect(unattended?.config?.plugins?.find(row => row.id === 'time-context')?.config).toEqual({ timeZone: 'America/New_York' })
+  })
+
+  it('sends github-pr-steward the repositories the agent works on as the App bot, and never an issue', () => {
+    // Webhook events carry a repository's current name: after a rename updated only the identity list, the steward took none for days.
+    const identity = JSON.parse(readFileSync(join(ROOT, 'fork/profiles/event/github-identity.json'), 'utf8')) as { bot: string[] }
+    const bus = entries('fork/bundles/event/cordis.patch.yml').flatMap(row => row.insert ?? []).find(row => row.id === 'event-bus')
+    interface Route { id: string; kinds: string[]; subjects?: string[]; session?: { instructions: string } }
+    const steward = (bus?.config as { subscriptions?: Route[] } | undefined)?.subscriptions?.find(route => route.id === 'github-pr-steward')
+    expect(steward?.subjects).toEqual(identity.bot)
+    // Which issue is worked on is the owner's decision: no issue event wakes it, and its instructions leave issues alone.
+    expect(steward?.kinds.filter(kind => kind.includes('*') || kind.includes('issue'))).toEqual([])
+    expect(steward?.session?.instructions).toContain('never start work on an open issue')
+  })
+
+  it('mounts owner-signature with the shipped revocation list everywhere: a row that set its own would drop entries', () => {
+    const nested = (rows: Row[]): Row[] => rows.flatMap(row => [row, ...nested(row.insert ?? []), ...nested(row.config?.plugins ?? [])])
+    const mounts = forkBundleLayers().flatMap(layer => nested(entries(layer.file))).filter(row => row.name === '@deepseek-ai/dsh-owner-signature')
+    expect(mounts).toHaveLength(2)
+    for (const row of mounts) expect(row.config?.revokedSignatures).toBeUndefined()
   })
 
   it('ships a translated README pair for every bundle', () => {

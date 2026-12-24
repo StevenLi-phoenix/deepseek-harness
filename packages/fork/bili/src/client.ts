@@ -3,10 +3,11 @@
  * endpoint of bili-svc's door (`POST /v1/bili/call`) with the account's query and form; bili-svc
  * holds the session (cookies, refresh, device), signs, paces, and owns the ledger, the daily caps,
  * and the risk brake of every action. This client adds only the bearer token
- * (`BILI_SVC_TOKEN_BILI`), a deadline (30 s for reads, 330 s for actions, which may wait minutes
- * for bili-svc's sender slot), and the mapping of bili-svc's `outcome` to this package's errors.
+ * (`BILI_SVC_TOKEN_BILI`), a deadline (30 s for reads, ten minutes for actions, which may wait
+ * minutes for bili-svc's sender slot), and the mapping of bili-svc's `outcome` to this package's errors.
  * No cookie or Bilibili credential ever passes through it.
  */
+import { longFetch } from '@deepseek-ai/dsh-service-kit'
 import { ENDPOINTS, isEndpointName, type Endpoint, type EndpointName } from './endpoints.ts'
 
 /** Default bili-svc address; `BILI_SVC_URL` in the service environment overrides it. */
@@ -15,8 +16,13 @@ export const DEFAULT_SERVICE_URL = 'http://127.0.0.1:8097'
 export const TOKEN_CREDENTIAL = 'BILI_SVC_TOKEN_BILI'
 /** Deadline of a read, and of a status or account call. */
 export const READ_TIMEOUT_MS = 30_000
-/** Deadline of an action or an owner reply: bili-svc may wait up to 330 s for its sender slot. */
-export const ACTION_TIMEOUT_MS = 330_000
+/**
+ * Deadline of an action or an owner reply. bili-svc waits up to 330 s for its sender slot, then up to 180 s of spacing,
+ * then calls Bilibili, and always answers; a shorter deadline turns an action it carried out into an unknown outcome.
+ */
+export const ACTION_TIMEOUT_MS = 600_000
+/** Longest Node's `fetch` waits for response headers; a call with a later deadline goes through `longFetch`. */
+const FETCH_WAIT_MS = 300_000
 /** Largest answer read. */
 const MAX_BODY_CHARS = 8 * 1024 * 1024
 
@@ -202,6 +208,13 @@ export type SvcExchange =
   | { readonly ok: true; readonly status: number; readonly text: string }
   | { readonly ok: false; readonly reason: string }
 
+/** What a failed request says about itself: a system or undici code of the error or its cause, else its name. */
+function failureName(error: unknown): string {
+  if (!(error instanceof Error)) return 'unknown'
+  const code = [error, error.cause].map(value => (value as { code?: unknown } | undefined)?.code).find(value => typeof value === 'string')
+  return code ?? error.name
+}
+
 /**
  * One HTTP exchange with bili-svc, for this client and the management client: the token, no redirects, and the whole answer
  * read before a deadline of its own, so the deadline follows the host's clock (and a test's fake one).
@@ -214,17 +227,17 @@ export async function exchange(request: SvcRequest): Promise<SvcExchange> {
   const deadline = new AbortController()
   const timer = setTimeout(() => { deadline.abort(new Error('deadline')) }, timeoutMs)
   try {
-    const response = await fetch(request.url, {
+    const init = {
       method: request.method,
       headers: { 'authorization': `Bearer ${request.token}`, 'accept': 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: 'manual',
       signal: signal === undefined ? deadline.signal : AbortSignal.any([signal, deadline.signal]),
-    })
+    }
+    const response = timeoutMs > FETCH_WAIT_MS ? await longFetch(request.url, init) : await fetch(request.url, { ...init, redirect: 'manual' })
     return { ok: true, status: response.status, text: await response.text() }
   } catch (error: unknown) {
     signal?.throwIfAborted()
-    return { ok: false, reason: deadline.signal.aborted ? `no answer from bili-svc within ${timeoutMs} ms` : `bili-svc is unreachable (${error instanceof Error ? error.name : 'unknown'})` }
+    return { ok: false, reason: deadline.signal.aborted ? `no answer from bili-svc within ${timeoutMs} ms` : `bili-svc is unreachable (${failureName(error)})` }
   } finally {
     clearTimeout(timer)
   }

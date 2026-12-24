@@ -36,7 +36,7 @@
       "path": "../../account/deepseek-account"
     },
     {
-      "path": "../../client/ui-settings-account"
+      "path": "../../client/ui-settings-account/tsconfig.client.json"
     },
     {
       "path": "../settings-kit"

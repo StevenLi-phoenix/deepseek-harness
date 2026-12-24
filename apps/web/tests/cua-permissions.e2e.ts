@@ -11,9 +11,8 @@ import { chromium, type Browser } from 'playwright'
 import { expect, it, onTestFailed, onTestFinished, vi } from 'vitest'
 import { captureStableAria, compareOrRefreshGolden, launchWebScaffold, webSnapshotMode, watchConsole, type WebScaffold } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, PLUGIN_TOGGLE_SETTLE_MS, saveFailureShot } from './support.ts'
-import { installNativeFixture, startFixtureHost } from '../../../packages/experimental/cua-macos/tests/native-fixture.ts'
+import { installNativeFixture, startFixtureHost } from '../../../packages/computer-use/cua-macos/tests/native-fixture.ts'
 
-const bundle = fileURLToPath(new URL('../../../packages/experimental/cua-bundle', import.meta.url))
 const expected = fileURLToPath(new URL('./expected/cua-permissions/missing.expected.md', import.meta.url))
 
 // System-permission onboarding belongs to the macOS-only bundle; rendering and policy units remain portable.
@@ -38,12 +37,11 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   // Keep the external helper override above bundle order changes when CUA is re-enabled.
   await writeFile(fixturePatch, JSON.stringify([{ id: 'cua-macos', config: { helperPath: helper } }]))
   const scaffold = await launchWebScaffold({
-    profile: { packages: [{ dir: bundle, enabled: true }] },
     extraOverlayPath: fixturePatch,
   })
   resources.scaffold = scaffold
-  expect((await scaffold.ctx.pluginManager.listBundles()).find(bundle => bundle.name === '@deepseek-ai/dsh-cua-bundle'))
-    .toMatchObject({ availability: 'installation', enabled: true, installed: true })
+  await scaffold.ctx.settings.update('ui-cua', { enabled: true })
+  await scaffold.ctx.loader.await()
   const browser = await chromium.launch()
   resources.browser = browser
   const page = await newEnglishPage(browser), tripwire = watchConsole(page)
@@ -59,6 +57,13 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
         description: 'Request application access' }) }] })
   // Application consent remains independent of the session's tool-approval policy.
   let grant = requestApp('cua-app-approval-deny-once')
+  const firstUse = page.locator('[data-cua-first-use]')
+  await Promise.race([firstUse.waitFor(), grant.then((result) => {
+    throw new Error(`Application selection completed before first-use notice: ${JSON.stringify(result)}`)
+  })])
+  await expect.poll(() => firstUse.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(36)
+  // The Web bundle gives the notice a deadline, so the button may already show its countdown.
+  await firstUse.getByRole('button', { name: /^Got it(?: \(\d+s\))?$/ }).click()
   const approval = page.locator('[data-approval-key]')
   await Promise.race([approval.waitFor(), grant.then((result) => {
     throw new Error(`Application selection completed before consent: ${JSON.stringify(result)}`)
@@ -181,14 +186,11 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   expect((await grant).results).toMatchObject([{ result: { isError: false } }])
   await approval.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Plugins', exact: true }).click()
-  const card = page.locator('[data-plugin-package="@deepseek-ai/dsh-cua-bundle"]')
+  const card = page.locator('[data-plugin-item="ui-cua"]')
   expect(await card.getByRole('button', { name: /Accessibility permission|Screen Recording permission/ }).count()).toBe(0)
   await page.setViewportSize({ width: 1680, height: 600 })
   const plugins = page.locator('[data-plugin-panel]')
-  const openDetails = page.getByRole('button', { name: 'View Computer use', exact: true })
-  await openDetails.scrollIntoViewIfNeeded()
-  expect(await plugins.locator('[data-plugin-body]').evaluate(element => element.scrollTop)).toBeGreaterThan(0)
-  await openDetails.click()
+  await plugins.locator('[data-mine-group="builtin"]').getByRole('button', { name: 'Computer use', exact: true }).click()
   const panel = page.locator('[data-cua-settings]')
   const accessibility = panel.getByRole('group', { name: 'Accessibility', exact: true })
   await accessibility.getByRole('button', { name: 'Request permission', exact: true }).waitFor()
@@ -204,7 +206,8 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   await expect.poll(() => panel.getAttribute('aria-busy')).toBe('false')
   await compareOrRefreshGolden(expected, await captureStableAria(page, '[data-cua-settings]', scaffold.workspaceCwd), webSnapshotMode())
   const systemInput = panel.getByRole('switch', { name: 'Allow requests to use the system mouse and keyboard', exact: true })
-  for (const allowed of [true, false]) {
+  expect(await systemInput.getAttribute('aria-checked')).toBe('true')
+  for (const allowed of [false, true]) {
     await systemInput.click()
     await expect.poll(() => systemInput.getAttribute('aria-checked')).toBe(String(allowed))
     expect(scaffold.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: !allowed, writable: true })
@@ -218,40 +221,27 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   const animationsSwitch = preferences.getByRole('switch', { name: 'Show operation animations', exact: true })
   expect(scaffold.ctx.cuaAccess.previewAvailable()).toBe(true)
   expect(scaffold.ctx.cuaAccess.animationsAvailable()).toBe(true)
-  expect(await previewSwitch.getAttribute('aria-checked')).toBe('true')
   expect(await animationsSwitch.getAttribute('aria-checked')).toBe('true')
-  for (const visible of [false, true]) {
-    await previewSwitch.click()
-    await expect.poll(() => previewSwitch.getAttribute('aria-checked')).toBe(String(visible))
-    await expect.poll(() => scaffold.ctx.get('cuaPreviewPreference')?.blocked.get()).toBe(!visible)
-    expect(scaffold.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: true, writable: true })
-  }
+  expect(await previewSwitch.count()).toBe(0)
+  expect(await preferences.getByText('Show live previews', { exact: true }).count()).toBe(0)
+  expect(scaffold.ctx.get('cuaPreviewPreference')?.blocked.get()).toBe(false)
+  expect(scaffold.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: false, writable: true })
   for (const visible of [false, true]) {
     await animationsSwitch.click()
     await expect.poll(() => animationsSwitch.getAttribute('aria-checked')).toBe(String(visible))
     await expect.poll(() => scaffold.ctx.get('cuaAnimationPreference')?.blocked.get()).toBe(!visible)
-    expect(scaffold.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: true, writable: true })
+    expect(scaffold.ctx.cuaAccess.systemInputConfiguration()).toEqual({ blocked: false, writable: true })
   }
-  const castRow = plugins.getByRole('switch', { name: 'Enable component Application cast', exact: true })
-  expect(await castRow.getAttribute('aria-checked')).toBe('true')
-  await castRow.click()
-  await expect.poll(() => castRow.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
-  await expect.poll(() => previewSwitch.count(), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(0)
-  expect(scaffold.ctx.cuaAccess.previewAvailable()).toBe(false)
-  await castRow.click()
-  await expect.poll(() => castRow.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('true')
-  await previewSwitch.waitFor()
-  await expect.poll(() => panel.getAttribute('aria-busy'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
-  const animationsRow = plugins.getByRole('switch', { name: 'Enable component Computer use animations', exact: true })
-  expect(await animationsRow.getAttribute('aria-checked')).toBe('true')
-  await animationsRow.click()
-  await expect.poll(() => animationsRow.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
-  await expect.poll(() => animationsSwitch.count(), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(0)
-  expect(scaffold.ctx.cuaAccess.animationsAvailable()).toBe(false)
-  await animationsRow.click()
-  await expect.poll(() => animationsRow.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('true')
-  await animationsSwitch.waitFor()
-  await expect.poll(() => panel.getAttribute('aria-busy'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
+  const castRow = (await scaffold.ctx.pluginManager.listPlugins()).find(row => row.patchId === 'app-cast')!
+  await scaffold.ctx.pluginManager.setPluginEnabled(castRow.entryId, false)
+  await expect.poll(() => scaffold.ctx.cuaAccess.previewAvailable()).toBe(false)
+  await scaffold.ctx.pluginManager.setPluginEnabled(castRow.entryId, true)
+  await expect.poll(() => scaffold.ctx.cuaAccess.previewAvailable()).toBe(true)
+  const animationsRow = (await scaffold.ctx.pluginManager.listPlugins()).find(row => row.patchId === 'cua-animations')!
+  await scaffold.ctx.pluginManager.setPluginEnabled(animationsRow.entryId, false)
+  await expect.poll(() => scaffold.ctx.cuaAccess.animationsAvailable()).toBe(false)
+  await scaffold.ctx.pluginManager.setPluginEnabled(animationsRow.entryId, true)
+  await expect.poll(() => scaffold.ctx.cuaAccess.animationsAvailable()).toBe(true)
   try {
     for (const width of [1680, 390]) {
       await page.setViewportSize({ width, height: 1000 })
@@ -316,18 +306,16 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
       settingsMessage: 'Open System Settings > Privacy & Security > Accessibility manually.' } },
   ])
   expect(events.every(event => ['permissionStatus', 'requestPermission', 'openPermissionSettings', 'applicationIcons', 'getApp'].includes(event.method))).toBe(true)
-  const preview = plugins.locator('[data-detail-document] img')
+  const cuaDetail = plugins.locator('[data-plugin-item-detail="ui-cua"]')
+  const preview = cuaDetail.locator('[data-detail-document] img')
   await preview.waitFor()
   await preview.evaluate(async (image: HTMLImageElement) => { await image.decode() })
   const trace = await page.evaluateHandle(() => {
     const errors: string[] = []
     const stable = [...document.querySelectorAll('[data-cua-settings] [role="alert"]')].map(node => node.textContent?.trim())
     const layouts: { height: number; sections: number[]; groups: number[] }[] = []
-    const documents: number[] = []
     let frame = 0
     const measure = () => {
-      const documentHeight = document.querySelector('[data-plugin-detail] [data-detail-document]')?.getBoundingClientRect().height ?? 0
-      if (documents.at(-1) !== documentHeight) documents.push(documentHeight)
       const settings = document.querySelector('[data-cua-settings]')
       if (settings) {
         const height = settings.getBoundingClientRect().height
@@ -346,20 +334,18 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
       }
     })
     observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-    return { errors, layouts, documents, stop: () => { observer.disconnect(); cancelAnimationFrame(frame) } }
+    return { errors, layouts, stop: () => { observer.disconnect(); cancelAnimationFrame(frame) } }
   })
   try {
-    const toggle = page.locator('[data-plugin-panel]').getByRole('switch', { name: 'Enable Computer use', exact: true })
+    const toggle = cuaDetail.getByRole('switch', { name: 'Enable computer use', exact: true })
     for (const width of [1680, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       if (width === 390) await page.locator('[data-sidebar-collapsed]').waitFor({ state: 'attached' })
       await page.locator('[data-animating]').waitFor({ state: 'hidden' })
-      await trace.evaluate((value) => { value.layouts.length = 0; value.documents.length = 0 })
+      await trace.evaluate((value) => { value.layouts.length = 0 })
       for (let cycle = 0; cycle < 3; cycle++) {
         await toggle.click()
-        await expect.poll(async () => (await scaffold.ctx.pluginManager.listBundles())
-          .find(bundle => bundle.name === '@deepseek-ai/dsh-cua-bundle'))
-          .toMatchObject({ enabled: false, installed: true })
+        await expect.poll(() => scaffold.ctx.settings.describe().find(row => row.ns === 'ui-cua')?.value).toMatchObject({ enabled: false })
         await expect.poll(() => toggle.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
         await expect.poll(() => toggle.isEnabled(), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(true)
         await toggle.click()
@@ -371,9 +357,6 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
       }
       const layouts = await trace.evaluate(value => value.layouts)
       expect(layouts.length).toBeGreaterThan(0)
-      const documentHeights = await trace.evaluate(value => value.documents)
-      expect(documentHeights.length).toBeGreaterThan(0)
-      expect(Math.max(...documentHeights) - Math.min(...documentHeights)).toBeLessThanOrEqual(1)
       const heights = layouts.map(layout => layout.height)
       expect(Math.max(...heights) - Math.min(...heights), JSON.stringify(layouts)).toBeLessThanOrEqual(1)
     }
@@ -387,16 +370,15 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   await diagnostic.waitFor()
   const diagnosticText = await diagnostic.innerText()
   const height = await panel.evaluate(element => element.getBoundingClientRect().height)
-  const rowToggle = plugins.getByRole('switch', { name: 'Enable component macOS computer use provider', exact: true })
+  const toggle = cuaDetail.getByRole('switch', { name: 'Enable computer use', exact: true })
   const release = Promise.withResolvers<undefined>()
-  const changeRow = scaffold.ctx.pluginManager.setPluginEnabled.bind(scaffold.ctx.pluginManager)
-  let changing: ReturnType<typeof changeRow> | undefined
-  const hold = vi.spyOn(scaffold.ctx.pluginManager, 'setPluginEnabled').mockImplementationOnce((entryId, enabled) => {
-    changing = release.promise.then(() => changeRow(entryId, enabled))
-    return changing
+  const mutate = scaffold.ctx.settings.mutate.bind(scaffold.ctx.settings)
+  const hold = vi.spyOn(scaffold.ctx.settings, 'mutate').mockImplementationOnce(async (...args) => {
+    await release.promise
+    return mutate(...args)
   })
   try {
-    await rowToggle.click()
+    await toggle.click()
     await expect.poll(() => hold.mock.calls.length, { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(1)
     await expect.poll(() => panel.getAttribute('aria-busy')).toBe('true')
     expect(await diagnostic.innerText()).toBe(diagnosticText)
@@ -405,13 +387,11 @@ it.skipIf(process.platform !== 'darwin')('keeps system requests pending until fr
   } finally {
     release.resolve(undefined)
     hold.mockRestore()
-    await changing
   }
-  await expect.poll(() => rowToggle.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
-  await expect.poll(() => rowToggle.isEnabled(), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe(true)
+  await expect.poll(() => toggle.getAttribute('aria-checked')).toBe('false')
   await writeFile(state, JSON.stringify({ platform: 'darwin', accessibility: false, screenRecording: false, launchApplication }))
-  await rowToggle.click()
-  await expect.poll(() => rowToggle.getAttribute('aria-checked'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('true')
+  await toggle.click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Later', exact: true }).click()
   await expect.poll(() => panel.getAttribute('aria-busy'), { timeout: PLUGIN_TOGGLE_SETTLE_MS }).toBe('false')
   await diagnostic.waitFor({ state: 'hidden' })
   expect(tripwire.pageErrors).toEqual([])
@@ -429,26 +409,29 @@ it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('shows 
   const row = process.platform === 'win32' ? 'cua-windows' : 'cua-macos'
   await writeFile(patch, JSON.stringify([{ id: row, config: { helperPath: join(root, 'missing.exe') } }]))
   const scaffold = resources.scaffold = await launchWebScaffold({
-    profile: { packages: [{ dir: bundle, enabled: true }] }, extraOverlayPath: patch,
+    extraOverlayPath: patch,
   })
+  await scaffold.ctx.settings.update('ui-cua', { enabled: true })
+  await scaffold.ctx.loader.await()
   const browser = resources.browser = await chromium.launch()
   const page = await newEnglishPage(browser)
   await page.goto(scaffold.authenticatedUrl)
   await page.getByRole('button', { name: 'Plugins', exact: true }).click()
-  await page.getByRole('button', { name: 'View Computer use', exact: true }).click()
+  await page.getByRole('button', { name: 'Computer use', exact: true }).click()
+  const cuaDetail = page.locator('[data-plugin-item-detail="ui-cua"]')
   const panel = page.locator('[data-cua-settings]')
   const guidance = panel.locator('[data-cua-guidance]')
   await guidance.getByText('Make sure the app allows automation, and use caution.', { exact: true }).waitFor()
   await guidance.getByText(/We recommend using PTC mode/).waitFor()
   expect(await guidance.textContent()).not.toContain('pnpm run build:native')
   expect(await guidance.textContent()).not.toContain('helperPath')
-  const preview = page.locator('[data-detail-document] img')
-  await preview.evaluate(async (image) => { await (image as HTMLImageElement).decode() })
   const firstSetting = panel.getByRole('heading', { name: process.platform === 'win32' ? 'Saved application permissions' : 'System permissions', exact: true })
-  const previewBox = await preview.boundingBox(), guidanceBox = await guidance.boundingBox(), settingBox = await firstSetting.boundingBox()
-  expect(previewBox!.y + previewBox!.height).toBeLessThanOrEqual(guidanceBox!.y)
+  const guidanceBox = await guidance.boundingBox(), settingBox = await firstSetting.boundingBox()
   expect(guidanceBox!.y + guidanceBox!.height).toBeLessThanOrEqual(settingBox!.y)
   expect(await panel.getByRole('button', { name: 'Request permission', exact: true }).count()).toBe(0)
   expect(await panel.getByRole('group', { name: 'PTC execution mode' }).count()).toBe(0)
   expect(await panel.getByText('Default mode for new sessions', { exact: true }).count()).toBe(0)
+  const preview = cuaDetail.locator('[data-detail-document] img')
+  await preview.waitFor()
+  await preview.evaluate(async (image) => { await (image as HTMLImageElement).decode() })
 })

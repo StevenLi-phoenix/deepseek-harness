@@ -38,6 +38,9 @@ done
 step run verify-package-dependencies -- --fix
 
 PAIRS=$(node "$SYNC" pairs "$BASE" "$TAG")
+# Archived Agent Notes keep their own pairing record (scripts/archived-agent-notes.ts) and `--write`
+# rejects them as outside the paired corpus; only the in-scope pairs are re-recorded here.
+PAIRS=$(printf '%s\n' "$PAIRS" | grep -v '^\.agents/notes/archived/' || true)
 if [ -n "$PAIRS" ]; then
   log "re-writing the pairing records of: $(printf '%s' "$PAIRS" | tr '\n' ' ')"
   # shellcheck disable=SC2086  # one path per line, none with spaces

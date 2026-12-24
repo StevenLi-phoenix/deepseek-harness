@@ -110,7 +110,7 @@ it('refuses an absent, external, or closing target and changes nothing', async (
   const run: SubagentRun = { id: brandString<SessionId>('external-task'), result: result.promise, dispose: () => Promise.resolve() }
   ctx.subagents.registerProvider({
     name: 'external', inheritsParentContext: false, start: () => Promise.resolve(run),
-    capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false },
+    capabilities: { agentOptions: false, agentPreset: false, depthLimit: false },
   })
   const external = await ctx.subagents.startActivation({
     provider: 'external', label: 'external', delivery: 'caller', signal, parent, prompt: [{ type: 'text', text: 'work' }],

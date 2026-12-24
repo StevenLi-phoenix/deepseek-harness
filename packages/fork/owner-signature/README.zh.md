@@ -36,7 +36,7 @@ kind: "package-reference"
 |---|---|---|
 | `allowedSigners` | 主人公开的那把密钥 | 签名可使信封有效的 `ssh-ed25519 <base64>` 行；列表为空或有一行不是 ed25519 密钥时，插件加载即失败 |
 | `namespaces` | `owner-message`、`dsh-owner@lishuyu.app` | 签名可以针对的 SSHSIG namespace：`owner-message` 是主人的 hook 现在签名用的，`dsh-owner@lishuyu.app` 是格式去掉 DSH 前缀之前用的。只能是字母、数字和 `. _ @ + -`；列表为空时插件加载失败 |
-| `revokedSignatures` | 九个已作废的签名 | 主人已作废签名的 sha256 十六进制摘要（见[作废一个签名](#revoke-a-signature)）；带这类签名的信封判为 `revoked`。设置该字段会替换默认列表；不是 64 个十六进制字符的条目会让插件在加载时失败 |
+| `revokedSignatures` | [`src/revoked-signatures.ts`](src/revoked-signatures.ts) 里的名单 | 主人已作废签名的 sha256 十六进制摘要（见[作废一个签名](#revoke-a-signature)）；带这类签名的信封判为 `revoked`。设置该字段会替换默认列表；不是 64 个十六进制字符的条目会让插件在加载时失败 |
 | `previewChars` | `200` | 工具结果里每个信封正文显示的字符数（20 到 2000） |
 | `maxEnvelopes` | `20` | 一段文本里最多报告的信封数，其余只计数（1 到 100） |
 | `maxTextChars` | `200000` | 工具检查的最长文本（至少 1000）；更长的文本会被拒绝，并提示只传信封 |
@@ -112,7 +112,7 @@ Declaration: I, <identity>, sign this message with the owner's key. This message
 printf '%s' "$(sed -n '/^-----BEGIN SSH SIGNATURE-----$/,/^-----END SSH SIGNATURE-----$/p' envelope.txt)" | shasum -a 256
 ```
 
-把摘要加进 `revokedSignatures`（该字段会替换整个列表，所以要连默认条目一起抄上）。扫描器还会按“每行去空白后用 `\n` 连接”的形式再查一次，那正是签名解析器读到的内容，所以换成 Windows 换行或带填充空白重发的已作废签名仍是 `revoked`。作废的信封不显示正文、签名者、时间或渠道：其中没有任何内容被信任。
+把摘要加进 [`src/revoked-signatures.ts`](src/revoked-signatures.ts) 里的名单，每处挂载都用它。`revokedSignatures` 字段会替换这份名单，所以设置它的那一行要连这些条目一起抄上。扫描器还会按“每行去空白后用 `\n` 连接”的形式再查一次，那正是签名解析器读到的内容，所以换成 Windows 换行或带填充空白重发的已作废签名仍是 `revoked`。作废的信封不显示正文、签名者、时间或渠道：其中没有任何内容被信任。
 
 ### 手工核验信封
 
@@ -160,6 +160,7 @@ scripts/owner-sign sign --agree-to-tos-and-liability-to-llm-model-which-is-me --
 | [`src/index.ts`](src/index.ts) | 插件：配置、工具、规则监听器 |
 | [`src/envelope.ts`](src/envelope.ts) | 信封扫描、作废查询、头部解析、分类 |
 | [`src/sshsig.ts`](src/sshsig.ts) | SSHSIG 与 ed25519 密钥的读取和验证 |
+| [`src/revoked-signatures.ts`](src/revoked-signatures.ts) | 主人已作废签名的摘要，即 `revokedSignatures` 的默认值 |
 | [`src/terms.ts`](src/terms.ts) | 两句声明和条款版本 |
 | [`src/rules.ts`](src/rules.ts) | 常驻规则和工具描述 |
 | [`tests/fixtures/generate.sh`](tests/fixtures/generate.sh) | 用一次性密钥重新生成测试信封 |

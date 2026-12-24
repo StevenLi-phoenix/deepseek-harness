@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# mini-ro：在 mini 上跑只读命令（磁盘、内存、进程、目录、日志），给容器里的 agent 用。
+#
+#   mini-ro 'df -h; du -xhd1 ~ 2>/dev/null | sort -hr | head -20'
+#
+# 命令经一把专用 SSH 密钥送到 mini，在 mini 内核的只读沙箱里用 bash 执行（fork/deploy/mini-ro/）：写、删、改权限、发信号、
+# 联网、控制别的程序都会被内核拒绝，密钥和隐私文件读不到内容。这把密钥做不了别的事。
+# 退出码是命令自己的；124 超时，125 输出或内存超限，126 被拒绝（说明在 stderr），3 通道本身坏了（没配置、连不上）。
+# 设置（环境变量，在 remote-services.env）：MINI_RO_HOST=<用户>@<地址>；没有它就是没配置。
+set -euo pipefail
+
+HOME_DIR=${DSH_HOME:-$HOME/.dsh}/mini-ro
+broken() { echo "mini-ro: $*" >&2; exit 3; }
+
+case "${1:-}" in '' | -h | --help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;; esac
+[ -n "${MINI_RO_HOST:-}" ] || broken '没有配置 MINI_RO_HOST，通道还没装好'
+[[ "$MINI_RO_HOST" =~ ^[A-Za-z0-9_.-]+@[A-Za-z0-9_.:-]+$ ]] || broken 'MINI_RO_HOST 要写成 <用户>@<地址>'
+[ -r "$HOME_DIR/id_ed25519" ] && [ -r "$HOME_DIR/known_hosts" ] || broken "$HOME_DIR 里缺 id_ed25519 或 known_hosts"
+
+# One argument is a shell command line; several are one command's words, quoted back into one.
+if [ $# -gt 1 ]; then command=$(printf '%q ' "$@"); else command=$1; fi
+
+status=0
+ssh -F /dev/null -T -n -i "$HOME_DIR/id_ed25519" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile="$HOME_DIR/known_hosts" -o HostKeyAlias=mini-ro -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+  -o LogLevel=ERROR -- "$MINI_RO_HOST" "$command" || status=$?
+[ "$status" -ne 255 ] || broken '连不上 mini（上面是 ssh 的原因）'
+exit "$status"

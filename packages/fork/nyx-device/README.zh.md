@@ -109,8 +109,8 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 ## 延伸阅读
 
 - [fork bundle `nyx`](../../../fork/bundles/nyx/README.zh.md)
-- [CUA 工具](../../experimental/cua/README.zh.md)
-- [macOS CUA provider](../../experimental/cua-macos/README.zh.md)
+- [CUA 工具](../../computer-use/cua/README.zh.md)
+- [macOS CUA provider](../../computer-use/cua-macos/README.zh.md)
 
 <a id="model-experience"></a>
 ## 模型体验
@@ -119,7 +119,7 @@ provider 沿用官方 CUA 设置（`maxResponseBytes`、各种超时、遍历上
 
 #### 模型可见内容
 
-`nyx` 预设的 Agent 拿到官方原始 `cua` 工具和 [macOS provider 的指引](../../experimental/cua-macos/README.zh.md#model-experience)（关闭活动提示和系统输入），后面接一节 "Remote Mac"：只能操作在 Nyx 里绑定的窗口；始终传 `windowId`；没有 `activate`、`launchApp`、`paste`、`toggleMouse` 和系统输入；输入文字用 `setValue`，或先 `selectText` 再 `performAction(…, 'AXSelectedText', text)`；遇到 `WINDOW_INVALIDATED`、`REQUIRES_FOREGROUND`、`UNSUPPORTED_SCOPE`、`WINDOW_REQUIRED` 或 `REQUIRES_KEY_WINDOW` 就停下来告诉主人；`DEVICE_*` 错误之后重新 `getApp`。运行时上下文条目 `nyx:bound-windows` 列出绑定到这段对话的窗口（应用名、加引号的标题、`windowId`、`pid`、可用状态；超过 120 个字符的标题截短，并注明是来自 Mac 的数据），或者说明还没有绑定窗口、没有设备服务这段对话。连接打不开时，模型收到的是官方工具的错误，带 `DEVICE_*` 码和说明。其他预设都看不到这些。
+`nyx` 预设的 Agent 拿到官方原始 `cua` 工具和 [macOS provider 的指引](../../computer-use/cua-macos/README.zh.md#model-experience)（关闭活动提示和系统输入），后面接一节 "Remote Mac"：只能操作在 Nyx 里绑定的窗口；始终传 `windowId`；没有 `activate`、`launchApp`、`paste`、`toggleMouse` 和系统输入；输入文字用 `setValue`，或先 `selectText` 再 `performAction(…, 'AXSelectedText', text)`；遇到 `WINDOW_INVALIDATED`、`REQUIRES_FOREGROUND`、`UNSUPPORTED_SCOPE`、`WINDOW_REQUIRED` 或 `REQUIRES_KEY_WINDOW` 就停下来告诉主人；`DEVICE_*` 错误之后重新 `getApp`。运行时上下文条目 `nyx:bound-windows` 列出绑定到这段对话的窗口（应用名、加引号的标题、`windowId`、`pid`、可用状态；超过 120 个字符的标题截短，并注明是来自 Mac 的数据），或者说明还没有绑定窗口、没有设备服务这段对话。连接打不开时，模型收到的是官方工具的错误，带 `DEVICE_*` 码和说明。其他预设都看不到这些。
 
 #### Token 影响
 

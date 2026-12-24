@@ -1,18 +1,8 @@
 /**
- * The escalation vocabulary and choreography shared by every sandbox-enforcing
- * tool family (`@deepseek-ai/dsh-tool-bash`, `@deepseek-ai/dsh-tool-fs`): the
- * widening ladder, the argument-pairing validation, the model-facing
- * denial/hint markers, and {@link approveEscalation} — the ordered fail-closed
- * sequence that resolves a `sandbox_permissions` request through a
- * user-approval channel BEFORE anything executes. One home keeps the two
- * families' approval ordering and verbatim error texts from drifting apart.
- *
- * The channel is a minimal STRUCTURAL function shape ({@link EscalationAsk}),
- * not the approval service type: the tool layer — which owns the agent, the
- * call id, and the tool name — closes over `ctx.approval.request(...)` and
- * hands the closure down, so this package never depends on the approval or
- * agent packages.
- *
+ * Validates sandbox escalation requests and requires approval before execution. Tools supply {@link
+ * EscalationAsk} with the calling agent and tool identity so all families share the same ordering and
+ * refusal messages.
+ * @see [Denied calls and escalation](../README.md#denied-calls-and-escalation)
  * @module dsh-sandbox/escalation
  */
 
@@ -116,8 +106,9 @@ export interface EscalationWidening {
 /**
  * Read one call's escalation fields against its effective mode, before anything executes. Only a strictly wider
  * mode is an escalation, and it needs a non-empty justification; a repeated or narrower mode needs neither and the
- * call runs under its effective mode ({@link widensSandbox}). Without `sandbox_permissions`, a blank justification is
- * the same strict-schema filler and is ignored, while a non-empty one is rejected as unpaired. Violations throw
+ * call runs under its effective mode ({@link widensSandbox}). Both fields are strict-schema filler without a
+ * widening mode: a justification without `sandbox_permissions` drives nothing and is ignored (a model that filled
+ * only this field looped on the same call), so the call runs under its effective mode. Violations throw
  * {@link SandboxEscalationError} `SANDBOX_ESCALATION_INVALID_ARGUMENT`.
  * @param sandboxPermissions - the raw `sandbox_permissions` argument, if given.
  * @param justification - the raw `justification` argument, if given.
@@ -129,10 +120,7 @@ export function readEscalationArgs(
   justification: string | undefined,
   effectiveMode: SandboxMode | undefined,
 ): EscalationWidening | undefined {
-  if (sandboxPermissions === undefined) {
-    validateEscalationArgs(undefined, justification?.trim() === '' ? undefined : justification)
-    return undefined
-  }
+  if (sandboxPermissions === undefined) return undefined
   if (effectiveMode !== undefined && !widensSandbox(sandboxPermissions, effectiveMode)) return undefined
   validateEscalationArgs(sandboxPermissions, justification)
   return { mode: sandboxPermissions, justification: justification as string }
@@ -142,7 +130,9 @@ export function readEscalationArgs(
  * Validate the escalation argument pairing a tool schema cannot express:
  * `sandbox_permissions` and `justification` travel together — an approval
  * prompt without a reason, or a reason driving nothing, is a malformed ask —
- * and the justification must be a non-empty sentence.
+ * and the justification must be a non-empty sentence. {@link readEscalationArgs}
+ * applies it only to a call that names `sandbox_permissions` (a reason alone is
+ * filler and ignored there); direct callers pair the fields themselves.
  * A violation throws {@link SandboxEscalationError} `SANDBOX_ESCALATION_INVALID_ARGUMENT`.
  * @param sandboxPermissions - the raw `sandbox_permissions` argument, if given.
  * @param justification - the raw `justification` argument, if given.
@@ -194,6 +184,43 @@ export function escalationHintMarker(subject: string): string {
 export function sandboxPermissionsDescription(subject: string): string {
   return `The narrowest wider sandbox mode for a one-shot retry of the exact ${subject} the sandbox just denied; the retry asks the user for approval.`
 }
+
+/** Parameter schema fields for the `sandbox_permissions` / `justification` pair. */
+export interface EscalationSchemaFields {
+  readonly sandbox_permissions: {
+    readonly type: 'string'
+    readonly enum: readonly SandboxMode[]
+    readonly description: string
+  }
+  readonly justification: {
+    readonly type: 'string'
+    readonly description: string
+  }
+}
+
+function escalationPair(permissionsDescription: string, justificationDescription: string): EscalationSchemaFields {
+  return Object.freeze({
+    sandbox_permissions: Object.freeze({ type: 'string', enum: Object.freeze([...ESCALATION_TARGETS]), description: permissionsDescription }),
+    justification: Object.freeze({ type: 'string', description: justificationDescription }),
+  })
+}
+
+const retryJustification = (subject: string): string =>
+  `Required with sandbox_permissions: one sentence for the user explaining why this exact ${subject} needs the wider access. `
+  + 'Use the language of the user’s current request.'
+
+/**
+ * Canonical escalation parameter schemas by tool family, shared by confining
+ * tools and by PTC registries that omit inherited escalation fields.
+ */
+export const ESCALATION_SCHEMA_FIELDS: Readonly<Record<'command' | 'operation' | 'program', EscalationSchemaFields>> = Object.freeze({
+  command: escalationPair(sandboxPermissionsDescription('command'), retryJustification('command')),
+  operation: escalationPair(sandboxPermissionsDescription('operation'), retryJustification('file operation')),
+  program: escalationPair(
+    'Wider sandbox mode for this complete program execution; requires justification and approval.',
+    'Reason this complete program needs wider access, shown to the user for approval. Use the language of the user’s current request.',
+  ),
+})
 
 /**
  * The closed outcome vocabulary of one escalation ask — structurally identical
@@ -259,7 +286,10 @@ export interface EscalationRequest {
   requestedMode: string
   /** The model's one-sentence reason, shown verbatim to the user inside the audit reason. */
   justification: string
-  /** The call's effective mode (session override ?? composition default); requesting it or a weaker mode needs no approval. */
+  /**
+   * The call's effective mode (parent-inherited escalation, session override, or composition default);
+   * requesting it or a weaker mode needs no approval.
+   */
   effectiveMode: SandboxMode
   /** The family's noun for the escalated action in user-facing texts (`command` for bash, `operation` for fs). */
   subject: string
@@ -274,13 +304,15 @@ export interface EscalationRequest {
  * Resolve a sandbox permission request before execution. The sandbox never
  * narrows a call: a target that is the call's effective mode or weaker is a
  * no-op that returns the effective mode without approval. A strictly wider
- * mode requires approval and applies only to this call. Unknown modes,
+ * mode requires approval and applies to the requesting call (and any nested
+ * calls to which that call propagates its execution token via
+ * `SandboxPolicyService.registerExecutionMode`). Unknown modes,
  * missing approval services or agents for widening, and non-grant outcomes
  * throw {@link SandboxEscalationError} before execution; a `cancelled`
  * outcome while `approval.signal` is aborted rethrows the signal's reason.
  * @param request - the escalation to judge (see {@link EscalationRequest}).
  * @param approval - the approval ingredients the tool holds (see {@link EscalationApproval}).
- * @returns the granted mode, consumed by the one call that asked.
+ * @returns the granted mode, applied to the requesting call and any nested calls inheriting its execution token.
  */
 export async function approveEscalation<A, C>(request: EscalationRequest, approval: EscalationApproval<A, C>): Promise<SandboxMode> {
   const { requestedMode: mode, effectiveMode, justification, subject, host } = request

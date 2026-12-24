@@ -165,6 +165,80 @@ describe('the scouting wakes', () => {
     expect(logged(h, 'bili: scouting wake 2026-10-23#0 waits: the owner is messaging the account')).toBe(true)
   })
 
+  /** A wake in its turn, and the owner's message that comes in then; the message check runs every ten minutes. */
+  async function interrupted(minWatched: number, onCancel: (h: Awaited<ReturnType<typeof mounted>>) => void) {
+    const sessions = fakeSessions()
+    const h = await mounted({ start: '10:00', end: '11:00', minWatched }, sessions, undefined, { inboxPollMs: 600_000 })
+    await until('10:16')
+    expect(h.sessions.prompts).toHaveLength(1)
+    sessions.state.status.set('bili-1', 'running')
+    sessions.state.onCancel = () => { onCancel(h) }
+    const say = (text: string, key: string): void => {
+      svc.ownerMessages.push({ sender: 200000001, text, key, at: Math.floor(Date.now() / 1000) })
+      svc.unread.follow = 1
+    }
+    return { h, sessions, say }
+  }
+  /** The turn ends the way a cancelled one does, and the Session is idle. */
+  const stopTurn = (h: Awaited<ReturnType<typeof mounted>>): void => {
+    h.emit('bili-1', { type: 'turn/end', seq: 9, data: { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } } })
+    h.sessions.status.delete('bili-1')
+  }
+
+  it('stops its turn for the owner\'s message, and goes on once the owner is quiet', async () => {
+    const { h, sessions, say } = await interrupted(1, stopTurn)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    expect(sessions.state.cancelled).toEqual([['bili-1', { kind: 'user' }, { keepInbox: true }]])
+    expect(logged(h, 'bili: the owner\'s messages stop the scouting turn of Session bili-1')).toBe(true)
+    expect(logged(h, 'bili: scouting wake 2026-10-23#0 stopped for the owner\'s messages (0 read, 0 graded, 0 coin write(s)); it goes on once the owner is quiet')).toBe(true)
+    expect(h.sessions.prompts).toHaveLength(2)
+    expect(JSON.stringify(h.sessions.prompts[1])).toContain('在吗')
+    await h.answer('在的')
+    expect(svc.replies.map(reply => reply.message)).toEqual(['在的'])
+    await until('10:30')
+    expect(h.sessions.prompts).toHaveLength(2)
+    expect(logged(h, 'bili: scouting wake 2026-10-23#0 waits: the owner is messaging the account')).toBe(true)
+    await until('10:37')
+    expect(h.sessions.prompts).toHaveLength(3)
+    expect(JSON.stringify(h.sessions.prompts[2])).toContain('Keep browsing')
+  })
+
+  it('is done when it had read enough before the owner\'s message stopped it', async () => {
+    const { h, say } = await interrupted(0, stopTurn)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    expect(logged(h, 'bili: scouting wake 2026-10-23#0 ended done: 0 read, 0 graded, 0 coin write(s); stopped for the owner\'s messages')).toBe(true)
+  })
+
+  it('hands the message over when the stopped turn ends a moment later, and leaves it for the next check when it does not', async () => {
+    const { h, sessions, say } = await interrupted(1, () => undefined)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    expect(h.sessions.prompts).toHaveLength(1)
+    expect(logged(h, 'bili: Session bili-1 is running; the owner\'s messages wait for the next check')).toBe(true)
+    // The next check stops it again; this time the turn ends while the check waits.
+    sessions.state.onCancel = () => { setTimeout(() => { stopTurn(h); for (const wake of sessions.state.idle.splice(0)) wake() }, 2000) }
+    await until('10:23')
+    expect(h.sessions.prompts).toHaveLength(2)
+  })
+
+  it('never loses a wake that waits for a long talk to end, and leaves other Sessions alone', async () => {
+    const { h, say } = await interrupted(1, stopTurn)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    await h.answer('在的')
+    for (let minute = 30; minute < 90; minute += 10) {
+      say(`还在吗${minute}`, `69843934917676700${minute}`)
+      await until(`${10 + Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}`)
+      await h.answer(`在${minute}`)
+    }
+    expect(h.logs.filter(line => line.text.includes('2026-10-23#0 ended'))).toEqual([])
+    ;(Reflect.get(h.account, 'scout') as { yieldTurn(sessionId: string): void }).yieldTurn('bili-9')
+    await until('11:40')
+    expect(JSON.stringify(h.sessions.prompts.at(-1))).toContain('Keep browsing')
+  })
+
   it('tries a failed prompt again, and settles a wake whose continuation cannot be prompted', async () => {
     const sessions = fakeSessions()
     const h = await mounted({ start: '10:00', end: '11:00', minWatched: 2 }, sessions)

@@ -7,6 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 // Type-only: ctx.credentials.
 import type {} from '@deepseek-ai/dsh-credentials'
+import type { LongFetchInit } from '@deepseek-ai/dsh-service-kit'
 
 /** Default bili-svc address; `BILI_SVC_URL` in the service environment overrides it. */
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:8097'
@@ -16,12 +17,15 @@ export const TOKEN_ENV = 'BILI_SVC_TOKEN_UP'
 export const MAX_BLOCK_CHARS = 12_000
 /** A read gives up after this long. */
 export const READ_TIMEOUT_MS = 30_000
-/** A reply may wait for its random gap (up to three minutes) before it goes out. */
-export const REPLY_TIMEOUT_MS = 330_000
+/** A reply may wait up to 300 s for the sender and three minutes of spacing, after two reviews, before it goes out. */
+export const REPLY_TIMEOUT_MS = 600_000
 
-/** The fetch the tools use; tests replace it. */
+/** The requests the tools make; tests replace them. */
 export interface Env {
+  /** Reads. */
   fetch: typeof fetch
+  /** Replies, which may take longer than the 300 s Node's `fetch` waits for an answer. */
+  longFetch: (url: string, init: LongFetchInit) => Promise<Response>
   baseUrl: string
 }
 
@@ -76,7 +80,7 @@ export class BiliSvc {
    * @returns the answer.
    */
   get(path: string, signal?: AbortSignal): Promise<Answer> {
-    return this.call('GET', path, undefined, READ_TIMEOUT_MS, signal)
+    return this.call(this.env.fetch, 'GET', path, undefined, READ_TIMEOUT_MS, signal)
   }
 
   /**
@@ -87,13 +91,15 @@ export class BiliSvc {
    * @returns the answer.
    */
   post(path: string, body: unknown, signal?: AbortSignal): Promise<Answer> {
-    return this.call('POST', path, body, REPLY_TIMEOUT_MS, signal)
+    return this.call(this.env.longFetch, 'POST', path, body, REPLY_TIMEOUT_MS, signal)
   }
 
-  private async call(method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number, signal?: AbortSignal): Promise<Answer> {
+  private async call(
+    send: Env['longFetch'], method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number, signal?: AbortSignal,
+  ): Promise<Answer> {
     const token = await this.token()
     const timeout = AbortSignal.timeout(timeoutMs)
-    const response = await this.env.fetch(`${this.env.baseUrl}${path}`, {
+    const response = await send(`${this.env.baseUrl}${path}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

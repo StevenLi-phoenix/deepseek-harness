@@ -24,8 +24,8 @@ export function persistentKey(subscription: string, subject?: string): string {
 
 /** What {@link ensureProject} needs of `ctx.workspaceRegistry`. */
 export interface ProjectRegistry {
-  resolveByPath(path: string): Promise<{ readonly path: string; readonly title: string } | undefined>
-  create(path: string, title?: string): Promise<{ readonly path: string; readonly title: string }>
+  resolveByPath(path: string): Promise<unknown>
+  create(path: string, title?: string): Promise<unknown>
 }
 
 /**

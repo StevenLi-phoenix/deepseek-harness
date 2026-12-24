@@ -81,12 +81,32 @@ function userTexts(agent: Agent): string[] {
 }
 
 describe('agent loop', () => {
-  it('rejects removed declarative agents config at plugin load', async () => {
+  it.each<[string, { agents?: unknown }, boolean]>([
+    ['an omitted field', {}, false],
+    ['undefined', { agents: undefined }, false],
+    ['null', { agents: null }, false],
+    ['false', { agents: false }, false],
+    ['zero', { agents: 0 }, false],
+    ['an empty string', { agents: '' }, false],
+    ['an empty list', { agents: [] }, false],
+    ['true', { agents: true }, true],
+    ['a nonzero number', { agents: 1 }, true],
+    ['a nonempty string', { agents: 'main' }, true],
+    ['an object', { agents: {} }, true],
+    ['multiple declarations', { agents: [{ id: 'main' }, { id: 'other' }] }, true],
+  ])('loads the saved parallel-call limit with %s for legacy agents', async (_name, legacy, shouldWarn) => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
-      // @ts-expect-error Removed fields can still arrive from untyped configuration files.
-      await expect(ctx.plugin(AgentLoop, { agents: [] }).await()).rejects.toThrow('invalid config')
+      await ctx.plugin(AgentLoop, { maxParallelToolCalls: 4, ...legacy }).await()
+      expect(ctx.agentLoop.config.maxParallelToolCalls.get()).toBe(4)
+      expect(ctx.agents.list()).toEqual([])
+      const warnings = ctx.logger.buffer
+        .filter(message => message.type === 'warn')
+        .map((message): unknown[] => message.args)
+      expect(warnings).toEqual(shouldWarn
+        ? [['agent-loop.agents is deprecated and ignored. Create and resume Agents through ctx.agents.']]
+        : [])
     } finally {
       await ctx.fiber.dispose()
     }
@@ -215,7 +235,7 @@ describe('agent loop', () => {
     ctx.on('agent/assistant-stream', ({ agent: subject, frame }) => {
       if (subject === agent) frames.push(frame)
     })
-    ctx.on('agent/request-error', async () => ({ kind: 'retry' as const }))
+    ctx.on('agent/request-finish', async ({ reason }, next) => reason.kind === 'error' ? { kind: 'retry' as const } : next())
 
     send(agent, 'retry once')
     await waitForIdle(ctx, agent)
@@ -875,7 +895,8 @@ describe('agent loop', () => {
       const agent = await ctx.agentLoop.create(brandString<SessionId>('runtime-context-retry'), { provider: 'mock', model: 'mock' })
       send(agent, 'first')
       await agent.whenIdle()
-      ctx.on('agent/request-error', () => {
+      ctx.on('agent/request-finish', ({ reason }, next) => {
+        if (reason.kind !== 'error') return next()
         const retained = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'runtime-context')
         if (retained === undefined) throw new Error('missing retained context')
         agent.session.append('user/message', createUserMessage({

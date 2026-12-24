@@ -30,7 +30,7 @@
       "path": "../../api/session-controller/tsconfig.host.json"
     },
     {
-      "path": "../../compaction/compaction"
+      "path": "../../compaction/compaction/tsconfig.host.json"
     },
     {
       "path": "../../llm/llm"

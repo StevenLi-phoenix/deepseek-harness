@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-turn-taint",
   "description": "Turn origin for the owner's main agent: who started the current turn (the owner, a relayed message, an event, a reminder), which tools read strangers' words in it, and the rules that follow",
-  "version": "0.3.0-rc.1",
+  "version": "0.4.0-alpha.1",
   "publishConfig": {
     "access": "public"
   },

@@ -421,20 +421,22 @@ describe('exec-host bash', () => {
     expect((await callOnExecHost(ctx, { command: ' ' }, dir)).error).toMatchObject({ info: { code: 'INVALID_ARGS' } })
   })
 
-  it('fails an escalation closed without an approval service, and rejects an unpaired justification, before anything runs', async () => {
+  it('fails an escalation closed without an approval service, and runs a justification without a mode under the standing policy', async () => {
     ctx = await setup('in process', { sandbox: true })
     // The approval prompt names the exec host, which the call's registry must know; its runs stay in this process.
     registerDaemon(ctx)
     const escalated = await callOnExecHost(ctx, { command: 'touch ran', sandbox_permissions: 'danger-full-access', justification: 'needs access' }, dir)
     expect(escalated.error).toMatchObject({ info: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_UNAVAILABLE' } })
     expect(text(escalated)).toBe('Error: sandbox escalation to "danger-full-access" requires approval, but no approval service is composed')
-    const unpaired = await callOnExecHost(ctx, { command: 'touch ran', justification: 'needs access' }, dir)
-    expect(unpaired.error).toMatchObject({ info: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_INVALID_ARGUMENT' } })
-    expect(text(unpaired)).toBe('Error: invalid escalation: justification is only valid together with sandbox_permissions')
+    const missingJustification = await callOnExecHost(ctx, { command: 'touch ran', sandbox_permissions: 'danger-full-access' }, dir)
+    expect(missingJustification.error).toMatchObject({ info: { name: 'SandboxEscalationError', code: 'SANDBOX_ESCALATION_INVALID_ARGUMENT' } })
+    expect(text(missingJustification)).toBe('Error: invalid escalation: sandbox_permissions requires a justification')
     await expect(stat(path.join(dir, 'ran'))).rejects.toMatchObject({ code: 'ENOENT' })
-    // A blank justification is not an escalation request, so the call runs under the standing policy.
-    const blank = await callOnExecHost(ctx, { command: 'echo ok', justification: ' ' }, dir)
-    expect(blank.value).toMatchObject({ exitCode: 0, sandbox: { mode: 'read-only', remote: true } })
+    // A justification without sandbox_permissions asks for no escalation (blank or not), so the call runs under the standing policy.
+    for (const justification of [' ', 'needs access']) {
+      const filler = await callOnExecHost(ctx, { command: 'echo ok', justification }, dir)
+      expect(filler.value).toMatchObject({ exitCode: 0, sandbox: { mode: 'read-only', remote: true } })
+    }
   })
 })
 
@@ -529,7 +531,7 @@ describe('exec-host background bash', () => {
       .toBe(`(no new output)\n[status: failed, invalid arguments: workdir "${path.join(dir, 'missing')}" is not a directory on host "build-host"]`)
     const absent = await callOnExecHost(ctx, { command: 'true', run_in_background: true }, dir, undefined, brandString<ToolHostId>('absent'))
     expect(await settledOutput(ctx, (absent.value as { jobId: JobId }).jobId))
-      .toBe('(no new output)\n[status: failed, Execution host "absent" is not registered; registered: build-host]')
+      .toBe('(no new output)\n[status: failed, Execution host "absent" is not registered]')
   })
 
   it('fails the job on a Windows exec host', async () => {

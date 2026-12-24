@@ -27,6 +27,7 @@ kind: "package-group"
 | 包 | 职责 | ctx 键 |
 |---|---|---|
 | [`browser-use`](browser-use/README.zh.md) | 独占具名 提供方 注册 | `ctx.browserUse` |
+| [`headless-browser`](headless-browser/README.zh.md) | Headless Chromium 浏览器提供方：CDP 会话、截图与接管客户端 | `ctx.browserUse` |
 
 <a id="related-documentation"></a>
 ## 相关文档

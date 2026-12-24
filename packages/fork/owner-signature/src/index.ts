@@ -20,6 +20,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { scanEnvelopes } from './envelope.ts'
+import { REVOKED_SIGNATURES } from './revoked-signatures.ts'
 import { OWNER_SIGNATURE_RULES, TOOL_DESCRIPTION, TOOL_NAME } from './rules.ts'
 import { parsePublicKey } from './sshsig.ts'
 import type { EnvelopeVerdict } from './types.ts'
@@ -46,22 +47,6 @@ export const inject = ['tools', 'agents']
 /** The owner's public key, the first line of https://github.com/StevenLi-phoenix.keys (fingerprint SHA256:HFxmBHwPevnBO+roildiXL1qlc8aZkJk//f1ZT7c6ug). */
 const OWNER_PUBLIC_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+7Zt37lF18s+bbEM7fXIdkn9KWEeA3Kri+R1YXOC3p'
 
-/**
- * sha256 hex digests of the signatures the owner withdrew: a local hook once signed system notifications as the owner's
- * messages. Each is the digest of the signature block's armored text, trimmed (see {@link signatureDigests}).
- */
-const REVOKED_SIGNATURES = [
-  '2ca6a03d12120674a159973eb6d81d4e4d93e1606eae1ebfa93f77dddb6d88c3',
-  'c760c760ac361c3358425c37beef9da6397172699efac971e3f35093106851e0',
-  'dcb5a2b177425ee70b1edaf90430f611d3a4c2987de41e5c34cea208882fc32a',
-  '1cd44a0896561b265b39ae6a4e3655da9d7825d552c358309b1130f58ce1c515',
-  'b752469117e8032cf034ec657c1764781d6b2e4aa7774da8f4efb6e233cd4fe3',
-  '1bb2c379dfb05348cbd6cb2a3f4263e462ef905463768204da9a1c63cb476ce1',
-  '499cc3ec620ff99c914cae857a5068d42d7cb5c1d64ad72573394ca832c8c0bf',
-  'f02b7126b7e1ed86f2949207329d93fa6c2287331f17072d78fa96c44e3c3e74',
-  '7c71fe2e9b184912a05976a6aa6398e7da4fd0a87e1d9e49ef51b7b72d244190',
-]
-
 /** Settings; every field is checked when the plugin loads. */
 export interface Config {
   /** SSH public keys (`ssh-ed25519 <base64>`) whose signatures can make an envelope valid. */
@@ -84,7 +69,7 @@ export const Config: z<Partial<Config>, Config> = z.object({
     .description('Owner public keys, as ssh-ed25519 lines. Defaults to the first key at https://github.com/StevenLi-phoenix.keys; nothing is fetched at run time.'),
   namespaces: z.array(z.string()).default(['owner-message', 'dsh-owner@lishuyu.app'])
     .description('SSHSIG namespaces an owner signature may be made for. `owner-message` is the current one; `dsh-owner@lishuyu.app` verifies envelopes signed before the rename.'),
-  revokedSignatures: z.array(z.string()).default(REVOKED_SIGNATURES)
+  revokedSignatures: z.array(z.string()).default([...REVOKED_SIGNATURES])
     .description('sha256 hex digests of withdrawn signatures (the armored SSH SIGNATURE block, trimmed). An envelope carrying one is revoked and never trusted. Listing digests replaces the default list.'),
   previewChars: z.natural().min(20).max(2000).default(200).description('Characters of each envelope\'s body shown in the tool result.'),
   maxEnvelopes: z.natural().min(1).max(100).default(20).description('Envelopes reported from one text; the rest are only counted.'),
