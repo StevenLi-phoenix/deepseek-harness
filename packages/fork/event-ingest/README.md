@@ -94,7 +94,7 @@ The event service listens on `127.0.0.1:3081`. Once a subscription matches, the 
 | 415 | `{ "error": "…" }` | Content type is not `application/json` |
 | 503 | `{ "error": "…" }` | No source has a token, or the bus failed |
 
-A refused push (400, 401 with an unknown token, 413, 415) means events are not arriving, and the sender may not tell anyone. Each refusal is logged with the caller's forwarded address and user agent, and the first one a day for each source and status is published as `host.event-ingest.warn`, which the fork bundle gives to the notification desk. After an unknown token, compare the sender's token with the value in use: the credential store, then the service environment, outranks `$DSH_HOME/.env`.
+A refused push (400, 401 with an unknown token, 413, 415) means events are not arriving, and the sender may not tell anyone. Refusals are logged with the caller's forwarded address and program name, at most 10 a minute per source with a count of the rest, and the first one a UTC day for each source and status is published as `host.event-ingest.warn`, which the fork bundle gives to the notification desk. After an unknown token, compare the sender's token with the value in use: the credential store, then the service environment, outranks `$DSH_HOME/.env`.
 
 `key` is the idempotency key. A service that retries a push with the same `key` never doubles an event, and a failure that can recur needs a new `key` per occurrence, such as `job-91-attempt-3`. The bus remembers the last `retainEvents` events (5000 by default), `unmatched` ones included, so a pushed key that nothing matched yet stays `duplicate` after a subscription is added.
 

@@ -100,17 +100,22 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<str
   }
 }
 
-/** Longest part of a caller's own description that is logged. */
-const MAX_CALLER_CHARS = 100
+/**
+ * What of a caller's own headers is repeated: an address, and the program name that starts the user agent. Whoever reaches
+ * the port writes these without a token, and the notice puts them in front of a model, so free text in them is dropped.
+ */
+const CALLER_PARTS = [['x-forwarded-for', /^[0-9a-f.:]{2,45}/iu], ['user-agent', /^[\w.-]{1,30}(?:\/[\w.-]{1,20})?/u]] as const
 
-/** Who sent a request, as far as it says so itself: the proxy's forwarded address and the user agent. */
+/** Who sent a request, as far as it says so itself: the proxy's forwarded address and the user agent's program. */
 function callerOf(request: IncomingMessage): string {
-  const parts = ['x-forwarded-for', 'user-agent'].flatMap((header) => {
-    const value = request.headers[header]
-    return typeof value === 'string' ? [value.replace(/[^\x20-\x7e]/gu, '?').slice(0, MAX_CALLER_CHARS)] : []
-  })
+  const parts = CALLER_PARTS.flatMap(([header, shape]) => shape.exec(String(request.headers[header] ?? ''))?.[0] ?? [])
   return parts.length === 0 ? 'an unnamed caller' : parts.join(' ')
 }
+
+/** Refusal lines logged a minute for each source, and for all callers without a known token together. */
+const REFUSALS_LOGGED_A_MINUTE = 10
+/** Longest reason in a refusal line or notice; a body's own field names are part of one. */
+const MAX_REASON_CHARS = 200
 
 /** Compare digests so neither length nor content leaks through timing. */
 function sameToken(given: string, expected: string): boolean {
@@ -164,18 +169,25 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /** The UTC day each refusal was last noticed on. */
+  const noticed = new Map<string, string>()
   /**
    * Say on the bus that a sender's events are not arriving. A sender whose token went out of date only sees a 401 of its
    * own, and one whose event is refused drops it: a watchdog's alerts were lost that way from 2026-12-14 on, with nothing
-   * but a log line here. One notice per day for each source and status, by the bus's dedupe; every refusal is in the log.
+   * but a log line here. One notice per UTC day for each source and status: remembered here, and by the bus's dedupe after
+   * a restart, so a sender that retries every minute is one notice.
    */
   const noticeRefusal = async (source: string | undefined, status: number, message: string, caller: string): Promise<void> => {
     const now = new Date().toISOString()
+    const day = now.slice(0, 10)
+    const refusal = `event-ingest:${source ?? 'unknown-token'}:${String(status)}`
+    if (noticed.get(refusal) === day) return
+    noticed.set(refusal, day)
     try {
       const outcome = await ctx.eventBus.publish({
         source: 'host',
         kind: 'host.event-ingest.warn',
-        key: `event-ingest:${source ?? 'unknown-token'}:${String(status)}:${now.slice(0, 10)}`,
+        key: `${refusal}:${day}`,
         subject: 'event-ingest',
         title: source === undefined
           ? 'a service pushes events with a token no source owns; none of them arrive'
@@ -184,12 +196,34 @@ export function apply(ctx: Context, config: Config): void {
           + (source === undefined
             ? 'The token the sender holds is not the one in use here: a value in the credential store or the service environment outranks $DSH_HOME/.env, and .env is read only at start. '
             : '')
-          + 'Later ones today are only in the log ("refused push").',
+          + 'Later ones today (UTC) are only in the log ("refused push").',
       })
       ctx.logger.info('refusal notice: %s', outcome)
     } catch (error: unknown) {
+      noticed.delete(refusal)
       ctx.logger.warn('refusal notice failed: %s', error instanceof Error ? error.message : String(error))
     }
+  }
+
+  /**
+   * Log a refusal, at most {@link REFUSALS_LOGGED_A_MINUTE} a minute per source: a request needs no token to be refused, so
+   * without a limit anyone who reaches the port could fill the log. The next line logged says how many were left out.
+   */
+  const logged = new Map<string | undefined, { since: number; lines: number; dropped: number }>()
+  const logRefusal = (source: string | undefined, status: number, message: string, caller: string): void => {
+    const now = Date.now()
+    let window = logged.get(source)
+    if (window === undefined || now - window.since >= 60_000) {
+      if (window !== undefined && window.dropped > 0) ctx.logger.warn('%d more refused push(es) of %s were not logged', window.dropped, source ?? 'no known source')
+      window = { since: now, lines: 0, dropped: 0 }
+      logged.set(source, window)
+    }
+    if (window.lines >= REFUSALS_LOGGED_A_MINUTE) {
+      window.dropped += 1
+      return
+    }
+    window.lines += 1
+    ctx.logger.warn('refused push of %s from %s: %d %s', source ?? 'no known source', caller, status, message)
   }
 
   const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -232,10 +266,11 @@ export function apply(ctx: Context, config: Config): void {
     } catch (error: unknown) {
       if (error instanceof HttpError) {
         const caller = callerOf(request)
-        ctx.logger.warn('refused push of %s from %s: %d %s', source ?? 'no known source', caller, error.status, error.message)
+        const reason = error.message.replace(/[^\x20-\x7e]/gu, '?').slice(0, MAX_REASON_CHARS)
+        logRefusal(source, error.status, reason, caller)
         reply(response, error.status, { error: error.message })
         // A 503 is retried by every sender, and a request without a token is no sender of ours.
-        if (tokenGiven && error.status !== 503) await noticeRefusal(source, error.status, error.message, caller)
+        if (tokenGiven && error.status !== 503) await noticeRefusal(source, error.status, reason, caller)
         return
       }
       ctx.logger.warn('ingest failed: %s', error instanceof Error ? error.message : String(error))

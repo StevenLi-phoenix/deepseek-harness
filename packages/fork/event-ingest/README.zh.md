@@ -94,7 +94,7 @@ curl -sS -X POST http://127.0.0.1:3081/hooks/events \
 | 415 | `{ "error": "…" }` | Content-Type 不是 `application/json` |
 | 503 | `{ "error": "…" }` | 没有任何来源配置了 token，或总线失败 |
 
-推送被拒（400、token 不认识的 401、413、415）说明事件没有送到，而发送方不一定会告诉任何人。每次拒绝都记日志，写明调用方的转发地址和 user agent；每个来源、每种状态当天的第一次还会发布为 `host.event-ingest.warn`，fork bundle 把它交给通知台。token 不认识时，拿发送方的 token 和实际生效的值对比：凭据存储优先，其次是服务环境，都高于 `$DSH_HOME/.env`。
+推送被拒（400、token 不认识的 401、413、415）说明事件没有送到，而发送方不一定会告诉任何人。拒绝会记日志，写明调用方的转发地址和程序名，每个来源每分钟最多 10 行，其余只记条数；每个来源、每种状态当天（UTC）的第一次还会发布为 `host.event-ingest.warn`，fork bundle 把它交给通知台。token 不认识时，拿发送方的 token 和实际生效的值对比：凭据存储优先，其次是服务环境，都高于 `$DSH_HOME/.env`。
 
 `key` 是幂等键。服务用同一个 `key` 重试推送，永远不会让事件翻倍；会反复出现的故障则需要每次发生都换一个新 `key`，例如 `job-91-attempt-3`。总线记住最近 `retainEvents` 个事件（默认 5000），包括 `unmatched` 的，所以一个当时没人匹配的 key，在之后加上订阅时仍是 `duplicate`。
 
