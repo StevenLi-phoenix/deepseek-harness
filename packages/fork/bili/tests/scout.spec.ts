@@ -239,6 +239,26 @@ describe('the scouting wakes', () => {
     expect(JSON.stringify(h.sessions.prompts.at(-1))).toContain('Keep browsing')
   })
 
+  it('gives a wake that went on after the owner\'s message a whole hour again, and no more', async () => {
+    const { h, say } = await interrupted(1, stopTurn)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    await h.answer('在的')
+    // Messages until about 10:56 hold the wake past an hour after its first prompt.
+    for (const [index, at] of ['10:33', '10:44', '10:55', '11:06'].entries()) {
+      say(`还在吗${index}`, `698439349176767001${index}`)
+      await until(at)
+      await h.answer(`在${index}`)
+    }
+    await until('11:20')
+    expect(h.promptText(h.sessions.prompts.length - 1)).toContain('Keep browsing')
+    h.sessions.status.set('bili-1', 'running')
+    await until('11:55')
+    expect(h.logs.filter(line => line.text.includes('2026-10-23#0 ended'))).toEqual([])
+    await until('12:21')
+    expect(logged(h, 'bili: scouting wake 2026-10-23#0 ended failed: its turn did not end within 60 min')).toBe(true)
+  })
+
   it('tries a failed prompt again, and settles a wake whose continuation cannot be prompted', async () => {
     const sessions = fakeSessions()
     const h = await mounted({ start: '10:00', end: '11:00', minWatched: 2 }, sessions)

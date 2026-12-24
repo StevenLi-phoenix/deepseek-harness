@@ -68,13 +68,14 @@ export function assertScoutConfig(config: ScoutConfig): { start: number; end: nu
 }
 
 /**
- * The wake whose turn runs; `due` holds what a continuation still asks for until it is prompted,
- * `yielded` that its turn is being stopped for the owner.
+ * The wake whose turn runs; `promptedAt` is its latest prompt, `due` holds what a continuation still asks for
+ * until it is prompted, `yielded` that its turn is being stopped for the owner.
  */
 interface RunningWake {
   key: string
   sessionId: string
   row: ScoutWakeRecord
+  promptedAt: number
   counts: WakeCounts
   continued: boolean
   due?: string
@@ -184,7 +185,8 @@ export class ScoutWakes {
       return
     }
     const fired: ScoutWakeRecord = { ...row, firedAt: now, sessionId }
-    this.running = { key, sessionId, row: fired, counts: { read: new Set(), graded: new Set(), coins: 0 }, continued: false }
+    const counts: WakeCounts = { read: new Set(), graded: new Set(), coins: 0 }
+    this.running = { key, sessionId, row: fired, promptedAt: now, counts, continued: false }
     this.logged.delete(key)
     await this.host.serialize(async () => {
       await domain.table('scout_wakes').put(key, fired)
@@ -210,6 +212,7 @@ export class ScoutWakes {
     }
     delete running.due
     running.sessionId = sessionId
+    running.promptedAt = this.host.now()
     this.host.logger.info(`bili: scouting wake ${running.key} prompted Session ${sessionId} to keep browsing`)
   }
 
@@ -326,9 +329,11 @@ export class ScoutWakes {
     for (const [key, row] of [...domain.table('scout_wakes').entries()]) {
       if (row.outcome !== undefined) continue
       if (row.firedAt !== undefined) {
-        // A wake waiting to go on has no turn to lose.
-        if (now - row.firedAt < SCOUT_TURN_MS || (this.running?.key === key && this.running.due !== undefined)) continue
-        if (this.running?.key === key) this.running = undefined
+        const running = this.running?.key === key ? this.running : undefined
+        // A wake waiting to go on has no turn to lose, and one that went on has the whole hour again: counted from the
+        // first prompt, a wake the owner's messages had stopped was given up a minute after it went on.
+        if (running?.due !== undefined || now - (running?.promptedAt ?? row.firedAt) < SCOUT_TURN_MS) continue
+        if (running !== undefined) this.running = undefined
         await this.settle(key, row, 'failed', `its turn did not end within ${SCOUT_TURN_MS / 60_000} min (DSH restarted, or the turn hung)`)
       } else if (row.day !== today) {
         await this.settle(key, row, 'missed', 'its day ended before it could run')
