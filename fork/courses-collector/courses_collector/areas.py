@@ -681,7 +681,8 @@ class AreaReader:
             if fid is None:
                 continue
             for attach in _objects(folder.get('Attachments', []), 'assignment attachments'):
-                aid = missing.identify(attach.get('Id'), course, 'materials', 'assignment attachment', attach.get('FileName'))
+                # A folder's files carry `FileId`, not `Id` (assignments.py reads the same payload; fork/CHANGELOG.md, 2026-12-05).
+                aid = missing.identify(attach.get('FileId'), course, 'materials', 'assignment attachment', attach.get('FileName'))
                 if aid is None:
                     continue
                 filename = _filename(_title(attach, 'FileName'))
