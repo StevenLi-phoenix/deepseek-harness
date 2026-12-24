@@ -36,6 +36,15 @@ describe('reminder steps', () => {
     expect(currentStep(task({ dueAt: null }), NOW, RULES)).toBeUndefined()
   })
 
+  it('reminds of submitted work the owner reopened, before the deadline, in the late window, and in the outlook', () => {
+    const reopened = task({ submission: 'submitted', submissionVerified: true, progress: 'reopened' })
+    expect(currentStep(reopened, NOW, RULES)).toMatchObject({ phase: 'due', checkpoint: 6 })
+    expect(currentStep({ ...reopened, dueAt: NOW - H, lateAt: NOW + 5 * H }, NOW, RULES)).toMatchObject({ phase: 'late', checkpoint: 6 })
+    expect(upcoming([reopened], NOW, RULES, 5)).toHaveLength(1)
+    expect(outlook([reopened], new Set(), NOW)).toHaveLength(1)
+    expect(currentStep({ ...reopened, progress: 'in_progress' }, NOW, RULES)).toBeUndefined()
+  })
+
   it('reports a missed deadline at once while the late window is open, then at the late checkpoints before its end', () => {
     const missed = task({ dueAt: NOW - 13 * H, lateAt: NOW + 34 * H })
     expect(currentStep(missed, NOW, RULES)).toMatchObject({ phase: 'late', checkpoint: 'open', deadline: NOW + 34 * H })

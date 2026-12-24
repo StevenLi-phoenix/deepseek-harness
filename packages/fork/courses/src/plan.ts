@@ -6,7 +6,8 @@
  *   checkpoint already crossed, once; crossing several at once (first start, a long outage) sends one message.
  * - **Late window** (`late`): once `due_at` has passed and `late_at` or `closes_at` is still ahead, the task is
  *   reported once as missed (`open`), then at the late checkpoints before that end.
- * - A task whose submission is `submitted` or whose progress is `completed` is never reminded.
+ * - A task whose progress is `completed` is never reminded, nor one whose submission is `submitted` unless the owner
+ *   reopened it.
  * - The key is phase, task, deadline, and checkpoint, so a moved deadline starts its checkpoints again.
  * - A message lists what it reminds of first, then an outlook: the other unfinished tasks due within
  *   {@link OUTLOOK_HOURS} (late windows included), soonest first, so the owner always sees what is most urgent.
@@ -38,12 +39,13 @@ export interface PlannedReminder {
 }
 
 /**
- * Whether the owner is done with a task as far as reminders go.
+ * Whether the owner is done with a task as far as reminders go. The courses service still lists submitted work the
+ * owner reopened (to hand in again), so its deadline is still ahead of them.
  * @param task - the summary.
- * @returns true when submitted or completed.
+ * @returns true when completed, or submitted and not reopened.
  */
 export function isDone(task: TaskSummary): boolean {
-  return task.submission === 'submitted' || task.progress === 'completed'
+  return task.progress === 'completed' || (task.submission === 'submitted' && task.progress !== 'reopened')
 }
 
 /**
