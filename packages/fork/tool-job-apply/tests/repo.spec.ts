@@ -768,6 +768,54 @@ describe('JobRepository.git', () => {
     await expect(intercepted.git('pull', undefined, undefined, signal)).rejects.toThrow('did not succeed (1)')
   })
 
+  describe('when an uncommitted edit and a pulled commit change the same lines', () => {
+    let remote: string
+    let other: string
+    /** The real `git pull`, with the pinned origin served from a local repository. */
+    const local: CommandRunner = (file, args, abort) => run(file, args.map(arg =>
+      arg === origin ? remote : arg === 'protocol.allow=never' ? 'protocol.allow=always' : arg), abort)
+
+    beforeEach(async () => {
+      await initialize()
+      await writeFile(join(root, 'answers.md'), 'initial answer\n')
+      await git('add', '--', 'answers.md')
+      await git('commit', '--quiet', '--message=Initial answer')
+      remote = join(fixture, 'remote.git')
+      other = join(fixture, 'other')
+      await git('clone', '--quiet', '--bare', root, remote)
+      await git('clone', '--quiet', remote, other)
+      await git('-C', other, 'config', 'user.name', 'Other device')
+      await git('-C', other, 'config', 'user.email', 'other@example.test')
+      await writeFile(join(other, 'answers.md'), 'answer from the other device\n')
+      await git('-C', other, 'commit', '--quiet', '--all', '--message=Answer on the other device')
+      await git('-C', other, 'push', '--quiet', 'origin', 'main')
+      await writeFile(join(root, 'answers.md'), 'answer from this run\n')
+    })
+
+    it.each([['no local commits', false], ['a local commit', true]])('undoes the pull and keeps the edit, with %s', async (_name, commits) => {
+      if (commits) {
+        await writeFile(join(root, 'TODO.md'), 'committed here\n')
+        await git('commit', '--quiet', '--message=Local todo', '--', 'TODO.md')
+      }
+      const head = await git('rev-parse', 'HEAD')
+      const pulling = new JobRepository(root, local).git('pull', undefined, undefined, signal)
+      await expect(pulling).rejects.toThrow('uncommitted edits in answers.md')
+      // Without the undo the file keeps `<<<<<<<` markers, which the next commit would push to every runner.
+      expect(await readFile(join(root, 'answers.md'), 'utf8')).toBe('answer from this run\n')
+      expect(await git('rev-parse', 'HEAD')).toBe(head)
+      expect(await repo.git('status', undefined, undefined, signal)).toBe(' M answers.md')
+      expect(await git('stash', 'list')).toBe('')
+    })
+
+    it('still pulls under an uncommitted edit of other lines', async () => {
+      await writeFile(join(root, 'answers.md'), await git('show', 'HEAD:answers.md'))
+      await writeFile(join(root, 'TODO.md'), 'edited here\n')
+      await new JobRepository(root, local).git('pull', undefined, undefined, signal)
+      expect(await readFile(join(root, 'answers.md'), 'utf8')).toBe('answer from the other device\n')
+      expect(await readFile(join(root, 'TODO.md'), 'utf8')).toBe('edited here\n')
+    })
+  })
+
   it('requires a commit message and changed, allowlisted regular files', async () => {
     await initialize()
     await expect(repo.git('commit', undefined, ['TODO.md'], signal)).rejects.toThrow('commit message is required')
