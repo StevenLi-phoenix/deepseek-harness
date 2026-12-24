@@ -94,6 +94,8 @@ The event service listens on `127.0.0.1:3081`. Once a subscription matches, the 
 | 415 | `{ "error": "…" }` | Content type is not `application/json` |
 | 503 | `{ "error": "…" }` | No source has a token, or the bus failed |
 
+A refused push (400, 401 with an unknown token, 413, 415) means events are not arriving, and the sender may not tell anyone. Each refusal is logged with the caller's forwarded address and user agent, and the first one a day for each source and status is published as `host.event-ingest.warn`, which the fork bundle gives to the notification desk. After an unknown token, compare the sender's token with the value in use: the credential store, then the service environment, outranks `$DSH_HOME/.env`.
+
 `key` is the idempotency key. A service that retries a push with the same `key` never doubles an event, and a failure that can recur needs a new `key` per occurrence, such as `job-91-attempt-3`. The bus remembers the last `retainEvents` events (5000 by default), `unmatched` ones included, so a pushed key that nothing matched yet stays `duplicate` after a subscription is added.
 
 -----
@@ -106,7 +108,7 @@ The event service listens on `127.0.0.1:3081`. Once a subscription matches, the 
 
 At mount time `apply` checks the configuration and throws on a path or alias outside `/hooks/`, a path listed twice, a malformed or repeated source id, or a reserved one (`github` and `schedule`). It then registers one exact route on `ctx.webServer` per path, all with the same handler. For each request the handler checks, in order, the method, the `Authorization: Bearer` header, the token, the content type, the body, and the event fields, so a caller without a valid token learns nothing about the payload rules.
 
-The token check resolves every source's token from the credential store, skips unset ones, and compares SHA-256 digests of the given and stored values with `timingSafeEqual`, so neither length nor content shows in timing. The matching source becomes the event's `source`. `eventFrom` in `src/event.ts` then validates the body against `LIMITS` and builds a `BusEventInput`, requiring `kind` to start with `<source>.`; `ctx.eventBus.publish()` returns the outcome that goes back as `202`. Any unexpected failure answers `503 ingest unavailable`. Logs name the source, kind, key, and outcome, and warn about a rejected push without the token; they never carry event text.
+The token check resolves every source's token from the credential store, skips unset ones, and compares SHA-256 digests of the given and stored values with `timingSafeEqual`, so neither length nor content shows in timing. The matching source becomes the event's `source`. `eventFrom` in `src/event.ts` then validates the body against `LIMITS` and builds a `BusEventInput`, requiring `kind` to start with `<source>.`; `ctx.eventBus.publish()` returns the outcome that goes back as `202`. Any unexpected failure answers `503 ingest unavailable`. Logs name the source, kind, key, and outcome, and warn about a refused push with its caller and without the token; they never carry event text.
 
 | File | Role |
 |---|---|

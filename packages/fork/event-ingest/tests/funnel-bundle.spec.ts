@@ -66,6 +66,8 @@ describe('where each host and autocut event goes', () => {
   it('sends a host notice that is not urgent to the desk, and only there', () => {
     expect(routes('host', 'host.disk.warn')).toEqual(['notify-funnel'])
     expect(routes('host', 'host.cpu.info')).toEqual(['notify-funnel'])
+    // event-ingest's own notice that a service's pushes are refused.
+    expect(routes('host', 'host.event-ingest.warn')).toEqual(['notify-funnel'])
   })
 
   it('lets the desk hear of a finished or failed autocut run beside the autocut Session, and needs_agent only the Session', () => {

@@ -94,6 +94,8 @@ curl -sS -X POST http://127.0.0.1:3081/hooks/events \
 | 415 | `{ "error": "…" }` | Content-Type 不是 `application/json` |
 | 503 | `{ "error": "…" }` | 没有任何来源配置了 token，或总线失败 |
 
+推送被拒（400、token 不认识的 401、413、415）说明事件没有送到，而发送方不一定会告诉任何人。每次拒绝都记日志，写明调用方的转发地址和 user agent；每个来源、每种状态当天的第一次还会发布为 `host.event-ingest.warn`，fork bundle 把它交给通知台。token 不认识时，拿发送方的 token 和实际生效的值对比：凭据存储优先，其次是服务环境，都高于 `$DSH_HOME/.env`。
+
 `key` 是幂等键。服务用同一个 `key` 重试推送，永远不会让事件翻倍；会反复出现的故障则需要每次发生都换一个新 `key`，例如 `job-91-attempt-3`。总线记住最近 `retainEvents` 个事件（默认 5000），包括 `unmatched` 的，所以一个当时没人匹配的 key，在之后加上订阅时仍是 `duplicate`。
 
 -----
@@ -106,7 +108,7 @@ curl -sS -X POST http://127.0.0.1:3081/hooks/events \
 
 挂载时 `apply` 检查配置，遇到 `/hooks/` 之外的路径或别名、重复列出的路径、格式错误或重复的来源 id、保留 id（`github` 和 `schedule`）就抛错。然后它为每个路径在 `ctx.webServer` 上注册一条精确匹配的路由，共用同一个处理器。处理每个请求时，处理器依次检查方法、`Authorization: Bearer` 头、token、Content-Type、请求体和事件字段，所以没有有效 token 的调用方了解不到载荷规则。
 
-token 检查会从凭据存储解析每个来源的 token，跳过未设置的，并用 `timingSafeEqual` 比较传入值与存储值的 SHA-256 摘要，因此长度和内容都不会从耗时中泄露。匹配到的来源成为事件的 `source`。随后 `src/event.ts` 里的 `eventFrom` 按 `LIMITS` 校验请求体并构造 `BusEventInput`，要求 `kind` 以 `<source>.` 开头；`ctx.eventBus.publish()` 返回的结果作为 `202` 回给调用方。任何意外失败都回答 `503 ingest unavailable`。日志记录来源、kind、key 和结果，对被拒绝的推送只发警告而不带 token，也从不记录事件文本。
+token 检查会从凭据存储解析每个来源的 token，跳过未设置的，并用 `timingSafeEqual` 比较传入值与存储值的 SHA-256 摘要，因此长度和内容都不会从耗时中泄露。匹配到的来源成为事件的 `source`。随后 `src/event.ts` 里的 `eventFrom` 按 `LIMITS` 校验请求体并构造 `BusEventInput`，要求 `kind` 以 `<source>.` 开头；`ctx.eventBus.publish()` 返回的结果作为 `202` 回给调用方。任何意外失败都回答 `503 ingest unavailable`。日志记录来源、kind、key 和结果，对被拒绝的推送发警告，写明调用方而不带 token，也从不记录事件文本。
 
 | 文件 | 作用 |
 |---|---|

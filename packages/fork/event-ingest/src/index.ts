@@ -100,6 +100,18 @@ async function readBody(request: IncomingMessage, maxBytes: number): Promise<str
   }
 }
 
+/** Longest part of a caller's own description that is logged. */
+const MAX_CALLER_CHARS = 100
+
+/** Who sent a request, as far as it says so itself: the proxy's forwarded address and the user agent. */
+function callerOf(request: IncomingMessage): string {
+  const parts = ['x-forwarded-for', 'user-agent'].flatMap((header) => {
+    const value = request.headers[header]
+    return typeof value === 'string' ? [value.replace(/[^\x20-\x7e]/gu, '?').slice(0, MAX_CALLER_CHARS)] : []
+  })
+  return parts.length === 0 ? 'an unnamed caller' : parts.join(' ')
+}
+
 /** Compare digests so neither length nor content leaks through timing. */
 function sameToken(given: string, expected: string): boolean {
   const digest = (value: string): Buffer => createHash('sha256').update(value).digest()
@@ -152,7 +164,37 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  /**
+   * Say on the bus that a sender's events are not arriving. A sender whose token went out of date only sees a 401 of its
+   * own, and one whose event is refused drops it: a watchdog's alerts were lost that way from 2026-12-14 on, with nothing
+   * but a log line here. One notice per day for each source and status, by the bus's dedupe; every refusal is in the log.
+   */
+  const noticeRefusal = async (source: string | undefined, status: number, message: string, caller: string): Promise<void> => {
+    const now = new Date().toISOString()
+    try {
+      const outcome = await ctx.eventBus.publish({
+        source: 'host',
+        kind: 'host.event-ingest.warn',
+        key: `event-ingest:${source ?? 'unknown-token'}:${String(status)}:${now.slice(0, 10)}`,
+        subject: 'event-ingest',
+        title: source === undefined
+          ? 'a service pushes events with a token no source owns; none of them arrive'
+          : `an event of ${source} was refused and did not arrive (HTTP ${String(status)}: ${message})`,
+        text: `First refusal today at ${now}, from ${caller}. `
+          + (source === undefined
+            ? 'The token the sender holds is not the one in use here: a value in the credential store or the service environment outranks $DSH_HOME/.env, and .env is read only at start. '
+            : '')
+          + 'Later ones today are only in the log ("refused push").',
+      })
+      ctx.logger.info('refusal notice: %s', outcome)
+    } catch (error: unknown) {
+      ctx.logger.warn('refusal notice failed: %s', error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const handler = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    let source: string | undefined
+    let tokenGiven = false
     try {
       if (request.method !== 'POST') {
         response.setHeader('allow', 'POST')
@@ -161,7 +203,8 @@ export function apply(ctx: Context, config: Config): void {
       const authorization = request.headers.authorization ?? ''
       const token = /^Bearer (\S+)$/u.exec(authorization)?.[1]
       if (token === undefined) throw new HttpError(401, 'bearer token required')
-      const source = await sourceFor(token)
+      tokenGiven = true
+      source = await sourceFor(token)
       if (source === undefined) throw new HttpError(401, 'unknown token')
       if (!/^application\/json\s*(?:;\s*charset=(?:utf-8|"utf-8"))?$/iu.test(request.headers['content-type'] ?? '')) {
         throw new HttpError(415, 'content type must be application/json')
@@ -188,8 +231,11 @@ export function apply(ctx: Context, config: Config): void {
       reply(response, 202, { outcome })
     } catch (error: unknown) {
       if (error instanceof HttpError) {
-        if (error.status === 401) ctx.logger.warn('rejected push: %s', error.message)
+        const caller = callerOf(request)
+        ctx.logger.warn('refused push of %s from %s: %d %s', source ?? 'no known source', caller, error.status, error.message)
         reply(response, error.status, { error: error.message })
+        // A 503 is retried by every sender, and a request without a token is no sender of ours.
+        if (tokenGiven && error.status !== 503) await noticeRefusal(source, error.status, error.message, caller)
         return
       }
       ctx.logger.warn('ingest failed: %s', error instanceof Error ? error.message : String(error))
