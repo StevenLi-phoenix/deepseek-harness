@@ -9,7 +9,7 @@ import { FLOW_SOURCE, flowResultKind, resultOf } from './flow.ts'
 import type { HostServices } from './host.ts'
 import { errorText } from '@deepseek-ai/dsh-service-kit'
 import type { BusLogger } from './log.ts'
-import { SILENT_REPLY, formatReminderNote, formatResultNote, isSilentReply } from './prompt.ts'
+import { SILENT_REPLY, formatReminderNote, formatResultNote, isSilentReply, type ResultNote } from './prompt.ts'
 import type { EventQueue } from './queue.ts'
 import type { BusDomain } from './records.ts'
 import type { RouteSet } from './routes.ts'
@@ -116,11 +116,6 @@ export class TurnReporter {
       logger.info(`event-bus: Session of ${tracked.batchId} belongs to a quiet subscription; nothing sent`)
       return
     }
-    if (result === 'event' && await this.passOn(tracked)) return
-    if (result === 'main' && await this.tellMain(tracked)) return
-    if (!this.deps.notifySessionResult) return
-    const notifier = this.deps.host.notifier()
-    if (notifier === undefined) return
     const note = formatResultNote({
       subscription: tracked.subscription,
       title: tracked.title,
@@ -129,14 +124,24 @@ export class TurnReporter {
       url: this.deps.webUrl,
       detail,
     })
+    // A turn that did not complete has no answer: whoever takes it next has to read that it failed, and why.
+    const failure = outcome === 'completed' ? undefined : note
+    if (result === 'event' && await this.passOn(tracked, failure)) return
+    if (result === 'main' && await this.tellMain(tracked, failure)) return
+    if (!this.deps.notifySessionResult) return
+    const notifier = this.deps.host.notifier()
+    if (notifier === undefined) return
     await notifier.send(result === 'urgent' ? { ...note, urgent: true } : note)
   }
 
-  /** Publish a route's answer as an event for the routes after it. False when nothing takes it, so the answer is not lost. */
-  private async passOn(tracked: TrackedSession): Promise<boolean> {
-    const text = tracked.text ?? ''
+  /**
+   * Publish a route's answer, or its failure, as an event for the routes after it. False when nothing takes it, so the
+   * answer is not lost.
+   */
+  private async passOn(tracked: TrackedSession, failure: ResultNote | undefined): Promise<boolean> {
+    const text = failure?.body ?? tracked.text ?? ''
     const subject = this.deps.current()?.table('batches').get(tracked.batchId)?.subject ?? tracked.subscription
-    const firstLine = text.split('\n', 1)[0]?.trim()
+    const firstLine = failure?.title ?? text.split('\n', 1)[0]?.trim()
     const outcome = await this.deps.publish({
       source: FLOW_SOURCE,
       kind: flowResultKind(tracked.subscription),
@@ -151,13 +156,16 @@ export class TurnReporter {
     return true
   }
 
-  /** Give a route's answer to the owner's main agent. False when there is none or it refused, so the owner still hears it. */
-  private async tellMain(tracked: TrackedSession): Promise<boolean> {
+  /**
+   * Give a route's answer, or its failure, to the owner's main agent. False when there is none or it refused, so the
+   * owner still hears it.
+   */
+  private async tellMain(tracked: TrackedSession, failure: ResultNote | undefined): Promise<boolean> {
     const notifier = this.deps.host.notifier()
     if (notifier?.tellMainAgent === undefined) return false
     try {
       await notifier.tellMainAgent({
-        text: tracked.text ?? '',
+        text: failure === undefined ? tracked.text ?? '' : `${failure.title}\n\n${failure.body}`,
         from: `the notification route ${tracked.subscription} (an unattended Session that read outside events)`,
         origin: 'flow',
       })
