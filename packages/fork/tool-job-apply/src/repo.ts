@@ -197,15 +197,6 @@ function editText(edit: TargetedEdit, current: string): string {
   return current.slice(0, start) + edit.text + current.slice(start + edit.oldText.length)
 }
 
-/** A pull was undone because uncommitted edits changed the same lines as the pulled commits. */
-class AutostashConflict extends Error {
-  /** @param files Repository-relative paths that conflicted. */
-  constructor(files: readonly string[]) {
-    super(`Pull was undone: uncommitted edits in ${files.slice(0, 10).join(', ')} change the same lines as another runner's commits. `
-      + 'The clone is as it was before the pull and the edits are kept: commit them, then pull again.')
-  }
-}
-
 async function inspect(path: string): Promise<Stats | undefined> {
   try {
     return await lstat(path)
@@ -631,7 +622,7 @@ export class JobRepository {
    * edits in a stash the job tools cannot reach, and the next commit would push the markers to every runner. The clone goes
    * back to where it was before the pull, uncommitted edits included.
    * @param head Commit the clone was on before the pull.
-   * @throws AutostashConflict - naming the files, once the clone is restored; nothing is thrown when no file conflicts.
+   * @throws Error - naming the files, once the clone is restored; nothing is thrown when no file conflicts.
    */
   async #undoConflictedAutostash(head: string): Promise<void> {
     // Not the caller's signal: a cancelled turn between the reset and the pop would leave the edits in the stash.
@@ -640,7 +631,8 @@ export class JobRepository {
     if (conflicted.length === 0) return
     await this.#git(['reset', '--hard', head], signal)
     await this.#git(['stash', 'pop'], signal)
-    throw new AutostashConflict(conflicted)
+    throw new Error(`Pull was undone: uncommitted edits in ${conflicted.slice(0, 10).join(', ')} change the same lines as another runner's commits. `
+      + 'The clone is as it was before the pull and the edits are kept: commit them, then pull again.')
   }
 
   /**
@@ -675,17 +667,15 @@ export class JobRepository {
       throw new Error('Git origin does not match the one configured job repository over HTTPS.')
     }
     switch (operation) {
-      case 'pull':
+      case 'pull': {
         // Other devices push to main while a run holds local commits, so a fast-forward-only pull would strand the
         // run's pushes. Rebase the local commits (autostash keeps parallel workers' uncommitted edits) and abort a
         // conflicting rebase so the clone never stays mid-rebase.
+        const head = (await this.#git(['rev-parse', '--verify', 'HEAD'], signal)).trim()
+        let pulled: string
         try {
-          const head = (await this.#git(['rev-parse', '--verify', 'HEAD'], signal)).trim()
-          const pulled = await this.#git(['pull', '--rebase', '--autostash', '--no-tags', '--no-recurse-submodules', '--', ORIGIN, MAIN], signal)
-          await this.#undoConflictedAutostash(head)
-          return pulled
+          pulled = await this.#git(['pull', '--rebase', '--autostash', '--no-tags', '--no-recurse-submodules', '--', ORIGIN, MAIN], signal)
         } catch (error) {
-          if (error instanceof AutostashConflict) throw error
           // Name the conflicting files: a bare exit code left the job lead retrying a pull that could never succeed.
           const conflicted = await this.#git(['diff', '--name-only', '-z', '--diff-filter=U'], signal).then(nulRecords, () => [])
           await this.#git(['rebase', '--abort'], signal).catch(() => undefined)
@@ -695,6 +685,9 @@ export class JobRepository {
             + 'Another runner edited the same lines: re-read those files, commit any edits, and pull again; '
             + 'a repeat conflict is a repository gap to record, not a reason to stop committing.', { cause: error })
         }
+        await this.#undoConflictedAutostash(head)
+        return pulled
+      }
       case 'push':
         return this.#git(['push', '--no-verify', '--no-follow-tags', '--recurse-submodules=no', '--', ORIGIN, `${MAIN}:${MAIN}`], signal)
       /* v8 ignore next -- commit returns above once its message check passes, so only pull and push reach this switch */

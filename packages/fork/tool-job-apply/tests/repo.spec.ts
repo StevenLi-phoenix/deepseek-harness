@@ -772,8 +772,10 @@ describe('JobRepository.git', () => {
     let remote: string
     let other: string
     /** The real `git pull`, with the pinned origin served from a local repository. */
-    const local: CommandRunner = (file, args, abort) => run(file, args.map(arg =>
-      arg === origin ? remote : arg === 'protocol.allow=never' ? 'protocol.allow=always' : arg), abort)
+    const local: CommandRunner = (file, args, abort) => {
+      const served = new Map([[origin, remote], ['protocol.allow=never', 'protocol.allow=always']])
+      return run(file, args.map(arg => served.get(arg) ?? arg), abort)
+    }
 
     beforeEach(async () => {
       await initialize()
