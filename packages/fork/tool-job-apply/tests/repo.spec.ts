@@ -245,7 +245,9 @@ describe('JobRepository.read', () => {
 
   it('limits both output lines and UTF-8 bytes, and rejects binary files', async () => {
     await writeFile(join(root, 'SKILL.md'), '行\n'.repeat(410))
-    await expect(repo.read('SKILL.md')).resolves.toBe('行\n'.repeat(400))
+    await expect(repo.read('SKILL.md')).resolves.toBe(`${'行\n'.repeat(400)}[Read stopped after 400 lines. The file goes on: job_repo read it with start 401.]`)
+    await expect(repo.read('SKILL.md', 401)).resolves.toBe('行\n'.repeat(10))
+    await expect(repo.read('SKILL.md', 1, 5)).resolves.toBe('行\n'.repeat(5))
     await writeFile(join(root, 'SKILL.md'), '猫'.repeat(400000))
     const clipped = await repo.read('SKILL.md')
     expect(Buffer.byteLength(clipped)).toBeLessThanOrEqual(64 * 1024)
@@ -300,6 +302,22 @@ describe('JobRepository root and read races', () => {
     for (const path of ['clone', `${root}/`, `${root}/../clone`]) {
       expect(() => new JobRepository(path, run)).toThrow('absolute normalized path')
     }
+  })
+
+  it.each(['read', 'readWhole'] as const)('ends a cut %s with the line to go on with, so the whole file can be read', async (method) => {
+    const lines = Array.from({ length: 390 }, (_, index) => `${String(index + 1)} ${'规则'.repeat(100)}`)
+    const file = `${lines.join('\n')}\n`
+    await writeFile(join(root, 'answers.md'), file)
+    let result = await repo[method]('answers.md')
+    const seen = new Set<string>()
+    for (let pages = 0; pages < 5; pages += 1) {
+      for (const line of result.split('\n')) seen.add(line)
+      const next = /The file goes on: job_repo read it with start (\d+)\.\]$/u.exec(result)
+      if (next === null) break
+      result = await repo.read('answers.md', Number(next[1]))
+    }
+    expect(lines.filter(line => !seen.has(line))).toEqual([])
+    expect(Buffer.byteLength(await repo[method]('answers.md'))).toBeLessThanOrEqual((method === 'read' ? 64 : 128) * 1024)
   })
 
   it('reports a truncated window, and no later line, when the read window ends at a line break', async () => {

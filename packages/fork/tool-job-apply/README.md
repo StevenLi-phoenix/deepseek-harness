@@ -49,7 +49,7 @@ Prefix-stable while tool definitions and visibility are unchanged; mounting or d
 
 #### Token effect
 
-A `jobtracker` list is at most 40 rows, a `job_issue` `view` at most 20 comments, each text the model supplies to `job_repo` at most 64 KiB, a `job_resume_tailor` answer at most about 2,300 characters, a `job_write` answer at most about 12,100, and a `job_report` answer one short paragraph that names only the keys that changed.
+A `jobtracker` list is at most 40 rows, a `job_issue` `view` at most 20 comments, a `job_repo` `read` at most 400 lines or 64 KiB and the job skill 128 KiB (a cut one ends with the line to go on with), each text the model supplies to `job_repo` at most 64 KiB, a `job_resume_tailor` answer at most about 2,300 characters, a `job_write` answer at most about 12,100, and a `job_report` answer one short paragraph that names only the keys that changed.
 
 #### KV Cache effect
 
