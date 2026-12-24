@@ -43,6 +43,13 @@ keyring.json keystore cookies.txt cookies.sqlite Cookies cookies_backup.txt cook
 passwords.csv passphrase.txt passcode.txt pass.txt pwd.txt bitwarden_export_1.json recovery-codes.txt backup-codes.txt seed-phrase.txt mnemonic.txt
 totp.txt wallet.dat wallet.json terraform.tfstate prod.tfvars dump.sql db-backup.sql.gz chat.db chat.db-wal chatdb mydb.bak x.store cookiestore
 settings.json Login@Data Local@State history.txt a.plist secrets.yaml claude-config/n keyrings/x serverpem mykdbx.bak
+secrets.d/x secrets_backup/x secrets@backup/x my_secret/x credentials-backup/x passwords.old/x keys2/x keys-old/x KEYS.bak/x tokens-old/x token-store/x
+sessions.bak/x cookies-backup/x ssh-backup/deploy ssh_old/deploy ssh2/deploy aws.bak/x kube-backup/x wireguard-backup/home.conf apikeys/x sshkeys/x
+privatekeys/x env/prod.sh envs/prod environment environment.sh github_rsa my_rsa rsa.txt github_ed25519 deploy_ed25519 private.txt private.der server.der
+server.pem2 bundle.pkcs12 known_hosts2 history2.txt config2.json authinfo _authinfo authentication.json login.json logins.csv accounts.json acme.json
+gh/hosts.yml gh_hosts.yml dockercfg docker-config.json msal_cache.json azureProfile.json google-services.json pip.conf mylogin.cnf CookieJar SESSDATA.txt
+playwright-state.json otp.txt 2fa-codes.txt vault.yml pw.txt lastpass_export.csv 1Password.csv export.1pux wallets.json xprv.txt wg-home.conf
+tailscaled.state database_url.txt connection-string.txt slack-webhook-url.txt webhook.txt prod.dump dump.rdb pg_dumpall.out 密码.txt 密钥/x 令牌.json
 """
 # The shapes of the mini's real log paths (the RUNBOOK, the services' declarations), then words that contain a private one.
 ORDINARY_NAMES = """
@@ -55,7 +62,9 @@ logs/dsh-upgrade-1a2b.log logs/repair-queue-done.md logs/escalations.jsonl logs/
 service-ops.jsonl console.log download.log tcc-host.log Library/Logs/DiagnosticReports/x.ips app.log.2.gz pass1.log session.log restore.log
 influxdb.log metrics.log analytics.jsonl diagnostics.txt topics.md keyboard.log keyword.txt passed.log compass.txt pattern.txt patch.log
 environment.log authors.txt sessionize.log service.toml services.toml README.md index.ts package.json statement.txt storage.log backup.log image.log
-page.log package.log usage.log
+page.log package.log usage.log srv/logs/vault/stderr.log srv/logs/auth/stderr.log srv/logs/kaorou-cookies/stdout.log.1 srv/logs/bili-login.log
+srv/var/gha/api-1/run.sh srv/var/kaorou/state.json srv/work/ga-watch/journal.toml srv/openwrt-dsh-watch/snapshots/a.txt keynote.md environment.ts
+sshd.log private-notes.md hosts.md awsome/x.md session-manager/README.md 001_init.sql
 """
 
 
@@ -533,6 +542,24 @@ class Sandbox(unittest.TestCase):
 
     def test_secret_names_do_not_read(self):
         self.assertEqual(self.readable("plain.txt " + SECRET_NAMES), {"plain.txt"})
+
+    def test_other_paths_to_a_secret_do_not_read(self):
+        """The rules see the file's own path, whatever the command called it."""
+        root = Path(tempfile.mkdtemp(dir=self.dir))
+        for name in ("keys/x", "api-key.txt", "github_rsa"):
+            path = root / "s" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(self.secret + "\n")
+        (root / "t").mkdir()
+        (root / "t/plain.txt").write_text("plain\n")
+        os.symlink("../s/github_rsa", root / "t/notes.txt")
+        os.symlink(root / "s/keys", root / "t/docs")
+        upper = str(root).replace("/Users/", "/USERS/")
+        self.assertEqual(self.ro(f"cat {root}/s/../t/plain.txt").stdout, "plain\n")
+        for command in (f"cat {root}/t/notes.txt", f"cat {root}/t/docs/x", f"cat {root}/t/../s/api-key.txt", f"cat {root}/s/./keys/..//keys/x", f"cd {root}/s/keys && cat x",
+                        f"cat {upper}/S/Api-Key.TXT", f"cat /System/Volumes/Data{root}/s/github_rsa", f"cat < {root}/t/notes.txt", f"grep -rh . {root}/s"):
+            with self.subTest(command):
+                self.assertNotIn(self.secret, self.ro(command).stdout)
 
     def test_logs_and_ordinary_names_read(self):
         self.assertEqual(set(ORDINARY_NAMES.split()) - self.readable(ORDINARY_NAMES), set())
