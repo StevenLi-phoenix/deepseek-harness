@@ -223,13 +223,16 @@ export interface SessionResult {
   detail?: string | undefined
 }
 
+/** The note of a Session result; it always has a body. */
+export type ResultNote = OwnerNote & { body: string }
+
 /**
  * Render a Session result as one message. A completed turn carries no mark, because a mark next to an event title reads
  * as that event's verdict; a turn that did not complete is marked with its outcome.
  * @param result - outcome, final assistant text, and failure reason.
  * @returns message for the notifier.
  */
-export function formatResultNote(result: SessionResult): OwnerNote {
+export function formatResultNote(result: SessionResult): ResultNote {
   const title = result.outcome === 'completed' ? result.title : `⚠️ ${result.title} (${result.outcome})`
   return {
     title,

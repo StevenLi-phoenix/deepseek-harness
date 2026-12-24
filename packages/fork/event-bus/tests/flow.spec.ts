@@ -397,6 +397,32 @@ describe('what happens to a running batch', () => {
     expect(setup.notes).toHaveLength(0)
   })
 
+  /** The end of a turn whose model request failed, as an exhausted key ends it. */
+  const failed = {
+    type: 'turn/end', seq: 9, data: { turn: 1, reason: { kind: 'error', error: { code: 'QUOTA', message: '402 daily budget used up', status: 402 } } },
+  } as const
+
+  it('passes a failed turn on as a failure with its reason, not as an answer', async () => {
+    const setup = await running()
+    await setup.bus.editFlow({ op: 'set', id: 'ci', patch: { session: { result: 'event' } } })
+    await setup.bus.editFlow({ op: 'set', id: 'desk', patch: { sources: ['flow'], kinds: [flowResultKind('ci')] } })
+    setup.emit('s1', failed)
+    await vi.advanceTimersByTimeAsync(1)
+    const event = setup.bus.events().at(-1)
+    expect(event).toMatchObject({ kind: 'flow.ci.result', title: `⚠️ ${setup.bus.batches()[0]!.title} (error)`, subscriptions: ['desk'] })
+    expect(event?.text).toContain('QUOTA: 402 daily budget used up')
+  })
+
+  it('tells the main agent that a turn failed and why, under what it wrote before that', async () => {
+    const told: string[] = []
+    const setup = await running({ notifier: { send: async () => {}, tellMainAgent: async (message) => { told.push(message.text); return 'chat' } } })
+    await setup.bus.editFlow({ op: 'set', id: 'ci', patch: { session: { result: 'main' } } })
+    setup.emit('s1', sessionEvents.assistant('Reading the first thread.'))
+    setup.emit('s1', failed)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(told).toEqual([`⚠️ ${setup.bus.batches()[0]!.title} (error)\n\nReading the first thread.\n\nReason: QUOTA: 402 daily budget used up`])
+  })
+
   it('falls back to the owner when the notifier has no main agent, and hands main an empty answer as an empty text', async () => {
     const plain = await running()
     await plain.bus.editFlow({ op: 'set', id: 'ci', patch: { session: { result: 'main' } } })
