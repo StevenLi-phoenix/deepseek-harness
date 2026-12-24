@@ -13,6 +13,10 @@ const SEARCH_MATCHES = 40
 const SEARCH_LINE_CHARS = 400
 const MAX_SCAN = 1024 * 1024
 const MAX_RESULT = 64 * 1024
+/** {@link JobRepository.readWhole}: the job skill was 79 KB when it was added; past this its reader is told to read on. */
+const MAX_WHOLE = 128 * 1024
+/** Bytes kept free for the note that ends a cut read. */
+const NOTE_BYTES = 128
 const MAX_COMMIT_PATHS = 100
 const MAX_PATH_LENGTH = 240
 const MAX_LOG_BYTES = 2048
@@ -208,6 +212,12 @@ function nulRecords(output: string): string[] {
   return output.slice(0, -1).split('\0')
 }
 
+function readableParts(path: string): string[] {
+  const parts = pathParts(path)
+  if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+  return parts
+}
+
 async function readAtMost(handle: FileHandle): Promise<Buffer> {
   const buffer = Buffer.alloc(MAX_SCAN + 1)
   let end = 0
@@ -237,7 +247,7 @@ async function siblings(directory: string, shown: string): Promise<string> {
   }
 }
 
-function sliceLines(buffer: Buffer, start: number, limit: number): string {
+function sliceLines(buffer: Buffer, start: number, limit: number, maxResult = MAX_RESULT): string {
   const capped = buffer.length > MAX_SCAN
   const scanned = buffer.subarray(0, MAX_SCAN)
   let offset = 0
@@ -257,10 +267,21 @@ function sliceLines(buffer: Buffer, start: number, limit: number): string {
     end = newline === -1 ? scanned.length : newline + 1
     if (capped && end === scanned.length && (newline === -1 || row + 1 < limit)) truncatedByScan = true
   }
-  const truncated = end - offset > MAX_RESULT || truncatedByScan
-  const note = truncated ? '\n[Read truncated by the byte limit.]' : ''
+  const cut = end - offset > maxResult
+  const truncated = cut || truncatedByScan
+  const stop = truncated ? Math.min(end, offset + maxResult - NOTE_BYTES) : end
+  // A cut read names the line to go on with: the job skill and answers.md outgrew one read, and their ends are the hard
+  // rules and the newest answers (#174).
+  let note = ''
+  if (truncated) {
+    let next = start
+    for (let at = scanned.indexOf(10, offset); at !== -1 && at < stop; at = scanned.indexOf(10, at + 1)) next += 1
+    note = cut && next > start ? `\n[Read truncated by the byte limit. The file goes on: job_repo read it with start ${String(next)}.]` : '\n[Read truncated by the byte limit.]'
+  } else if (limit === MAX_LINES && end < scanned.length) {
+    note = `[Read stopped after ${String(MAX_LINES)} lines. The file goes on: job_repo read it with start ${String(start + MAX_LINES)}.]`
+  }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(
-    scanned.subarray(offset, Math.min(end, offset + MAX_RESULT - Buffer.byteLength(note))),
+    scanned.subarray(offset, stop),
     { stream: truncated },
   )
   if (NON_TEXT.test(text)) throw new Error('Repository file contains non-text bytes.')
@@ -335,11 +356,10 @@ export class JobRepository {
    * @param path Slash-separated path relative to the repository root.
    * @param start First line number (one-based).
    * @param limit Maximum lines to return, up to 400.
-   * @returns File text in the requested window, bounded to 64 KiB.
+   * @returns File text in the requested window, bounded to 64 KiB; a read cut by either limit ends with the line to go on with.
    */
   async read(path: string, start = 1, limit = MAX_LINES): Promise<string> {
-    const parts = pathParts(path)
-    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const parts = readableParts(path)
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(limit) || limit < 1) {
       throw new Error(`Start must be a whole line number and limit a whole number from 1 through ${String(MAX_LINES)}`
         + ` (got start ${String(start)}, limit ${String(limit)}); omit both to read the first ${String(MAX_LINES)} lines.`)
@@ -352,6 +372,18 @@ export class JobRepository {
   }
 
   /**
+   * Read a whole allowlisted file, past the line and byte limits of {@link read}: for a caller that has no way to ask for
+   * the rest. A file over 128 KiB is cut and ends with the line to go on with, like a cut {@link read}.
+   * @param path Repository-relative allowlisted path.
+   * @returns The file's text.
+   * @throws Error - when the path is not allowlisted or the file is not a regular UTF-8 file.
+   */
+  async readWhole(path: string): Promise<string> {
+    const parts = readableParts(path)
+    return sliceLines(await this.#readText(path, parts), 1, Number.POSITIVE_INFINITY, MAX_WHOLE)
+  }
+
+  /**
    * Finds the lines of one allowlisted file that contain a literal, case-insensitive query, so a long answers or
    * skill file can be consulted without reading it whole: the job lead re-read answers.md (22k characters) and the
    * skill (26k) after each compaction to look up one entry.
@@ -360,8 +392,7 @@ export class JobRepository {
    * @returns Up to 40 matching lines with their line numbers, each cut to 400 characters, and the match count.
    */
   async search(path: string, query: string): Promise<string> {
-    const parts = pathParts(path)
-    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const parts = readableParts(path)
     const needle = query.trim().toLowerCase()
     if (needle === '') throw new Error('Search needs a nonempty query.')
     const lines = (await this.#readText(path, parts)).subarray(0, MAX_SCAN).toString('utf8').split('\n')

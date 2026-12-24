@@ -49,7 +49,7 @@ kind: "package-reference"
 
 #### Token 影响
 
-`jobtracker` 的列表最多 40 行，`job_issue` 的 `view` 最多 20 条评论，模型交给 `job_repo` 的每段文本最多 64 KiB，`job_resume_tailor` 的回答最多约 2,300 字符，`job_write` 的回答最多约 12,100 字符，`job_report` 的回答是一小段，只点名有变化的键。
+`jobtracker` 的列表最多 40 行，`job_issue` 的 `view` 最多 20 条评论，`job_repo` 的 `read` 最多 400 行或 64 KiB，求职技能最多 128 KiB（被截断时，末尾写明从哪一行接着读），模型交给 `job_repo` 的每段文本最多 64 KiB，`job_resume_tailor` 的回答最多约 2,300 字符，`job_write` 的回答最多约 12,100 字符，`job_report` 的回答是一小段，只点名有变化的键。
 
 #### KV Cache 影响
 
