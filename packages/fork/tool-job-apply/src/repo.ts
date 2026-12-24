@@ -237,7 +237,7 @@ async function siblings(directory: string, shown: string): Promise<string> {
   }
 }
 
-function sliceLines(buffer: Buffer, start: number, limit: number): string {
+function sliceLines(buffer: Buffer, start: number, limit: number, maxResult = MAX_RESULT): string {
   const capped = buffer.length > MAX_SCAN
   const scanned = buffer.subarray(0, MAX_SCAN)
   let offset = 0
@@ -257,10 +257,10 @@ function sliceLines(buffer: Buffer, start: number, limit: number): string {
     end = newline === -1 ? scanned.length : newline + 1
     if (capped && end === scanned.length && (newline === -1 || row + 1 < limit)) truncatedByScan = true
   }
-  const truncated = end - offset > MAX_RESULT || truncatedByScan
+  const truncated = end - offset > maxResult || truncatedByScan
   const note = truncated ? '\n[Read truncated by the byte limit.]' : ''
   const text = new TextDecoder('utf-8', { fatal: true }).decode(
-    scanned.subarray(offset, Math.min(end, offset + MAX_RESULT - Buffer.byteLength(note))),
+    scanned.subarray(offset, Math.min(end, offset + maxResult - Buffer.byteLength(note))),
     { stream: truncated },
   )
   if (NON_TEXT.test(text)) throw new Error('Repository file contains non-text bytes.')
@@ -349,6 +349,19 @@ export class JobRepository {
     const first = Math.max(start, 1)
     const count = Math.min(limit, MAX_LINES)
     return sliceLines(await this.#readText(path, parts), first, count)
+  }
+
+  /**
+   * Read a whole allowlisted file, past the line and byte limits of {@link read}: for a caller that has no way to ask for
+   * the rest. Only the 1 MiB read window still applies.
+   * @param path Repository-relative allowlisted path.
+   * @returns The file's text.
+   * @throws Error - when the path is not allowlisted or the file is not a regular UTF-8 file.
+   */
+  async readWhole(path: string): Promise<string> {
+    const parts = pathParts(path)
+    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    return sliceLines(await this.#readText(path, parts), 1, Number.POSITIVE_INFINITY, MAX_SCAN)
   }
 
   /**

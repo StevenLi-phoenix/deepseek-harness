@@ -794,6 +794,17 @@ describe('skill tool', () => {
   })
 })
 
+describe('long skill file', () => {
+  it.each(['apply', 'inbox'] as const)('reaches the %s worker past the 64 KiB and 400-line limits of a file read', async (mode) => {
+    await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/SKILL.md'), `# Job\n${'Filler rule for a posting. 规则\n'.repeat(3000)}## Inbox\nNever enter an SSN.\n`)
+    const { call } = await mount(mode)
+    const loaded = await call('skill', { name: `job-${mode}` }) as { value: string }
+    expect(loaded.value).toContain('## Inbox\nNever enter an SSN.')
+    expect(loaded.value).not.toContain('[Read truncated')
+  })
+})
+
 describe('inbox skill', () => {
   it.each([
     ['up to the next section', '# Job\n\n## Step 0\nPull.\n\n## Inbox\n\nLabel a finished thread.\n\n### Rows\nMatch by title.\n\n## Reporting\nIssues.\n'],
