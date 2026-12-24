@@ -33,7 +33,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { assertTimeZone, BackgroundWork, errorText, joinRelay } from '@deepseek-ai/dsh-service-kit'
 import { AccountSession, type SessionConfig } from './account-session.ts'
-import type { CommentView, DanmakuLine, FeedPost, HotSearch, SearchOrder, SubtitleView, VideoCard, VideoDetail } from './api.ts'
+import type { CommentView, DanmakuLine, FeedPost, HotSearch, OwnerMessage, SearchOrder, SubtitleView, VideoCard, VideoDetail } from './api.ts'
 import { DEFAULT_SERVICE_URL, RemoteBiliClient, TOKEN_CREDENTIAL } from './client.ts'
 import { DmChannel, replyOwner, shareOwner, type DmOutcome, type OwnerSendHost } from './dm.ts'
 import { HotStore, type BiliHot } from './hot.ts'
@@ -304,7 +304,7 @@ export class BiliAccount extends Service {
       track,
       hot,
       reportWatch: (video, cid, reached) => this.writes.reportWatch(video, cid, reached),
-      markSeen: items => this.ownerInbox.markSeen(items),
+      markSeen: items => this.markSeen(items),
       noteSeen: async (video, subtitles) => {
         if (subtitles) this.scout.noteRead(video.bvid)
         await this.pool.noteSeen(video.bvid, video.title, subtitles)
@@ -414,6 +414,21 @@ export class BiliAccount extends Service {
   private joinRelay(child: Context): () => void {
     const stored = this.ready.then(domain => [...domain.table('sessions').keys()])
     return joinRelay(this.ctx, child.ownerRelay, this.dm, stored, 'bili')
+  }
+
+  /**
+   * Take the owner's messages an inbox read showed as handed over, in a turn whose answer goes back to the owner. A
+   * scouting wake's answer goes nowhere and the daily share's answers nothing, so a message first seen there stays for
+   * the owner-message check; taken there, it never got a reply.
+   */
+  private async markSeen(items: readonly OwnerMessage[]): Promise<void> {
+    const sessionId = (await this.ready).table('current').get('session')?.sessionId
+    const kind = sessionId === undefined ? undefined : this.dm.turnKind(sessionId)
+    if (kind === 'reply') {
+      await this.ownerInbox.markSeen(items)
+      return
+    }
+    this.ctx.logger.info(`bili: the inbox was read in a turn that does not answer the owner (${kind ?? 'not started by the account'}); new messages wait for the owner-message check`)
   }
 
   /** One reply to the owner through bili-svc's Reply Gate ({@link replyOwner}). */
@@ -603,7 +618,7 @@ export class BiliAccount extends Service {
 
   /**
    * Unread counts, the newest replies and mentions, and the owner's latest messages; the owner's
-   * messages it shows count as handed over.
+   * messages it shows count as handed over in a turn that answers the owner.
    * @returns unread counts, up to ten replies and mentions, and the owner's latest messages.
    */
   async inbox(): Promise<InboxView> {

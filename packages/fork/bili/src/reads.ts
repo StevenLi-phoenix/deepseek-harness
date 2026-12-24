@@ -67,7 +67,7 @@ export interface BiliReadsHost {
    * @param subtitles - whether a subtitle page came back.
    */
   noteSeen(video: VideoDetail, subtitles: boolean): Promise<void>
-  /** Record the owner's messages a read showed as handed over. */
+  /** The owner's messages an inbox read showed; they count as handed over when the turn answers the owner. */
   markSeen(items: readonly OwnerMessage[]): Promise<void>
   /**
    * The agent's account as bili-svc lists it.
@@ -206,7 +206,7 @@ export class BiliReads {
   }
 
   /**
-   * Unread counts, the newest replies and mentions, and the owner's latest messages, which count as handed over.
+   * Unread counts, the newest replies and mentions, and the owner's latest messages, which count as handed over in a turn that answers the owner.
    * @returns unread counts, up to ten replies and mentions, and the owner's latest messages.
    */
   async inbox(): Promise<InboxView> {

@@ -204,6 +204,36 @@ describe('the scouting wakes', () => {
     expect(JSON.stringify(h.sessions.prompts[2])).toContain('Keep browsing')
   })
 
+  it('leaves a message the wake itself read in the inbox for the check, which still gets it a reply', async () => {
+    const { h, sessions, say } = await interrupted(1, stopTurn)
+    say('今晚推荐个猫片', '6984393491767670002')
+    expect((await h.run(h.account.inbox())).ownerMessages.map(message => message.text)).toEqual(['今晚推荐个猫片'])
+    await until('10:21')
+    expect(sessions.state.cancelled).toHaveLength(1)
+    expect(h.sessions.prompts).toHaveLength(2)
+    expect(h.promptText(1)).toContain('今晚推荐个猫片')
+    // Read again in the turn that answers it, it is not handed over a second time.
+    say('要短的', '6984393491767670003')
+    await h.run(h.account.inbox())
+    await h.answer('来了')
+    await until('10:35')
+    expect(svc.replies.map(reply => reply.message)).toEqual(['来了'])
+    expect(h.sessions.prompts.map(prompt => JSON.stringify(prompt)).filter(prompt => prompt.includes('要短的'))).toEqual([])
+  })
+
+  it('starts the list of handed-over messages again when the owner account changes during the turn that answers', async () => {
+    const { h, say } = await interrupted(1, stopTurn)
+    say('在吗', '6984393491767670002')
+    await until('10:21')
+    expect(h.sessions.prompts).toHaveLength(2)
+    expect((await h.post({ action: 'owner', mid: 200000002 })).status).toBe(200)
+    svc.ownerMessages.push({ sender: 200000002, text: '换号了', key: '6984393491767670004', at: Math.floor(Date.now() / 1000) })
+    expect((await h.run(h.account.inbox())).ownerMessages.map(message => message.text)).toEqual(['换号了'])
+    await h.answer('在的')
+    await until('10:35')
+    expect(h.sessions.prompts.map(prompt => JSON.stringify(prompt)).filter(prompt => prompt.includes('换号了'))).toEqual([])
+  })
+
   it('is done when it had read enough before the owner\'s message stopped it', async () => {
     const { h, say } = await interrupted(0, stopTurn)
     say('在吗', '6984393491767670002')

@@ -711,7 +711,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async inbox(): Promise<InboxView>',
-        description: 'Unread counts, the newest replies and mentions, and the owner\'s latest messages; the owner\'s messages it shows count as handed over.',
+        description: 'Unread counts, the newest replies and mentions, and the owner\'s latest messages; the owner\'s messages it shows count as handed over in a turn that answers the owner.',
         parameters: [],
         returns: 'unread counts, up to ten replies and mentions, and the owner\'s latest messages.',
       },

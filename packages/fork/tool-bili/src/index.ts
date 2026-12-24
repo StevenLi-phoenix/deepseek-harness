@@ -210,7 +210,7 @@ export function apply(ctx: Context): void {
     })
     read({
       name: 'bili_inbox',
-      description: 'Your inbox: unread counts, the newest replies to your comments and mentions of you, and the latest messages from the owner\'s main account. What it shows of the owner\'s messages counts as seen. You do not answer strangers here; that is not your job.',
+      description: 'Your inbox: unread counts, the newest replies to your comments and mentions of you, and the latest messages from the owner\'s main account. In a turn her message started, what it shows of the owner\'s messages counts as seen; in any other turn a new one still wakes you for a reply. You do not answer strangers here; that is not your job.',
       label: 'inbox',
       parameters: {},
       title: () => 'Bilibili inbox',
