@@ -62,14 +62,59 @@
   (regex #"\.([pP]hotos?library|[mM]igrated[pP]hoto[lL]ibrary|[aA][pP][lL]ibrary|[iI][mM]ovie[lL]ibrary|[tT][vV][lL]ibrary|[mM]usic[lL]ibrary|fcpbundle)(/|$)")
   (regex #"^/(Users|Volumes)/.*\.([hH][eE][iI][cCfF]|[jJ][pP][eE]?[gG]|[pP][nN][gG]|[gG][iI][fF]|[tT][iI][fF][fF]?|[dD][nN][gG]|[rR][aA][wW]|[cC][rR][23]|[nN][eE][fF]|[aA][rR][wW]|[wW][eE][bB][pP]|[mM][oO][vV]|[mM][pP]4|[mM]4[vVaA]|[aA][aA][eE])$"))
 
-; Secrets and private data by name, wherever the owner or a backup put them.
-(define (private-name pattern) (size-only (regex (string-append "^/(Users|Volumes|Library|opt|private)/(.*/)?" pattern))))
-(private-name "[^/]*([tT][oO][kK][eE][nN]|[sS][eE][cC][rR][eE][tT]|[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL]|[pP][aA][sS][sS][wW]|[oO][aA][uU][tT][hH]|[aA][pP][iI][-_ ]?[kK][eE][yY])[^/]*$")
-(private-name "([sS]ecrets?|[cC]redentials?|[tT]okens?|[cC]ookies|[pP]asswords?|[sS]essions?|dot-[^/]+|[^/]*([cC]laude|[cC]odex)[^/]*|[^/]*([cC]hrom|[fF]irefox|[bB]rowser|[eE]dge|[bB]rave)[^/]*[pP]rofile[^/]*|User Data)/")
-(private-name "[^/]*([cC]ookies?|[hH]istory|[eE][nN][vV])([-.][^/]*)?$")
-(private-name "([cC]onfig|[^/]*[sS]ettings|auth|id_[^/]+|authorized_keys|known_hosts)([-.][^/]*)?$")
-(private-name "[^/]*\.([kK][eE][yY]|[pP][eE][mM]|[pP]12|[pP]8|[pP][fF][xX]|jks|keystore|kdbx|ovpn|mobileprovision|plist|mbox|emlx?|vcf|ics)([-.][^/]*)?$")
-(private-name "[^/]*\.([dD][bB]3?|sqlite3?|SQLITE3?|store|realm|mdb)([-.][^/]*)?$")
+; Secrets and private data by name, wherever the owner or a backup put them. The names are matched as they are on disk, in
+; any letter case: (words "a|b") spells every letter as [aA]. A dot is written [.]: these are strings, where "\." is ".",
+; any character.
+(define (any-case char)
+  (cond ((char=? char #\.) "[.]")
+        ((char=? (char-upcase char) (char-downcase char)) (string char))
+        (else (string #\[ (char-downcase char) (char-upcase char) #\]))))
+(define (words text) (string-append "(" (apply string-append (map any-case (string->list text))) ")"))
+(define (under-owner pattern) (regex (string-append "^/(Users|Volumes|Library|opt|private)/(.*/)?" pattern)))
+(define (private-name pattern) (size-only (under-owner pattern)))
+; For words that logs also carry (`auth.log`, `bs-session.log`, `metrics-db.log`): a name ending in .log, rotated or not, reads.
+(define (private-unless-log pattern)
+  (size-only (require-all (under-owner pattern) (require-not (regex #"[.]log([.][0-9]+)?([.](gz|bz2|xz|zst))?$")))))
+(define start "([^/]*[^a-zA-Z/])?")        ; the word starts the name or follows a non-letter
+(define end "([^a-zA-Z/][^/]*)?$")         ; and ends it or is followed by one
+(define suffix "([-._ ~0-9][^/]*)?$")      ; .bak, -wal, .1, 2 ...
+
+; Anywhere in a file's name.
+(private-name (string-append "[^/]*" (words "token|secret|credential|creds|passw|passphrase|passcode|oauth|bearer|keychain|keyring|keystore|truststore|kubeconfig|htpasswd|bitwarden|mnemonic|adminsdk") "[^/]*$"))
+(private-name (string-append "[^/]*" (words "api|access|private|priv|signing|encryption|master|deploy|host|ssh") "[-_. ]?" (words "key") "[^/]*$"))
+(private-name (string-append "[^/]*" (words "service|storage|seed|recovery|backup") "[-_. ]?" (words "account|state|phrase|code") "s?" end))
+(private-name (string-append "[^/]*" (words "id_") (words "rsa|dsa|ecdsa|ed25519") "[^/]*$"))
+; `key` and `keys` end a word: `bot-keys.json`, `rootkey.csv`, `AuthKey_1.txt`; `keyboard.log` reads.
+(private-name (string-append "[^/]*" (words "key") "[sS]?" end))
+(private-name (string-append start (words "cred|pat|pats|jwt|jwts|jwk|jwks|totp|wallet|wallets|netrc|npmrc|pypirc|yarnrc|pgpass|envrc|s3cfg|msmtprc") end))
+(private-name (string-append "[^/]*" (words "cookie") "[sS]?" end))
+(private-name (string-append "[^/]*" (words "history|env") suffix))
+(private-name (string-append "(" (words "config") "|[^/]*" (words "settings") "|" (words "auth") "|id_[^/]+|" (words "authorized_keys|known_hosts|login data|local state|web data|logins.json|my.cnf|rclone.conf|wallet.dat") "|wg[0-9]+[.]conf)" suffix))
+(private-unless-log (string-append start (words "auth|pass|pwd|session|sessions|sessionid|sessionids") end))
+; Directories.
+(private-name (string-append "(" (words "secret|secrets|credential|credentials|creds|token|tokens|cookies|password|passwords|session|sessions|key|keys|keystore|keyring|keyrings|keychains|user data")
+  "|[^/]*[-_. ]" (words "keys|secrets|credentials|creds") "|" (words "dot-") "[^/]+|[^/]*" (words "claude|codex") "[^/]*|[^/]*" (words "chrom|firefox|browser|edge|brave") "[^/]*" (words "profile") "[^/]*)/"))
+(private-unless-log (string-append (words "ssh|gnupg|aws|kube|gcloud|wireguard") "/"))
+; The same directories as a copy or a variant: `secrets.d/`, `ssh-backup/`, `keys2/`, `my-tokens.old/`, `apikeys/`.
+(define copy (string-append "([-_. ~]*(" (words "bak|backup|old|orig|copy|save|saved|export|archive|prod|dev|staging|local|store|d") "|[0-9]+)([^a-zA-Z/][^/]*)?|[ ~]+)"))
+(private-unless-log (string-append "([^/]*[^a-zA-Z/])?" (words "secret|secrets|credential|credentials|creds|token|tokens|cookies|password|passwords|session|sessions|key|keys|keyring|keyrings|keychains|ssh|gnupg|aws|kube|gcloud|wireguard") copy "/"))
+(private-unless-log (string-append "([^/]*[^a-zA-Z/])?(" (words "secret|token|password|passwords") "|" (words "api|access|private|signing|deploy|host|ssh") (words "key") "[sS]?)/"))
+(private-name (string-append (words "env") "[sS]?/[^/]+$"))
+; Known files, and names an owner gives a key or a login.
+(private-unless-log (string-append start (words "rsa|dsa|ecdsa|ed25519|authinfo|authn|authentication|sessdata|vault|otp|otpauth|2fa|mfa|passes|pw|logins|xprv") end))
+(private-unless-log (string-append "[^/]*" (words "cookiejar|1password|lastpass|keepass|dashlane|msal_cache|dockercfg|dockerconfig|docker-config|azureprofile|google-services|pg_dumpall") "[^/]*$"))
+(private-unless-log (string-append "[^/]*" (words "connection|database|redis|postgres|webhook|webhooks") "[-_. ]?" (words "string|url|uri|dsn") "[sS]?" end))
+(private-name (string-append "(" (words "mylogin.cnf|pip.conf|acme.json|account.json|accounts.json|login.json|dsn.txt|webhook.txt|webhooks.json|tailscale.state|tailscaled.state") "|" (words "gh") "[-_/]" (words "hosts.yml") "|" (words "wg|wireguard") "[^/]*" (words ".conf") ")" suffix))
+(private-name (string-append "[^/]*" (words "playwright|browser|login") "[-_. ]?" (words "state") "[^/]*$"))
+(private-name (string-append start (words "private|environment") "([.]" (words "txt|der|json|sh|conf|yml|yaml") ")?$"))
+; The same words in Chinese: key, private key, password (two words), token, credential (two words), mnemonic.
+(private-name "[^/]*(密钥|私钥|密码|口令|令牌|凭据|凭证|助记词)[^/]*(/.*)?$")
+; Endings.
+(private-name (string-append "[^/]*" (words "pem|p12|pkcs12|pfx|ppk|jks|kdbx|keytab|ovpn|mobileprovision|plist|mbox|emlx|tfstate|tfvars") suffix))
+(private-name (string-append "[^/]*[-_. ]" (words "p8|pkcs8|kdb|gpg|pgp|asc|age|eml|vcf|ics") suffix))
+(private-name (string-append "[^/]*[.]" (words "db|db3|sqlite|sqlite3|store|realm|mdb|der|dump|pgdump|rdb|1pux|1pif") suffix))
+(private-unless-log (string-append "[^/]*" (words "db|db3|sqlite|sqlite3|store|realm|mdb") suffix))
+(private-name (string-append "([^/]*[^a-zA-Z/])?" (words "dump|backup|export") "[^/]*[.]" (words "sql") suffix))
 
 ; Not even names: keys, keychains, messages, mail, browsers and address book.
 (deny file-read-data file-read-xattr
