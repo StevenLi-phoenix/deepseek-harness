@@ -14,6 +14,7 @@ import {
   scrubSystemPrompts,
   scrubToolSchemas,
   tokenizeSessionFixtureCwd,
+  materializeSessionFixtureCwd,
 } from '../src/normalize.ts'
 
 /**
@@ -1017,6 +1018,14 @@ describe('normalizeSessionSnapshot', () => {
   it('rejects headerless input', () => {
     expect(() => normalizeSessionSnapshot('{"type":"turn/start"}\n', ctx))
       .toThrow('session snapshot must start with a session header')
+  })
+})
+
+describe('materializeSessionFixtureCwd', () => {
+  it.each(['/tmp/work', 'C:\\Users\\new\\work', '/tmp/$& "quoted"'])('keeps every line valid JSON for %s', (cwd) => {
+    const fixture = [{ type: 'session', cwd: '{{cwd}}' }, { text: 'in {{cwd}} and {{cwd}}' }].map(row => JSON.stringify(row)).join('\n')
+    expect(materializeSessionFixtureCwd(fixture, cwd).split('\n').map((line) => { const row: unknown = JSON.parse(line); return row }))
+      .toEqual([{ type: 'session', cwd }, { text: `in ${cwd} and ${cwd}` }])
   })
 })
 
