@@ -159,8 +159,11 @@ function canWrite(parts: readonly string[]): boolean {
     || parts.length > 1 && (parts[0] === 'logs' || parts[0] === 'cover_letters')
 }
 
+/** Root files the job skill has a worker read before it applies: who to skip, and which portals cap applications. */
+const EMPLOYER_RULES: ReadonlySet<string | undefined> = new Set(['employers-blacklist.md', 'employer-limits.md'])
+
 function canRead(parts: readonly string[]): boolean {
-  return canWrite(parts) || parts.length === 1 && (parts[0] === 'SKILL.md' || parts[0]?.startsWith('jobtracker') === true)
+  return canWrite(parts) || parts.length === 1 && (parts[0] === 'SKILL.md' || EMPLOYER_RULES.has(parts[0]) || parts[0]?.startsWith('jobtracker') === true)
     || parts.length === 2 && ((parts[0] === 'references' && parts[1]?.endsWith('.md') === true)
       || (parts[0] === 'private' && parts[1] === 'resume.txt'))
     || parts.length >= 4 && parts[0] === '.agents' && parts[1] === 'skills' && parts[2] === 'job-apply'
