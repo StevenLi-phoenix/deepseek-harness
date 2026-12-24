@@ -212,6 +212,12 @@ function nulRecords(output: string): string[] {
   return output.slice(0, -1).split('\0')
 }
 
+function readableParts(path: string): string[] {
+  const parts = pathParts(path)
+  if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+  return parts
+}
+
 async function readAtMost(handle: FileHandle): Promise<Buffer> {
   const buffer = Buffer.alloc(MAX_SCAN + 1)
   let end = 0
@@ -353,8 +359,7 @@ export class JobRepository {
    * @returns File text in the requested window, bounded to 64 KiB; a read cut by either limit ends with the line to go on with.
    */
   async read(path: string, start = 1, limit = MAX_LINES): Promise<string> {
-    const parts = pathParts(path)
-    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const parts = readableParts(path)
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(limit) || limit < 1) {
       throw new Error(`Start must be a whole line number and limit a whole number from 1 through ${String(MAX_LINES)}`
         + ` (got start ${String(start)}, limit ${String(limit)}); omit both to read the first ${String(MAX_LINES)} lines.`)
@@ -374,8 +379,7 @@ export class JobRepository {
    * @throws Error - when the path is not allowlisted or the file is not a regular UTF-8 file.
    */
   async readWhole(path: string): Promise<string> {
-    const parts = pathParts(path)
-    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const parts = readableParts(path)
     return sliceLines(await this.#readText(path, parts), 1, Number.POSITIVE_INFINITY, MAX_WHOLE)
   }
 
@@ -388,8 +392,7 @@ export class JobRepository {
    * @returns Up to 40 matching lines with their line numbers, each cut to 400 characters, and the match count.
    */
   async search(path: string, query: string): Promise<string> {
-    const parts = pathParts(path)
-    if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
+    const parts = readableParts(path)
     const needle = query.trim().toLowerCase()
     if (needle === '') throw new Error('Search needs a nonempty query.')
     const lines = (await this.#readText(path, parts)).subarray(0, MAX_SCAN).toString('utf8').split('\n')
