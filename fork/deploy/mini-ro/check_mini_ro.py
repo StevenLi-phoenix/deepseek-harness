@@ -304,6 +304,33 @@ class Install(unittest.TestCase):
         self.assertEqual(self.keys.read_text(), "ssh-ed25519 AAAADEDICATED mine\n")
 
 
+class ProcessListShim(unittest.TestCase):
+    """The `ps` shim over a fixed list: what it prints must be what was asked for."""
+
+    def ps(self, *args: str) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory(prefix="mini-ro-ps.") as directory:
+            path = Path(directory) / "ps.tsv"
+            path.write_text("".join("\t".join(row) + "\n" for row in (
+                ("100", "1", "owner", "0.5", "40.0", "9000000", "99", "S", "0:01.00", "01:00", "/usr/bin/bigmem"),
+                ("200", "1", "owner", "90.0", "0.1", "1000", "99", "R", "9:00.00", "01:00", "/usr/bin/busycpu"))))
+            return subprocess.run(["/bin/bash", str(HERE / "shims/ps"), *args], capture_output=True, text=True, timeout=20,
+                                  env={"PATH": "/usr/bin:/bin", "MINI_RO_PS": str(path)})
+
+    def test_columns_with_and_without_a_dash(self):
+        expected = [["100", "9000000", "/usr/bin/bigmem"], ["200", "1000", "/usr/bin/busycpu"]]
+        for flags in ("-axo", "axo"):
+            out = self.ps(flags, "pid=,rss=,comm=")
+            self.assertEqual([line.split() for line in out.stdout.splitlines()], expected, flags)
+
+    def test_sorts_by_memory_or_cpu_and_refuses_the_gnu_spelling(self):
+        for flag, first in (("-m", "bigmem"), ("-r", "busycpu")):
+            self.assertIn(first, self.ps("aux", flag).stdout.splitlines()[1], flag)
+        for args in (("--sort=-%mem",), ("--sort", "-rss")):
+            out = self.ps("aux", *args)
+            self.assertEqual((out.returncode, out.stdout), (1, ""), args)
+            self.assertIn("-m sorts by memory", out.stderr)
+
+
 CLIENT = HERE.parents[1] / "skills/service-code/mini-ro"
 
 
