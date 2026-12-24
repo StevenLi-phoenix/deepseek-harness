@@ -11,7 +11,10 @@ while [ $# -gt 0 ]; do
     -p) pids="${2:?ps: -p needs a pid}"; shift ;;
     -p[0-9]*) pids="${1#-p}" ;;
     -u | -U) user="${2:?ps: -u needs a user}"; shift ;;
-    -*o) columns="${columns:+$columns,}${2:?ps: -o needs columns}"; flags="$1"; case "$flags" in *r*) order=r ;; *m*) order=m ;; esac; shift ;;
+    # GNU spelling, which the macOS ps refuses too. Read as single letters, the r of --sort listed by CPU what was asked by memory.
+    --*) echo "ps: no option $1 here; -m sorts by memory, -r by CPU" >&2; exit 1 ;;
+    # Also without the dash (`ps axo pid,rss,comm`).
+    -*o | [!-]*o) columns="${columns:+$columns,}${2:?ps: -o needs columns}"; flags="$1"; case "$flags" in *r*) order=r ;; *m*) order=m ;; esac; shift ;;
     *) case "$1" in *r*) order=r ;; *m*) order=m ;; esac ;;
   esac
   shift
