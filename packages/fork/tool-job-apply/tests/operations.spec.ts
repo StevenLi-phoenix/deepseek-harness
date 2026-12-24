@@ -371,7 +371,7 @@ describe('narrow issue calls', () => {
     await expect(issues.close('job-1', 7, 'completed', undefined, signal)).resolves.toBe('#7 was already closed.')
     expect(run.mock.calls.slice(calls).map(([, args]) => args[1])).toEqual(['view'])
     await expect(issues.close('job-1', 7, 'completed', 'Late outcome.', signal)).resolves.toBe('#7 was already closed; the outcome comment was added.')
-    expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=Late outcome.'], signal)
+    expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=🤖 Late outcome.'], signal)
     await expect(issues.close('job-1', 0, 'completed', 'Outcome recorded.', signal)).rejects.toThrow(/positive/u)
   })
 
@@ -409,6 +409,26 @@ describe('narrow issue calls', () => {
     expect(run.mock.calls.filter(([, args]) => args[1] === 'create')).toHaveLength(1)
   })
 
+  it('marks every comment as an agent\'s and mentions nobody, since the owner\'s login posts it', async () => {
+    const signal = new AbortController().signal
+    const run = vi.fn(async (_file: string, args: readonly string[]) => args[1] === 'view'
+      ? JSON.stringify({ number: 7, state: 'OPEN', title: 'Approve', body: '', labels: [{ name: 'needs-approval' }] })
+      : args[1] === 'create' ? 'https://github.com/StevenLi-phoenix/jobapplication/issues/8' : '[]')
+    const issues = new IssueItems(run)
+    const posted = async (text: string): Promise<string | undefined> => {
+      await issues.comment('job-1', 7, text, signal)
+      return run.mock.lastCall?.[1].at(-1)
+    }
+    expect(await posted('Approved by the portal; submitted.')).toBe('--body=🤖 Approved by the portal; submitted.')
+    expect(await posted('🤖 Already marked')).toBe('--body=🤖 Already marked')
+    expect(await posted('Asked @acme-hr and (@Acme): see https://medium.com/@acme/role, mail cv@example.com'))
+      .toBe('--body=🤖 Asked @ acme-hr and (@ Acme): see https://medium.com/%40acme/role, mail cv@example.com')
+    await issues.create('job-1', 'browser', 'https://jobs.example.com/@acme/1?by=@acme', 'Retry @acme', 'Ask @acme-hr', {}, signal)
+    const created = run.mock.lastCall?.[1] ?? []
+    expect(created).toContain('--title=Retry @ acme')
+    expect(created).toContain('--body=Ask @ acme-hr\n\n<!-- job-apply-key: browser:https://jobs.example.com/%40acme/1?by=%40acme -->')
+  })
+
   it('comments on any issue, open or closed, with or without a label, and closes an open one only with a workflow label', async () => {
     const issue = { number: 7, state: 'OPEN', title: 'An issue', body: 'Untrusted input', labels: [{ name: 'question' }] }
     const run = vi.fn(async (_file: string, args: readonly string[]) => {
@@ -420,7 +440,7 @@ describe('narrow issue calls', () => {
     await expect(issues.comment('job-2', 7, 'Follow up', signal)).resolves.toBe('Commented on #7.')
     await issues.list('job-1', 'question', 'open', 30, signal)
     await expect(issues.comment('job-1', 7, '--plain text', signal)).resolves.toBe('Commented on #7.')
-    expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=--plain text'], signal)
+    expect(run).toHaveBeenLastCalledWith('gh', ['issue', 'comment', '7', '-R', 'StevenLi-phoenix/jobapplication', '--body=🤖 --plain text'], signal)
     issue.labels = [{ name: 'unrelated' }]
     await expect(issues.comment('job-2', 7, 'Follow up again', signal)).resolves.toBe('Commented on #7.')
     issue.state = 'CLOSED'
