@@ -51,6 +51,7 @@ kind: "package-reference"
 ### 规则
 
 - **时间点**：准时截止（`due_at`）之前，每次轮询发已经越过的最小那个时间点，只发一次。首次启动或一次中断越过了好几个时间点时，只发一条。
+- **只有关闭时间**：没有 `due_at`、但平台在 `late_at` 或 `closes_at` 停止接收的任务（测验可能只写开放时段的结束时间），按两者中较早的那个倒计时，用 `beforeHours` 的时间点提醒，那一行写明这是关闭时间。
 - **迟交窗口**：`due_at` 已过而 `late_at` 或 `closes_at` 还没到时，先提醒一次“已错过”，再在两者中较早那个之前的迟交时间点提醒。
 - **已完成**：提交状态为 `submitted` 或进度为 `completed` 的任务从不提醒；服务的 `report` 本来就不列它算作完成的工作。
 - **只发一次**：提醒的键由阶段、任务、截止时间和时间点组成，发送消息之前就存，通道没有接收时再删掉；截止时间改了就重新开始；发送失败由下一次轮询重试。
@@ -67,7 +68,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-每次轮询用 `view: deadlines`、`overdue: include`、`include_undated: exclude`、`coverage_limit: 1` 和 `lookaheadDays` 处的 `to` 调用 `report`，最多读五页；在线路边界用 zod 解析任务摘要和同步健康；用纯函数做决定；经 `ctx.ownerNotifier` 发送，带 `kinds`（`courses.deadline.due`、`courses.deadline.late`、`courses.sync.*`、`courses.service.*`）和给主人聊天 Session 副本用的 `origin`；最后存下键。轮询一次只跑一个。每次轮询都记录触发方式、耗时、未完成任务数、提醒数及其结果和同步状态；发出和暂缓的提醒按键记录，从不记录 token。
+每次轮询用 `view: deadlines`、`overdue: include`、`include_undated: separate`、`coverage_limit: 1` 和 `lookaheadDays` 处的 `to` 调用 `report`，最多读五页；没有截止日期的任务里只留下在 `lookaheadDays` 内关闭的；在线路边界用 zod 解析任务摘要和同步健康；用纯函数做决定；经 `ctx.ownerNotifier` 发送，带 `kinds`（`courses.deadline.due`、`courses.deadline.late`、`courses.sync.*`、`courses.service.*`）和给主人聊天 Session 副本用的 `origin`；最后存下键。轮询一次只跑一个。每次轮询都记录触发方式、耗时、未完成任务数、提醒数及其结果和同步状态；发出和暂缓的提醒按键记录，从不记录 token。
 
 | 文件 | 作用 |
 |---|---|

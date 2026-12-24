@@ -22,7 +22,7 @@ import type { Domain } from '@deepseek-ai/dsh-storage-domain'
 import z from '@deepseek-ai/schemastery'
 import { CoursesApi, CoursesApiError } from './api.ts'
 import {
-  planReminders, planSyncNotice, renderReminders, renderSyncFailing, renderSyncRecovered, upcoming,
+  lateWindowEnd, planReminders, planSyncNotice, renderReminders, renderSyncFailing, renderSyncRecovered, upcoming,
   type CoursesNote, type PlannedReminder, type ReminderRules, type UpcomingReminder,
 } from './plan.ts'
 import { failureReason, parseHealth, parseTasks, type SyncHealth, type TaskSummary } from './records.ts'
@@ -105,6 +105,12 @@ const NOTES_KEPT = 20
 const SENT_RETAIN_DAYS = 30
 /** Report pages read per poll; each is cut at 40 KB by the service. */
 const MAX_REPORT_PAGES = 5
+/** The part of the report's `undated` list the poller reads. */
+interface ReportPage {
+  readonly items?: unknown
+  readonly next_offset?: unknown
+}
+
 /** Rows of the upcoming list in Settings. */
 const UPCOMING_ROWS = 12
 
@@ -323,19 +329,33 @@ export class Courses extends Service {
     return record
   }
 
-  /** The open tasks up to the lookahead (overdue ones included, for late windows) and the sync health. */
+  /**
+   * The open tasks up to the lookahead (overdue ones included, for late windows) and the sync health. The service lists
+   * a task without `due_at` only on its undated page, whatever other dates it has, so that page is read too and the
+   * tasks that close within the lookahead are kept: a quiz that shows only its availability end was never reminded.
+   */
   private async readReport(now: number): Promise<{ tasks: TaskSummary[]; health: SyncHealth }> {
-    const to = new Date(now + hours(this.config.lookaheadDays * 24)).toISOString()
+    const until = now + hours(this.config.lookaheadDays * 24)
     const tasks: TaskSummary[] = []
     let health: SyncHealth | undefined
-    let offset: number | null = 0
-    for (let page = 0; page < MAX_REPORT_PAGES && offset !== null; page++) {
-      const result = await this.api.call('report', { view: 'deadlines', to, overdue: 'include', include_undated: 'exclude', coverage_limit: 1, limit: 100, offset })
-      const body = typeof result === 'object' && result !== null ? result as { items?: unknown; coverage?: unknown; next_offset?: unknown } : {}
+    // Each list has its own cursor; one that has ended stays past its end, where the service answers no items.
+    let offset = 0
+    let undatedOffset = 0
+    for (let page = 0; page < MAX_REPORT_PAGES; page++) {
+      const result = await this.api.call('report', {
+        view: 'deadlines', to: new Date(until).toISOString(), overdue: 'include', include_undated: 'separate', coverage_limit: 1, limit: 100,
+        offset, undated_offset: undatedOffset,
+      })
+      const body = typeof result === 'object' && result !== null ? result as { items?: unknown; undated?: ReportPage; coverage?: unknown; next_offset?: unknown } : {}
       if (!Array.isArray(body.items)) throw new CoursesApiError('invalid', 'the courses report has no items list')
-      tasks.push(...parseTasks(body.items))
+      const undated = Array.isArray(body.undated?.items) ? body.undated.items : []
+      tasks.push(...parseTasks(body.items), ...parseTasks(undated).filter(task => (lateWindowEnd(task, now) ?? Infinity) <= until))
       health ??= parseHealth(body.coverage)
-      offset = typeof body.next_offset === 'number' ? body.next_offset : null
+      const next = typeof body.next_offset === 'number' ? body.next_offset : undefined
+      const nextUndated = typeof body.undated?.next_offset === 'number' ? body.undated.next_offset : undefined
+      if (next === undefined && nextUndated === undefined) break
+      offset = next ?? offset + body.items.length
+      undatedOffset = nextUndated ?? undatedOffset + undated.length
     }
     /* v8 ignore next -- the page loop runs at least once and sets health; ?? only satisfies the type. */
     return { tasks, health: health ?? parseHealth(undefined) }

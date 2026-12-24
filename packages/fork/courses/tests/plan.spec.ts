@@ -36,6 +36,20 @@ describe('reminder steps', () => {
     expect(currentStep(task({ dueAt: null }), NOW, RULES)).toBeUndefined()
   })
 
+  it('counts a task without a due date down to when the platform closes it, at the checkpoints of an on-time deadline', () => {
+    const quiz = task({ id: 'quiz', title: 'Quiz 4', dueAt: null, closesAt: NOW + 20 * H, certainty: 'unknown' })
+    expect(currentStep(quiz, NOW, RULES)).toEqual({ key: reminderKey('due', 'quiz', NOW + 20 * H, 24), phase: 'due', checkpoint: 24, deadline: NOW + 20 * H })
+    expect(currentStep(quiz, NOW - 60 * H, RULES)).toBeUndefined()
+    expect(currentStep(quiz, NOW + 21 * H, RULES)).toBeUndefined()
+    expect(currentStep({ ...quiz, submission: 'submitted' }, NOW, RULES)).toBeUndefined()
+    expect(currentStep({ ...quiz, lateAt: NOW + 5 * H }, NOW, RULES)).toMatchObject({ phase: 'due', checkpoint: 6, deadline: NOW + 5 * H })
+    expect(upcoming([quiz], NOW, RULES, 5)).toMatchObject([{ phase: 'due', deadline: NOW + 20 * H, nextAt: NOW + 14 * H }])
+    expect(outlook([quiz], new Set(), NOW).map(row => row.task.id)).toEqual(['quiz'])
+    const note = renderReminders(planReminders([quiz], NOW, RULES, () => false), { now: NOW, timeZone: ZONE, urgentWithinHours: 2, health: OK, staleHours: 24 })
+    expect(note.title).toBe('⏰ 课程 DDL 提醒：1 项快到截止')
+    expect(note.body).toContain(`• Example Course · Quiz 4 — ${stamp(NOW + 20 * H, ZONE)} 截止（平台没写截止日期，这是关闭时间），还剩 20 小时`)
+  })
+
   it('reports a missed deadline at once while the late window is open, then at the late checkpoints before its end', () => {
     const missed = task({ dueAt: NOW - 13 * H, lateAt: NOW + 34 * H })
     expect(currentStep(missed, NOW, RULES)).toMatchObject({ phase: 'late', checkpoint: 'open', deadline: NOW + 34 * H })
