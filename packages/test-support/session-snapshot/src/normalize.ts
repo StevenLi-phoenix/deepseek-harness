@@ -268,6 +268,17 @@ function tokenizeFixtureValue(
 }
 
 /**
+ * Write one workspace path in place of `{{cwd}}` in a committed session fixture.
+ * @param fixture - session JSONL whose strings hold the token.
+ * @param cwd - the workspace path; a Windows path is escaped for the JSON strings around it.
+ * @returns the fixture as valid JSONL for that workspace.
+ */
+export function materializeSessionFixtureCwd(fixture: string, cwd: string): string {
+  const escaped = JSON.stringify(cwd).slice(1, -1)
+  return fixture.replaceAll('{{cwd}}', () => escaped)
+}
+
+/**
  * Store one generated workspace as `{{cwd}}` while retaining every other
  * session value. The caller opts in only for workspaces created under a
  * platform temporary root; explicitly relocated workspaces keep their real
