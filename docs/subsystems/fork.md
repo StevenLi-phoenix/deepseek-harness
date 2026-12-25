@@ -150,7 +150,7 @@ async comments(bvid: string, options: { order?: 'hot' | 'new'; offset?: string; 
 
 /**
  * Unread counts, the newest replies and mentions, and the owner's latest messages; the owner's
- * messages it shows count as handed over.
+ * messages it shows count as handed over in a turn that answers the owner.
  * @returns unread counts, up to ten replies and mentions, and the owner's latest messages.
  */
 async inbox(): Promise<InboxView>
