@@ -6,10 +6,10 @@
  *   checkpoint already crossed, once; crossing several at once (first start, a long outage) sends one message.
  * - **Late window** (`late`): once `due_at` has passed and `late_at` or `closes_at` is still ahead, the task is
  *   reported once as missed (`open`), then at the late checkpoints before that end.
- * - A task with no `due_at` counts down to when the platform stops taking it (the earlier of `late_at` and `closes_at`)
- *   at the checkpoints of `due`: a quiz can show only its availability end.
  * - A task whose submission is `submitted` or whose progress is `completed` is never reminded.
  * - The key is phase, task, deadline, and checkpoint, so a moved deadline starts its checkpoints again.
+ * - A task with no `due_at` counts down to when the platform stops taking it (the earlier of `late_at` and `closes_at`)
+ *   at the checkpoints of `due`: a quiz can show only its availability end.
  * - A message lists what it reminds of first, then an outlook: the other unfinished tasks due within
  *   {@link OUTLOOK_HOURS} (late windows included), soonest first, so the owner always sees what is most urgent.
  *   The outlook is context; it never marks anything as reminded.
