@@ -51,6 +51,7 @@ Mount it at the root of a process that also mounts the storage domain facility, 
 ### Rules
 
 - **Checkpoints** — before an on-time deadline (`due_at`), a poll sends the smallest checkpoint already crossed, once. A first start or an outage that crossed several sends one message.
+- **Closing date only** — a task with no `due_at` that the platform stops taking at `late_at` or `closes_at` (a quiz can show only its availability end) counts down to the earlier of those two at the `beforeHours` checkpoints, and its line says that this is the closing time.
 - **Late window** — once `due_at` passed and `late_at` or `closes_at` is still ahead, the task is told once as missed, then at the late checkpoints before the earlier of those two.
 - **Done** — a task whose progress is `completed` is never reminded, nor one whose submission is `submitted` unless its progress is `reopened` (the owner means to hand it in again); the service's `report` already leaves out work it counts as done.
 - **Once** — a reminder's key is its phase, task, deadline, and checkpoint, stored before the message is sent and removed again when the channel does not accept it; a moved deadline starts its checkpoints again; a failed send is retried by the next poll.
@@ -67,7 +68,7 @@ Mount it at the root of a process that also mounts the storage domain facility, 
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-Each poll calls `report` with `view: deadlines`, `overdue: include`, `include_undated: exclude`, `coverage_limit: 1`, and `to` at `lookaheadDays`, reading up to five pages; parses the task summaries and the sync health at the wire with zod; plans with pure functions; sends through `ctx.ownerNotifier` with `kinds` (`courses.deadline.due`, `courses.deadline.late`, `courses.sync.*`, `courses.service.*`) and an `origin` for the copy in the owner's chat Session; and stores the keys. Polls run one at a time. Every poll logs its trigger, duration, open tasks, reminders and their outcome, and the sync status; sent keys and held keys are logged by key, never with the token.
+Each poll calls `report` with `view: deadlines`, `overdue: include`, `include_undated: separate`, `coverage_limit: 1`, and `to` at `lookaheadDays`, reading up to five pages; keeps of the undated tasks those that close within `lookaheadDays`; parses the task summaries and the sync health at the wire with zod; plans with pure functions; sends through `ctx.ownerNotifier` with `kinds` (`courses.deadline.due`, `courses.deadline.late`, `courses.sync.*`, `courses.service.*`) and an `origin` for the copy in the owner's chat Session; and stores the keys. Polls run one at a time. Every poll logs its trigger, duration, open tasks, reminders and their outcome, and the sync status; sent keys and held keys are logged by key, never with the token.
 
 | File | Role |
 |---|---|

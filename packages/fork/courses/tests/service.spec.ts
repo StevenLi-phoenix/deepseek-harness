@@ -150,7 +150,7 @@ describe('polling', () => {
     const [first] = service.calls
     expect(first?.headers.get('authorization')).toBe(`Bearer ${TOKEN}`)
     expect(first?.headers.get('x-courses-agent')).toBe('DSH (courses)')
-    expect(first?.body).toMatchObject({ view: 'deadlines', overdue: 'include', include_undated: 'exclude', coverage_limit: 1, to: iso(START + 60_000 + 7 * 24 * H) })
+    expect(first?.body).toMatchObject({ view: 'deadlines', overdue: 'include', include_undated: 'separate', coverage_limit: 1, to: iso(START + 60_000 + 7 * 24 * H) })
     await vi.advanceTimersByTimeAsync(15 * 60_000)
     expect(service.calls).toHaveLength(2)
     expect(logs.filter(line => line.includes('courses: poll (timer) ok'))).toHaveLength(2)
@@ -393,6 +393,24 @@ describe('report reading', () => {
     const { courses } = await mount()
     expect(await courses.poll('manual')).toMatchObject({ ok: true, openTasks: 2, syncStatus: 'ok' })
     expect(service.calls.map(call => call.body['offset'])).toEqual([0, 100])
+  })
+
+  it('reads the undated list too, and reminds of a task that shows only when it closes', async () => {
+    const service = fakeService()
+    const undated = (id: string, closesAt: number | null): Record<string, unknown> =>
+      taskRow(id, START, { due_at: null, closes_at: closesAt === null ? null : iso(closesAt) })
+    service.reportResult = body => ({
+      items: body['offset'] === 0 ? [taskRow('hw', START + 100 * H)] : [], next_offset: null, coverage: { health: service.health },
+      undated: body['undated_offset'] === 0
+        ? { items: [undated('no-date', null), undated('next-month', START + 700 * H), undated('closed', START - H)], next_offset: 3 }
+        : { items: [undated('quiz', START + 20 * H)], next_offset: null },
+    })
+    const { courses, sent } = await mount()
+    expect(await courses.poll('manual')).toMatchObject({ ok: true, openTasks: 2, reminders: 1, outcome: 'sent' })
+    expect(service.calls.map(call => [call.body['offset'], call.body['undated_offset']])).toEqual([[0, 0], [1, 3]])
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.body).toContain('Task quiz')
+    expect(await courses.poll('manual')).toMatchObject({ reminders: 0, outcome: 'none' })
   })
 
   it('stops after five pages even when the service keeps offering more', async () => {

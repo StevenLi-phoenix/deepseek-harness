@@ -9,6 +9,8 @@
  * - A task whose progress is `completed` is never reminded, nor one whose submission is `submitted` unless the owner
  *   reopened it.
  * - The key is phase, task, deadline, and checkpoint, so a moved deadline starts its checkpoints again.
+ * - A task with no `due_at` counts down to when the platform stops taking it (the earlier of `late_at` and `closes_at`)
+ *   at the checkpoints of `due`: a quiz can show only its availability end.
  * - A message lists what it reminds of first, then an outlook: the other unfinished tasks due within
  *   {@link OUTLOOK_HOURS} (late windows included), soonest first, so the owner always sees what is most urgent.
  *   The outlook is context; it never marks anything as reminded.
@@ -33,7 +35,7 @@ export interface PlannedReminder {
   readonly phase: ReminderPhase
   /** Hours before `deadline`, or `open` for the first notice of a missed on-time deadline. */
   readonly checkpoint: number | 'open'
-  /** The deadline the reminder counts down to: `due_at`, or the end of the late window. */
+  /** The deadline the reminder counts down to: `due_at`, the end of the late window, or the closing time of a task without `due_at`. */
   readonly deadline: number
   readonly task: TaskSummary
 }
@@ -57,6 +59,20 @@ export function isDone(task: TaskSummary): boolean {
 export function lateWindowEnd(task: TaskSummary, now: number): number | null {
   const ends = [task.lateAt, task.closesAt].filter((at): at is number => at !== null && at > now)
   return ends.length === 0 ? null : Math.min(...ends)
+}
+
+/**
+ * The deadline a task counts down to now, and its phase: `due_at` while it is ahead, then the end of the late window.
+ * Without a `due_at` the closing time is the only deadline there is, so it counts as one that is still on time.
+ * @param task - the summary.
+ * @param now - Unix epoch milliseconds.
+ * @returns the phase and deadline, or undefined when nothing is ahead.
+ */
+export function deadlineAhead(task: TaskSummary, now: number): { readonly phase: ReminderPhase; readonly deadline: number } | undefined {
+  if (task.dueAt !== null && now < task.dueAt) return { phase: 'due', deadline: task.dueAt }
+  const end = lateWindowEnd(task, now)
+  if (end === null) return undefined
+  return { phase: task.dueAt === null ? 'due' : 'late', deadline: end }
 }
 
 /**
@@ -85,15 +101,11 @@ function crossed(checkpoints: readonly number[], deadline: number, now: number):
  * @returns the step, or undefined when nothing is due for this task now.
  */
 export function currentStep(task: TaskSummary, now: number, rules: ReminderRules): Omit<PlannedReminder, 'task'> | undefined {
-  if (isDone(task) || task.dueAt === null) return undefined
-  if (now < task.dueAt) {
-    const checkpoint = crossed(rules.beforeHours, task.dueAt, now)
-    return checkpoint === undefined ? undefined : { key: reminderKey('due', task.id, task.dueAt, checkpoint), phase: 'due', checkpoint, deadline: task.dueAt }
-  }
-  const end = lateWindowEnd(task, now)
-  if (end === null) return undefined
-  const checkpoint = crossed(rules.lateBeforeHours, end, now) ?? 'open'
-  return { key: reminderKey('late', task.id, end, checkpoint), phase: 'late', checkpoint, deadline: end }
+  const ahead = isDone(task) ? undefined : deadlineAhead(task, now)
+  if (ahead === undefined) return undefined
+  const { phase, deadline } = ahead
+  const checkpoint = phase === 'due' ? crossed(rules.beforeHours, deadline, now) : crossed(rules.lateBeforeHours, deadline, now) ?? 'open'
+  return checkpoint === undefined ? undefined : { key: reminderKey(phase, task.id, deadline, checkpoint), phase, checkpoint, deadline }
 }
 
 /**
@@ -135,12 +147,11 @@ export interface UpcomingReminder {
 export function upcoming(tasks: readonly TaskSummary[], now: number, rules: ReminderRules, limit: number): UpcomingReminder[] {
   const rows: UpcomingReminder[] = []
   for (const task of tasks) {
-    if (isDone(task) || task.dueAt === null) continue
-    const late = now >= task.dueAt
-    const deadline = late ? lateWindowEnd(task, now) : task.dueAt
-    if (deadline === null) continue
-    const next = (late ? rules.lateBeforeHours : rules.beforeHours).map(h => deadline - hours(h)).filter(at => at > now)
-    rows.push({ task, phase: late ? 'late' : 'due', deadline, nextAt: next.length === 0 ? null : Math.min(...next) })
+    const ahead = isDone(task) ? undefined : deadlineAhead(task, now)
+    if (ahead === undefined) continue
+    const { phase, deadline } = ahead
+    const next = (phase === 'late' ? rules.lateBeforeHours : rules.beforeHours).map(h => deadline - hours(h)).filter(at => at > now)
+    rows.push({ task, phase, deadline, nextAt: next.length === 0 ? null : Math.min(...next) })
   }
   return rows.sort((a, b) => a.deadline - b.deadline).slice(0, limit)
 }
@@ -156,6 +167,12 @@ export const OUTLOOK_HOURS = 72
 /** The outlook lists at most this many tasks; the rest are counted. */
 export const OUTLOOK_ROWS = 6
 
+/** What the owner should know about a date: that it is the closing time of a task without a due date, or not confirmed. */
+function dateNote(task: TaskSummary): string {
+  if (task.dueAt === null) return '（平台没写截止日期，这是关闭时间）'
+  return task.certainty === 'confirmed' ? '' : '（日期待确认）'
+}
+
 /** One task's line: course, title, open parts, progress, and the deadline with the time left. */
 function line(reminder: PlannedReminder, parts: readonly TaskSummary[], now: number, timeZone: string, bullet = '•'): string {
   const { task } = reminder
@@ -164,11 +181,11 @@ function line(reminder: PlannedReminder, parts: readonly TaskSummary[], now: num
   const open = parts.length === 0 ? '' : `（还没交的部分：${parts.map(part => part.title).join('、')}）`
   const label = PROGRESS_LABEL[task.progress]
   const progress = label === undefined ? '' : `，进度：${label}${task.percent === null ? '' : ` ${task.percent}%`}`
-  const tentative = task.certainty === 'confirmed' ? '' : '（日期待确认）'
+  const note = dateNote(task)
   const left = span(reminder.deadline - now)
   const when = reminder.phase === 'late'
     ? `准时截止 ${stamp(task.dueAt ?? reminder.deadline, timeZone)} 已过，迟交截止 ${stamp(reminder.deadline, timeZone)}，还剩 ${left}`
-    : `${stamp(reminder.deadline, timeZone)} 截止${tentative}，还剩 ${left}`
+    : `${stamp(reminder.deadline, timeZone)} 截止${note}，还剩 ${left}`
   return `${bullet} ${head}${open} — ${when}${progress}`
 }
 
@@ -208,11 +225,9 @@ export interface RenderContext {
 export function outlook(tasks: readonly TaskSummary[], reminded: ReadonlySet<string>, now: number): PlannedReminder[] {
   const rows: PlannedReminder[] = []
   for (const task of tasks) {
-    if (isDone(task) || task.dueAt === null || reminded.has(task.id)) continue
-    const late = now >= task.dueAt
-    const deadline = late ? lateWindowEnd(task, now) : task.dueAt
-    if (deadline === null || deadline > now + hours(OUTLOOK_HOURS)) continue
-    const phase: ReminderPhase = late ? 'late' : 'due'
+    const ahead = isDone(task) || reminded.has(task.id) ? undefined : deadlineAhead(task, now)
+    if (ahead === undefined || ahead.deadline > now + hours(OUTLOOK_HOURS)) continue
+    const { phase, deadline } = ahead
     rows.push({ key: reminderKey(phase, task.id, deadline, 'open'), phase, checkpoint: 'open', deadline, task })
   }
   const listed = new Set(rows.map(row => `${row.task.id}|${row.deadline}`))
