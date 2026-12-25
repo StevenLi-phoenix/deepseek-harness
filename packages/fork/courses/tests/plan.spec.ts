@@ -71,6 +71,15 @@ describe('reminder steps', () => {
     expect(planReminders(tasks, NOW, RULES, key => sent.has(key)).map(reminder => reminder.task.id)).toEqual(['b', 'a'])
   })
 
+  it('reminds of submitted work the owner reopened, before the deadline, in the late window, and in the outlook', () => {
+    const reopened = task({ submission: 'submitted', submissionVerified: true, progress: 'reopened' })
+    expect(currentStep(reopened, NOW, RULES)).toMatchObject({ phase: 'due', checkpoint: 6 })
+    expect(currentStep({ ...reopened, dueAt: NOW - H, lateAt: NOW + 5 * H }, NOW, RULES)).toMatchObject({ phase: 'late', checkpoint: 6 })
+    expect(upcoming([reopened], NOW, RULES, 5)).toHaveLength(1)
+    expect(outlook([reopened], new Set(), NOW)).toHaveLength(1)
+    expect(currentStep({ ...reopened, progress: 'in_progress' }, NOW, RULES)).toBeUndefined()
+  })
+
   it('starts over when the deadline moves', () => {
     const before = currentStep(task({ dueAt: NOW + 5 * H }), NOW, RULES)
     const moved = currentStep(task({ dueAt: NOW + 5.5 * H }), NOW, RULES)
