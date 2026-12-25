@@ -45,7 +45,8 @@ describe('reminder steps', () => {
     expect(currentStep({ ...quiz, lateAt: NOW + 5 * H }, NOW, RULES)).toMatchObject({ phase: 'due', checkpoint: 6, deadline: NOW + 5 * H })
     expect(upcoming([quiz], NOW, RULES, 5)).toMatchObject([{ phase: 'due', deadline: NOW + 20 * H, nextAt: NOW + 14 * H }])
     expect(outlook([quiz], new Set(), NOW).map(row => row.task.id)).toEqual(['quiz'])
-    const note = renderReminders(planReminders([quiz], NOW, RULES, () => false), { now: NOW, timeZone: ZONE, urgentWithinHours: 2, health: OK, staleHours: 24 })
+    const context = { now: NOW, timeZone: ZONE, urgentWithinHours: 2, health: OK, staleHours: 24 }
+    const note = renderReminders(planReminders([quiz], NOW, RULES, () => false), context)
     expect(note.title).toBe('⏰ 课程 DDL 提醒：1 项快到截止')
     expect(note.body).toContain(`• Example Course · Quiz 4 — ${stamp(NOW + 20 * H, ZONE)} 截止（平台没写截止日期，这是关闭时间），还剩 20 小时`)
   })

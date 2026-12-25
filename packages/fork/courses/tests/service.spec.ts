@@ -397,7 +397,8 @@ describe('report reading', () => {
 
   it('reads the undated list too, and reminds of a task that shows only when it closes', async () => {
     const service = fakeService()
-    const undated = (id: string, closesAt: number | null): Record<string, unknown> => taskRow(id, START, { due_at: null, closes_at: closesAt === null ? null : iso(closesAt) })
+    const undated = (id: string, closesAt: number | null): Record<string, unknown> =>
+      taskRow(id, START, { due_at: null, closes_at: closesAt === null ? null : iso(closesAt) })
     service.reportResult = body => ({
       items: body['offset'] === 0 ? [taskRow('hw', START + 100 * H)] : [], next_offset: null, coverage: { health: service.health },
       undated: body['undated_offset'] === 0
