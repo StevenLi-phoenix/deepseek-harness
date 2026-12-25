@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from unittest.mock import patch
 
 from courses_collector.areas import MAX_TOC_DESCRIPTION_BYTES, AreaReader, read_area
+from courses_collector.assignments import read_course
 from courses_collector.model import Course, Material, NeedsUI, ReadError, Reading
 
 
@@ -70,10 +71,10 @@ class AreaTests(unittest.TestCase):
         result, _ = read('materials', {
             '/content/toc': {'Modules': []},
             '/dropbox/folders/': [
-                {'Name': 'No folder ID', 'Attachments': [{'Id': 11, 'FileName': 'No parent path'}]},
+                {'Name': 'No folder ID', 'Attachments': [{'FileId': 11, 'FileName': 'No parent path'}]},
                 {'Id': 2, 'Attachments': [
                     {'FileName': 'No assignment file ID'},
-                    {'Id': 3, 'FileName': 'Assignment file'},
+                    {'FileId': 3, 'FileName': 'Assignment file'},
                 ]},
             ],
             '/news/': [
@@ -91,6 +92,18 @@ class AreaTests(unittest.TestCase):
             PREFIX + '/dropbox/folders/2/attachments/3', PREFIX + '/news/4/attachments/5',
         ])
 
+    def test_assignments_and_materials_find_the_same_file_in_one_folder_payload(self):
+        # The assignments area listed a handout while the materials area skipped it as `no_id` and never saved it.
+        folders = [{'Id': 8, 'Name': 'Homework 1', 'DueDate': None, 'CustomInstructions': {'Text': '', 'Html': ''}, 'IsHidden': False,
+                    'Attachments': [{'FileId': 9, 'FileName': 'template.txt', 'Size': 8}], 'LinkAttachments': []}]
+        listed = read_course(123, '', lambda path, _: folders if path.endswith('/folders/') else [],
+                             attachment_base='/d2l/api/le/1.92')
+        result, _ = read('materials', {'/content/toc': {'Modules': []}, '/dropbox/folders/': folders, '/news/': []})
+        self.assertEqual(listed['folders'][0]['attachments'][0]['url'], PREFIX + '/dropbox/folders/8/attachments/9')
+        self.assertEqual([(item.filename, item.download_path, item.expected_size) for item in result.records],
+                         [('template.txt', PREFIX + '/dropbox/folders/8/attachments/9', 8)])
+        self.assertEqual(result.skips, [])
+
     def test_material_missing_id_budget_includes_toc_and_rejects_present_invalid_ids(self):
         routes = {
             '/content/toc': {'Modules': [{'Title': 'No module ID'} for _ in range(18)]},
@@ -102,7 +115,7 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(result.skips[-1]['reason'], 'no_id:3 more items omitted')
         for route, data in (
             ('/dropbox/folders/', [{'Id': 0}]),
-            ('/dropbox/folders/', [{'Id': 2, 'Attachments': [{'Id': False}]}]),
+            ('/dropbox/folders/', [{'Id': 2, 'Attachments': [{'FileId': False}]}]),
             ('/news/', [{'Id': 'malformed\nvalue'}]),
             ('/news/', [{'Id': 4, 'Attachments': [{'FileId': 'x' * 513}]}]),
         ):
@@ -208,7 +221,7 @@ class AreaTests(unittest.TestCase):
                 {'FileId': 7, 'FileName': 'handout.txt', 'FileSize': 7},
             ]}],
             '/news/6/attachments/7': b'handout',
-            '/dropbox/folders/': [{'Id': 8, 'Attachments': [{'Id': 9, 'FileName': 'template.txt', 'Size': 8}]}],
+            '/dropbox/folders/': [{'Id': 8, 'Attachments': [{'FileId': 9, 'FileName': 'template.txt', 'Size': 8}]}],
             '/dropbox/folders/8/attachments/9': b'template',
         }
         client = FakeClient({PREFIX + path: value for path, value in routes.items()})
@@ -348,7 +361,7 @@ class AreaTests(unittest.TestCase):
         ]}
         routes = {
             '/content/toc': {'Modules': [module]},
-            '/dropbox/folders/': [{'Id': 'folder/id', 'Attachments': [{'Id': 'safe', 'FileName': 'template.txt'}]}],
+            '/dropbox/folders/': [{'Id': 'folder/id', 'Attachments': [{'FileId': 'safe', 'FileName': 'template.txt'}]}],
             '/news/': [{'Id': 8, 'Attachments': [{'FileId': '..', 'FileName': 'notice.txt'}]}],
         }
         result, client = read('materials', routes)
