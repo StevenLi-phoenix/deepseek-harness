@@ -58,24 +58,30 @@ export type { SettingsDocumentState } from './settings-document-store.ts'
 export { SettingsDocumentStore } from './settings-document-store.ts'
 export type { SettingsKey } from './locales.ts'
 
-declare module '@deepseek-ai/cordis' {
-  interface Context {
-    /** Cross-plugin navigation to the Settings panel. */
-    settingsNavigation: {
-      /**
-       * Open Settings on one registered section; an unknown id shows the first section.
-       * @param id - the section's id.
-       */
-      openSection(id: string): void
-    }
-  }
-}
-
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Shell chrome + shell-owned General section copy. */
     settings: SettingsKey
   }
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Cross-plugin navigation into the Settings dialog; present while the dialog's host has access. */
+    settingsNavigation: {
+      /**
+       * Open the Settings dialog on a section. An unknown section opens the dialog on its default section.
+       * @param target - Section to show.
+       */
+      open(target: SettingsTarget): void
+    }
+  }
+}
+
+/** A Settings section another plugin can open. */
+export interface SettingsTarget {
+  /** `settings.section` entry id, such as `browser`. */
+  readonly section: string
 }
 
 /** Dictionary namespace owned by this plugin (shell chrome + General copy). */
@@ -284,6 +290,9 @@ export function apply(ctx: ClientContext): void {
         },
       })
 
+      const disposeNavigation = ctx.reflect.provide('settingsNavigation', {
+        open: (target: SettingsTarget) => { shellInstance.actions.openSection(target.section) },
+      })
       const disposeSlot = ctx.slots.register({
         name: 'sidebar.settings',
         locale: NS,
@@ -300,11 +309,7 @@ export function apply(ctx: ClientContext): void {
         },
         inject: shellInjected,
       }, SettingsRoot)
-      // Another plugin's page may link to a section, the way a section links to another with `select`.
-      const disposeNavigation = ctx.reflect.provide('settingsNavigation', {
-        openSection: (id: string) => { shellInstance.actions.openSection(id) },
-      })
-      return () => { void disposeNavigation(); disposeCommand(); disposeSlot() }
+      return () => { disposeCommand(); void disposeNavigation(); disposeSlot() }
     }))
 
   ctx.slots.inject('settings.trigger', () =>

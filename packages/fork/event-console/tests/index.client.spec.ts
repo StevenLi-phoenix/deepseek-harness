@@ -142,11 +142,11 @@ describe('event-console browser entry', () => {
   })
 
   it('opens a Settings section through the settings shell when it is there, and does nothing when it is not', () => {
-    const openSection = vi.fn()
-    const mounted = fakeContext([], { settingsNavigation: { openSection } })
+    const open = vi.fn()
+    const mounted = fakeContext([], { settingsNavigation: { open } })
     apply(mounted.ctx as never)
     ;(flowPage(mounted.registered).options.inject() as { openSettings: (id: string) => void }).openSettings('qq')
-    expect(openSection).toHaveBeenCalledWith('qq')
+    expect(open).toHaveBeenCalledWith({ section: 'qq' })
     const bare = fakeContext()
     apply(bare.ctx as never)
     expect(() => { (flowPage(bare.registered).options.inject() as { openSettings: (id: string) => void }).openSettings('qq') }).not.toThrow()

@@ -20,6 +20,8 @@ permissions:
   packages: write
 
 env:
+  # Legacy TypeScript 6 compiler switch (docs/development.md#typescript-project-layout).
+  DSH_LEGACY_TYPESCRIPT_COMPILER: ${{ vars.DSH_LEGACY_TYPESCRIPT_COMPILER }}
   PRIMARY_NODE_VERSION: '^24.22.3'
   DSH_TELEMETRY_DISABLED: '1'
   # The experimental TypeScript compiler switch every workflow file carries (scripts/typescript-compiler.ts).

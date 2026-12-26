@@ -148,12 +148,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Validated configuration owned by the agent-loop service.',
         parameters: [],
       },
-      {
-        signature: 'async create(id: SessionId, options: AgentOptions = {}, meta: Pick<SessionHeader, \'cwd\'> = {}): Promise<Agent>',
-        description: 'Create an agent and session under one caller-supplied identity, owned by the accessing fiber. Delegates to `ctx.agents.create()`. When a persistence backend is mounted, the session\'s durable identity is stored before publication.',
-        parameters: [{ name: 'id', description: 'shared agent/session identity.' }, { name: 'options', description: 'concrete loop options.' }, { name: 'meta', description: 'optional fresh-session workspace metadata.' }],
-        returns: 'the published running agent.',
-      },
     ],
   },
   {
@@ -494,7 +488,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'abstract readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment>',
         description: 'Read one image and verify its ID, format, byte length, and dimensions against the supplied reference.',
-        parameters: [{ name: 'ref', description: 'supplied image reference; name and originalDimensions are preserved without file verification.' }, { name: 'signal', description: 'optional cancellation for backend read and verification work.' }],
+        parameters: [{ name: 'ref', description: 'The store preserves `name`, `originalDimensions`, and `coordinateSpace` without checking them against the file.' }, { name: 'signal', description: 'optional cancellation for backend read and verification work.' }],
         returns: 'the verified bytes and normalized attachment reference.',
         throws: ['the signal reason when aborted, or a storage error when verification fails.'],
       },
@@ -603,202 +597,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'bili',
-    summary: 'The agent\'s own Bilibili account, through bili-svc: reads, actions, the owner-message check, the DM channel of the owner relay, the journal, messages to the main agent, and the Settings route.',
-    description: 'The agent\'s own Bilibili account, through bili-svc: reads, actions, the owner-message check, the DM channel of the owner relay, the journal, messages to the main agent, and the Settings route.',
-    methods: [
-      {
-        signature: 'ownsSession(sessionId: string): boolean',
-        description: 'Whether this plugin created a Session; each one is claimed by the DM channel.',
-        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
-        returns: 'true for every Session this plugin created.',
-      },
-      {
-        signature: 'async coin(bvid: string, count?: number): Promise<WriteOutcome>',
-        description: 'Give a video coins, never with a like. Bilibili takes at most 2 coins per video from one account for an original and 1 otherwise; `count` defaults to that most. bili-svc allows one coin write per video ever; the balance limits the rest.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'count', description: '1 or 2; default the most the video takes.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async triple(bvid: string): Promise<WriteOutcome>',
-        description: '一键三连: like, coins (2 for an original, 1 otherwise), and a favorite in the default folder, in one request. Parts already done are reported; all three done answers `already` without a call. bili-svc allows one triple per video ever and counts it against its caps.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async follow(mid: number): Promise<WriteOutcome>',
-        description: 'Follow an account.',
-        parameters: [{ name: 'mid', description: 'its user id.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async unfollow(mid: number): Promise<WriteOutcome>',
-        description: 'Unfollow an account; the owner\'s account stays followed.',
-        parameters: [{ name: 'mid', description: 'its user id.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async favorite(bvid: string, options: { remove?: boolean; folderId?: number } = {}): Promise<WriteOutcome>',
-        description: 'Add a video to a favorite folder (the default one unless named), or remove it.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'options', description: '`remove`, and a folder id from `me()`.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async like(bvid: string): Promise<WriteOutcome>',
-        description: 'Like a video.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async watchLater(bvid: string, remove: boolean = false): Promise<WriteOutcome>',
-        description: 'Add a video to watch later, or remove it.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'remove', description: 'remove instead of add.' }],
-        returns: 'the outcome.',
-      },
-      {
-        signature: 'async homeFeed(): Promise<VideoCard[]>',
-        description: 'The next batch of the home feed.',
-        parameters: [],
-        returns: 'about 12 bounded video cards.',
-      },
-      {
-        signature: 'async ranking(): Promise<VideoCard[]>',
-        description: 'The site leaderboard (排行榜) across all zones.',
-        parameters: [],
-        returns: 'up to 30 bounded video cards, top first.',
-      },
-      {
-        signature: 'async danmaku(bvid: string, part?: number): Promise<{ bvid: string; lines: DanmakuLine[] }>',
-        description: 'A sample of a video\'s danmaku: the jokes and reactions of its own viewers.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'part', description: 'part number of a multi-part video.' }],
-        returns: 'up to 40 lines across the video, each with its second.',
-      },
-      {
-        signature: 'async followingFeed(offset?: string): Promise<{ items: FeedPost[]; next?: string }>',
-        description: 'What followed accounts posted, without the owner\'s own posts.',
-        parameters: [{ name: 'offset', description: '`next` of the previous page.' }],
-        returns: 'bounded posts, newest first, and the `next` offset when there are more.',
-      },
-      {
-        signature: 'async popular(page: number = 1): Promise<VideoCard[]>',
-        description: 'Popular videos.',
-        parameters: [{ name: 'page', description: 'from 1.' }],
-        returns: 'bounded video cards.',
-      },
-      {
-        signature: 'async search(keyword: string, page: number = 1, order: SearchOrder = \'relevance\'): Promise<VideoCard[]>',
-        description: 'Search videos.',
-        parameters: [{ name: 'keyword', description: 'search words.' }, { name: 'page', description: 'from 1.' }, { name: 'order', description: '`relevance` (default) or `newest` first.' }],
-        returns: 'bounded video cards.',
-      },
-      {
-        signature: 'async hotSearches(): Promise<HotSearch[]>',
-        description: 'The hot-search list (热搜): what the whole site searches for right now.',
-        parameters: [],
-        returns: 'up to 30 keywords, each with the label the search box shows when it differs.',
-      },
-      {
-        signature: 'async video( bvid: string, options: { subtitlePage?: number; part?: number } = {}, ): Promise<{ video: VideoDetail; subtitle: SubtitleView; topComments: CommentView[] }>',
-        description: 'A video: facts, one page of subtitles (with coverage notes), and top comments. A video whose subtitles were read is reported as watched that far (bili-svc keeps it to once a day).',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'options', description: 'subtitle page and part.' }],
-        returns: 'the facts, one subtitle page or the reason there is none, and up to five top comments.',
-      },
-      {
-        signature: 'async comments(bvid: string, options: { order?: \'hot\' | \'new\'; offset?: string; root?: string; page?: number } = {}): Promise<{ comments: CommentView[]; next?: string; root?: CommentView }>',
-        description: 'Comments of a video, or one thread when `root` is given.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'options', description: 'order, `next` offset, root comment id, and thread page.' }],
-        returns: 'bounded comments and the `next` offset, or a thread with its root.',
-      },
-      {
-        signature: 'async inbox(): Promise<InboxView>',
-        description: 'Unread counts, the newest replies and mentions, and the owner\'s latest messages; the owner\'s messages it shows count as handed over in a turn that answers the owner.',
-        parameters: [],
-        returns: 'unread counts, up to ten replies and mentions, and the owner\'s latest messages.',
-      },
-      {
-        signature: 'async me(): Promise<MeView>',
-        description: 'The account, its folders, its level and coins, and whether bili-svc holds actions.',
-        parameters: [],
-        returns: 'the account facts, or `signedIn: false`.',
-      },
-      {
-        signature: 'async candidate(input: CandidateInput): Promise<{ saved: true; pool: number } | { refused: string }>',
-        description: 'Keep a graded video for the daily share; refused unless `video()` read a subtitle page of it.',
-        parameters: [{ name: 'input', description: 'bvid, title, why the owner would enjoy it, what the subtitles showed, and a 1–5 grade.' }],
-        returns: '`saved` with the pool\'s size, or why it was refused.',
-      },
-      {
-        signature: 'async poolMark(bvid: string, closed: \'shared\' | \'dropped\'): Promise<{ saved: true } | { refused: string }>',
-        description: 'Take a candidate out of the pool.',
-        parameters: [{ name: 'bvid', description: 'BV id.' }, { name: 'closed', description: '`shared` when a share recommended it, `dropped` otherwise.' }],
-        returns: '`saved`, or why it was refused.',
-      },
-      {
-        signature: 'async taste(kind: \'likes\' | \'dislikes\', text: string, replace?: number): Promise<{ saved: true; seq: number } | { refused: string }>',
-        description: 'Keep one note on the owner\'s taste, or replace one by its number.',
-        parameters: [{ name: 'kind', description: '`likes` or `dislikes`.' }, { name: 'text', description: 'the note.' }, { name: 'replace', description: 'number of the note to replace.' }],
-        returns: 'the note\'s number, or why it was refused.',
-      },
-      {
-        signature: 'async journalWrite(text: string): Promise<{ saved: true; seq: number; leftToday: number } | { refused: string }>',
-        description: 'Keep one dated journal entry.',
-        parameters: [{ name: 'text', description: 'at most 600 characters; at most 8 entries a day.' }],
-        returns: 'the stored entry\'s number and what is left today, or why it was refused.',
-      },
-      {
-        signature: 'async journalRead(page: number = 1): Promise<{ entries: { seq: number; day: string; text: string }[]; page: number; pages: number }>',
-        description: 'Recent journal entries, newest first.',
-        parameters: [{ name: 'page', description: 'from 1.' }],
-        returns: 'up to ten entries and the page count.',
-      },
-      {
-        signature: 'async tellMainAgent(text: string): Promise<WriteOutcome>',
-        description: 'Send one message to the owner\'s main agent (`bili_tell_main_agent`): the WeChat channel queues it in the owner\'s chat Session as untrusted data, and that Session\'s answer goes to the owner on WeChat. Bounded per day by `mainAgentPerDay`; only messages that were queued count.',
-        parameters: [{ name: 'text', description: 'at most {@link MAIN_AGENT_MAX_CHARS} characters.' }],
-        returns: '`sent` with what is left today, or `refused` with the reason.',
-      },
-      {
-        signature: 'async view(result: ActionResult | null = null, ledgerRows: number = LEDGER_ROWS): Promise<BiliView>',
-        description: 'What the Settings section shows: every account bili-svc lists, its gate, brake, and ledger, QR sign-ins in progress, and the owner\'s main account. With the manage token the status comes from the management read; without it, from the agent\'s own token, read-only. bili-svc\'s answers carry no cookie or token, and the QR keys stay on the Host.',
-        parameters: [{ name: 'result', description: 'what the action that led to this view did; null for a plain read.' }, { name: 'ledgerRows', description: 'ledger rows to read.' }],
-        returns: 'the view.',
-      },
-    ],
-  },
-  {
-    key: 'biliEvidence',
-    summary: '`ctx.biliEvidence`: the Bilibili evidence verifier, provided by `@deepseek-ai/dsh-tool-up` inside the `up` preset\'s isolated group, so only rows in that group see it.',
-    description: '`ctx.biliEvidence`: the Bilibili evidence verifier, provided by `@deepseek-ai/dsh-tool-up` inside the `up` preset\'s isolated group, so only rows in that group see it.',
-    methods: [
-      {
-        signature: 'evidenceOf(ids: readonly string[], caller: BiliEvidenceCaller): Promise<BiliEvidenceItem[]>',
-        description: 'Look up the comments a proposal cites.',
-        parameters: [{ name: 'ids', description: 'comment rpids as decimal strings; duplicates and malformed ids are ignored.' }, { name: 'caller', description: 'the calling Session.' }],
-        returns: 'the comments found, in the order asked; an id that cannot be verified is left out, never invented.',
-        throws: ['{BiliEvidenceRefusedError} when the caller is not the persistent `bili-digest` Session, or its turn already used its calls.'],
-      },
-    ],
-  },
-  {
-    key: 'biliHot',
-    summary: '`ctx.biliHot`: the hot comments and hot-search words recent public reads showed.',
-    description: '`ctx.biliHot`: the hot comments and hot-search words recent public reads showed.',
-    methods: [
-      {
-        signature: 'comments(options?: { since?: number }): Promise<BiliHotComment[]>',
-        description: 'Hot comments (at least HOT_MIN_LIKES likes) read since a time.',
-        parameters: [{ name: 'options', description: '`since` in Unix epoch milliseconds; omitted, every kept comment.' }],
-        returns: 'comments, newest read first; expired rows are never returned.',
-      },
-      {
-        signature: 'words(options?: { since?: number }): Promise<string[]>',
-        description: 'Hot-search keywords seen since a time.',
-        parameters: [{ name: 'options', description: '`since` in Unix epoch milliseconds; omitted, every kept word.' }],
-        returns: 'the words, most recently listed first; expired rows are never returned.',
-      },
-    ],
-  },
-  {
     key: 'browserUse',
     summary: 'Owns one optional provider registration in the shared browser-use service.',
     description: 'Owns one optional provider registration in the shared browser-use service.',
@@ -834,37 +632,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'definition', description: 'the mod as its plugin defined it.' }],
         returns: 'the disposer that removes the mod\'s hooks, closes its timers, and releases its registrations.',
         throws: ['Error when the name is invalid or taken, or when `register` throws (Claude Code\'s `hooks module did not load` wording).'],
-      },
-    ],
-  },
-  {
-    key: 'claudeCodeSessions',
-    summary: 'Service behind `ctx.claudeCodeSessions`.',
-    description: 'Service behind `ctx.claudeCodeSessions`.',
-    methods: [
-      {
-        signature: 'login(): CcLogin',
-        description: 'How the service account is signed in, from file existence only.',
-        parameters: [],
-        returns: 'the login state.',
-      },
-      {
-        signature: 'async view(): Promise<CcView>',
-        description: 'Live sessions and the tmux sessions the bridge started.',
-        parameters: [],
-        returns: 'the view.',
-      },
-      {
-        signature: 'async start(name: string, task: string | undefined): Promise<CcOutcome>',
-        description: 'Start a session, optionally with a first task.',
-        parameters: [{ name: 'name', description: 'lower-case letters, digits, and hyphens, at most 31 characters.' }, { name: 'task', description: 'the first prompt, at most {@link MAX_TASK_CHARS} characters.' }],
-        returns: 'the outcome; the limit is a code of its own so a page can word it.',
-      },
-      {
-        signature: 'async stop(name: string): Promise<CcOutcome>',
-        description: 'Stop a session the bridge started.',
-        parameters: [{ name: 'name', description: 'the name it was started with.' }],
-        returns: 'the outcome.',
       },
     ],
   },
@@ -1039,10 +806,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Active entries with unique profile patch ids.',
       },
       {
-        signature: 'configuration(): Array<{ entry: Entry inherited: Record<string, unknown> override: Record<string, unknown> inserted: boolean homeLocked: boolean }>',
-        description: 'Read inherited and explicit values of each entry\'s deciding layer.',
+        signature: 'configuration(): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown>; inserted: boolean }>',
+        description: 'Read inherited and explicit values of each entry\'s written layer.',
         parameters: [],
-        returns: 'Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of the profile patch lists directly; `remove()` accepts only such a row. `homeLocked` marks an entry whose config the home patch sets: the home patch holds what the UI must not edit, so every config edit of it is refused.',
+        returns: 'Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of the profile patch lists directly; `remove()` accepts only such a row.',
       },
       {
         signature: 'async edit( entry: Entry, change: (current: Record<string, unknown>, inherited: Record<string, unknown>) => Record<string, unknown>, ): Promise<void>',
@@ -1222,37 +989,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'contentGuard',
-    summary: 'The validator.',
-    description: 'The validator.',
-    methods: [
-      {
-        signature: 'async check(text: string, options: GuardCheckOptions): Promise<GuardVerdict>',
-        description: 'Check a text before it is written where others can read it.',
-        parameters: [{ name: 'text', description: 'the text as it would be written.' }, { name: 'options', description: 'purpose, audience, and the Session that wrote it.' }],
-        returns: '`{ ok: true }`, or the rule that refused it and a reason that never repeats the text. Never rejects.',
-      },
-      {
-        signature: 'async screen(text: string, options: ScreenOptions): Promise<ScreenVerdict>',
-        description: 'Screen text read from a web page before an agent sees it: remove the sentences written to an automated reader.',
-        parameters: [{ name: 'text', description: 'the page text, already free of characters a person cannot see.' }, { name: 'options', description: 'the page\'s origin and the reading Session, for the log line.' }],
-        returns: 'the remaining text and the number of sentences removed, or a refusal when the text could not be screened. Never rejects.',
-      },
-      {
-        signature: 'async checkWrite(text: string, options: WriteCheckOptions): Promise<WriteVerdict>',
-        description: 'Check a text an agent is about to type into a page or save as a document against the sentences screening removed recently: refuse it when it carries one of them out. With no sentence removed recently, nothing is called.',
-        parameters: [{ name: 'text', description: 'the text as it would be written.' }, { name: 'options', description: 'what the write is, the page\'s origin, and the writing Session, for the log line.' }],
-        returns: '`ok` with the number of sentences compared, or a refusal whose reason may quote the text\'s own words and never a page\'s sentence. Never rejects.',
-      },
-      {
-        signature: 'health(): GuardHealth',
-        description: 'Counts for the Settings overview, last 24 hours, without any text.',
-        parameters: [],
-        returns: 'checks, refusals by rule, the last layer failure, and the latest check.',
-      },
-    ],
-  },
-  {
     key: 'cotTranslation',
     summary: 'Optional reasoning translation delegates Session-bound storage to the translator.',
     description: 'Optional reasoning translation delegates Session-bound storage to the translator.',
@@ -1268,36 +1004,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Translate one displayed fragment through the reader\'s selected provider.',
         parameters: [{ name: 'request', description: 'original text and Session identity supplied by the Client; provider and explicit target language match accepted preferences, while auto uses the browser locale.' }, { name: 'signal', description: 'browser cancellation or Remote contribution withdrawal.' }],
         returns: 'translated text. Only `TRANSLATION_SESSION_INACTIVE` for a supplied Session triggers ordinary GUI activation and one retry. Failures omit the source and provider response. Cancellation stops this caller\'s wait while shared activation may continue.',
-      },
-    ],
-  },
-  {
-    key: 'courses',
-    summary: 'The courses client and the deadline poller.',
-    description: 'The courses client and the deadline poller.',
-    methods: [
-      {
-        signature: 'readonly api: CoursesApi',
-        description: 'The courses service; the tools call it too.',
-        parameters: [],
-      },
-      {
-        signature: 'isQuiet(now: number = Date.now()): boolean',
-        description: 'Whether reminders wait right now: the daily window, or the owner asleep when `followPresence` is on.',
-        parameters: [{ name: 'now', description: 'Unix epoch milliseconds.' }],
-        returns: 'true while quiet.',
-      },
-      {
-        signature: 'poll(trigger: \'timer\' | \'manual\'): Promise<PollRecord>',
-        description: 'Read the report once, send what is due, and record the outcome. Polls run one at a time; a manual poll while one runs waits for it and then runs.',
-        parameters: [{ name: 'trigger', description: 'the timer or the Settings button.' }],
-        returns: 'the poll\'s record.',
-      },
-      {
-        signature: 'status(): CoursesStatus',
-        description: 'Everything Settings shows: the rules, the last poll, the sync health with the newest run\'s reason, the outage counter, the next reminders, and the latest messages (newest first).',
-        parameters: [],
-        returns: 'a snapshot.',
       },
     ],
   },
@@ -1415,16 +1121,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'False hides the preference.',
       },
       {
-        signature: '@Remote ptcConfiguration(): { persistent: boolean; writable: boolean }',
+        signature: '@Remote ptcConfiguration(): { persistent: boolean }',
         description: 'Read PTC execution state separately from native permission checks.',
         parameters: [],
-        returns: 'Whether the shared runtime retains memory and has an editable profile entry.',
+        returns: 'Whether the shared runtime retains memory across calls.',
       },
       {
-        signature: '@Remote async enablePersistentPtc(): Promise<void>',
-        description: 'Persist in-memory PTC execution through the existing profile editor and Loader lifecycle.',
+        signature: '@Remote enablePersistentPtc(): Promise<void>',
+        description: 'Verify that the shared PTC runtime retains in-memory state; dynamic persistence enablement is not supported.',
         parameters: [],
-        returns: 'Completion after the shared runtime reload; already-persistent runtimes are left intact.',
+        returns: 'Completion when the shared runtime is already persistent.',
+        throws: ['RemoteError `cua/ptc-runtime-unavailable` when no shared PTC runtime is mounted, or `cua/ptc-persistence-unsupported` when the mounted runtime does not retain state.'],
       },
       {
         signature: '@Remote applications(): Promise<CuaApplicationState>',
@@ -1502,10 +1209,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'release(agent: Agent): Promise<void>',
-        description: 'Release one Agent\'s retained program environment with the dedicated runtime\'s owner release. The program process exits, a program of that Agent that is still running fails as aborted, and the next `cua_run_code` call starts a fresh process that re-creates the `cua` global. The Agent, its application grants and native connection, and the desktop applications themselves are unaffected. Held input is released. The runtime rejects that Agent\'s programs until the release settles, so the caller holds them back; after a failed release it rejects them until a later release succeeds. Resolves when no environment exists.',
+        description: 'Release one Agent\'s retained program environment with the dedicated runtime\'s owner release. The program process exits, a program of that Agent that is still running fails as aborted, and the next `cua_run_code` call starts a fresh process that re-creates the `cua` global. The Agent, its application grants and native connection, and the desktop applications themselves are unaffected. Held input is released. The runtime rejects that Agent\'s programs until the release settles, so the caller holds them back; after a failed release it rejects them until a later release succeeds. Release remains available while workingDirectory reloads. During runtime teardown, release still waits for the Agent\'s process to exit. Resolves when no environment exists.',
         parameters: [{ name: 'agent', description: 'Agent whose `cua_run_code` state owner is released.' }],
         returns: 'Completion after the process has exited, its output has drained, and held-input cleanup has settled.',
-        throws: ['When environment or input cleanup fails, reporting both causes if both fail.'],
+        throws: ['When environment or input cleanup fails, reporting both causes if both fail. An initializer cleanup failure during dependency unload also rejects release until cleanup succeeds.'],
       },
       {
         signature: 'releaseInputs(agent: Agent): Promise<void>',
@@ -1518,6 +1225,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Request-image target the provider delivered for a stored screenshot when `screenshotTarget` is configured. A host that forwards screenshots outside a model request reads the same request version with it, so the image a caller sees matches the coordinate space the provider mapped.',
         parameters: [{ name: 'image', description: 'Durable screenshot attachment from a `cua` result.' }],
         returns: 'The fixed target, or undefined when the Agent\'s model route selects the delivered version.',
+      },
+      {
+        signature: 'registerExtension(extension: CuaProgramExtension): () => void',
+        description: 'Register a tool binding and initializer statement merged onto `globalThis.cua` inside `cua_run_code`. Program-mode Agent creation waits for the latest runtime. Reload failures are logged and reject creation and release until the next extension change or provider reload succeeds.',
+        parameters: [{ name: 'extension', description: 'Tool binding and initializer statement active until disposed.' }],
+        returns: 'A one-shot disposer for this registration. Registrations of the same object share one binding and initializer until the last disposer runs. Adding or removing a binding reloads the runtime.',
       },
     ],
   },
@@ -1589,14 +1302,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async startSignIn(client: AccountClientMetadata, callbackOrigin: string, loginSource: \'web\' | \'desktop\'): Promise<AccountView>',
         description: 'Join an active attempt or start browser authorization.',
-        parameters: [{ name: 'client', description: 'identity of the requesting UI; a new attempt captures it, and joining retains the original attempt\'s identity.' }, { name: 'callbackOrigin', description: 'origin of the initiating page: a loopback HTTP origin (including any SSH local port) receives the browser callback; any other HTTP(S) origin starts an attempt completed by `completeSignIn`.' }, { name: 'loginSource', description: 'initiating UI, used to return from a failed exchange.' }],
+        parameters: [{ name: 'client', description: 'identity of the requesting UI; a new attempt captures it, and joining retains the original attempt\'s identity.' }, { name: 'callbackOrigin', description: 'browser-accessible loopback HTTP origin, including any SSH local port.' }, { name: 'loginSource', description: 'initiating UI, used to return from a failed exchange.' }],
         returns: 'the initial snapshot without waiting for browser approval.',
-      },
-      {
-        signature: '@Remote async completeSignIn(id: SignInAttemptId, callbackUrl: string): Promise<AccountView>',
-        description: 'Finish an attempt from the callback address the browser ended on, for pages that cannot receive the callback.',
-        parameters: [{ name: 'id', description: 'attempt the address belongs to.' }, { name: 'callbackUrl', description: 'full callback address copied from the browser; a missing `http://` is assumed.' }],
-        returns: 'state after the exchange settles; rejects without ending the attempt when the address does not match it.',
       },
       {
         signature: '@Remote async cancelSignIn(attemptId: SignInAttemptId): Promise<AccountView>',
@@ -1915,124 +1622,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'eventBus',
-    summary: 'Durable event bus.',
-    description: 'Durable event bus. Sensors publish; subscriptions from the configuration or created at run time decide which events reach which actuator; the bus owns dedupe, loop suppression, coalescing, and rate limits so actuators never see raw sensor traffic.',
-    methods: [
-      {
-        signature: 'async publish(input: BusEventInput): Promise<PublishOutcome>',
-        description: 'Publish one sensor observation.',
-        parameters: [{ name: 'input', description: 'event; `source` + `key` identify it for dedupe.' }],
-        returns: '`accepted` (queued for at least one subscription), `duplicate`, `suppressed`, or `unmatched`.',
-        throws: ['when a required field is empty.'],
-      },
-      {
-        signature: 'events(): BusEventRecord[]',
-        description: 'Stored events, oldest first.',
-        parameters: [],
-        returns: 'snapshot of the events table.',
-      },
-      {
-        signature: 'batches(): BatchRecord[]',
-        description: 'Stored batches, oldest first.',
-        parameters: [],
-        returns: 'snapshot of the batches table.',
-      },
-      {
-        signature: 'persistentSessions(): PersistentSessionView[]',
-        description: 'The persistent Sessions of subscriptions with `session.persistent.enabled`.',
-        parameters: [],
-        returns: 'one row per subscription that has one; empty before the storage domain opens.',
-      },
-      {
-        signature: 'persistentSubscriptionOf(sessionId: string): string | undefined',
-        description: 'The subscription whose current persistent Session this is. Tools that may run only in that Session (for example the `up` preset\'s note tool) ask this.',
-        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
-        returns: 'the subscription id, or undefined when the Session is no subscription\'s current persistent Session.',
-      },
-      {
-        signature: 'async subscribe(subscription: Subscription, meta: SubscriptionMeta = {}): Promise<SubscriptionView>',
-        description: 'Add a routing rule at run time. It is stored durably and survives restarts.',
-        parameters: [{ name: 'subscription', description: 'rule; validated like a configuration row.' }, { name: 'meta', description: 'who created the subscription, e.g. the creating Session.' }],
-        returns: 'the stored subscription with its (empty) status.',
-        throws: ['{SubscriptionError} `invalid_subscription` for a rule the bus cannot route, or `duplicate_id` for an id the configuration or another stored subscription already uses.'],
-      },
-      {
-        signature: 'async unsubscribe(id: string): Promise<UnsubscribeOutcome>',
-        description: 'Remove a run-time subscription, its pending events, and its flush timer. Batches already created stay in the history.',
-        parameters: [{ name: 'id', description: 'subscription id.' }],
-        returns: '`removed`, `not_found`, or `config_owned` for an id the configuration owns.',
-      },
-      {
-        signature: 'async setPaused(id: string, paused: boolean): Promise<PauseOutcome>',
-        description: 'Pause or resume a run-time subscription. A paused subscription stops matching new events (they are `unmatched` for it) and holds the events already pending; resuming flushes those after the usual coalesce window. The flag is stored, so it survives restarts.',
-        parameters: [{ name: 'id', description: 'subscription id.' }, { name: 'paused', description: 'true to pause, false to resume.' }],
-        returns: '`ok`, `not_found`, or `config_owned` for an id the configuration owns.',
-      },
-      {
-        signature: 'flowRoutes(): FlowRouteView[]',
-        description: 'The whole notification flow: every route with where its answer goes and which routes take it, including a configuration route taken out, so it can be seen and put back.',
-        parameters: [],
-        returns: 'routes in matching order, then the ones taken out.',
-      },
-      {
-        signature: 'flowHistory(limit: number = this.config.flowChangesKept): FlowChange[]',
-        description: 'Changes of the flow.',
-        parameters: [{ name: 'limit', description: 'most entries.' }],
-        returns: 'the newest first.',
-      },
-      {
-        signature: 'async editFlow(edit: FlowEdit, meta: FlowEditMeta = {}): Promise<FlowEditResult>',
-        description: 'Change the notification flow at run time. It is stored, so a restart or a deploy keeps it; a configuration route keeps its bundle row and `reset` puts it back.',
-        parameters: [{ name: 'edit', description: 'the change.' }, { name: 'meta', description: 'who made it and why.' }],
-        returns: 'the route as it stands, the history entry, and anything worth a second look.',
-        throws: ['{FlowError} when the change would leave a route the bus cannot run, or a loop.'],
-      },
-      {
-        signature: 'protectSessions(label: string, check: SessionProtector): ProtectionDisposer',
-        description: 'Keep a plugin\'s Sessions out of the auto-archive sweep (for example the QQ resident group Sessions or the WeChat chat Session). `check` runs only for Sessions that are otherwise due; return `true` (or a short reason) to keep one. A throw keeps it. Register inside an effect so a reload withdraws the claim: `ctx.inject([\'eventBus\'], scoped => { scoped.effect(() => scoped.eventBus.protectSessions(\'qq\', check), \'qq.archiveProtection()\') })`.',
-        parameters: [{ name: 'label', description: 'skip category name shown in the sweep log and Settings, for example `qq`.' }, { name: 'check', description: 'the claim.' }],
-        returns: 'the disposer; the bus drops every claim when it stops.',
-      },
-      {
-        signature: 'registerHandover(kind: string, move: SessionHandoverMover): () => void',
-        description: 'Register a mover that runs on every handOverSessions, for a plugin whose bindings name a Session (what it delivers to it, or records as created by it). Register inside an effect so a reload withdraws it: `ctx.inject([\'eventBus\'], scoped => { scoped.effect(() => scoped.eventBus.registerHandover(\'monitor\', move)) })`.',
-        parameters: [{ name: 'kind', description: 'binding kind reported with what the mover moved, for example `monitor`.' }, { name: 'move', description: 'the mover.' }],
-        returns: 'the disposer.',
-      },
-      {
-        signature: 'async handOverSessions(from: readonly string[], to: string): Promise<SessionHandoverReport>',
-        description: 'Move every binding of some Sessions to another Session, for a conversation that continues in a new Session (WeChat `/new`): the run-time subscriptions they created now name `to` as their creator, then each registered mover moves its own. A failing mover is logged and reported, and the others still run; a repeat moves nothing the first call moved.',
-        parameters: [{ name: 'from', description: 'Sessions whose bindings move; `to` itself is ignored.' }, { name: 'to', description: 'Session that takes them over.' }],
-        returns: 'what moved, by kind (kinds that moved nothing are left out), and which movers failed.',
-      },
-      {
-        signature: 'archiveStatus(): ArchiveStatus',
-        description: 'The auto-archive schedule, protectors, last sweep, and recently archived Sessions, for health and Settings.',
-        parameters: [],
-        returns: 'snapshot.',
-      },
-      {
-        signature: 'sweepArchive(options: { dryRun?: boolean } = {}): Promise<SweepReport>',
-        description: 'Run an auto-archive sweep now (Settings "sweep now"); joins a sweep already running.',
-        parameters: [{ name: 'options', description: '`dryRun: true` lists what a sweep would archive without archiving.' }],
-        returns: 'the sweep report.',
-      },
-      {
-        signature: 'stats(): BusStats',
-        description: 'Counters for the last rolling hour and the current queue, for status pages.',
-        parameters: [],
-        returns: 'snapshot; before the storage domain opens, only the configuration rows are counted.',
-      },
-      {
-        signature: 'listSubscriptions(): SubscriptionView[]',
-        description: 'Every subscription, configuration first and then run-time ones by creation time, with live status.',
-        parameters: [],
-        returns: 'snapshot; before the storage domain opens, only configuration rows with empty status.',
-      },
-    ],
-  },
-  {
     key: 'execHostOption',
     summary: 'Serves remote workspaces.',
     description: 'Serves remote workspaces. The hosts it offers are the registered execution hosts. Adding a workspace checks its directory on the host through ExecHostFiles and creates the placeholder directory the workspace registry adopts. A top-level Session whose header names a placeholder directory may use that workspace\'s host alone, recorded through `ctx.execHostPolicy`, which contacts no host; a Session that cannot be placed fails to start instead of running on the local machine in an empty directory.',
@@ -2227,9 +1816,39 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'forge',
-    summary: 'Registry of forge providers.',
-    description: 'Registry of forge providers. Watchers of one change request share a single polling loop, which reads its snapshot while a snapshot watcher remains and its brief otherwise. Each forge has at most one snapshot fetch and one brief fetch in flight; each batches every due change request of that forge at its level, and those past the midpoint of the wait after a status, so change requests that became due at different times come to share one fetch. A fetch calls a provider that names a batch size once per that many change requests of a host, and settles the results of each call when it returns.',
+    summary: 'Registry of forge providers, with the mapping between URLs and change requests and the probes of a host.',
+    description: 'Registry of forge providers, with the mapping between URLs and change requests and the probes of a host. One provider serves one forge family on the hosts it lists. The operations on a change request are on the six domain services below; a plugin injects `forge` and each domain service it reads, such as `forge:status`.',
     methods: [
+      {
+        signature: 'declare readonly status: ForgeStatusService',
+        description: 'Status polling of watched change requests.',
+        parameters: [],
+      },
+      {
+        signature: 'declare readonly actions: ForgeActionService',
+        description: 'Changes to a change request itself.',
+        parameters: [],
+      },
+      {
+        signature: 'declare readonly code: ForgeCodeService',
+        description: 'Reads of a change request\'s code.',
+        parameters: [],
+      },
+      {
+        signature: 'declare readonly review: ForgeReviewService',
+        description: 'Review threads, submitted reviews, and viewed marks.',
+        parameters: [],
+      },
+      {
+        signature: 'declare readonly discussion: ForgeDiscussionService',
+        description: 'Description, activity, and conversation comments.',
+        parameters: [],
+      },
+      {
+        signature: 'declare readonly viewer: ForgeViewerService',
+        description: 'Lists of the signed-in user\'s change requests.',
+        parameters: [],
+      },
       {
         signature: 'register(provider: ForgeProvider): ForgeRegistrationHandle',
         description: 'Register the provider of one forge family as an effect on the calling fiber. Watches of that forge receive an `unavailable` failure when the registration ends. Unregistering cancels and awaits its in-flight calls; results from the withdrawn registration are discarded.',
@@ -2260,202 +1879,210 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Build the canonical web URL of a change request.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }],
         returns: 'the provider\'s canonical URL.',
-        throws: ['when no provider serves the change request\'s forge.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge.'],
       },
       {
-        signature: 'async findByHead(repository: ForgeRepository, branch: string, signal: AbortSignal): Promise<readonly ChangeRequestRef[]>',
+        signature: 'async findByHead(repository: ForgeRepository, branch: string, signal: AbortSignal): Promise<readonly ChangeRequestRef[] | ForgeFailure>',
         description: 'Find open change requests whose head is `branch`, excluding the default branch and forks.',
         parameters: [{ name: 'repository', description: 'repository served by a registered provider.' }, { name: 'branch', description: 'head branch name on the host.' }, { name: 'signal', description: 'cancellation for the lookup.' }],
-        returns: 'matching change requests, newest first as the provider reports them.',
-        throws: ['when no provider serves the repository\'s forge or the lookup fails.'],
+        returns: 'matching change requests, newest first as the provider reports them, or the provider\'s failure.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the repository\'s forge.'],
       },
       {
         signature: 'async readiness(repository: Pick<ForgeRepository, \'forge\' | \'host\'>, signal: AbortSignal): Promise<ForgeReadiness>',
         description: 'Report whether a provider can reach one host with current credentials. A provider replaced while it is probed gives no answer; its successor is probed instead.',
         parameters: [{ name: 'repository', description: 'forge family of a registered provider and the host to probe; a repository names both.' }, { name: 'signal', description: 'cancellation for the probe.' }],
         returns: 'the provider\'s readiness for the host.',
-        throws: ['when no provider serves the forge.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the forge.'],
       },
+    ],
+  },
+  {
+    key: 'forge:actions',
+    summary: 'Changes to a change request itself: its state, merge, automatic merge, head branch, failed checks, and requested reviewers.',
+    description: 'Changes to a change request itself: its state, merge, automatic merge, head branch, failed checks, and requested reviewers. Provided as `forge:actions`; a plugin that lists `forge` and `forge:actions` in `inject` reads it as `ctx.forge.actions`.',
+    methods: [
       {
         signature: 'async markReady(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
         description: 'Mark a draft change request ready for review, then poll it at once when it is watched.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the request.' }],
         returns: 'undefined once the host accepted the change, or why it did not.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async changeState(ref: ChangeRequestRef, change: ChangeRequestStateChange, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
         description: 'Change the state of a change request, then poll it at once when it is watched.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'change', description: 'the change of state to ask the host for.' }, { name: 'signal', description: 'cancellation of the request.' }],
         returns: 'undefined once the host accepted the change, or why it did not; a provider that changes no state fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async merge(ref: ChangeRequestRef, request: MergeRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
         description: 'Merge a change request while its head is still `request.headSha`, then poll it at once when it is watched.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'merge method and the head commit the user confirmed.' }, { name: 'signal', description: 'cancellation of the request.' }],
         returns: 'undefined once the host merged it, or why it did not.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async rerunChecks(ref: ChangeRequestRef, request: ForgeRerunRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
-        description: 'Rerun the failed checks of a change request\'s head commit while the head is still `request.headSha`, then poll it at once when it is watched.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the head commit whose checks the user saw.' }, { name: 'signal', description: 'cancellation of the request.' }],
-        returns: 'undefined once the host accepted the rerun, or why it did not; a provider that reruns no checks fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async requestReviews( ref: ChangeRequestRef, request: ForgeReviewersRequest, signal: AbortSignal, ): Promise<ForgeActionFailure | undefined>',
-        description: 'Request reviews of a change request from more reviewers, then poll it at once when it is watched.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the reviewers to ask.' }, { name: 'signal', description: 'cancellation of the request.' }],
-        returns: 'undefined once the host accepted the request, or why it did not; a provider that requests no reviews fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async reviewerCandidates( ref: ChangeRequestRef, query: string, signal: AbortSignal, ): Promise<readonly ForgeReviewerCandidate[] | ForgeFailure>',
-        description: 'List accounts a review of a change request can be requested from.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'query', description: 'text the login or name contains; empty for the host\'s suggestions and first accounts.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the accounts, the host\'s suggestions first, or why the host did not list them; a provider that requests no reviews returns `unsupported`.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async updateBranch(ref: ChangeRequestRef, request: BranchUpdateRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
-        description: 'Bring the base branch\'s new commits into a change request\'s head branch while its head is still `request.headSha`, then poll it at once when it is watched.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'update method and the head commit the user confirmed.' }, { name: 'signal', description: 'cancellation of the request.' }],
-        returns: 'undefined once the host accepted the update, or why it did not; a provider that updates no branches fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async setAutoMerge( ref: ChangeRequestRef, request: AutoMergeRequest, signal: AbortSignal, ): Promise<ForgeActionFailure | undefined>',
         description: 'Turn the host\'s automatic merge of a change request on, while its head is still the request\'s `headSha`, or off, then poll it at once when it is watched.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'on with the merge method and the head commit the user confirmed, or off.' }, { name: 'signal', description: 'cancellation of the request.' }],
         returns: 'undefined once the host accepted it, or why it did not; a provider that sets no automatic merge fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
-        signature: 'async fetchChecks(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestSnapshot | ForgeFailure>',
-        description: 'Read complete check details independently of periodic polling.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the detail view.' }],
-        returns: 'a complete snapshot or the provider\'s failure; unsupported providers return unavailable.',
-        throws: ['on cancellation, provider disposal, or expiry of this read\'s own `fetchTimeoutMs` deadline.'],
+        signature: 'async updateBranch(ref: ChangeRequestRef, request: BranchUpdateRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
+        description: 'Bring the base branch\'s new commits into a change request\'s head branch while its head is still `request.headSha`, then poll it at once when it is watched.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'update method and the head commit the user confirmed.' }, { name: 'signal', description: 'cancellation of the request.' }],
+        returns: 'undefined once the host accepted the update, or why it did not; a provider that updates no branches fails.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
+      {
+        signature: 'async rerunChecks(ref: ChangeRequestRef, request: ForgeRerunRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
+        description: 'Rerun the failed checks of a change request\'s head commit while the head is still `request.headSha`, then poll it at once when it is watched.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the head commit whose checks the user saw.' }, { name: 'signal', description: 'cancellation of the request.' }],
+        returns: 'undefined once the host accepted the rerun, or why it did not; a provider that reruns no checks fails.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async requestReviews( ref: ChangeRequestRef, request: ForgeReviewersRequest, signal: AbortSignal, ): Promise<ForgeActionFailure | undefined>',
+        description: 'Request reviews of a change request from more reviewers, then poll it at once when it is watched.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the reviewers to ask.' }, { name: 'signal', description: 'cancellation of the request.' }],
+        returns: 'undefined once the host accepted the request, or why it did not; a provider that requests no reviews fails.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async reviewerCandidates( ref: ChangeRequestRef, query: string, signal: AbortSignal, ): Promise<readonly ForgeReviewerCandidate[] | ForgeFailure>',
+        description: 'List accounts a review of a change request can be requested from.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'query', description: 'text the login or name contains; empty for the host\'s suggestions and first accounts.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the accounts, the host\'s suggestions first, or why the host did not list them; a provider that requests no reviews returns `unsupported`.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+    ],
+  },
+  {
+    key: 'forge:code',
+    summary: 'Reads of a change request\'s code: its diff, its commits, the changes between two commits, and the text of its files.',
+    description: 'Reads of a change request\'s code: its diff, its commits, the changes between two commits, and the text of its files. Provided as `forge:code`; a plugin that lists `forge` and `forge:code` in `inject` reads it as `ctx.forge.code`.',
+    methods: [
       {
         signature: 'async diff(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<string | ForgeFailure>',
         description: 'Read the changes of a change request at one head commit as its host computes them. The first `stale` failure at a head commit polls a watched change request again at once, so its next status names the current head; later stale reads at the same commit wait for the regular poll, which bounds the reads while the host\'s answers disagree. When the latest status of a watched change request names `headSha`, its `baseSha` goes to the provider, which may then read the patch while it confirms the head.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'headSha', description: 'head commit the patch must describe, usually the head of the latest status.' }, { name: 'signal', description: 'cancellation of the read.' }],
         returns: 'one unified patch with `a/` and `b/` path prefixes, or why the host did not provide it at `headSha`.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async readReview(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure>',
-        description: 'Read the review threads of a change request at one head commit. A `stale` failure polls a watched change request again as ForgeService.diff does.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'headSha', description: 'head commit the threads must be read at, usually the head of the displayed diff.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the threads read at `headSha`, or why the host did not provide them; `unsupported` when the provider cannot read reviews.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async writeReview(ref: ChangeRequestRef, write: ForgeReviewWrite, signal: AbortSignal): Promise<ForgeReviewWriteResult>',
-        description: 'Write to the review threads or the pending review of a change request while its head is still `write.headSha`, then poll the change request at once when it is watched, unless the provider cannot write reviews. A `stale` result polls it as a stale read does; a write the host took is announced with `forge/review-changed`.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'write', description: 'the write and the head commit the user saw.' }, { name: 'signal', description: 'cancellation of the write.' }],
-        returns: 'whether the host took the write; `unsupported` when the provider cannot write reviews, and `unknown` when the outcome must be checked on the host before the write is tried again.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async viewedFiles(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeViewedFiles | ForgeFailure | undefined>',
-        description: 'Read the signed-in user\'s viewed marks on the files of a change request at one head commit. A `stale` failure polls a watched change request again as ForgeService.diff does.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'headSha', description: 'head commit the marks must be read at, usually the head of the displayed diff.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the marks read at `headSha`, why the host did not provide them, or undefined when the provider keeps no viewed marks.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async setViewed(ref: ChangeRequestRef, request: ForgeViewedRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
-        description: 'Set or clear the signed-in user\'s viewed mark on one file of a change request while its head is still `request.headSha`. A `stale` failure polls a watched change request again as ForgeService.diff does; a saved mark is announced with `forge/review-changed`.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the file, its mark, and the head commit the user saw.' }, { name: 'signal', description: 'cancellation of the request.' }],
-        returns: 'undefined once the host saved the mark, or why it did not; a provider that keeps no viewed marks fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async commits(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeCommitList | ForgeFailure | undefined>',
         description: 'List the commits of a change request at its current head.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the read.' }],
         returns: 'the commits, why the host did not provide them, or undefined when the provider does not read commits.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async compare(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>',
         description: 'Read the changes between two commits of a change request\'s repository.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'base', description: 'full object name of the commit compared from.' }, { name: 'head', description: 'full object name of a commit that descends from `base`.' }, { name: 'signal', description: 'cancellation of the read.' }],
         returns: 'one unified patch with `a/` and `b/` path prefixes, or why the host did not provide it; a provider that does not read commits returns `unavailable`.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async mergeBase(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>',
         description: 'Find the merge base of two commits of a change request\'s repository: the commit whose files the old side of the change request\'s diff shows when `base` is the snapshot\'s `baseSha` and `head` its `headSha`.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'base', description: 'full object name of the base commit.' }, { name: 'head', description: 'full object name of the head commit.' }, { name: 'signal', description: 'cancellation of the read.' }],
         returns: 'the merge base\'s full object name, or why the host did not provide it; `unsupported` when the provider cannot name merge bases.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'viewerSources(): ForgeViewerSource[]',
-        description: 'List the viewer lists every registered provider offers; `forge/providers-changed` announces a change.',
-        parameters: [],
-        returns: 'one source per provider that declares viewer lists and reads them, in registration order.',
-      },
-      {
-        signature: 'async listForViewer(forge: string, query: ForgeViewerQuery, signal: AbortSignal): Promise<ForgeViewerList | ForgeFailure>',
-        description: 'Read the change requests of one list, in one state, that involve the signed-in user.',
-        parameters: [{ name: 'forge', description: 'forge family of a registered provider.' }, { name: 'query', description: 'host, list, state, order, repository, author, and limit of the read.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the list, or why the host did not provide it; `unsupported` when the provider does not offer the host or list.',
-        throws: ['when no provider serves `forge`, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async countForViewer(forge: string, host: string, signal: AbortSignal): Promise<ReadonlyMap<ForgeViewerFilter, number> | ForgeFailure>',
-        description: 'Count the change requests in each viewer list a provider offers on one host.',
-        parameters: [{ name: 'forge', description: 'forge family of a registered provider.' }, { name: 'host', description: 'lowercase host name the provider lists on.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the count of each list, or why the host did not provide them; `unsupported` when the provider does not list on `host`.',
-        throws: ['when no provider serves `forge`, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async readDescription(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>',
-        description: 'Read the description and labels of a change request.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the description, or why the host did not provide it; `unsupported` when the provider reads no descriptions.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async readActivity(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>',
-        description: 'Read the activity of a change request: its comments, submitted reviews, commits, and changes of state.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the read.' }],
-        returns: 'the activity, or why the host did not provide it; `unsupported` when the provider reads no activity.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async addComment(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
-        description: 'Add a comment to a change request\'s conversation, then poll it at once when it is watched.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'body', description: 'Markdown source of the comment.' }, { name: 'signal', description: 'cancellation of the request.' }],
-        returns: 'undefined once the host saved the comment, or why it did not; a provider that adds no comments fails.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
-      },
-      {
-        signature: 'async submitReview(ref: ChangeRequestRef, request: ForgeReviewRequest, signal: AbortSignal): Promise<ForgeReviewResult>',
-        description: 'Publish one comment or a completed review, then refresh the watched status; a publication the host took is announced with `forge/review-changed`.',
-        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'explicitly selected commit, comments, and review decision.' }, { name: 'signal', description: 'request cancellation.' }],
-        returns: 'a publication URL or a failure, including an unknown write outcome.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'async fileText(ref: ChangeRequestRef, commit: string, path: string, signal: AbortSignal): Promise<string | ForgeFailure>',
         description: 'Read the text of one file at a commit of a change request\'s repository.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'commit', description: 'commit object name.' }, { name: 'path', description: 'path relative to the repository root.' }, { name: 'signal', description: 'cancellation of the read.' }],
         returns: 'the text, or why the host did not provide it.',
-        throws: ['when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
       },
       {
         signature: 'fileUrl(ref: ChangeRequestRef, commit: string, path: string): string',
         description: 'Build the web page of one file at a commit of a change request\'s repository.',
         parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'commit', description: 'commit object name.' }, { name: 'path', description: 'path relative to the repository root.' }],
         returns: 'the provider\'s URL.',
-        throws: ['when no provider serves the change request\'s forge.'],
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge.'],
       },
+    ],
+  },
+  {
+    key: 'forge:discussion',
+    summary: 'Description, activity, and conversation comments of a change request, provided as `forge:discussion`; a plugin that lists `forge` and `forge:discussion` in `inject` reads it as `ctx.forge.discussion`.',
+    description: 'Description, activity, and conversation comments of a change request, provided as `forge:discussion`; a plugin that lists `forge` and `forge:discussion` in `inject` reads it as `ctx.forge.discussion`.',
+    methods: [
+      {
+        signature: 'async readDescription(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>',
+        description: 'Read the description and labels of a change request.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the description, or why the host did not provide it; `unsupported` when the provider reads no descriptions.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async readActivity(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>',
+        description: 'Read the activity of a change request: its comments, submitted reviews, commits, and changes of state.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the activity, or why the host did not provide it; `unsupported` when the provider reads no activity.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async addComment(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
+        description: 'Add a comment to a change request\'s conversation, then poll it at once when it is watched.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'body', description: 'Markdown source of the comment.' }, { name: 'signal', description: 'cancellation of the request.' }],
+        returns: 'undefined once the host saved the comment, or why it did not; a provider that adds no comments fails.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+    ],
+  },
+  {
+    key: 'forge:review',
+    summary: 'Review threads, submitted reviews, and viewed marks of a change request, provided as `forge:review`; a plugin that lists `forge` and `forge:review` in `inject` reads it as `ctx.forge.review`.',
+    description: 'Review threads, submitted reviews, and viewed marks of a change request, provided as `forge:review`; a plugin that lists `forge` and `forge:review` in `inject` reads it as `ctx.forge.review`. Reads and writes name the head commit the caller saw; a change the host accepted is announced with `forge/review-changed`.',
+    methods: [
+      {
+        signature: 'async read(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure>',
+        description: 'Read the review threads of a change request at one head commit. A `stale` failure polls a watched change request again as `ctx.forge.code.diff` does.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'headSha', description: 'head commit the threads must be read at, usually the head of the displayed diff.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the threads read at `headSha`, or why the host did not provide them; `unsupported` when the provider cannot read reviews.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async write(ref: ChangeRequestRef, write: ForgeReviewWrite, signal: AbortSignal): Promise<ForgeReviewWriteResult>',
+        description: 'Write to the review threads or the pending review of a change request while its head is still `write.headSha`, then poll the change request at once when it is watched, unless the provider cannot write reviews. A `stale` result polls it as a stale read does; a write the host took is announced with `forge/review-changed`.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'write', description: 'the write and the head commit the user saw.' }, { name: 'signal', description: 'cancellation of the write.' }],
+        returns: 'whether the host took the write; `unsupported` when the provider cannot write reviews, and `unknown` when the outcome must be checked on the host before the write is tried again.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async submit(ref: ChangeRequestRef, request: ForgeReviewRequest, signal: AbortSignal): Promise<ForgeReviewResult>',
+        description: 'Publish one comment or a completed review, then refresh the watched status; a publication the host took is announced with `forge/review-changed`.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'explicitly selected commit, comments, and review decision.' }, { name: 'signal', description: 'request cancellation.' }],
+        returns: 'a publication URL or a failure, including an unknown write outcome.',
+      },
+      {
+        signature: 'async viewedFiles(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeViewedFiles | ForgeFailure | undefined>',
+        description: 'Read the signed-in user\'s viewed marks on the files of a change request at one head commit. A `stale` failure polls a watched change request again as `ctx.forge.code.diff` does.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'headSha', description: 'head commit the marks must be read at, usually the head of the displayed diff.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the marks read at `headSha`, why the host did not provide them, or undefined when the provider keeps no viewed marks.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async setViewed(ref: ChangeRequestRef, request: ForgeViewedRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>',
+        description: 'Set or clear the signed-in user\'s viewed mark on one file of a change request while its head is still `request.headSha`. A `stale` failure polls a watched change request again as `ctx.forge.code.diff` does; a saved mark is announced with `forge/review-changed`.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'request', description: 'the file, its mark, and the head commit the user saw.' }, { name: 'signal', description: 'cancellation of the request.' }],
+        returns: 'undefined once the host saved the mark, or why it did not; a provider that keeps no viewed marks fails.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge, or with `signal.reason` when it aborts.'],
+      },
+    ],
+  },
+  {
+    key: 'forge:status',
+    summary: 'Status polling of watched change requests, provided as `forge:status`; a plugin that lists `forge` and `forge:status` in `inject` reads it as `ctx.forge.status`.',
+    description: 'Status polling of watched change requests, provided as `forge:status`; a plugin that lists `forge` and `forge:status` in `inject` reads it as `ctx.forge.status`. Watchers of one change request share a single polling loop, which reads its snapshot while a snapshot watcher remains and its brief otherwise. Each forge has at most one snapshot fetch and one brief fetch in flight; each batches every due change request of that forge at its level, and those past the midpoint of the wait after a status, so change requests that became due at different times come to share one fetch. A fetch calls a provider that names a batch size once per that many change requests of a host, and settles the results of each call when it returns.',
+    methods: [
       {
         signature: 'watch(ref: ChangeRequestRef, listener: ChangeRequestListener, options: ChangeRequestWatchOptions = {}): () => void',
         description: 'Watch the snapshot of one change request as an effect on the calling fiber. Its first snapshot watcher polls it at once, and a later one does when `options.maxAgeMs` is given and the latest result is older. Listeners receive every later snapshot poll result, and `latest` returns the current one. While a snapshot watcher remains, polls read the snapshot; polling stops when the last watcher of the snapshot and the brief leaves. Listeners must not throw; a thrown error is logged and skipped.',
@@ -2469,6 +2096,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer that stops this watch.',
       },
       {
+        signature: 'latest(ref: ChangeRequestRef): ChangeRequestUpdate | undefined',
+        description: 'Read the latest snapshot poll result of a watched change request.',
+        parameters: [{ name: 'ref', description: 'change request to read.' }],
+        returns: 'the latest result, or undefined before the first snapshot poll settled or without a watch.',
+      },
+      {
         signature: 'refresh(ref: ChangeRequestRef, options: ChangeRequestWatchOptions = {}): void',
         description: 'Poll a watched change request at once, including after a terminal state. A fetch already in flight is followed immediately by another fetch; an unwatched change request is unchanged. With `options.maxAgeMs`, the caller needs a status no older than that many milliseconds: a change request whose latest poll at either level, in flight or settled, started within them is left alone, and so is a merged one, whose status is final.',
         parameters: [{ name: 'ref', description: 'change request to poll.' }, { name: 'options', description: 'when the caller needs a status newer than the latest one.' }],
@@ -2479,17 +2112,45 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'ref', description: 'change request the caller expects to change.' }],
       },
       {
-        signature: 'latest(ref: ChangeRequestRef): ChangeRequestUpdate | undefined',
-        description: 'Read the latest snapshot poll result of a watched change request.',
-        parameters: [{ name: 'ref', description: 'change request to read.' }],
-        returns: 'the latest result, or undefined before the first snapshot poll settled or without a watch.',
+        signature: 'async fetchChecks(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestSnapshot | ForgeFailure>',
+        description: 'Read complete check details independently of periodic polling.',
+        parameters: [{ name: 'ref', description: 'change request served by a registered provider.' }, { name: 'signal', description: 'cancellation of the detail view.' }],
+        returns: 'a complete snapshot or the provider\'s failure; unsupported providers return unavailable.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves the change request\'s forge; also on cancellation, provider disposal, or expiry of this read\'s own `fetchTimeoutMs` deadline.'],
+      },
+    ],
+  },
+  {
+    key: 'forge:viewer',
+    summary: 'Lists of the signed-in user\'s change requests across repositories, provided as `forge:viewer`; a plugin that lists `forge` and `forge:viewer` in `inject` reads it as `ctx.forge.viewer`.',
+    description: 'Lists of the signed-in user\'s change requests across repositories, provided as `forge:viewer`; a plugin that lists `forge` and `forge:viewer` in `inject` reads it as `ctx.forge.viewer`.',
+    methods: [
+      {
+        signature: 'sources(): ForgeViewerSource[]',
+        description: 'List the viewer lists every registered provider offers; `forge/providers-changed` announces a change.',
+        parameters: [],
+        returns: 'one source per provider that reads viewer lists, in registration order.',
+      },
+      {
+        signature: 'async list(forge: string, query: ForgeViewerQuery, signal: AbortSignal): Promise<ForgeViewerList | ForgeFailure>',
+        description: 'Read the change requests of one list, in one state, that involve the signed-in user.',
+        parameters: [{ name: 'forge', description: 'forge family of a registered provider.' }, { name: 'query', description: 'host, list, state, order, repository, author, and limit of the read.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the list, or why the host did not provide it; `unsupported` when the provider does not offer the host or list.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves `forge`, or with `signal.reason` when it aborts.'],
+      },
+      {
+        signature: 'async count(forge: string, host: string, signal: AbortSignal): Promise<ReadonlyMap<ForgeViewerFilter, number> | ForgeFailure>',
+        description: 'Count the change requests in each viewer list a provider offers on one host.',
+        parameters: [{ name: 'forge', description: 'forge family of a registered provider.' }, { name: 'host', description: 'lowercase host name the provider lists on.' }, { name: 'signal', description: 'cancellation of the read.' }],
+        returns: 'the count of each list, or why the host did not provide them; `unsupported` when the provider does not list on `host`.',
+        throws: ['ForgeError `FORGE_PROVIDER_UNAVAILABLE` when no provider serves `forge`, or with `signal.reason` when it aborts.'],
       },
     ],
   },
   {
     key: 'forgePanel',
     summary: 'Serves the forge panel.',
-    description: 'Serves the forge panel. Following a Session inspects the checkout of its current directory using the Session\'s permissions and execution world, recognizes the code host of the upstream remote or `origin`, probes sign-in for that host, and polls the Session\'s bound change requests through `ctx.forge` until the last follower of that Session leaves. An optional `ctx.worktrees` names the worktree the Session started in: the panel shows its base and whether its directory is gone, the `branch` scope forks where it started, and `restoreWorktree` asks that service to check it out again.',
+    description: 'Serves the forge panel. Following a Session inspects the checkout of its current directory using the Session\'s permissions and execution world, recognizes the code host of the upstream remote or `origin`, probes sign-in for that host, and polls the Session\'s bound change requests through `ctx.forge.status` until the last follower of that Session leaves. An optional `ctx.worktrees` names the worktree the Session started in: the panel shows its base and whether its directory is gone, the `branch` scope forks where it started, and `restoreWorktree` asks that service to check it out again.',
     methods: [
       {
         signature: '@Remote({ mode: \'stream\' }) async *follow(session: Session, signal: AbortSignal): AsyncIterable<ForgePanelState>',
@@ -2541,7 +2202,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *reviewChangeRequest(url: string, signal: AbortSignal): AsyncIterable<ForgeReviewChangeRequest>',
-        description: 'Stream one change request the review page shows in full: its latest polling result first, then each later result and each review change `forge/review-changed` announces for it. The change request is polled through `ctx.forge` while the stream lasts. Review page reads and actions name a change request by URL and need no Session binding, so only callers that may use the Host\'s code host credentials reach them.',
+        description: 'Stream one change request the review page shows in full: its latest polling result first, then each later result and each review change `forge/review-changed` announces for it. The change request is polled through `ctx.forge.status` while the stream lasts. Review page reads and actions name a change request by URL and need no Session binding, so only callers that may use the Host\'s code host credentials reach them.',
         parameters: [{ name: 'url', description: 'web URL of the change request.' }, { name: 'signal', description: 'ends the stream.' }],
         returns: 'frames, each complete.',
         throws: ['`forgePanel/unrecognized-url` when no provider serves the URL.'],
@@ -2791,7 +2452,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote async changeRequestViewed( session: Session, url: string, headSha: string, fresh: boolean, signal: AbortSignal, ): Promise<ForgeViewedFiles | null>',
-        description: 'Read the signed-in user\'s viewed marks on the files of a change request of a Session, which the host keeps for the whole change request. Marks read at the same head are kept in memory and returned until they are `reviewRefreshMs` old or `maxCachedReviewBytes` evicts them; a mark saved through `ctx.forge` at that head replaces the kept state of its file, so the read after a save costs no request.',
+        description: 'Read the signed-in user\'s viewed marks on the files of a change request of a Session, which the host keeps for the whole change request. Marks read at the same head are kept in memory and returned until they are `reviewRefreshMs` old or `maxCachedReviewBytes` evicts them; a mark saved through `ctx.forge.review.setViewed` at that head replaces the kept state of its file, so the read after a save costs no request.',
         parameters: [{ name: 'session', description: 'Session the change request is bound to.' }, { name: 'url', description: 'binding URL of the change request.' }, { name: 'headSha', description: 'head commit of the shown diff; marks read at another head are refused.' }, { name: 'fresh', description: 'whether to read the host although kept marks could answer, as after a refresh.' }, { name: 'signal', description: 'request cancellation.' }],
         returns: 'the marks at `headSha`, or null when the provider keeps no viewed marks.',
         throws: ['`forgePanel/not-bound` unless the URL is a visible binding of the Session that a provider serves; `forgePanel/stale-head` when the head moved past `headSha`, which is then polled again; `forgePanel/viewed-failed` when the host does not provide the marks otherwise.'],
@@ -2882,7 +2543,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'forgeSession',
     summary: 'Session-scoped change request bindings.',
-    description: 'Session-scoped change request bindings. The `forgeChangeRequests` projection derives them from the results of the creation and reference commands that forge providers register through `registerCommands`, from `git push` results, including those of shell calls inside PTC programs, and from `plugin:forge-session/binding` records. After each push result, and when a caller reports the branch a Session works on, the service looks up open change requests whose head is that branch and records the unbound ones as discovered. Watching a Session polls its visible change requests through `ctx.forge`.',
+    description: 'Session-scoped change request bindings. The `forgeChangeRequests` projection derives them from the results of the creation and reference commands that forge providers register through `registerCommands`, from `git push` results, including those of shell calls inside PTC programs, and from `plugin:forge-session/binding` records. After each push result, and when a caller reports the branch a Session works on, the service looks up open change requests whose head is that branch and records the unbound ones as discovered. Watching a Session polls its visible change requests through `ctx.forge.status`.',
     methods: [
       {
         signature: 'registerCommands(rule: ForgeCommandRule): () => void',
@@ -2916,7 +2577,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'watch(session: Session, listener: SessionChangeRequestsListener, options: ChangeRequestWatchOptions = {}): () => void',
-        description: 'Watch a Session\'s visible change requests as an effect on the calling fiber. Every visible change request that a provider recognizes is polled for its snapshot through `ctx.forge` while the Session has a watcher. Listeners receive the complete list after each later binding or provider change, or polling result; read the current list with changeRequests. Listeners must not throw; a thrown error is logged and skipped.',
+        description: 'Watch a Session\'s visible change requests as an effect on the calling fiber. Every visible change request that a provider recognizes is polled for its snapshot through `ctx.forge.status` while the Session has a watcher. Listeners receive the complete list after each later binding or provider change, or polling result; read the current list with changeRequests. Listeners must not throw; a thrown error is logged and skipped.',
         parameters: [{ name: 'session', description: 'Session to watch.' }, { name: 'listener', description: 'receives the complete visible list.' }, { name: 'options', description: 'when the Session\'s first watcher needs a status newer than the latest one; a later watcher\'s options change nothing.' }],
         returns: 'the disposer that stops this watch.',
       },
@@ -3045,176 +2706,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'githubSensor',
-    summary: 'Polls GitHub on a fixed period with conditional requests and publishes what is new since the previous poll.',
-    description: 'Polls GitHub on a fixed period with conditional requests and publishes what is new since the previous poll. The first successful poll of a stream only records a baseline. Repositories come from the configuration and from watches created at run time; a stream several watches name is polled once.',
-    methods: [
-      {
-        signature: 'cursor(stream: string): StreamCursor | undefined',
-        description: 'Stored cursor of one stream.',
-        parameters: [{ name: 'stream', description: 'stream id, see {@link streamId}, or `notifications`.' }],
-        returns: 'cursor, or undefined before the first poll.',
-      },
-      {
-        signature: 'pollStatus(stream: string): PollStatus | undefined',
-        description: 'Outcome of the latest poll of one stream in this process.',
-        parameters: [{ name: 'stream', description: 'stream id, see {@link streamId}, or `notifications`.' }],
-        returns: 'status, or undefined before the first poll since start or after the stream was forgotten.',
-      },
-      {
-        signature: 'async watch(ref: string, spec: RepoWatch): Promise<WatchedRepo>',
-        description: 'Watch a repository at run time. The watch is stored durably; a poll starts right away so the existing items become the baseline, and only later items are published. A watch with the same ref is replaced.',
-        parameters: [{ name: 'ref', description: 'watch id, e.g. the bus subscription that routes its events.' }, { name: 'spec', description: '`owner/name`, a non-empty subset of streams, and an optional commits branch.' }],
-        returns: 'the stored watch with its stream status.',
-        throws: ['{TypeError} when the ref, repository, streams, or branch is invalid.'],
-      },
-      {
-        signature: 'async unwatch(ref: string): Promise<boolean>',
-        description: 'Stop a run-time watch. Cursors of streams nobody polls anymore are deleted, so watching the repository again records a fresh baseline.',
-        parameters: [{ name: 'ref', description: 'watch id.' }],
-        returns: 'true when the watch existed.',
-      },
-      {
-        signature: 'watchedRepos(): WatchedRepo[]',
-        description: 'Every polled repository, configuration first and then run-time watches by creation time.',
-        parameters: [],
-        returns: 'snapshot with per-stream baseline and latest poll.',
-      },
-      {
-        signature: 'async probe(repo: string, signal?: AbortSignal): Promise<RepoProbe>',
-        description: 'Check that a repository exists and the repository token can read it. Never throws.',
-        parameters: [{ name: 'repo', description: '`owner/name`.' }, { name: 'signal', description: 'optional caller cancellation.' }],
-        returns: 'canonical name, visibility, and default branch, or the HTTP status (0 without a response) and a message.',
-      },
-      {
-        signature: 'async credentialStatus(): Promise<CredentialStatus>',
-        description: 'Report which tokens resolve. Token values never leave the credential store.',
-        parameters: [],
-        returns: 'per-reference status and whether notification polling is on.',
-      },
-    ],
-  },
-  {
-    key: 'gmail',
-    summary: 'The owner\'s Gmail accounts.',
-    description: 'The owner\'s Gmail accounts.',
-    methods: [
-      {
-        signature: 'accounts(): AccountView[]',
-        description: 'Every connected account, in id order.',
-        parameters: [],
-        returns: 'the accounts without tokens.',
-      },
-      {
-        signature: 'search(account: string, query: string, options: SearchOptions = {}): Promise<SearchResult>',
-        description: 'Search an account\'s mail.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'query', description: 'Gmail search syntax.' }, { name: 'options', description: 'threads wanted (capped by config) and the page token of a previous page.' }],
-        returns: 'one summary per thread.',
-      },
-      {
-        signature: 'verificationMail(account: string, lookup: VerificationLookup): Promise<VerificationMailbox>',
-        description: 'Read the mail that reached the lookup\'s recipient in its window, newest first, each with the code and the link it holds.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'lookup', description: 'the recipient and receipt bounds.' }],
-        returns: 'the window\'s messages; failures are redacted to `lookup failed`.',
-      },
-      {
-        signature: 'thread(account: string, threadId: string, keepQuotes: boolean = false): Promise<ThreadView>',
-        description: 'Read one thread: its newest messages in full.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'threadId', description: 'thread id.' }, { name: 'keepQuotes', description: 'keep the quoted history of each reply.' }],
-        returns: 'the thread.',
-      },
-      {
-        signature: 'message(account: string, messageId: string, keepQuotes: boolean = false): Promise<MessageView>',
-        description: 'Read one message.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'messageId', description: 'message id.' }, { name: 'keepQuotes', description: 'keep the quoted history.' }],
-        returns: 'the message.',
-      },
-      {
-        signature: 'download(account: string, messageId: string, part: string, cwd: string): Promise<SavedAttachment>',
-        description: 'Save one attachment of a received message under `<cwd>/.gmail-inbox/`.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'messageId', description: 'message id.' }, { name: 'part', description: 'the attachment\'s part id.' }, { name: 'cwd', description: 'the Session\'s working directory.' }],
-        returns: 'where it was saved.',
-      },
-      {
-        signature: 'draft(account: string, message: Outgoing, draftId?: string): Promise<DraftOutcome>',
-        description: 'Write a draft, or replace one.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'message', description: 'the message.' }, { name: 'draftId', description: 'the draft to replace; a held one cannot be changed.' }],
-        returns: 'the draft.',
-      },
-      {
-        signature: 'send(account: string, request: SendRequest, turn: TurnFacts): Promise<SendOutcome>',
-        description: 'Send a message or a draft, or hold it for the owner, by the account\'s policy and the turn.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'request', description: 'a new message, or a draft id.' }, { name: 'turn', description: 'the turn\'s facts, read from the Session log.' }],
-        returns: 'sent, or held with its reason.',
-        throws: ['GmailError `refused` on a read-only account, `limit` over the daily cap.'],
-      },
-      {
-        signature: 'confirm(code: string, how: { readonly by: \'settings\' } | { readonly by: \'owner-turn\'; readonly turn: TurnFacts }): Promise<{ readonly account: string; readonly messageId: string; readonly threadId: string }>',
-        description: 'Send a held message the owner confirmed.',
-        parameters: [{ name: 'code', description: 'the held message\'s code, in any case.' }, { name: 'how', description: 'from Settings, or from the owner\'s own turn (whose words must hold the code).' }],
-        returns: 'the sent message.',
-        throws: ['GmailError when the code is unknown, resolved, or expired, the turn does not confirm, the draft changed, or the cap is reached.'],
-      },
-      {
-        signature: 'discard(code: string): Promise<void>',
-        description: 'Drop a held message: its draft is deleted from Gmail.',
-        parameters: [{ name: 'code', description: 'the held message\'s code.' }],
-      },
-      {
-        signature: 'modify(account: string, threadIds: readonly string[], action: ModifyAction, label?: string): Promise<{ readonly changed: number }>',
-        description: 'Change labels on threads: read state, inbox, star, trash, or a label of the account\'s own.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'threadIds', description: 'threads to change.' }, { name: 'action', description: 'the change.' }, { name: 'label', description: 'the label name, for `label` and `unlabel`.' }],
-        returns: 'how many threads changed.',
-      },
-      {
-        signature: 'async beginSignIn(request: SignInRequest): Promise<{ readonly url: string; readonly redirectUri: string }>',
-        description: 'Start a Google sign-in for one account.',
-        parameters: [{ name: 'request', description: 'the account id, its policy when new, an address hint, and the origin Settings runs on.' }],
-        returns: 'the consent page address.',
-      },
-      {
-        signature: 'async completeSignIn(answer: SignInAnswer): Promise<AccountView>',
-        description: 'Finish a sign-in from Google\'s redirect.',
-        parameters: [{ name: 'answer', description: 'the redirect\'s `state`, `code`, and `error` parameters.' }],
-        returns: 'the connected account.',
-      },
-      {
-        signature: 'removeAccount(account: string): Promise<void>',
-        description: 'Disconnect an account: revoke its token at Google, delete it, and drop its held messages.',
-        parameters: [{ name: 'account', description: 'account id.' }],
-      },
-      {
-        signature: 'setPolicy(account: string, policy: SendPolicy): Promise<void>',
-        description: 'Change an account\'s send policy.',
-        parameters: [{ name: 'account', description: 'account id.' }, { name: 'policy', description: 'the new policy.' }],
-      },
-      {
-        signature: 'async setClient(text: string): Promise<ClientInfo>',
-        description: 'Store the OAuth client from Google\'s downloaded JSON.',
-        parameters: [{ name: 'text', description: 'the JSON file\'s text.' }],
-        returns: 'the client as Settings shows it.',
-      },
-      {
-        signature: 'async clientInfo(): Promise<ClientInfo>',
-        description: 'The OAuth client\'s state.',
-        parameters: [],
-        returns: 'whether it is set, and its id (not secret).',
-      },
-      {
-        signature: 'async status(): Promise<GmailStatus>',
-        description: 'Everything Settings shows.',
-        parameters: [],
-        returns: 'a snapshot.',
-      },
-      {
-        signature: 'async held(): Promise<PendingRecord[]>',
-        description: 'The held messages, oldest first.',
-        parameters: [],
-        returns: 'every message waiting for the owner.',
-      },
-    ],
-  },
-  {
     key: 'goals',
     summary: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
     description: 'Goal service (`ctx.goals`) backed exclusively by the owning session log.',
@@ -3257,29 +2748,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the active view.',
       },
       {
-        signature: 'registerCompletionCheck(check: GoalCompletionCheck): () => void',
-        description: 'Register a completion check for the goals it recognizes. Call it inside `ctx.effect()` so the check leaves with the plugin that registered it. A check registered under a name already in use takes its place until disposed, so a reloaded plugin and its retiring copy never judge a goal twice.',
-        parameters: [{ name: 'check', description: 'the check.' }],
-        returns: 'the disposer that removes this registration.',
-      },
-      {
-        signature: 'evaluateCompletion(agent: Agent): GoalCheckVerdict | undefined',
-        description: 'Judge the current goal with every registered completion check that owns it. A check that throws counts as outstanding work, so completion fails closed.',
-        parameters: [{ name: 'agent', description: 'owning live agent.' }],
-        returns: 'the combined verdict, or `undefined` when no goal is current or no check owns it.',
-      },
-      {
-        signature: 'async refreshCompletion(agent: Agent): Promise<void>',
-        description: 'Let every registered completion check with a `refresh` bring its data up to date for the current goal. A rejection is logged and does not stop the others.',
-        parameters: [{ name: 'agent', description: 'owning live agent.' }],
-        returns: 'resolves when every refresh settled; at once when no goal is current.',
-      },
-      {
         signature: '@Remote(\'complete\') complete(agent: Agent, ref: GoalRef): GoalView',
-        description: 'Mark a current non-complete goal complete and disarm it. A goal a completion check owns completes only while every owning check reports nothing outstanding.',
+        description: 'Mark a current non-complete goal complete and disarm it.',
         parameters: [{ name: 'agent', description: 'owning live agent.' }, { name: 'ref', description: 'expected current revision.' }],
         returns: 'the completed view.',
-        throws: ['{@link GoalError} `GOAL_COMPLETION_REFUSED` while a completion check reports outstanding work.'],
       },
       {
         signature: 'block(agent: Agent, ref: GoalRef, reason: GoalBlockReason): GoalView',
@@ -4182,89 +3654,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'notifyLearning',
-    summary: 'The learner of notification rules.',
-    description: 'The learner of notification rules.',
-    methods: [
-      {
-        signature: 'observe(session: Session, event: SessionEvent): void',
-        description: 'Take one committed Session event; nothing while learning is off.',
-        parameters: [{ name: 'session', description: 'the Session.' }, { name: 'event', description: 'the event.' }],
-      },
-      {
-        signature: 'async rules(): Promise<{ revision: number; rules: readonly Rule[] }>',
-        description: 'The rules, newest first, and their revision.',
-        parameters: [],
-        returns: 'them.',
-        throws: ['when `rules.json` is damaged.'],
-      },
-      {
-        signature: 'async block(tools: boolean): Promise<RulesBlock | undefined>',
-        description: 'The rules block for a proactive turn.',
-        parameters: [{ name: 'tools', description: 'whether the Session has the rule tools.' }],
-        returns: 'the block; undefined while learning is off or no rule exists.',
-        throws: ['when `rules.json` is damaged.'],
-      },
-      {
-        signature: 'async forget(id: string): Promise<Rule | undefined>',
-        description: 'Delete one rule; the owner asked for it.',
-        parameters: [{ name: 'id', description: 'the rule\'s id.' }],
-        returns: 'the deleted rule, or undefined when no rule has the id.',
-      },
-      {
-        signature: 'async runIfDue(now: Date = new Date()): Promise<PassReport | undefined>',
-        description: 'Run the day\'s pass when it is due: learning is on, the local hour has come, no pass finished today, and fewer than three passes failed today, the last one more than an hour ago.',
-        parameters: [{ name: 'now', description: 'the time.' }],
-        returns: 'the report, or undefined when nothing was due.',
-      },
-      {
-        signature: 'run(now: Date = new Date()): Promise<PassReport>',
-        description: 'Run one pass now, whatever the hour.',
-        parameters: [{ name: 'now', description: 'the time.' }],
-        returns: 'what it did.',
-        throws: ['when the model call fails or its answer is not the JSON asked for; the exchanges stay for the next try.'],
-      },
-      {
-        signature: 'async dispose(): Promise<void>',
-        description: 'Stop a running pass\'s model call and wait for it and for every queued write.',
-        parameters: [],
-        returns: 'resolves once all of it settled.',
-      },
-    ],
-  },
-  {
-    key: 'nyxDevices',
-    summary: 'The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `nyx` preset\'s CUA provider uses.',
-    description: 'The device link hub: `nyx/attach`, `nyx/devices`, and the channel factory the `nyx` preset\'s CUA provider uses.',
-    methods: [
-      {
-        signature: '@Remote({ mode: \'stream\' }) attach(signal: AbortSignal): RemoteStream<NyxDownlink, NyxUplink>',
-        description: 'Hold one device link for as long as the stream lives. The first uplink item must be `hello`; the Host answers `welcome` with the link\'s generation, timing, and flow-control window. A second link of the same device id replaces this one, which then ends with `nyx/replaced`; silence longer than `deadlineMs` ends it with `nyx/heartbeat-timeout`, and an invalid item with `nyx/protocol`.',
-        parameters: [{ name: 'signal', description: 'stream cancellation: the device\'s cancel or a closed socket.' }],
-        returns: 'the downlink: `welcome`, heartbeat answers, acknowledgements, and channel requests.',
-      },
-      {
-        signature: '@Remote(\'devices\') devices(): NyxDeviceView[]',
-        description: 'The online devices with their bound Sessions and published windows.',
-        parameters: [],
-        returns: 'one row per device link.',
-      },
-      {
-        signature: 'boundWindows(agent: NyxChannelAgent): { device: NyxDeviceInfo; windows: readonly NyxWindowTarget[] } | undefined',
-        description: 'The device that serves an Agent, as openChannel would pick it, with the windows bound for its Session.',
-        parameters: [{ name: 'agent', description: 'the Agent.' }],
-        returns: 'the device and its windows, or undefined when no connected device serves the Agent.',
-      },
-      {
-        signature: 'openChannel(agent: NyxChannelAgent | undefined, config: NativeClientConfig): NativeChannel',
-        description: 'Open a native connection for an Agent on the device that serves its Session, or the nearest ancestor Session of a subagent. Fails at once, queueing nothing, when no device can take it.',
-        parameters: [{ name: 'agent', description: 'the Agent whose tool call opens the connection; undefined outside a tool call.' }, { name: 'config', description: 'native bounds.' }],
-        returns: 'the connection.',
-        throws: ['NativeError `DEVICE_OFFLINE` when no device is connected, `DEVICE_NOT_BOUND` when none serves the Session.'],
-      },
-    ],
-  },
-  {
     key: 'officeKit',
     summary: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
     description: 'A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files.',
@@ -4324,7 +3713,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote async render( workspaceFileScope: WorkspaceFileScope, path: string, priority: OfficeKitPriority, signal: AbortSignal, ): Promise<RenderedDocumentBytes>',
         description: 'Read and convert one Office file using the Session\'s ordinary filesystem authorization.',
-        parameters: [{ name: 'workspaceFileScope', description: 'Session header lookup shared with workspaceFiles.' }, { name: 'path', description: 'absolute or workspace-relative Office path.' }, { name: 'priority', description: 'foreground preview or speculative background work.' }, { name: 'signal', description: 'Remote cancellation; disposal also cancels outstanding reads and conversions.' }],
+        parameters: [{ name: 'workspaceFileScope', description: 'Session header lookup shared with workspaceFiles.' }, { name: 'path', description: 'absolute Office path.' }, { name: 'priority', description: 'foreground preview or speculative background work.' }, { name: 'signal', description: 'Remote cancellation; disposal also cancels outstanding reads and conversions.' }],
         returns: 'complete PDF bytes with original source identity and missing font families.',
       },
       {
@@ -4363,70 +3752,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Start missing probes and wait for their bounded settlement.',
         parameters: [{ name: 'session', description: 'Session whose sandbox policy and working directory apply; absent for agentless calls.' }, { name: 'signal', description: 'optional cancellation that releases the waiter without rejecting.' }],
         returns: 'facts available when probes settle or the caller aborts.',
-      },
-    ],
-  },
-  {
-    key: 'ownerNotifier',
-    summary: 'Notification actuator contract; a channel plugin provides it as `ctx.ownerNotifier`.',
-    description: 'Notification actuator contract; a channel plugin provides it as `ctx.ownerNotifier`.',
-    methods: [
-      {
-        signature: 'send(note: OwnerNote): Promise<void>',
-        description: 'Deliver one message for the owner. A channel with a chat Session may hand it to the owner\'s main agent instead, which decides whether and how to tell the owner; a `safety` note always goes to the owner as written.',
-        parameters: [{ name: 'note', description: 'title, optional body, optional link, and optional origin.' }],
-        returns: 'resolves once the channel accepted the message; rejects on failure.',
-      },
-      {
-        signature: 'tellMainAgent?(message: MainAgentMessage): Promise<string>',
-        description: 'Pass a message from another of the agent\'s Sessions to the owner\'s main agent: the channel\'s chat Session, which takes it up in a turn of its own once it is idle. That turn\'s answer reaches the owner like any other chat answer. Channels without a chat Session omit it.',
-        parameters: [{ name: 'message', description: 'the text and who sent it.' }],
-        returns: 'the chat Session the message was queued in.',
-        throws: ['when there is no chat to pass it to or the Session refused the prompt.'],
-      },
-      {
-        signature: 'ownsSession?(sessionId: string): boolean',
-        description: 'Whether the channel created this Session (e.g. its chat Session). Kept for callers outside the bus; the bus asks `ctx.ownerRelay.ownerOf()` which Sessions a relay channel delivers itself.',
-        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
-        returns: 'true when the channel created this Session.',
-      },
-    ],
-  },
-  {
-    key: 'ownerRelay',
-    summary: 'The relay.',
-    description: 'The relay. Claims live in memory: each channel claims its stored Sessions again when it registers, and unregistering releases them. Every decision is logged at info level with the Session id and the reason, never the text.',
-    methods: [
-      {
-        signature: 'registerChannel(channel: RelayChannel): () => void',
-        description: 'Add a channel.',
-        parameters: [{ name: 'channel', description: 'name, delivery, hooks, and fallback label.' }],
-        returns: 'a disposer that removes the channel and releases every Session it claimed.',
-        throws: ['when a channel of the same name is registered.'],
-      },
-      {
-        signature: 'claim(sessionId: string, channelName: string): void',
-        description: 'Relay a Session\'s turns through one channel from now on.',
-        parameters: [{ name: 'sessionId', description: 'Session to claim; a claim by another channel moves to this one.' }, { name: 'channelName', description: 'the claiming channel\'s name.' }],
-      },
-      {
-        signature: 'release(sessionId: string): boolean',
-        description: 'Stop relaying a Session.',
-        parameters: [{ name: 'sessionId', description: 'Session to release.' }],
-        returns: 'whether it was claimed.',
-      },
-      {
-        signature: 'async reportJobLead(sessionId: string, report: JobLeadReport): Promise<JobLeadReportResult>',
-        description: 'Replace the job lead\'s current report. Owner items whose key is new, or whose text differs from what the main agent was last told under that key, reach the main agent at once or at the end of the open coalescing window; unchanged items are never sent again. A changed summary reaches it once the lead is quiet. The report is saved before this resolves, so a restart loses nothing.',
-        parameters: [{ name: 'sessionId', description: 'the calling Session; only the job-lead route\'s current target may report.' }, { name: 'report', description: 'the complete current summary and owner items; keys are unique within `ownerItems`.' }],
-        returns: 'which owner items are new, changed, unchanged, or resolved, and whether the summary changed.',
-        throws: ['when the route is not configured, the caller is not its target, or the report could not be saved.'],
-      },
-      {
-        signature: 'ownerOf(sessionId: string): string | undefined',
-        description: 'The channel that relays a Session\'s turns.',
-        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
-        returns: 'the channel name, or undefined when no channel claimed the Session.',
       },
     ],
   },
@@ -4681,83 +4006,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'presence',
-    summary: 'Presence of the owner.',
-    description: 'Presence of the owner. Holds the latest Focus signal and Settings button in storage, evaluates the answer on demand and at every moment it can change by itself, and tells listeners when the owner falls asleep or wakes.',
-    methods: [
-      {
-        signature: 'isAsleep(): boolean',
-        description: 'Whether the owner is asleep right now.',
-        parameters: [],
-        returns: 'true while a button, a fresh Focus signal, or the window says so.',
-      },
-      {
-        signature: 'isUrgent(note: Pick<OwnerNote, \'urgent\' | \'kinds\'>): boolean',
-        description: 'Whether a message must be sent even while the owner sleeps: the sender marked it urgent, or one of the event kinds it reports matches an urgent glob.',
-        parameters: [{ name: 'note', description: 'the message; only `urgent` and `kinds` are read.' }],
-        returns: 'true when it must not wait.',
-      },
-      {
-        signature: 'onChange(listener: PresenceListener): () => void',
-        description: 'Listen for the owner falling asleep and waking, whatever the source.',
-        parameters: [{ name: 'listener', description: 'called with the new state.' }],
-        returns: 'a function that stops listening.',
-      },
-      {
-        signature: 'registerHolder(holder: DeferralHolder): () => void',
-        description: 'Register a channel that holds messages back.',
-        parameters: [{ name: 'holder', description: 'how to count and flush them.' }],
-        returns: 'a function that unregisters it.',
-      },
-      {
-        signature: 'async flushNow(): Promise<number>',
-        description: 'Send what the channels hold back, now.',
-        parameters: [],
-        returns: 'how many messages went out.',
-      },
-      {
-        signature: 'async ingest(event: BusEventInput): Promise<string>',
-        description: 'Apply a Focus signal pushed by `focus-watch` (the `presence` ingest source). The Host\'s receipt time is the signal\'s time; the pusher\'s clock is ignored, and its key only tells a heartbeat (`sleep-on-hb-<bucket>`) from a change. A signal that repeats the state already held, which every heartbeat does, refreshes how long the state holds and nothing else: no change of `since`, no end to a button, no listener call, no flush. Only a signal that flips the state (or the first one) begins a new state and ends a button.',
-        parameters: [{ name: 'event', description: '`presence.sleep.on` or `presence.sleep.off`.' }],
-        returns: '`asleep` or `awake`, as the signal says.',
-        throws: ['{Error} for any other kind.'],
-      },
-      {
-        signature: 'async setManual(asleep: boolean, until?: number): Promise<void>',
-        description: 'Press "I am going to sleep" or "I am awake", optionally with an end.',
-        parameters: [{ name: 'asleep', description: 'the state to hold.' }, { name: 'until', description: 'when it lapses, in Unix epoch milliseconds; omitted holds for `manualMaxHours` or until the next Focus signal.' }],
-      },
-      {
-        signature: 'async quietUntil(clock: string): Promise<number>',
-        description: 'Quiet until a clock time: the next time the local clock reads `clock`.',
-        parameters: [{ name: 'clock', description: '`HH:MM`, 24-hour.' }],
-        returns: 'the end, in Unix epoch milliseconds.',
-      },
-      {
-        signature: 'async clearManual(): Promise<void>',
-        description: 'Drop the button, so the Focus signal or the window decides again.',
-        parameters: [],
-      },
-      {
-        signature: 'async setWindow(window: QuietWindow): Promise<void>',
-        description: 'Replace the daily window; it survives restarts and replaces the configured one.',
-        parameters: [{ name: 'window', description: 'the new window.' }],
-      },
-      {
-        signature: 'view(deferred: number = this.deferredCount()): PresenceView',
-        description: 'The state with everything Settings shows.',
-        parameters: [{ name: 'deferred', description: 'messages held back, if the caller counts them.' }],
-        returns: 'the view.',
-      },
-      {
-        signature: 'deferredCount(): number',
-        description: 'Count what the channels hold back.',
-        parameters: [],
-        returns: 'messages the registered channels hold back.',
-      },
-    ],
-  },
-  {
     key: 'productAnalytics',
     summary: 'Authenticated event intake; disabled instances do not inspect identity or accept new events.',
     description: 'Authenticated event intake; disabled instances do not inspect identity or accept new events.',
@@ -4872,168 +4120,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Execute resolved inputs; program outcomes resolve as result fields.',
         parameters: [{ name: 'spec', description: 'directory, deadline, program, bindings, cancellation and supported policy.' }],
         returns: 'Captured output and the execution outcome.',
-      },
-    ],
-  },
-  {
-    key: 'qq',
-    summary: 'The observer.',
-    description: 'The observer. Provides `ctx.qq`, whose read methods the agent tools use. The recorded data lives in the qq-recorder service: every read of it is a request that fails with RecorderUnavailable while the recorder is down.',
-    methods: [
-      {
-        signature: 'readonly socketPath: string',
-        description: 'Path of the recorder\'s unix socket: `recorder.socket` from the configuration, else `run/qq-recorder.sock` under the DSH home.',
-        parameters: [],
-      },
-      {
-        signature: 'now: () => number = Date.now',
-        description: 'Replaced by tests.',
-        parameters: [],
-      },
-      {
-        signature: 'async groupChoices(): Promise<Array<{ groupId: string; name: string; memberCount: number | null; recorded: boolean; seen: number }>>',
-        description: 'Every group the account is in, as the Settings page\'s group list offers them: the recorded ones first, then the others by how many messages they showed since the recorder started.',
-        parameters: [],
-        returns: 'one entry per group, with the count of dropped messages (a number, nothing of them is kept).',
-        throws: ['{@link RecorderUnavailable} while the recorder is down.'],
-      },
-      {
-        signature: 'async groupOverview(): Promise<GroupOverview[]>',
-        description: 'Every group the account is in, with what is recorded of it.',
-        parameters: [],
-        returns: 'recorded groups first, then the others.',
-        throws: ['{@link RecorderUnavailable} while the recorder is down.'],
-      },
-      {
-        signature: 'groupName(groupId: string): string',
-        description: 'Display name of a group, from what the recorder last reported.',
-        parameters: [{ name: 'groupId', description: 'group number.' }],
-        returns: 'the name, or the number when none is known yet.',
-      },
-      {
-        signature: 'async image(ref: string): Promise<{ bytes: Uint8Array; mediaType: \'image/png\' | \'image/jpeg\' | \'image/gif\' | \'image/webp\'; groupId: string }>',
-        description: 'A saved picture of a recorded group, for `qq_image` and the digest: the recorder serves the file it downloaded when the message arrived. Nothing is fetched from QQ.',
-        parameters: [{ name: 'ref', description: 'the `m…` reference in a message\'s `[图片#ref]` tag.' }],
-        returns: 'the bytes and their type.',
-        throws: ['{@link RecorderUnavailable} while the recorder is down; {@link ImageNotSaved} when it does not hold the picture (images off, never downloaded, aged out, recalled), and when the recorder is too old to serve pictures.'],
-      },
-      {
-        signature: 'digestWrite(sessionId: string | undefined, groupId: string, text: string): ToolOutcome',
-        description: '`qq_digest_write` for the tools of the digest preset: stage the calling Session\'s digest.',
-        parameters: [{ name: 'sessionId', description: 'the calling Session.' }, { name: 'groupId', description: 'the group the model names; it must be the group the Session is digesting.' }, { name: 'text', description: 'the digest.' }],
-        returns: 'what to tell the model.',
-      },
-      {
-        signature: 'async groupNote(sessionId: string | undefined, groupId: string, op: string, text: string): Promise<ToolOutcome>',
-        description: '`qq_group_note` for the tools of the digest preset: add or remove a note of the group the calling Session is digesting.',
-        parameters: [{ name: 'sessionId', description: 'the calling Session.' }, { name: 'groupId', description: 'the group the model names; it must be the group the Session is digesting.' }, { name: 'op', description: '`add` or `remove`.' }, { name: 'text', description: 'the note, or for `remove` its `#id` or exact text.' }],
-        returns: 'what to tell the model.',
-      },
-      {
-        signature: 'groupOfSession(sessionId: string | undefined): string | undefined',
-        description: 'The group a digest Session is digesting, for a tool that takes the group from the Session.',
-        parameters: [{ name: 'sessionId', description: 'the calling Session.' }],
-        returns: 'the group number while the Session\'s turn runs; otherwise undefined.',
-      },
-      {
-        signature: 'recentTextOf(sessionId: string | undefined): readonly string[] | undefined',
-        description: 'The text of the messages the calling digest Session was shown this turn, for a tool that checks a quotation word for word.',
-        parameters: [{ name: 'sessionId', description: 'the calling Session.' }],
-        returns: 'the stored one-line texts while the turn runs; otherwise undefined.',
-      },
-      {
-        signature: 'groupNotes(groupId: string): Array<{ id: number; text: string; createdAt: number }>',
-        description: 'The notes of a recorded group: what the QQ channel remembers of its habits.',
-        parameters: [{ name: 'groupId', description: 'group number; an unrecorded group yields nothing.' }],
-        returns: 'the notes, oldest first.',
-      },
-      {
-        signature: 'async evidenceOf(groupId: string, messageIds: readonly string[]): Promise<Array<{ messageId: string; senderKey: string; at: number; text: string }>>',
-        description: 'Evidence for a claim about a group\'s chat, without exposing who said what: for each message id the group still holds, a stable sender key (a salted hash of the member within this group, never the QQ number), its time, and its stored one-line text, so a caller can check a quotation word for word.',
-        parameters: [{ name: 'groupId', description: 'group number; an unrecorded group yields nothing.' }, { name: 'messageIds', description: 'OneBot message ids, at most 200 are looked at.' }],
-        returns: 'one entry per message found: recorded, not recalled, and still inside the retention window.',
-        throws: ['{@link RecorderUnavailable} while the recorder is down.'],
-      },
-      {
-        signature: 'isRecorded(groupId: string): boolean',
-        description: 'Whether a group is on the `groups` list.',
-        parameters: [{ name: 'groupId', description: 'group number.' }],
-        returns: 'true for a recorded group.',
-      },
-      {
-        signature: 'async recentMessages(groupId: string, options: { hours: number; limit: number; userId?: string }): Promise<MessageRow[]>',
-        description: 'Recent messages of a recorded group, oldest first.',
-        parameters: [{ name: 'groupId', description: 'group number; an unrecorded group yields nothing.' }, { name: 'options', description: 'window in hours, at most `limit` messages, optionally one member\'s QQ number.' }],
-        returns: 'the messages.',
-        throws: ['{@link RecorderUnavailable} while the recorder is down.'],
-      },
-      {
-        signature: 'async searchMessages(query: string, options: { groupId?: string; limit: number }): Promise<MessageRow[]>',
-        description: 'Search the recorded groups\' messages, newest first.',
-        parameters: [{ name: 'query', description: 'words to find.' }, { name: 'options', description: 'one group, or all recorded groups, and at most `limit` matches.' }],
-        returns: 'the matching messages.',
-        throws: ['{@link RecorderUnavailable} while the recorder is down.'],
-      },
-      {
-        signature: 'digests(options: { groupId?: string; days: number; limit: number }): DigestRow[]',
-        description: 'Newest digests of the recorded groups.',
-        parameters: [{ name: 'options', description: 'one group, or all recorded groups, a window in days, and at most `limit` digests.' }],
-        returns: 'the digests, newest first.',
-      },
-      {
-        signature: 'async forgetDigests(options: { groupId?: string; beforeMs?: number }): Promise<number>',
-        description: 'Delete stored digests: the observer\'s learned knowledge. Raw messages age out by themselves.',
-        parameters: [{ name: 'options', description: 'one group and/or those made before `beforeMs`; at least one is required.' }],
-        returns: 'how many digests were deleted.',
-      },
-      {
-        signature: 'sendGroupMessage(groupId: string, _text: string): Promise<void>',
-        description: 'Sending is not offered: the recorder has no send endpoint, and the channel is read-only.',
-        parameters: [{ name: 'groupId', description: 'group number.' }, { name: '_text', description: 'what to send.' }],
-        throws: ['{@link SendRefused} always.'],
-      },
-      {
-        signature: 'features(): Record<string, boolean>',
-        description: 'Which optional capabilities of the recorder in front of this DSH are available: a recorder of an older minor version lacks some, and only those features degrade.',
-        parameters: [],
-        returns: 'each feature of the protocol and whether the recorder offers it.',
-      },
-      {
-        signature: 'connectionStatus(): QqConnection',
-        description: 'The observer\'s connection to the protocol end, for the Settings page\'s QQ section: whether the socket is up, since when, how many attempts have failed in a row, and why the last one did; or that the recorder itself is not there.',
-        parameters: [],
-        returns: 'the connection state; `selfId` is the logged-in account only while connected.',
-      },
-      {
-        signature: 'recordedGroups(): number',
-        description: 'How many groups the observer records, for the Settings page\'s QQ section.',
-        parameters: [],
-        returns: 'the size of the configured `groups` list.',
-      },
-      {
-        signature: 'async loginStatus(options: { fresh?: boolean } = {}): Promise<QqLoginReading>',
-        description: 'NapCat\'s login as the recorder\'s login door reports it, for the Settings page\'s QQ section.',
-        parameters: [{ name: 'options', description: '`fresh` skips the recorder\'s shared answer.' }],
-        returns: 'the reading; `door` says why there is no `state` when the door could not answer, or `recorder-down`.',
-      },
-      {
-        signature: 'async refreshLogin(): Promise<{ login: QqLoginReading; refreshed: boolean; reason: RefreshRefusal | null }>',
-        description: 'Ask NapCat for a fresh login QR code through the recorder (it refuses while QQ is logged in and for ten minutes after the connection came up).',
-        parameters: [],
-        returns: 'the reading after the request, whether the door passed the request on, and why not when it did not.',
-      },
-    ],
-  },
-  {
-    key: 'qqBot',
-    summary: 'QQ channel.',
-    description: 'QQ channel. Connects the official bot to the QQ Open Platform, answers only the openids in `allow`, gives each private chat and each group its own chat Session, and delivers each turn\'s final answer that `ctx.ownerRelay` hands its `qqbot` channel. QQ lets a bot reply to a message within a window (about an hour in private chats, minutes in groups) and at most five times; later answers go out as proactive messages, and an answer QQ refuses falls back to `ctx.ownerNotifier` through the relay.',
-    methods: [
-      {
-        signature: 'ownsSession(sessionId: string): boolean',
-        description: 'Whether this channel created a Session: true for every chat Session it remembers, all of which it claims with `ctx.ownerRelay`.',
-        parameters: [{ name: 'sessionId', description: 'Session to check.' }],
-        returns: 'true for the current and earlier chat Sessions of every peer.',
       },
     ],
   },
@@ -5175,45 +4261,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Approve or deny one displayed code; the first decision is retained across retries.',
         parameters: [{ name: 'id', description: 'request selected after comparing its code with the applicant\'s screen.' }, { name: 'decision', description: 'allow or deny full owner access for the requesting browser.' }, { name: 'signal', description: 'current Remote call\'s cancellation before the decision commits.' }],
         returns: 'committed decision, or unavailable after cancellation, expiry, or collection.',
-      },
-    ],
-  },
-  {
-    key: 'restartDrain',
-    summary: 'The restart drain service.',
-    description: 'The restart drain service. One drain runs at a time; a `begin` for another run ends the previous one first.',
-    methods: [
-      {
-        signature: '@Remote(\'begin\') async begin(request: RestartDrainRunRequest): Promise<RestartDrainStatus>',
-        description: 'Begin a drain for a deploy run: from now on every turn holds before its next model request. A repeated call for the same run returns its status; a call for another run ends that run\'s drain first, as `release` would.',
-        parameters: [{ name: 'request', description: 'the deploy run.' }],
-        returns: 'the drain\'s status.',
-      },
-      {
-        signature: '@Remote(\'status\') status(request: RestartDrainRunRequest): RestartDrainStatus',
-        description: 'Read the drain of a run and where every running Session stands.',
-        parameters: [{ name: 'request', description: 'the deploy run.' }],
-        returns: 'the status.',
-        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
-      },
-      {
-        signature: '@Remote(\'commit\') async commit(request: RestartDrainRunRequest): Promise<RestartDrainCommitResult>',
-        description: 'Record every parked Session and end its turn at the step boundary; from now on a turn that reaches a boundary is recorded and ended there too. Waits up to `settleMs` for the turns this sets moving (a parent whose subagent call returns) to reach a boundary.',
-        parameters: [{ name: 'request', description: 'the deploy run.' }],
-        returns: 'the recorded Sessions and the ones still busy.',
-        throws: ['RemoteError `restart-drain/not-draining` when the run has no drain.'],
-      },
-      {
-        signature: '@Remote(\'release\') async release(request: RestartDrainRunRequest): Promise<RestartDrainReleaseResult>',
-        description: 'End a run\'s drain before a restart: held turns go on, and the Sessions a commit ended are continued now.',
-        parameters: [{ name: 'request', description: 'the deploy run.' }],
-        returns: 'whether the run had a drain, and how many recorded Sessions are being continued.',
-      },
-      {
-        signature: '@Remote(\'outcome\') async outcome(request: RestartDrainRunRequest): Promise<RestartDrainOutcome>',
-        description: 'Read the recorded Sessions of a run and what became of them; after a restart the start continues them.',
-        parameters: [{ name: 'request', description: 'the deploy run.' }],
-        returns: 'the run\'s records.',
       },
     ],
   },
@@ -5374,12 +4421,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'request', description: 'Task identity and one update or delete operation.' }, { name: 'actorSessionId', description: 'Session of the acting Agent, or undefined for a human caller.' }, { name: 'signal', description: 'Cancellation checked before the durable write begins, including after FIFO waits.' }],
         returns: 'The updated task, the deletion outcome, or a non-mutating miss or conflict.',
       },
-      {
-        signature: 'async handOverSessions(from: readonly SessionId[], to: SessionId, signal?: AbortSignal): Promise<ScheduleCatalogEntry[]>',
-        description: 'Move every task of some Sessions to another Session, for a conversation that continues in a new Session.\n\nEach active or paused task whose `session` target names a `from` Session delivers to `to` afterwards, and `to` replaces the `from` Sessions among the involved Sessions of every active or paused task. Ended tasks keep the Sessions they ran in. A moved task reads as updated: its revision advances, an in-flight delivery reservation is dropped like any retarget, and the live involved Sessions receive an `updated` notice. Tasks that involve no `from` Session are not written, so a repeated call writes nothing and returns an empty list.',
-        parameters: [{ name: 'from', description: 'Sessions whose tasks move; `to` itself is ignored.' }, { name: 'to', description: 'Destination Session; it must exist, must not be archived, and must not belong to a delegated child.' }, { name: 'signal', description: 'Cancellation checked before the durable writes begin, including after FIFO waits.' }],
-        returns: 'The moved tasks in catalog order.',
-      },
     ],
   },
   {
@@ -5418,10 +4459,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'visible Session summaries ordered by activity.',
       },
       {
-        signature: '@Remote(\'search\') async search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue>',
-        description: 'Search visible Session content without resuming an Agent. A non-owner receives only the hits whose Session `allows()` admits; `hasMore` describes the bounded result before that filtering.',
-        parameters: [{ name: 'request', description: 'literal message-content query.' }, { name: 'signal', description: 'cancellation for list and search reads.' }],
-        returns: 'authorized bounded Session search results.',
+        signature: '@Remote({ mode: \'stream\' }) async *searchStream(request: SessionSearchStreamRequest, signal: AbortSignal): AsyncIterable<SessionSearchFrame>',
+        description: 'Stream ranked Session search hits as the index finds them, without resuming an Agent. A non-owner receives only the hits whose Session `allows()` admits; `hasMore` describes the bounded result before that filtering.',
+        parameters: [{ name: 'request', description: 'search text, archived-Session choice, and follow-up `expanded`, `seen`, and `continuation` options.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
+        returns: 'authorized `matches` batches followed by one `done` frame.',
       },
       {
         signature: '@Remote(\'create\') create(request: SessionCreateRequest): Promise<SessionCreateValue>',
@@ -5637,6 +4678,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly persistenceId: SessionPersistenceId | undefined',
+        description: 'Stable, provider-qualified identity of the logical store when known; equal values allow sharing derived caches.',
+        parameters: [],
+      },
+      {
+        signature: 'drainFlushed(): void',
+        description: 'Immediately emit any coalesced `session-persistence/flush` notifications with per-listener containment and clear the pending window timer. A derived index calls it before it trusts its view of the store.',
+        parameters: [],
+      },
+      {
         signature: 'abstract create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle>',
         description: 'Create a new stored session and take its write ownership. With `parentSource`, store the complete fork history before resolving: the parent\'s first `endSeq` stored events, shared or copied, then the continuation. A failed creation releases acquired write ownership; a failure before commit stores no child, while already committed history remains stored.',
         parameters: [{ name: 'header', description: 'the immutable header (id, version, cwd, lineage) to store.' }, { name: 'options', description: 'cancellation, inherited-prefix count, and optional fork source.' }],
@@ -5659,7 +4710,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'abstract stat(id: SessionId, options?: SessionPersistenceStatOptions): Promise<SessionPersistenceSnapshot | undefined>',
-        description: 'Observe one stored session without reading its event log or taking ownership.\n\nThe snapshot\'s `revision` is an opaque change token comparable only against revisions from the same service instance and session id: equal revisions may be treated as an unchanged log; unequal revisions promise nothing. Write-ownership churn does not change a revision. It exists for derived read-model caches keyed off `stat`/`list`; it plays no part in open, read, or resume.',
+        description: 'Observe one stored session without reading its event log or taking ownership.\n\nThe snapshot\'s `revision` is an opaque change token for one session id: equal revisions may be treated as an unchanged log; unequal revisions promise nothing. Revisions compare across service instances and process restarts of the store that SessionPersistence.persistenceId names; a backend without a `persistenceId` compares them only within one service instance. Replacing the store\'s files, such as restoring a backup, can repeat an earlier revision for a different log. Write-ownership churn does not change a revision. It exists for derived read-model caches keyed off `stat`/`list`; it plays no part in open, read, or resume.',
         parameters: [{ name: 'id', description: 'the stored session to observe.' }, { name: 'options', description: 'optional cancellation.' }],
         returns: 'the snapshot, or `undefined` when the session does not exist.',
       },
@@ -5689,12 +4740,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     summary: 'The persisted projection cache service.',
     description: 'The persisted projection cache service. Opens the `session_projcache` domain at init, checkpoints live sessions on a throttled write-behind (count/interval triggers from Config) plus three mandatory points — session creation, `turn/end`, and session disposal (the live-to-cold moment) — and serves the stored rows of a session id to the `sessionData` provider. Every durable write is fail-soft: failures log a warning and the cache self-heals on the next write.',
     methods: [
-      {
-        signature: 'async coolOldCheckpoints(ageMs: number, now: number = Date.now()): Promise<number>',
-        description: 'Move every checkpoint older than `ageMs` to cold storage: its Session was created that long ago, this process has not written it for that long, and the Session is not loaded. Reads decode a cold checkpoint on access; a write makes it plain again. Yields to the event loop between batches.',
-        parameters: [{ name: 'ageMs', description: 'the age in milliseconds.' }, { name: 'now', description: 'the clock in milliseconds.' }],
-        returns: 'the number of checkpoints moved by this sweep.',
-      },
       {
         signature: 'checkpointRowsFor(data: ReadonlySessionData): CheckpointRows | undefined',
         description: 'The stored rows that may seed the fold of `data`: the record of its session id, accepted only when its bound identity carries the data\'s lifecycle at the current Session format and its exact inherited cut (recordFor). Synchronous from the domain\'s in-memory state.',
@@ -5808,7 +4853,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async filterSessions( filters: readonly SessionResultFilter[], signal?: AbortSignal, ): Promise<SessionRecord[]>',
-        description: 'Filter the complete logical corpus with provider-independent predicates.',
+        description: 'Filter the logical corpus, reading only the specified session headers when an ID filter is present.',
         parameters: [{ name: 'filters', description: 'ANDed session metadata and availability clauses.' }, { name: 'signal', description: 'optional cancellation for persistence listing.' }],
         returns: 'matching cloned records in deterministic newest-first order.',
       },
@@ -5951,6 +4996,37 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'data', description: 'writable data; the caller still owns it when this throws.' }, { name: 'options', description: '.mode - `create` for new data, `restore` for opened stored data.' }],
         returns: 'the store-owned session, not yet entered and read-only until announced.',
         throws: ['if a session with the data\'s id already exists or surface replay fails.'],
+      },
+    ],
+  },
+  {
+    key: 'sessionSearch',
+    summary: 'Abstract standalone session full-text search service (`ctx.sessionSearch`).',
+    description: 'Abstract standalone session full-text search service (`ctx.sessionSearch`).\n\nConcrete providers implement capabilities, stream, and searchSession; search collects stream frames into one bounded result for unary callers such as model tools.',
+    methods: [
+      {
+        signature: 'abstract capabilities(): SessionSearchCapabilities',
+        description: 'Report whether full-text search is enabled, which semantic fields are indexed, and the largest accepted `limit`.',
+        parameters: [],
+        returns: 'current provider capabilities.',
+      },
+      {
+        signature: 'abstract stream( query: SessionSearchQuery, options?: SessionSearchOptions, ): AsyncIterable<SessionSearchStreamFrame>',
+        description: 'Stream ranked cross-session or workspace-scoped search hits in bounded batches, ending with one `done` frame.',
+        parameters: [{ name: 'query', description: 'search text, scope, field selection, session filters, and result limit.' }, { name: 'options', description: 'cancellation signal, content-excerpt preference, and continuation flag.' }],
+        returns: 'ordered stream of `matches` batches followed by one terminal `done` frame.',
+      },
+      {
+        signature: 'async search( query: SessionSearchQuery, options?: SessionSearchOptions, ): Promise<SessionSearchResult>',
+        description: 'Collect the streamed cross-session or workspace-scoped hits into one bounded result, in arrival order, and stop reading the stream at its first `done` frame.',
+        parameters: [{ name: 'query', description: 'search text, scope, field selection, session filters, and result limit.' }, { name: 'options', description: 'cancellation signal, content-excerpt preference, and continuation flag, passed to {@link stream}.' }],
+        returns: 'collected session hits with the `hasMore` and `complete` indicators.',
+      },
+      {
+        signature: 'abstract searchSession( query: SessionSearchWithinQuery, options?: Pick<SessionSearchOptions, \'signal\'>, ): Promise<SessionSearchWithinResult>',
+        description: 'Search semantic fields within one session and return ranked highlighted matches.',
+        parameters: [{ name: 'query', description: 'target session identity, search text, field selection, and bounds.' }, { name: 'options', description: 'cancellation signal.' }],
+        returns: 'target session metadata and ranked field matches.',
       },
     ],
   },
@@ -6246,94 +5322,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'speakingStyle',
-    summary: 'DSH\'s speaking style: what the root row provides as `ctx.speakingStyle`.',
-    description: 'DSH\'s speaking style: what the root row provides as `ctx.speakingStyle`.',
-    methods: [
-      {
-        signature: 'readonly timeZone: string',
-        description: 'The rotation zone of the block.',
-        parameters: [],
-      },
-      {
-        signature: 'async feedWeb(text: string): Promise<void>',
-        description: 'Remember the text of a web search or fetch a Session just ran, for the miner (when mining is on).',
-        parameters: [{ name: 'text', description: 'the tool result\'s text; the query and URL never reach this.' }],
-      },
-      {
-        signature: 'dispose(): void',
-        description: 'Stop a run in progress (its Bilibili reads end).',
-        parameters: [],
-      },
-      {
-        signature: 'health(): StyleHealth',
-        description: 'Counts for the Settings overview, without any text; refreshed whenever the panel is read, after each run, and on the schedule check.',
-        parameters: [],
-        returns: 'active and pending tone samples, the review mode, the last run\'s start, and the stock-line trend.',
-      },
-      {
-        signature: 'async block(day: string, invite: boolean): Promise<StyleBlock | undefined>',
-        description: 'The block for a day.',
-        parameters: [{ name: 'day', description: '`YYYY-MM-DD`, the rotation seed.' }, { name: 'invite', description: 'invite the agent to write a card when there is none (its preset mounts `persona_update`).' }],
-        returns: 'the block, its counts, and the card version it shows, or undefined when it is off or empty.',
-      },
-      {
-        signature: 'async nextRunAt(): Promise<number | undefined>',
-        description: 'When the next scheduled run is due.',
-        parameters: [],
-        returns: 'epoch milliseconds; undefined while collection is off.',
-      },
-      {
-        signature: 'async runIfDue(): Promise<RunReport | undefined>',
-        description: 'Run a collection and the meme miner when one is due and none is running.',
-        parameters: [],
-        returns: 'the tone collection\'s report, or undefined when nothing ran.',
-      },
-      {
-        signature: 'async mine(): Promise<MineReport | undefined>',
-        description: 'One meme-mining run over the public text of the last hours: QQ groups, Bilibili hot comments and hot-search words (`ctx.biliHot`, absent until the bili package provides it), and the pages the main agent searched or fetched. Nothing runs while mining is off or another run is going.',
-        parameters: [],
-        returns: 'the run\'s counts, or undefined when nothing ran.',
-      },
-      {
-        signature: 'async panel(): Promise<StylePanel>',
-        description: 'Everything the Settings section shows.',
-        parameters: [],
-        returns: 'the samples, notes, HotWatch\'s index, card versions, the last runs, the next run, and the trend.',
-      },
-      {
-        signature: 'async edit(input: unknown): Promise<StyleEditAnswer>',
-        description: 'Apply one edit the owner made on the Settings page. An owner\'s card edit, rollback, or deletion becomes the new baseline and restarts the agent\'s revision wait.',
-        parameters: [{ name: 'input', description: '`{ op: \'remove\' | \'keep\', id }`, `{ op: \'block\', term }`, `{ op: \'card\', card }`, `{ op: \'rollback\', version }`, or `{ op: \'deleteVersion\', version }`, as the page sent it; validated here.' }],
-        returns: 'the panel after the edit, or the refusal (`not_found`, `invalid_input`, `current_version`) with the unchanged panel.',
-      },
-      {
-        signature: 'async collect(): Promise<StylePanel>',
-        description: 'Start a tone collection and then a meme-mining run without waiting for them; the panel says `running` until they end. Nothing runs while off.',
-        parameters: [],
-        returns: 'the panel right after the start.',
-      },
-      {
-        signature: 'async note(input: StyleNoteInput): Promise<WriteAnswer>',
-        description: 'A `style_note` call: the platform comes from the calling Session\'s preset, the example must appear verbatim in what that Session just read (QQ messages shown to a digest Session, or the results of the public-text tools in its log), every field passes the note filter, and the guard allows the whole note.',
-        parameters: [{ name: 'input', description: 'the calling Session (and its log) and preset, the kind, the term, the meaning, the example, and related memes.' }],
-        returns: '`recorded`, `refreshed`, or `rejected` with a reason code.',
-      },
-      {
-        signature: 'async lookup(term: string): Promise<LookupAnswer>',
-        description: 'A `meme_lookup` call: the groups\' own memes first, then HotWatch.',
-        parameters: [{ name: 'term', description: 'the meme as the index lists it (or one of its `related` terms).' }],
-        returns: 'the meaning and where it came from, or `found: false`.',
-      },
-      {
-        signature: 'async updateCard(input: { readonly card: string; readonly reason: string; readonly sessionId?: string }): Promise<WriteAnswer>',
-        description: 'A `persona_update` call: at most `persona.maxChars` characters, the note filter, the guard, and at least `persona.minIntervalHours` since the last version (the agent\'s or the owner\'s; an owner edit on the Settings page is never limited). The owner is told which version it became and how much changed, never the text, through `ctx.ownerNotifier`, whose channel holds the notice while the owner sleeps.',
-        parameters: [{ name: 'input', description: 'the whole card, a one-line reason, and the writing Session.' }],
-        returns: '`recorded`, or `rejected` with a reason code.',
-      },
-    ],
-  },
-  {
     key: 'speechController',
     summary: 'Speech calls never activate or submit to an Agent.',
     description: 'Speech calls never activate or submit to an Agent.',
@@ -6478,6 +5466,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'std:timer',
+    summary: 'Disposable timer helpers mixed into Cordis contexts.',
+    description: 'Disposable timer helpers mixed into Cordis contexts.',
+    methods: [
+      {
+        signature: 'timeout(callback: () => void, delay: number): () => void',
+        description: 'Run a callback once and return its disposer.',
+        parameters: [],
+      },
+      {
+        signature: 'timeout(delay: number): Promise<void>',
+        description: 'Resolve after a delay; disposal rejects the pending promise.',
+        parameters: [],
+      },
+      {
+        signature: 'interval(callback: () => void, delay: number): () => void',
+        description: 'Run a callback repeatedly and return its disposer.',
+        parameters: [],
+      },
+      {
+        signature: 'interval<R = any>(delay: number): AsyncIterableIterator<void, R, void>',
+        description: 'Return an async iterator of timer ticks.',
+        parameters: [],
+      },
+      {
+        signature: 'throttle<F extends (...args: any[]) => any>(callback: F, delay: number, noTrailing?: boolean): ((...args: Parameters<F>) => void) & { dispose: () => void }',
+        description: 'Return a throttled function whose timer is disposed with the current fiber.',
+        parameters: [],
+      },
+      {
+        signature: 'debounce<F extends (...args: any[]) => any>(callback: F, delay: number): ((...args: Parameters<F>) => void) & { dispose: () => void }',
+        description: 'Return a debounced function whose timer is disposed with the current fiber.',
+        parameters: [],
+      },
+    ],
+  },
+  {
     key: 'storage',
     summary: 'The storage hub service.',
     description: 'The storage hub service. Backends register under `backend`; data forms mount under their `StorageForms` key and are reached as `ctx.storage.<form>`.',
@@ -6577,12 +5602,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the caller or its runtime owner is unavailable.'],
       },
       {
-        signature: 'rootNameOf(root: Agent): string',
-        description: 'Name the root of a subagent tree.',
-        parameters: [{ name: 'root', description: 'exact live tree root, as returned by {@link SubagentRuntime.rootOf}.' }],
-        returns: 'the Config `rootNames` entry for the root\'s agent preset, otherwise `lead`.',
-      },
-      {
         signature: 'capacityOf(caller: Agent): SubagentCapacity',
         description: 'Observe the shared concurrency capacity of the caller\'s subagent tree.',
         parameters: [{ name: 'caller', description: 'exact live root or resident tree member.' }],
@@ -6598,7 +5617,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>',
         description: 'Resolve a model-supplied agent reference within the caller\'s tree. `lead` selects the root and a slash-separated path is looked up through the catalogs along it. Any other text that is not a name in the tree is returned as a Session id, because a single token can be one; a slash-separated address never is, so an unmatched path fails instead of reaching a member lookup as an unknown id. Resolution grants no authority: messaging, interruption, and assignment authorize the result.',
-        parameters: [{ name: 'caller', description: 'exact live Agent whose tree root anchors the lookup.' }, { name: 'name', description: 'the root\'s name (`lead` unless its preset configures another), a full name from the root, or a Session id.' }, { name: 'signal', description: 'cancellation forwarded to each catalog read.' }],
+        parameters: [{ name: 'caller', description: 'exact live Agent whose tree root anchors the lookup.' }, { name: 'name', description: '`lead`, a full name from the root, or a Session id.' }, { name: 'signal', description: 'cancellation forwarded to each catalog read.' }],
         returns: 'the referenced Session id.',
         throws: ['{@link SubagentError} `AGENT_NAME_NOT_FOUND` when a path names no member; when the caller\'s root is unavailable; or when a catalog along the path cannot be read.'],
       },
@@ -6620,19 +5639,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Interrupt one live child\'s current execution under a trusted user operation or an exact live ancestor Agent. Fire-and-return: the cancel signal is issued before this returns, but the target may keep running until it observes the signal. Unclaimed pending inbox work, the Activation, and published descendants are preserved; claimed work is not requeued. Once the interrupted Agent is idle, a waking send resumes the parked FIFO queue. External backends stop their single execution. An absent target is an accepted no-op, as is a manager-less composition, which cannot own a live Activation.',
         parameters: [{ name: 'targetSessionId', description: 'the durable child session id to interrupt.' }, { name: 'authority', description: 'a trusted user operation or exact live ancestor Agent.' }],
         throws: ['{SubagentError} `UNAUTHORIZED` when the authority does not own the live target.'],
-      },
-      {
-        signature: 'suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean',
-        description: 'Stop one live local child\'s turn so a trusted host can continue it later: its pending input stays, and this residency\'s settlement reaches no parent. The next accepted message, such as one deliverPrompt sends, ends the suspension, so the residency that runs it reports to the parent as usual.',
-        parameters: [{ name: 'targetSessionId', description: 'the durable child session id.' }, { name: 'cause', description: 'the cancel cause the child\'s turn ends with.' }],
-        returns: 'whether a live local child was suspended; false, with nothing changed, for an absent or external target, and in a composition without an activation manager.',
-      },
-      {
-        signature: 'async deliverPrompt( childId: SessionId, content: ContentBlock[], options: { readonly delivery: \'queue\' | \'steer\'; readonly source: MessageSource; readonly signal: AbortSignal }, ): Promise<MessageId>',
-        description: 'Deliver one host-authored message to a continuable child through its live subagent tree root, restoring a cold child under that root; the residency that runs it reports its settlement to the child\'s parent. Callers are trusted for the target; the Remote prompt is the browser\'s authorized form.',
-        parameters: [{ name: 'childId', description: 'durable continuable child Session id.' }, { name: 'content', description: 'model-visible message blocks; empty for a message that only wakes the child.' }, { name: 'options', description: 'inbox destination, durable attribution, and cancellation before inbox acceptance.' }],
-        returns: 'the accepted message\'s inbox id.',
-        throws: ['{SubagentError} when the tree root is not live, the child cannot be restored, or capacity is full.'],
       },
       {
         signature: 'async selectModel( childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal, ): Promise<ModelSelection>',
@@ -6975,43 +5981,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'timer',
-    summary: 'Disposable timer helpers mixed into Cordis contexts.',
-    description: 'Disposable timer helpers mixed into Cordis contexts.',
-    methods: [
-      {
-        signature: 'timeout(callback: () => void, delay: number): () => void',
-        description: 'Run a callback once and return its disposer.',
-        parameters: [],
-      },
-      {
-        signature: 'timeout(delay: number): Promise<void>',
-        description: 'Resolve after a delay; disposal rejects the pending promise.',
-        parameters: [],
-      },
-      {
-        signature: 'interval(callback: () => void, delay: number): () => void',
-        description: 'Run a callback repeatedly and return its disposer.',
-        parameters: [],
-      },
-      {
-        signature: 'interval<R = any>(delay: number): AsyncIterableIterator<void, R, void>',
-        description: 'Return an async iterator of timer ticks.',
-        parameters: [],
-      },
-      {
-        signature: 'throttle<F extends (...args: any[]) => any>(callback: F, delay: number, noTrailing?: boolean): ((...args: Parameters<F>) => void) & { dispose: () => void }',
-        description: 'Return a throttled function whose timer is disposed with the current fiber.',
-        parameters: [],
-      },
-      {
-        signature: 'debounce<F extends (...args: any[]) => any>(callback: F, delay: number): ((...args: Parameters<F>) => void) & { dispose: () => void }',
-        description: 'Return a debounced function whose timer is disposed with the current fiber.',
-        parameters: [],
-      },
-    ],
-  },
-  {
     key: 'tokenMeter',
     summary: 'Replay owner for one service-wide estimator and isolated per-session folds.',
     description: 'Replay owner for one service-wide estimator and isolated per-session folds.',
@@ -7114,12 +6083,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'scope', description: 'the viewing scope (the agent); omitted reads the root the unscoped context selects.' }],
         returns: 'the root\'s entries.',
         throws: ['ToolRegistryUnavailableError when the scope\'s selected root is missing or unloaded.', 'ToolCompositionError when a visible name has several definitions in its deciding scope, or when the root or an included registry reads `ctx.tools`.'],
-      },
-      {
-        signature: 'registeredNames(): readonly string[]',
-        description: 'List globally registered tool names before root selection, restrictions, and step declaration. This supports configuration-sensitive policies that must recognize tools contributed after setup.',
-        parameters: [],
-        returns: 'registered names in their contribution order.',
       },
       {
         signature: 'setRoot(registry: ToolRegistry): () => void',
@@ -7335,57 +6298,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'voice',
-    summary: 'Service behind `ctx.voice`.',
-    description: 'Service behind `ctx.voice`.',
-    methods: [
-      {
-        signature: 'now: () => Date = () => new Date()',
-        description: 'Replaced by tests.',
-        parameters: [],
-      },
-      {
-        signature: 'describe(): VoiceSummary',
-        description: 'The switches and the endpoint of each service, for status pages. Keys and credential references are not included.',
-        parameters: [],
-        returns: 'snapshot of the configuration.',
-      },
-      {
-        signature: 'canTranscribe(path: string): boolean',
-        description: 'Whether `transcribe` would take this file: transcription is on and the extension is a format the asr-service reads.',
-        parameters: [{ name: 'path', description: 'file name or path.' }],
-        returns: 'true when `transcribe` would accept the file.',
-      },
-      {
-        signature: 'speak(text: string, options: { signal?: AbortSignal } = {}): Promise<SpeakResult>',
-        description: 'Turn a text into an audio file under the data directory. The provider\'s answer is written first (`<name>.wav`, plus `<name>.job.json` when the provider has job metadata); the delivered file is that WAV, or its MP3 conversion.',
-        parameters: [{ name: 'text', description: 'what to say.' }, { name: 'options', description: '`signal` cancels the call.' }],
-        returns: 'the file and who made it.',
-        throws: ['VoiceError when speech is off, the text is unusable, or every provider failed.'],
-      },
-      {
-        signature: 'async transcribe(path: string, options: { signal?: AbortSignal } = {}): Promise<TranscribeResult>',
-        description: 'Transcribe an audio file. The service\'s raw answer is written to `<dataDir>/asr/` before it is parsed.',
-        parameters: [{ name: 'path', description: 'absolute path of an audio file the asr-service reads (m4a, mp3, wav, flac, ogg, wma, aac, webm).' }, { name: 'options', description: '`signal` cancels the call.' }],
-        returns: 'the text and where the raw answer lives.',
-        throws: ['VoiceError when transcription is off, the file is unusable, or the service failed.'],
-      },
-    ],
-  },
-  {
-    key: 'voiceCall',
-    summary: 'The voice line.',
-    description: 'The voice line. It keeps the owner\'s registered devices and a record of each call, rings the devices with VoIP pushes, answers the app\'s WebRTC offer, and runs one call at a time: a call Session per call, the owner\'s speech prompted into it, its answers spoken back. The agent\'s calls are limited per hour and, unless urgent, refused while the owner sleeps.',
-    methods: [
-      {
-        signature: 'async ring(request: RingRequest, signal?: AbortSignal): Promise<RingResult>',
-        description: 'Ring the owner and wait until the call ends. Refused while another call is live, without a registered device or APNs credentials, beyond `limits.callsPerHour`, and (unless urgent) while the owner sleeps.',
-        parameters: [{ name: 'request', description: 'why the agent calls, and whether it is urgent.' }, { name: 'signal', description: 'cancels the call: a ringing call stops, a live call hangs up.' }],
-        returns: 'the refusal, or the ended call with its transcript.',
-      },
-    ],
-  },
-  {
     key: 'web',
     summary: 'The web access service.',
     description: 'The web access service. Registered as `ctx.web` (one instance per context) and exposed to Clients as the `web` Remote namespace (`listProviders`).\n\nSelection semantics (resolved at execution time, never order-dependent):\n\n- A configured id that is registered and `available()` → that provider.\n- A configured id not registered → `WEB_PROVIDER_CONFIGURED_MISSING`.\n- A configured id registered but unavailable → `WEB_PROVIDER_CONFIGURED_UNAVAILABLE`.\n- No search id configured, and the provider assigned to the route of the model request the search serves is usable → that provider: `deepseek-official` (Messages search) on the `deepseek-official` and `deepseek-account` routes, `deepseek-search-api` on every other route and outside a model request.\n- No id configured, exactly one registered usable provider → that provider.\n- No id configured, multiple usable providers → `WEB_PROVIDER_AMBIGUOUS`.\n- No id configured, no usable provider → `WEB_PROVIDER_UNAVAILABLE`.',
@@ -7498,7 +6410,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async readResource(request: Request, peer: PeerScope): Promise<Response>',
-        description: 'Read the response an HTTP request for the same URL would receive, as the resource computes it for `peer`, without an HTTP exchange. The request path picks the responder by the HTTP match order — exact, longest prefix, then the fallback — and only a resource answers. This method checks no cookie, Host, or Origin: the caller admits the reader before reading. A resolved deny or self-authenticated navigation policy returns 403 even for an explicitly admitted Peer.',
+        description: 'Read the response an HTTP request for the same URL would receive, as the resource computes it for `peer`, without an HTTP exchange. The request path picks the responder by the HTTP match order — exact, longest prefix, then the fallback — and only a resource answers. This method checks no cookie, Host, or Origin: the caller admits the reader before reading. A resolved deny policy returns 403 even for an explicitly admitted Peer.',
         parameters: [{ name: 'request', description: 'the read; its URL path selects the responder.' }, { name: 'peer', description: 'the Peer the read speaks for, passed to the resource.' }],
         returns: 'the resource\'s response, without a body for HEAD as over HTTP; 405 with `Allow: GET, HEAD` for any other method, checked before matching, where over HTTP a handler route or an unmatched path answers such a method itself; 404 when the path matches a handler route, or reaches the fallback seat while it is unclaimed or holds a handler. A resource that throws rejects the read, where an HTTP request would receive 400.',
       },
@@ -7525,24 +6437,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Render one index.html body for one Peer: the structured injection table first, then the raw `tapIndex` transforms over the result.',
         parameters: [{ name: 'html', description: 'the raw index.html body.' }, { name: 'peer', description: 'the Peer the page speaks for.' }],
         returns: 'the transformed body.',
-      },
-    ],
-  },
-  {
-    key: 'wechatGuest',
-    summary: 'WeChat channel for one guest: someone other than the owner who bound a bot with their own WeChat on the Settings page.',
-    description: 'WeChat channel for one guest: someone other than the owner who bound a bot with their own WeChat on the Settings page. It long-polls that bot, forwards the guest\'s messages (marked as not the owner\'s) into the guest\'s chat Session, and delivers each turn\'s final answer that `ctx.ownerRelay` hands its `wechat-guest` channel. The account, storage, and Settings route are its own, apart from the owner\'s `wechat` channel; the reply window and outbox work as there, without quiet hours.',
-    methods: [
-      {
-        signature: 'status(): ChannelStatus',
-        description: 'Health, reply window, and outbox, for the Settings route. Delivery is always the final answer only.',
-        parameters: [],
-        returns: 'the channel\'s part of the Settings view.',
-      },
-      {
-        signature: 'reloadAccount(reason: string): void',
-        description: 'Read the account file again now instead of at the next check; the Settings route calls it after it wrote or moved the file.',
-        parameters: [{ name: 'reason', description: 'what changed, for the log.' }],
       },
     ],
   },
@@ -7703,52 +6597,51 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'workspaceFiles',
-    summary: 'Host Remote file reads and workspace directory observations over the composed filesystem.',
-    description: 'Host Remote file reads and workspace directory observations over the composed filesystem.',
+    summary: 'Host Remote file reads and workspace directory observations over local or remote execution hosts.',
+    description: 'Host Remote file reads and workspace directory observations over local or remote execution hosts.',
     methods: [
       {
         signature: 'scopeOf(sessionId: SessionId, signal?: AbortSignal): Promise<WorkspaceFileScope | undefined>',
-        description: 'Resolve the scope other Host services use to open the same `session/<id>/<path>` addresses: a live Session\'s sandbox workspace root, else a stored Session\'s cached directory, else its header directory.',
-        parameters: [{ name: 'sessionId', description: 'Session identity received on the wire.' }, { name: 'signal', description: 'cancellation for the persistence read of a stored Session.' }],
-        returns: 'the scope, or undefined when no live or stored Session has that identity.',
+        description: 'Resolve the authorized scope other Host services use to open files of one Session.',
+        parameters: [{ name: 'sessionId', description: 'Session identity.' }, { name: 'signal', description: 'cancellation for cold-Session reads.' }],
+        returns: 'the authorized scope, or undefined when no live or stored Session has that identity.',
       },
       {
-        signature: '@Remote async read( workspaceFileScope: WorkspaceFileScope, path: string, range: WorkspaceFileRange, signal: AbortSignal, ): Promise<WorkspaceFileText>',
-        description: 'Read one page of lines from a UTF-8 file readable by the filesystem backend.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'absolute path or path relative to the workspace root; files outside it are allowed.' }, { name: 'range', description: 'the line window; omitted fields take the page defaults.' }, { name: 'signal', description: 'caller cancellation.' }],
+        signature: '@Remote async read( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, range: WorkspaceFileRange, signal: AbortSignal, ): Promise<WorkspaceFileText>',
+        description: 'Read one page of lines from a UTF-8 file readable by the authorized host\'s filesystem.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute file path.' }, { name: 'range', description: 'the line window; omitted fields take the page defaults.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the page, the file\'s version at the stat before it, and whether it reaches the last line.',
       },
       {
-        signature: '@Remote async readBytes( workspaceFileScope: WorkspaceFileScope, path: string, options: WorkspaceByteReadOptions, signal: AbortSignal, ): Promise<WorkspaceFileBytes>',
+        signature: '@Remote async readBytes( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, options: WorkspaceByteReadOptions, signal: AbortSignal, ): Promise<WorkspaceFileBytes>',
         description: 'Read a complete regular file or one byte range without text decoding.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'target path, absolute or workspace-relative; relative to the base file\'s directory when provided.' }, { name: 'options', description: 'optional base file and range; without a range the complete-file cap applies.' }, { name: 'signal', description: 'caller cancellation.' }],
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute file path, or path relative to `options.baseFile`\'s directory.' }, { name: 'options', description: 'optional absolute `baseFile` and byte range; without a range the complete-file cap applies.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'native bytes with the file\'s version and size at the preceding stat, byte offset, and EOF marker.',
       },
       {
-        signature: '@Remote async stat(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceFileStat>',
+        signature: '@Remote async stat( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, signal: AbortSignal, ): Promise<WorkspaceFileStat>',
         description: 'Report one regular file\'s identity, version, and size without its content.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'absolute path or path relative to the workspace root; files outside it are allowed.' }, { name: 'signal', description: 'caller cancellation.' }],
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute file path.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the file\'s absolute path, current version, and byte size.',
       },
       {
-        signature: '@Remote async list(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>',
-        description: 'List the direct children of one directory of the Session\'s workspace: one that resolves inside the workspace root, or one whose path, as the backend spells it before following links, descends from the root by child names through a link that resolves outside it.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'workspace path, absolute or relative to the workspace root.' }, { name: 'signal', description: 'caller cancellation.' }],
+        signature: '@Remote({ mode: \'stream\' }) async *changes( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, signal: AbortSignal, ): AsyncIterable<WorkspaceFileWatchFrame>',
+        description: 'Watch one file or a directory\'s direct entries on an authorized host. Files use the backend\'s read authority; a directory passes the same workspace containment check as `list`.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute path; Host metadata determines whether it is a file or directory.' }, { name: 'signal', description: 'generation cancellation.' }],
+        returns: '`ready` once the target watch is active, then current metadata for queued and live invalidations.',
+        throws: ['RemoteError when watching is unavailable, the host is not authorized, the path is not absolute, or a directory neither resolves inside an authorized root nor descends from one.'],
+      },
+      {
+        signature: '@Remote async list( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, signal: AbortSignal, ): Promise<WorkspaceDirectoryListing>',
+        description: 'List the direct children of one directory confined to the Session\'s authorized roots on `location.hostId`: one that resolves inside an authorized root, or one whose path, as the backend spells it before following links, descends from a root by child names through a link that resolves outside it.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute directory path.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the directory\'s children in the backend\'s stable name order, bounded by the entry cap.',
       },
       {
-        signature: '@Remote async search( workspaceFileScope: WorkspaceFileScope, request: WorkspaceFileSearchRequest, signal: AbortSignal, ): Promise<WorkspaceFileSearchResult>',
-        description: 'Search files and their inferred ancestor directories with packaged ripgrep. Native ignore rules apply unless disabled; VCS metadata, symlinks and empty directories are absent. Within the bounded set of listed files, matches sort by depth, then workspace-relative path.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'request', description: 'the query, literal exclusions, and hidden/ignore switches.' }, { name: 'signal', description: 'caller cancellation, forwarded to the subprocess; rejection preserves its reason.' }],
+        signature: '@Remote async search( workspaceFileScope: WorkspaceFileScope, location: WorkspaceLocation, request: WorkspaceFileSearchRequest, signal: AbortSignal, ): Promise<WorkspaceFileSearchResult>',
+        description: 'Search files and their inferred ancestor directories inside an authorized directory with ripgrep, locally or on the authorized execution host.',
+        parameters: [{ name: 'workspaceFileScope', description: 'authorized Session roots resolved at the lookup gate.' }, { name: 'location', description: 'target host and absolute directory path confined to an authorized root.' }, { name: 'request', description: 'the query, literal exclusions, and hidden/ignore switches.' }, { name: 'signal', description: 'caller cancellation, forwarded to the subprocess or exec host; rejection preserves its reason.' }],
         returns: 'matches capped by search.maxResults; incomplete marks excess rg files or exit 2.',
-        throws: ['RemoteError `gateway/bad-request`: the query is blank.', 'RemoteError `workspace-file/not-found`: the workspace root does not exist.', 'RemoteError `workspace-file/not-directory`: the workspace root is not a directory.', 'RemoteError `workspace-file/search-failed`: subprocess is missing, rg cannot launch or execute, or the search times out.'],
-      },
-      {
-        signature: '@Remote({ mode: \'stream\' }) changes(workspaceFileScope: WorkspaceFileScope, path: string, signal: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame>',
-        description: 'Watch one file or a directory\'s direct entries in the Session\'s filesystem. Files use the backend\'s read authority; a directory passes the same workspace check as `list`.',
-        parameters: [{ name: 'workspaceFileScope', description: 'header-derived workspace root for the Session identity on the wire.' }, { name: 'path', description: 'target path; the Host determines its type and applies the workspace check to a directory.' }, { name: 'signal', description: 'generation cancellation.' }],
-        returns: '`ready` once the target watch is active, then current metadata for queued and live invalidations.',
-        throws: ['RemoteError when watching is unavailable, or a directory neither resolves inside the workspace root nor has a path that descends from it.'],
       },
     ],
   },
@@ -7827,6 +6720,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Unpin one session durably by dropping it from the registry-global pin set. Unpinning runs no session-existence check because removing an id cannot introduce an unknown one, so an entry whose session is gone still resolves. An id that is not pinned resolves without writing.',
         parameters: [{ name: 'sessionId', description: 'The session to unpin.' }],
         returns: 'resolution after durability.',
+      },
+      {
+        signature: 'deleteSession(sessionId: SessionId): Promise<readonly SessionId[]>',
+        description: 'Permanently delete one Session together with its subagent and side-conversation descendants, removing their stored history and every registry reference. Deletions run one at a time, outside the queue of other registry writes.\n\nBefore anything is written the root must exist and must not be a subagent whose creator still exists and session persistence must support deletion. The registry dispatches `workspace/session-stop` for the whole set, waits up to `deleteReleaseTimeoutMs`, and then takes each member\'s write lock; a stop that does not finish in time or a member still owned by another process refuses the deletion before any state changes. With every lock held it removes the stored history, descendants first. It then checks which members are gone and removes those from the header index, their Workspace accounts, and the archive and pin sets; members that still exist keep their registry state. `workspace/session-deleted` announces the gone members, which is a subset of the set when some member survives. The registry writes no state while the deletion runs, so admission is not blocked, and a crash mid-deletion is not recovered. The deletion dispatches no `workspace/session-archived` and asks no `workspace/session-activity` provider.',
+        parameters: [{ name: 'sessionId', description: 'The Session to delete.' }],
+        returns: 'the deleted Session ids, root first.',
+        throws: ['{WorkspaceUnknownSessionError} when the root does not exist.', '{WorkspaceSessionDeleteOriginError} when the root is a subagent whose creator still exists.', '{WorkspaceSessionDeleteUnsupportedError} when session persistence cannot delete.', '{WorkspaceSessionReleaseTimeoutError} when releasing the live holders does not finish in time.', '{SessionAlreadyOwnedError} when another process holds a member\'s write lock.', '{WorkspaceSessionDeleteFailedError} when removing stored history or registry references fails.'],
       },
       {
         signature: 'async resolveByPath(path: string): Promise<Workspace | undefined>',
@@ -8420,22 +7320,6 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'payload', description: '.change - fresh current projection or clear tombstone.' }],
   },
   {
-    name: 'headless-browser/keepalive',
-    mode: 'emit',
-    signature: '\'headless-browser/keepalive\'(event: KeepaliveEvent): void',
-    summary: 'One keepalive transition — `recovering`, `needs-human`, `error`, or `recovered` — and at most one `reminder` an hour while a keepalive stays `needs-human`.',
-    description: 'One keepalive transition — `recovering`, `needs-human`, `error`, or `recovered` — and at most one `reminder` an hour while a keepalive stays `needs-human`. Exactly one event per transition, so a host can count them.',
-    parameters: [{ name: 'event', description: 'the entry, its new state, and what the last attempt saw.' }],
-  },
-  {
-    name: 'headless-browser/security',
-    mode: 'emit',
-    signature: '\'headless-browser/security\'(event: SecurityEvent): void',
-    summary: 'One action-guard decision, published so a host can watch what the browser is asked to do.',
-    description: 'One action-guard decision, published so a host can watch what the browser is asked to do.',
-    parameters: [{ name: 'event', description: 'the refusal, explicit allow, unrequested move, or coordinate click that was recorded.' }],
-  },
-  {
     name: 'hmr/change',
     mode: 'emit',
     signature: '\'hmr/change\'(url: string): void',
@@ -8666,6 +7550,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Restore a reminder\'s Session through its embedding\'s owning controller.',
     description: 'Restore a reminder\'s Session through its embedding\'s owning controller. Call next() to use the Web Session controller.',
     parameters: [{ name: 'sessionId', description: 'Original Session receiving the reminder.' }],
+  },
+  {
+    name: 'session-persistence/flush',
+    mode: 'emit',
+    signature: '\'session-persistence/flush\'(sessionIds: readonly SessionId[]): void',
+    summary: 'Coalesced notification that one or more Sessions\' durable representations changed in the mounted persistence backend (materialization, batch append, format or store migration, cold-archive restoration, or deletion).',
+    description: 'Coalesced notification that one or more Sessions\' durable representations changed in the mounted persistence backend (materialization, batch append, format or store migration, cold-archive restoration, or deletion). Emissions are batched over a coalescing window (at most 5 Hz) and drained immediately on `drainFlushed()` or service teardown. Derived indexes reconcile the reported Sessions by point `stat` without full-store listings.',
+    parameters: [{ name: 'sessionIds', description: 'deduplicated stored Session identities flushed in the window.' }],
   },
   {
     name: 'session-telemetry/record',
@@ -8916,12 +7808,20 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'request', description: 'newly archived Session; repeated archive requests do not dispatch.' }],
   },
   {
+    name: 'workspace/session-deleted',
+    mode: 'parallel',
+    signature: '\'workspace/session-deleted\'(request: SessionDeletionRequest): Promise<void> | void',
+    summary: 'Announce the members of a permanent deletion that are gone from session persistence and from the registry, so owners remove their data about them.',
+    description: 'Announce the members of a permanent deletion that are gone from session persistence and from the registry, so owners remove their data about them. Dispatched once per deletion with that subset; not dispatched when no member is gone, including a deletion refused before removal. A deletion interrupted by a process exit announces nothing. The registry does not await listeners; a rejection is logged.',
+    parameters: [{ name: 'request', description: 'the deleted Sessions.' }],
+  },
+  {
     name: 'workspace/session-stop',
     mode: 'parallel',
-    signature: '\'workspace/session-stop\'(request: SessionActivityRequest): Promise<void> | void',
-    summary: 'Stop a session\'s running work because the caller archived it with `stopActivity`; the archive set is durable when this dispatches.',
-    description: 'Stop a session\'s running work because the caller archived it with `stopActivity`; the archive set is durable when this dispatches. Each provider stops its own families — cancelling a turn, its subagent descendants, owned jobs, or active schedules — through the same cancel paths the user\'s own stop actions use, so the session log ends every open turn regularly and a later unarchive can continue the conversation. Listeners issue their stop requests without waiting for running work to settle; a listener may await its own durability barrier. A rejection is logged by the registry and does not undo the archive.',
-    parameters: [{ name: 'request', description: 'the session being archived.' }],
+    signature: '\'workspace/session-stop\'(request: SessionStopRequest): Promise<void> | void',
+    summary: 'Stop the work of Sessions and release their holders.',
+    description: 'Stop the work of Sessions and release their holders. Dispatched for the Session that an archive with `stopActivity` made durable, and for every member of a permanent deletion before any write lock is taken; a listener handles both the same way. Each provider stops its own families: cancelling a turn, disposing subagent descendants, killing owned jobs, or removing active schedules. A holder of an Agent for a Session disposes it, which closes the write handle, and an owner that needs a Session\'s log for later clean-up reads it now. An archive logs a rejection without undoing the archive and does not bound the wait; a deletion waits up to `deleteReleaseTimeoutMs`, logs a rejection, and fails when a holder is still open.',
+    parameters: [{ name: 'request', description: 'the Sessions to stop.' }],
   },
   {
     name: 'workspace/session-unarchiving',
@@ -8960,6 +7860,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AccountDetails {\n    readonly profile: {\n        readonly status: \'ready\';\n        readonly value: AccountProfile;\n    } | {\n        readonly status: \'failed\';\n    };\n    readonly balance: {\n        readonly status: \'ready\';\n        readonly value: readonly AccountWallet[];\n        readonly bonusWallets: readonly AccountWallet[];\n    } | {\n        readonly status: \'failed\';\n    };\n}',
   },
   {
+    name: 'AccountLinks',
+    declaration: 'export interface AccountLinks {\n    readonly usageUrl: string;\n    readonly topUpUrl: string;\n}',
+  },
+  {
     name: 'AccountNotification',
     declaration: 'export interface AccountNotification {\n    readonly id: AccountNotificationId;\n    readonly createdAt: string;\n    readonly displayUntil: string | null;\n    readonly title: string;\n    readonly body: string;\n    readonly actions: readonly AccountNotificationAction[];\n    readonly data?: JsonValue;\n}',
   },
@@ -8994,6 +7898,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AccountUserId',
     declaration: 'export type AccountUserId = Branded<\'AccountUserId\'>;',
+  },
+  {
+    name: 'AccountView',
+    declaration: 'export interface AccountView {\n    readonly status: \'signed-out\' | \'credential-stored\';\n    readonly links: AccountLinks;\n    readonly attempt: SignInAttemptView | null;\n}',
   },
   {
     name: 'AccountWallet',
@@ -9034,14 +7942,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ActionCardView',
     declaration: 'export interface ActionCardView {\n    readonly proposals: Readonly<Record<string, ActionCardProposal>>;\n    readonly decisions: Readonly<Record<string, ActionCardDecision>>;\n}',
-  },
-  {
-    name: 'ActionResult',
-    declaration: 'export interface ActionResult {\n    readonly action: BiliAction[\'action\'];\n    readonly account: string | null;\n    readonly outcome: string;\n    readonly days: number | null;\n}',
-  },
-  {
-    name: 'ActivityRecord',
-    declaration: 'export type ActivityRecord = z.infer<typeof activitySchema>;',
   },
   {
     name: 'AdapterRegistrationHandle',
@@ -9216,16 +8116,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly signal?: AbortSignal;\n}',
   },
   {
-    name: 'ArchivedRecord',
-    declaration: 'export type ArchivedRecord = zod.infer<typeof archivedRecordSchema>;',
-  },
-  {
     name: 'ArchiveSessionOptions',
     declaration: 'export interface ArchiveSessionOptions {\n    readonly stopActivity?: boolean;\n}',
-  },
-  {
-    name: 'ArchiveStatus',
-    declaration: 'export interface ArchiveStatus {\n    enabled: boolean;\n    dryRun: boolean;\n    inactiveDays: number;\n    maxPerSweep: number;\n    sweepHours: number;\n    nextSweepAt?: number;\n    protectors: string[];\n    lastSweep?: SweepReport;\n    recent: ArchivedRecord[];\n}',
   },
   {
     name: 'AskOptions',
@@ -9310,10 +8202,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AttachmentId',
     declaration: 'export type AttachmentId = Branded<\'AttachmentId\'>;',
-  },
-  {
-    name: 'AttachmentInfo',
-    declaration: 'export interface AttachmentInfo {\n    readonly part: string;\n    readonly filename: string;\n    readonly mimeType: string;\n    readonly size: number;\n}',
   },
   {
     name: 'AudioFrame',
@@ -9412,48 +8300,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
   },
   {
-    name: 'BatchRecord',
-    declaration: 'export type BatchRecord = z.infer<typeof batchRecordSchema>;',
-  },
-  {
-    name: 'BatchSummary',
-    declaration: 'export interface BatchSummary {\n    id: string;\n    createdAt: number;\n    eventCount: number;\n    status: \'dispatched\' | \'delivered\' | \'completed\' | \'failed\';\n    error?: string;\n    sessionId?: string;\n    outcome?: string;\n    silent?: boolean;\n    delivery?: SessionDelivery;\n}',
-  },
-  {
-    name: 'BiliAction',
-    declaration: 'export type BiliAction = {\n    readonly action: \'owner\';\n    readonly mid: number;\n} | {\n    readonly action: \'gate.mode\';\n    readonly mode: GateMode;\n} | {\n    readonly action: \'brake.release\';\n} | {\n    readonly action: \'login.start\';\n    readonly account: string;\n} | {\n    readonly action: \'login.poll\';\n    readonly account: string;\n} | {\n    readonly action: \'login.cancel\';\n    readonly account: string;\n} | {\n    readonly action: \'session.refresh\';\n    readonly account: string;\n} | {\n    readonly action: \'session.check\';\n    readonly account: string;\n} | {\n    readonly action: \'logout\';\n    readonly account: string;\n    readonly confirm: string;\n} | {\n    readonly action: \'ledger\';\n    readonly limit: number;\n} | {\n    readonly action: \'share.enabled\';\n    readonly enabled: boolean;\n} | {\n    readonly action: \'share.now\';\n};',
-  },
-  {
-    name: 'BiliEvidenceCaller',
-    declaration: 'export interface BiliEvidenceCaller {\n    readonly sessionId: string;\n}',
-  },
-  {
-    name: 'BiliEvidenceItem',
-    declaration: 'export interface BiliEvidenceItem {\n    readonly id: string;\n    readonly senderKey: string;\n    readonly at: number;\n    readonly text: string;\n}',
-  },
-  {
-    name: 'BiliHotComment',
-    declaration: 'export interface BiliHotComment {\n    text: string;\n    likes: number;\n    bvid: string;\n    at: number;\n}',
-  },
-  {
-    name: 'BiliView',
-    declaration: 'export interface BiliView {\n    readonly account: AccountView;\n    readonly gate: GateView | null;\n    readonly accounts: readonly ManagedAccount[];\n    readonly ledger: LedgerView | null;\n    readonly logins: readonly LoginView[];\n    readonly speaker: {\n        readonly id: string;\n        readonly display: string;\n    } | null;\n    readonly manage: boolean;\n    readonly manageEnv: string;\n    readonly manageError: string | null;\n    readonly result: ActionResult | null;\n    readonly ownerMid: number;\n    readonly ownerUpdatedAt: number | null;\n    readonly timeZone: string;\n    readonly share: ShareView;\n}',
-  },
-  {
     name: 'BindingOrigin',
     declaration: 'export type BindingOrigin = \'created\' | \'referenced\' | \'discovered\' | \'tracked\';',
   },
   {
-    name: 'BlockedStep',
-    declaration: 'export type BlockedStep = \'account-chooser\' | \'password\' | \'mfa\' | \'redirect\';',
-  },
-  {
     name: 'BoxProps',
     declaration: 'export interface BoxProps {\n    readonly flexDirection?: \'row\' | \'column\' | undefined;\n    readonly paddingX?: number | undefined;\n    readonly paddingY?: number | undefined;\n    readonly padding?: number | undefined;\n    readonly gap?: number | undefined;\n    readonly border?: boolean | string | undefined;\n    readonly borderColor?: string | undefined;\n    readonly children?: UiNode | undefined;\n}',
-  },
-  {
-    name: 'BrakeView',
-    declaration: 'export interface BrakeView {\n    readonly reason: string;\n    readonly detail: string;\n    readonly ts: number | null;\n}',
   },
   {
     name: 'BranchUpdateMethod',
@@ -9496,68 +8348,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BundleRowInfo {\n    rowId: string;\n    moduleName: string;\n    meta?: PluginLocalizedMeta;\n    entryId?: PluginEntryId;\n}',
   },
   {
-    name: 'BusEventInput',
-    declaration: 'export interface BusEventInput {\n    readonly source: string;\n    readonly kind: string;\n    readonly key: string;\n    readonly subject: string;\n    readonly title: string;\n    readonly url?: string | undefined;\n    readonly actor?: string | undefined;\n    readonly text?: string | undefined;\n    readonly occurredAt?: number | undefined;\n}',
-  },
-  {
-    name: 'BusEventRecord',
-    declaration: 'export type BusEventRecord = z.infer<typeof eventRecordSchema>;',
-  },
-  {
-    name: 'BusStats',
-    declaration: 'export interface BusStats {\n    subscriptions: number;\n    paused: number;\n    pending: number;\n    eventsLastHour: number;\n    batchesLastHour: number;\n    rateLimitHitsLastHour: number;\n}',
-  },
-  {
     name: 'ButtonProps',
     declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
   },
   {
     name: 'CachedSnapshotOptions',
     declaration: 'export interface CachedSnapshotOptions {\n    readonly acceptLowerFormatVersion?: boolean;\n}',
-  },
-  {
-    name: 'CallId',
-    declaration: 'export type CallId = Branded<\'VoiceCallId\'>;',
-  },
-  {
-    name: 'CallInitiator',
-    declaration: 'export type CallInitiator = \'agent\' | \'owner\';',
-  },
-  {
-    name: 'CallOutcome',
-    declaration: 'export type CallOutcome = \'completed\' | \'declined\' | \'missed\' | \'failed\' | \'cancelled\';',
-  },
-  {
-    name: 'CallState',
-    declaration: 'export type CallState = \'ringing\' | \'connecting\' | \'active\' | \'ended\';',
-  },
-  {
-    name: 'CallView',
-    declaration: 'export interface CallView {\n    callId: CallId;\n    initiator: CallInitiator;\n    state: CallState;\n    reason: string | null;\n    createdAt: number;\n    answeredAt: number | null;\n    endedAt: number | null;\n    outcome: CallOutcome | null;\n}',
-  },
-  {
-    name: 'CandidateInput',
-    declaration: 'export interface CandidateInput {\n    bvid: string;\n    title: string;\n    why: string;\n    evidence: string;\n    grade: number;\n}',
-  },
-  {
-    name: 'CardView',
-    declaration: 'export interface CardView {\n    readonly version: number;\n    readonly card: string;\n    readonly author: \'agent\' | \'owner\';\n    readonly reason: string;\n    readonly at: number;\n}',
-  },
-  {
-    name: 'CcLogin',
-    declaration: 'export type CcLogin = \'full\' | \'token\' | \'none\';',
-  },
-  {
-    name: 'CcOutcome',
-    declaration: 'export type CcOutcome = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly error: \'invalid_request\' | \'limit_reached\' | \'not_found\' | \'start_failed\' | \'stop_failed\';\n    readonly detail?: string;\n};',
-  },
-  {
-    name: 'CcSession',
-    declaration: 'export interface CcSession {\n    readonly name: string;\n    readonly pid: number;\n    readonly status: string | null;\n    readonly cwd: string | null;\n    readonly updatedAt: number | null;\n    readonly managed: boolean;\n}',
-  },
-  {
-    name: 'CcView',
-    declaration: 'export interface CcView {\n    readonly enabled: boolean;\n    readonly login: CcLogin;\n    readonly sessions: readonly CcSession[];\n    readonly maxSessions: number;\n    readonly started: readonly string[];\n}',
   },
   {
     name: 'ChangeRequestActivity',
@@ -9656,22 +8452,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ChangeResult {\n    changed: boolean;\n    application: \'applied\' | \'restart-required\' | \'overridden\' | \'failed\' | \'cancelled\';\n    restartReason?: RestartReason;\n    stage: \'install\' | \'enable\' | \'remove\';\n    target: string;\n    enabled?: boolean;\n    error?: ManagementError;\n    warnings?: string[];\n    packageResult?: PackageResult;\n    bundle?: string;\n    version?: string;\n    pendingBuilds?: string[];\n    approvedBuilds?: string[];\n    registries?: Registry[];\n    failedAt?: \'registry\' | \'spec-host\';\n}',
   },
   {
-    name: 'ChannelError',
-    declaration: 'export interface ChannelError {\n    readonly at: number;\n    readonly where: \'poll\' | \'send\';\n    readonly text: string;\n}',
-  },
-  {
-    name: 'ChannelLink',
-    declaration: 'export type ChannelLink = \'idle\' | \'starting\' | \'connected\' | \'retrying\' | \'stale\';',
-  },
-  {
-    name: 'ChannelStatus',
-    declaration: 'export interface ChannelStatus {\n    readonly channel: ChannelView;\n    readonly window: WindowView;\n    readonly outbox: OutboxView;\n    readonly delivery: DeliveryView;\n}',
-  },
-  {
-    name: 'ChannelView',
-    declaration: 'export interface ChannelView {\n    readonly link: ChannelLink;\n    readonly lastPollAt: number | null;\n    readonly failures: number;\n    readonly lastError: ChannelError | null;\n    readonly lastInboundAt: number | null;\n    readonly lastOutboundAt: number | null;\n    readonly lastOutboundKind: OutboundKind | null;\n}',
-  },
-  {
     name: 'ChatHistoryExport',
     declaration: 'export type ChatHistoryExport = {\n    readonly status: \'no-chat-user\';\n} | {\n    readonly status: \'none\';\n} | {\n    readonly status: \'expired\';\n} | {\n    readonly status: \'queued\' | \'running\' | \'failed\';\n} | {\n    readonly status: \'finished\';\n    readonly downloadUrl: string;\n    readonly exportedAt: number;\n};',
   },
@@ -9736,10 +8516,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
   },
   {
-    name: 'ClientInfo',
-    declaration: 'export interface ClientInfo {\n    readonly configured: boolean;\n    readonly clientId: string | null;\n    readonly secretConfigured: boolean;\n}',
-  },
-  {
     name: 'ClientIsolation',
     declaration: 'export type ClientIsolation = \'script\' | \'style\' | \'scriptandstyle\';',
   },
@@ -9754,14 +8530,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CliRunOptions',
     declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
-  },
-  {
-    name: 'ColdPayloadRequest',
-    declaration: 'export interface ColdPayloadRequest {\n    readonly residentFrom: SessionLogOffset;\n    readonly keep: (seq: SessionSeq) => boolean;\n    readonly swap: (pairs: readonly (readonly [\n        original: SessionEvent,\n        replacement: SessionEvent\n    ])[]) => void;\n}',
-  },
-  {
-    name: 'ColdPayloadResult',
-    declaration: 'export interface ColdPayloadResult {\n    readonly released: number;\n    readonly jsonBytes: number;\n    readonly storedBytes: number;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -9822,10 +8590,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CommandSubmitAttachment',
     declaration: 'export type CommandSubmitAttachment = ({\n    readonly type: \'image\';\n} & EncodedImageAttachment) | {\n    readonly type: \'file\';\n    readonly receiptId: string;\n};',
-  },
-  {
-    name: 'CommentView',
-    declaration: 'export interface CommentView {\n    rpid: string;\n    author: string;\n    authorMid?: number;\n    text: string;\n    likes?: number;\n    replies?: number;\n    at?: string;\n    preview?: CommentView[];\n}',
   },
   {
     name: 'CompactionAgentContext',
@@ -10084,18 +8848,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CotTranslationSnapshot {\n    maxTextChars: number;\n    preferences: CotTranslationPreferences;\n    availableProviders: readonly TranslationProvider[];\n}',
   },
   {
-    name: 'CoursesApi',
-    declaration: 'export class CoursesApi {\n    constructor(private readonly options: CoursesApiOptions);\n    async call(operation: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;\n}',
-  },
-  {
-    name: 'CoursesApiOptions',
-    declaration: 'export interface CoursesApiOptions {\n    readonly baseUrl: string;\n    readonly agent: string;\n    readonly timeoutMs: number;\n    readonly token: () => Promise<string | undefined>;\n    readonly fetch?: typeof fetch;\n}',
-  },
-  {
-    name: 'CoursesStatus',
-    declaration: 'export interface CoursesStatus {\n    readonly enabled: boolean;\n    readonly timeZone: string;\n    readonly rules: ReminderRules & {\n        readonly urgentWithinHours: number;\n    };\n    readonly quietHours: Config[\'quietHours\'];\n    readonly quietNow: boolean;\n    readonly lastPoll: PollRecord | null;\n    readonly nextPollAt: number | null;\n    readonly polling: boolean;\n    readonly sync: (SyncHealth & {\n        readonly reason: string | null;\n        readonly alerting: boolean;\n    }) | null;\n    readonly outage: OutageRecord;\n    readonly upcoming: readonly UpcomingReminder[];\n    readonly notes: readonly NoteRecord[];\n}',
-  },
-  {
     name: 'CreateAgentOptions',
     declaration: 'export interface CreateAgentOptions extends AgentStartOptions {\n    readonly sessionId?: SessionId;\n    readonly meta?: Pick<SessionHeaderMeta, \'cwd\' | \'agentPreset\' | \'parentSession\' | \'origin\' | \'delegationDepth\'>;\n}',
   },
@@ -10156,10 +8908,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CredentialRef = Branded<\'CredentialRef\'>;',
   },
   {
-    name: 'CredentialStatus',
-    declaration: 'export interface CredentialStatus {\n    token: TokenStatus;\n    notificationsToken: TokenStatus;\n    notifications: boolean;\n}',
-  },
-  {
     name: 'CronInput',
     declaration: 'export interface CronInput {\n    readonly expression: string;\n    readonly time_zone: string;\n}',
   },
@@ -10200,6 +8948,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface CuaPermissionProcess {\n    pid: number;\n    path?: string | undefined;\n    name?: string | undefined;\n}',
   },
   {
+    name: 'CuaProgramExtension',
+    declaration: 'export interface CuaProgramExtension {\n    readonly tool: ToolDefinition;\n    readonly initializer: string;\n}',
+  },
+  {
     name: 'CuaSessionApp',
     declaration: 'export interface CuaSessionApp {\n    readonly appId: CuaApplicationGrant[\'id\'];\n    readonly appName: string;\n    readonly lastUsedAt: number;\n    readonly status: CuaSessionAppStatus;\n}',
   },
@@ -10232,16 +8984,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DailyInput {\n    readonly time: string;\n    readonly time_zone: string;\n}',
   },
   {
-    name: 'DailyRewards',
-    declaration: 'export interface DailyRewards {\n    login: boolean;\n    watch: boolean;\n    share: boolean;\n    coinExp: number;\n}',
-  },
-  {
     name: 'DailyScheduleRecord',
     declaration: 'export interface DailyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'daily\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly scheduledAt: string;\n}',
-  },
-  {
-    name: 'DanmakuLine',
-    declaration: 'export interface DanmakuLine {\n    at: number;\n    text: string;\n}',
   },
   {
     name: 'DeepSeekApiKeyHeader',
@@ -10312,16 +9056,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type DeepSeekLlmApiJson = null | boolean | number | string | DeepSeekLlmApiJson[] | {\n    [key: string]: DeepSeekLlmApiJson;\n};',
   },
   {
-    name: 'DeferralHolder',
-    declaration: 'export interface DeferralHolder {\n    readonly name: string;\n    count(): number;\n    flush(): Promise<number>;\n}',
-  },
-  {
     name: 'DeliveryRetentionBounds',
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
-  },
-  {
-    name: 'DeliveryView',
-    declaration: 'export interface DeliveryView {\n    readonly mode: \'text\' | \'hybrid\';\n    readonly toolSends: number;\n    readonly repeatsSkipped: number;\n}',
   },
   {
     name: 'DesktopFileOpenRequest',
@@ -10444,14 +9180,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DiffResultView {\n    card: \'diff\';\n    title?: string;\n    diffs: FileDiff[];\n}',
   },
   {
-    name: 'DigestRecord',
-    declaration: 'export type DigestRecord = z.infer<typeof digestSchema>;',
-  },
-  {
-    name: 'DigestRow',
-    declaration: 'export type DigestRow = DigestRecord;',
-  },
-  {
     name: 'DirectoryEntry',
     declaration: 'export interface DirectoryEntry {\n    name: string;\n    path: string;\n    hidden: boolean;\n}',
   },
@@ -10530,10 +9258,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DomainTableSpec',
     declaration: 'export interface DomainTableSpec<K extends string = string, V = unknown> {\n    readonly valueSchema: ZodType<V>;\n    readonly __key?: K;\n}',
-  },
-  {
-    name: 'DraftOutcome',
-    declaration: 'export interface DraftOutcome {\n    readonly draftId: string;\n    readonly threadId: string | null;\n    readonly recipients: readonly string[];\n    readonly subject: string;\n}',
   },
   {
     name: 'DraftProblem',
@@ -10796,10 +9520,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type FeedbackCategory = \'task-result\' | \'instruction-following\' | \'product-interaction\' | \'service-stability\' | \'resource-cost\' | \'security-privacy-permission\' | \'other\';',
   },
   {
-    name: 'FeedPost',
-    declaration: 'export interface FeedPost {\n    kind: \'video\' | \'post\' | \'forward\' | \'other\';\n    id: string;\n    author: string;\n    authorMid?: number;\n    at?: string;\n    text?: string;\n    video?: VideoCard;\n    quoted?: string;\n}',
-  },
-  {
     name: 'FiberState',
     declaration: 'export const enum FiberState {\n    PENDING,\n    LOADING,\n    ACTIVE,\n    FAILED,\n    DISPOSED,\n    UNLOADING\n}',
   },
@@ -10844,36 +9564,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FinishReasonMap {\n    \'stop\': {\n        kind: \'stop\';\n    };\n    \'tool-calls\': {\n        kind: \'tool-calls\';\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n        maxTokens?: number;\n    };\n    \'aborted\': {\n        kind: \'aborted\';\n        failure: LlmFailure;\n    };\n    \'error\': {\n        kind: \'error\';\n        failure: LlmFailure;\n    };\n}',
   },
   {
-    name: 'FlowChange',
-    declaration: 'export interface FlowChange {\n    id: string;\n    at: number;\n    op: FlowEdit[\'op\'];\n    route: string;\n    by?: string;\n    note?: string;\n    before?: string;\n    after?: string;\n}',
-  },
-  {
-    name: 'FlowEdit',
-    declaration: 'export type FlowEdit = {\n    op: \'set\';\n    id: string;\n    patch: RoutePatch;\n} | {\n    op: \'remove\';\n    id: string;\n} | {\n    op: \'reset\';\n    id: string;\n} | {\n    op: \'pause\';\n    id: string;\n} | {\n    op: \'resume\';\n    id: string;\n};',
-  },
-  {
-    name: 'FlowEditMeta',
-    declaration: 'export interface FlowEditMeta {\n    by?: string;\n    note?: string;\n}',
-  },
-  {
-    name: 'FlowEditResult',
-    declaration: 'export interface FlowEditResult {\n    route: FlowRouteView | null;\n    change: FlowChange;\n    warnings: string[];\n}',
-  },
-  {
-    name: 'FlowRouteView',
-    declaration: 'export interface FlowRouteView extends SubscriptionView {\n    removed?: true;\n    result?: RouteResult;\n    downstream: string[];\n}',
-  },
-  {
-    name: 'FocusView',
-    declaration: 'export interface FocusView {\n    readonly asleep: boolean;\n    readonly at: number;\n    readonly since: number;\n    readonly heartbeatAt: number | null;\n}',
-  },
-  {
-    name: 'Folder',
-    declaration: 'export interface Folder {\n    id: number;\n    title: string;\n    count: number;\n    isDefault: boolean;\n    contains?: boolean;\n}',
-  },
-  {
     name: 'ForgeActionFailure',
     declaration: 'export interface ForgeActionFailure {\n    readonly code: \'unauthenticated\' | \'stale\' | \'failed\' | \'unknown\';\n    readonly message: string;\n}',
+  },
+  {
+    name: 'ForgeActionProvider',
+    declaration: 'export interface ForgeActionProvider {\n    markReady(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    merge(ref: ChangeRequestRef, request: MergeRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    changeState?(ref: ChangeRequestRef, change: ChangeRequestStateChange, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    setAutoMerge?(ref: ChangeRequestRef, request: AutoMergeRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    updateBranch?(ref: ChangeRequestRef, request: BranchUpdateRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    rerunChecks?(ref: ChangeRequestRef, request: ForgeRerunRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    readonly reviewers?: ForgeReviewersProvider;\n}',
+  },
+  {
+    name: 'ForgeActionService',
+    declaration: 'export class ForgeActionService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    async markReady(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async changeState(ref: ChangeRequestRef, change: ChangeRequestStateChange, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async merge(ref: ChangeRequestRef, request: MergeRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async setAutoMerge(ref: ChangeRequestRef, request: AutoMergeRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async updateBranch(ref: ChangeRequestRef, request: BranchUpdateRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async rerunChecks(ref: ChangeRequestRef, request: ForgeRerunRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async requestReviews(ref: ChangeRequestRef, request: ForgeReviewersRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    async reviewerCandidates(ref: ChangeRequestRef, query: string, signal: AbortSignal): Promise<readonly ForgeReviewerCandidate[] | ForgeFailure>;\n}',
   },
   {
     name: 'ForgeAnchor',
@@ -10890,6 +9590,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ForgeBaseBranches',
     declaration: 'export interface ForgeBaseBranches {\n    readonly automatic: ForgeAutomaticBase | null;\n    readonly remote: readonly ForgeBaseBranch[];\n    readonly local: readonly ForgeBaseBranch[];\n}',
+  },
+  {
+    name: 'ForgeBriefsProvider',
+    declaration: 'export interface ForgeBriefsProvider {\n    fetchBriefs(refs: readonly ChangeRequestRef[], signal: AbortSignal): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestBrief | ForgeFailure>>;\n    readonly briefBatchSize?: number;\n}',
   },
   {
     name: 'ForgeChangeCommits',
@@ -10922,6 +9626,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ForgeCheckoutState',
     declaration: 'export type ForgeCheckoutState = {\n    readonly state: \'pending\';\n} | {\n    readonly state: \'none\';\n} | {\n    readonly state: \'failed\';\n    readonly message: string;\n} | {\n    readonly state: \'ready\';\n    readonly checkout: ForgeCheckout;\n};',
+  },
+  {
+    name: 'ForgeCodeProvider',
+    declaration: 'export interface ForgeCodeProvider {\n    diff(ref: ChangeRequestRef, headSha: string, signal: AbortSignal, base?: string): Promise<string | ForgeFailure>;\n    fileText(ref: ChangeRequestRef, commit: string, path: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    fileUrl(ref: ChangeRequestRef, commit: string, path: string): string;\n    mergeBase?(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    readonly history?: ForgeHistoryProvider;\n}',
+  },
+  {
+    name: 'ForgeCodeService',
+    declaration: 'export class ForgeCodeService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    async diff(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    async commits(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeCommitList | ForgeFailure | undefined>;\n    async compare(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    async mergeBase(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    async fileText(ref: ChangeRequestRef, commit: string, path: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n    fileUrl(ref: ChangeRequestRef, commit: string, path: string): string;\n}',
   },
   {
     name: 'ForgeCommandArguments',
@@ -10964,6 +9676,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ForgeCommitsUpTo {\n    readonly upTo: string;\n}',
   },
   {
+    name: 'ForgeCore',
+    declaration: 'export class ForgeCore {\n    readonly providers;\n    readonly watches;\n    constructor(private readonly ctx: Context, readonly config: Required<Config>);\n    async stop(reason: Error): Promise<void>;\n    refresh(ref: ChangeRequestRef, options: ChangeRequestWatchOptions = {}): void;\n    open(ref: ChangeRequestRef, timing: WatchTiming): Watch;\n    close(watch: Watch): void;\n    staleRead(ref: ChangeRequestRef, headSha: string, code: ForgeFailure[\'code\']): void;\n    async act<A>(ref: ChangeRequestRef, signal: AbortSignal, pick: (provider: ForgeProvider) => A | undefined, missing: string, run: (action: A, signal: AbortSignal) => Promise<ForgeActionFailure | undefined>): Promise<ForgeActionFailure | undefined>;\n    provider(forge: string): ForgeProvider;\n    providersChanged(ctx: Context, forge: string): void;\n    reviewChanged(ctx: Context, ref: ChangeRequestRef, change: ForgeReviewChange): void;\n    registration(forge: string): Registration;\n    async invoke<T>(registration: Registration, signal: AbortSignal, action: (provider: ForgeProvider, signal: AbortSignal) => Promise<T>): Promise<T>;\n    missing(forge: string): ForgeFailure;\n    schedule(): void;\n    settle(ctx: Context, watch: Watch, outcome: Outcome, refreshAt: number | undefined): void;\n}',
+  },
+  {
     name: 'ForgeDescription',
     declaration: 'export interface ForgeDescription {\n    readonly forge: string;\n    readonly label: string;\n    readonly changeRequestNoun: ChangeRequestNoun;\n}',
   },
@@ -10980,6 +9696,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeDiffStatus = \'added\' | \'deleted\' | \'modified\' | \'renamed\';',
   },
   {
+    name: 'ForgeDiscussionProvider',
+    declaration: 'export interface ForgeDiscussionProvider {\n    readDescription?(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>;\n    readActivity?(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>;\n    addComment?(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n}',
+  },
+  {
+    name: 'ForgeDiscussionService',
+    declaration: 'export class ForgeDiscussionService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    async readDescription(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>;\n    async readActivity(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>;\n    async addComment(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n}',
+  },
+  {
     name: 'ForgeExtensionState',
     declaration: 'export interface ForgeExtensionState {\n    readonly lenses: readonly ForgeRegisteredLens[];\n    readonly maxAnnotationsPerFile: number;\n}',
   },
@@ -10990,6 +9714,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ForgeFileLayer',
     declaration: 'export type ForgeFileLayer = \'interface\' | \'implementation\' | \'test\';',
+  },
+  {
+    name: 'ForgeHistoryProvider',
+    declaration: 'export interface ForgeHistoryProvider {\n    commits(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeCommitList | ForgeFailure>;\n    compare(ref: ChangeRequestRef, base: string, head: string, signal: AbortSignal): Promise<string | ForgeFailure>;\n}',
   },
   {
     name: 'ForgeLens',
@@ -11081,7 +9809,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ForgeProvider',
-    declaration: 'export interface ForgeProvider {\n    readonly forge: string;\n    readonly hosts: readonly string[];\n    readonly label: string;\n    readonly changeRequestNoun: ChangeRequestNoun;\n    readonly viewer?: ForgeViewerCapability;\n    listForViewer?(query: ForgeViewerQuery, signal: AbortSignal): Promise<ForgeViewerList | ForgeFailure>;\n    countForViewer?(host: string, signal: AbortSignal): Promise<ReadonlyMap<ForgeViewerFilter, number> | ForgeFailure>;\n    readDescription?(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestDescription | ForgeFailure>;\n    readActivity?(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestActivity | ForgeFailure>;\n    addComment?(ref: ChangeRequestRef, body: string, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    submitReview?(ref: ChangeRequestRef, request: ForgeReviewRequest, signal: AbortSignal): Promise<ForgeReviewResult>;\n    readReview?(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure>;\n    writeReview?(ref: ChangeRequestRef, write: ForgeReviewWrite, signal: AbortSignal): Promise<ForgeReviewWriteResult>;\n    repositoryFromRemote(url: string): ForgeRepository | undefined;\n    changeRequestFromUrl(url: string): ChangeRequestRef | undefined;\n    changeRequestUrl(ref: ChangeRequestRef): string;\n    fetch(refs: readonly ChangeRequestRef[], signal: AbortSignal): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>>;\n    fetchBrie /* …truncated — full shape in source */',
+    declaration: 'export interface ForgeProvider extends ForgeDescription {\n    readonly forge: string;\n    readonly hosts: readonly string[];\n    readonly status: ForgeStatusProvider;\n    readonly actions: ForgeActionProvider;\n    readonly code: ForgeCodeProvider;\n    readonly review?: ForgeReviewProvider;\n    readonly discussion?: ForgeDiscussionProvider;\n    readonly viewer?: ForgeViewerProvider;\n    repositoryFromRemote(url: string): ForgeRepository | undefined;\n    changeRequestFromUrl(url: string): ChangeRequestRef | undefined;\n    changeRequestUrl(ref: ChangeRequestRef): string;\n    findByHead(repository: ForgeRepository, branch: string, signal: AbortSignal): Promise<readonly ChangeRequestRef[] | ForgeFailure>;\n    readiness(host: string, signal: AbortSignal): Promise<ForgeReadiness>;\n}',
   },
   {
     name: 'ForgeProviderHosts',
@@ -11136,6 +9864,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ForgeReviewerCandidate {\n    readonly login: string;\n    readonly name: string | null;\n    readonly avatarUrl: string | null;\n    readonly suggested: boolean;\n}',
   },
   {
+    name: 'ForgeReviewersProvider',
+    declaration: 'export interface ForgeReviewersProvider {\n    requestReviews(ref: ChangeRequestRef, request: ForgeReviewersRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n    reviewerCandidates(ref: ChangeRequestRef, query: string, signal: AbortSignal): Promise<readonly ForgeReviewerCandidate[] | ForgeFailure>;\n}',
+  },
+  {
     name: 'ForgeReviewersRequest',
     declaration: 'export interface ForgeReviewersRequest {\n    readonly reviewers: readonly Pick<ChangeRequestReviewer, \'kind\' | \'login\'>[];\n}',
   },
@@ -11160,6 +9892,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ForgeReviewList {\n    readonly items: readonly ChangeRequestSummary[] | null;\n    readonly total: number;\n    readonly fetchedAt: number | null;\n    readonly failure: ForgeFailure | null;\n}',
   },
   {
+    name: 'ForgeReviewProvider',
+    declaration: 'export interface ForgeReviewProvider {\n    read?(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure>;\n    write?(ref: ChangeRequestRef, write: ForgeReviewWrite, signal: AbortSignal): Promise<ForgeReviewWriteResult>;\n    submit?(ref: ChangeRequestRef, request: ForgeReviewRequest, signal: AbortSignal): Promise<ForgeReviewResult>;\n    readonly viewed?: ForgeViewedProvider;\n}',
+  },
+  {
     name: 'ForgeReviewQuery',
     declaration: 'export interface ForgeReviewQuery {\n    readonly repository: ForgeReviewRepository | null;\n    readonly states: readonly ChangeRequestState[];\n    readonly order: ForgeViewerOrder;\n    readonly author: string | null;\n}',
   },
@@ -11176,6 +9912,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeReviewResult = {\n    readonly ok: true;\n    readonly url: string;\n} | {\n    readonly ok: false;\n    readonly code: \'unsupported\' | \'stale\' | \'failed\' | \'unknown\';\n    readonly message: string;\n};',
   },
   {
+    name: 'ForgeReviewService',
+    declaration: 'export class ForgeReviewService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    async read(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeReviewData | ForgeFailure>;\n    async write(ref: ChangeRequestRef, write: ForgeReviewWrite, signal: AbortSignal): Promise<ForgeReviewWriteResult>;\n    async submit(ref: ChangeRequestRef, request: ForgeReviewRequest, signal: AbortSignal): Promise<ForgeReviewResult>;\n    async viewedFiles(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeViewedFiles | ForgeFailure | undefined>;\n    async setViewed(ref: ChangeRequestRef, request: ForgeViewedRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n}',
+  },
+  {
     name: 'ForgeReviewThread',
     declaration: 'export interface ForgeReviewThread {\n    readonly id: ForgeThreadId;\n    readonly path: string;\n    readonly side: \'L\' | \'R\';\n    readonly subject: \'line\' | \'file\';\n    readonly current: ForgeAnchor | null;\n    readonly original: ForgeAnchor | null;\n    readonly diffHunk: string | null;\n    readonly resolved: boolean;\n    readonly viewerCanReply: boolean;\n    readonly viewerCanResolve: boolean;\n    readonly comments: readonly ForgeReviewComment[];\n}',
   },
@@ -11188,12 +9928,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeReviewWriteResult = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly code: \'unsupported\' | \'stale\' | \'failed\' | \'unknown\';\n    readonly message: string;\n};',
   },
   {
+    name: 'ForgeStatusProvider',
+    declaration: 'export interface ForgeStatusProvider {\n    fetch(refs: readonly ChangeRequestRef[], signal: AbortSignal): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>>;\n    readonly snapshotBatchSize?: number;\n    readonly briefs?: ForgeBriefsProvider;\n    fetchChecks?(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestSnapshot | ForgeFailure>;\n}',
+  },
+  {
+    name: 'ForgeStatusService',
+    declaration: 'export class ForgeStatusService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    watch(ref: ChangeRequestRef, listener: ChangeRequestListener, options: ChangeRequestWatchOptions = {}): () => void;\n    watchBrief(ref: ChangeRequestRef, listener: ChangeRequestBriefListener, known?: ChangeRequestKnownState): () => void;\n    latest(ref: ChangeRequestRef): ChangeRequestUpdate | undefined;\n    refresh(ref: ChangeRequestRef, options: ChangeRequestWatchOptions = {}): void;\n    expectChange(ref: ChangeRequestRef): void;\n    async fetchChecks(ref: ChangeRequestRef, signal: AbortSignal): Promise<ChangeRequestSnapshot | ForgeFailure>;\n}',
+  },
+  {
     name: 'ForgeThreadId',
     declaration: 'export type ForgeThreadId = Branded<\'ForgeThreadId\'>;',
   },
   {
     name: 'ForgeViewedFiles',
     declaration: 'export interface ForgeViewedFiles {\n    readonly headSha: string;\n    readonly files: Readonly<Record<string, ForgeViewedState>>;\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'ForgeViewedProvider',
+    declaration: 'export interface ForgeViewedProvider {\n    viewedFiles(ref: ChangeRequestRef, headSha: string, signal: AbortSignal): Promise<ForgeViewedFiles | ForgeFailure>;\n    setViewed(ref: ChangeRequestRef, request: ForgeViewedRequest, signal: AbortSignal): Promise<ForgeActionFailure | undefined>;\n}',
   },
   {
     name: 'ForgeViewedRequest',
@@ -11220,8 +9972,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeViewerOrder = \'updated\' | \'newest\' | \'oldest\';',
   },
   {
+    name: 'ForgeViewerProvider',
+    declaration: 'export interface ForgeViewerProvider extends ForgeViewerCapability {\n    list(query: ForgeViewerQuery, signal: AbortSignal): Promise<ForgeViewerList | ForgeFailure>;\n    count(host: string, signal: AbortSignal): Promise<ReadonlyMap<ForgeViewerFilter, number> | ForgeFailure>;\n}',
+  },
+  {
     name: 'ForgeViewerQuery',
     declaration: 'export interface ForgeViewerQuery {\n    readonly host: string;\n    readonly filter: ForgeViewerFilter;\n    readonly repository: Pick<ForgeRepository, \'owner\' | \'name\'> | null;\n    readonly limit: number;\n    readonly state: ChangeRequestState;\n    readonly order: ForgeViewerOrder;\n    readonly author: string | null;\n}',
+  },
+  {
+    name: 'ForgeViewerService',
+    declaration: 'export class ForgeViewerService extends Service {\n    constructor(ctx: Context, private readonly core: ForgeCore);\n    sources(): ForgeViewerSource[];\n    async list(forge: string, query: ForgeViewerQuery, signal: AbortSignal): Promise<ForgeViewerList | ForgeFailure>;\n    async count(forge: string, host: string, signal: AbortSignal): Promise<ReadonlyMap<ForgeViewerFilter, number> | ForgeFailure>;\n}',
   },
   {
     name: 'ForgeViewerSource',
@@ -11308,14 +10068,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FsWriteOutcome {\n    operation: \'create\' | \'update\';\n    version: FsVersion;\n    before: string | null;\n    after: string;\n}',
   },
   {
-    name: 'GateMode',
-    declaration: 'export type GateMode = typeof GATE_MODES[number];',
-  },
-  {
-    name: 'GateView',
-    declaration: 'export interface GateView {\n    readonly mode: string;\n    readonly readonly: boolean;\n    readonly brake: BrakeView | null;\n    readonly used: UsageCounts | null;\n    readonly caps: UsageCounts | null;\n}',
-  },
-  {
     name: 'GenerateOptions',
     declaration: 'export interface GenerateOptions<Purpose extends string = LlmRequestPurpose> {\n    provider: string;\n    model: string;\n    reasoningEffort?: ReasoningEffortId;\n    messages: RequestMessage[];\n    system?: string;\n    tools?: ToolSchema[];\n    toolHistory?: ToolHistory;\n    temperature?: number;\n    maxTokens?: number;\n    stop?: string[];\n    signal?: AbortSignal;\n    sessionId?: Branded<\'SessionId\'>;\n    purpose?: Purpose;\n}',
   },
@@ -11326,10 +10078,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
-  },
-  {
-    name: 'GmailStatus',
-    declaration: 'export interface GmailStatus {\n    readonly client: ClientInfo;\n    readonly redirectUri: string | null;\n    readonly accounts: readonly AccountView[];\n    readonly pending: readonly PendingRecord[];\n    readonly activity: readonly ActivityRecord[];\n    readonly maxSendsPerDay: number;\n    readonly confirmTtlHours: number;\n    readonly trustedRecipients: readonly string[];\n}',
   },
   {
     name: 'GoalActivation',
@@ -11346,14 +10094,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GoalChanged',
     declaration: 'export interface GoalChanged {\n    readonly operation: GoalOperation;\n    readonly ref: GoalRef;\n    readonly goal?: GoalView;\n}',
-  },
-  {
-    name: 'GoalCheckVerdict',
-    declaration: 'export type GoalCheckVerdict = {\n    readonly outstanding: false;\n    readonly summary: string;\n} | {\n    readonly outstanding: true;\n    readonly summary: string;\n    readonly continuation: string;\n    readonly countsTowardLimit?: boolean;\n};',
-  },
-  {
-    name: 'GoalCompletionCheck',
-    declaration: 'export interface GoalCompletionCheck {\n    readonly name: string;\n    refresh?(agent: Agent, goal: GoalView): Promise<void>;\n    evaluate(agent: Agent, goal: GoalView): GoalCheckVerdict | undefined;\n}',
   },
   {
     name: 'GoalId',
@@ -11384,40 +10124,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface GrantRecord {\n    readonly kind: \'grant\';\n    readonly payload: unknown;\n}',
   },
   {
-    name: 'GroupOverview',
-    declaration: 'export interface GroupOverview {\n    groupId: string;\n    name: string;\n    memberCount: number | null;\n    recorded: boolean;\n    messages: number;\n    firstAt: number | null;\n    lastAt: number | null;\n    lastDigestAt: number | null;\n}',
-  },
-  {
-    name: 'GuardAction',
-    declaration: 'export type GuardAction = \'open\' | \'click\' | \'type\' | \'hover\' | \'scroll\' | \'eval\' | \'navigate\';',
-  },
-  {
-    name: 'GuardAudience',
-    declaration: 'export type GuardAudience = \'public\' | \'channel\';',
-  },
-  {
-    name: 'GuardCheckOptions',
-    declaration: 'export interface GuardCheckOptions {\n    readonly purpose: string;\n    readonly audience: GuardAudience;\n    readonly sessionId?: string | undefined;\n}',
-  },
-  {
-    name: 'GuardHealth',
-    declaration: 'export interface GuardHealth {\n    readonly checked: number;\n    readonly rejected: number;\n    readonly byRule: Readonly<Record<string, number>>;\n    readonly lastError: {\n        readonly at: number;\n        readonly rule: string;\n        readonly message: string;\n    } | null;\n    readonly lastCheckAt: number | null;\n}',
-  },
-  {
-    name: 'GuardRule',
-    declaration: 'export type GuardRule = \'visibility\' | \'sensitive\' | \'origin\' | \'ax-id\';',
-  },
-  {
-    name: 'GuardVerdict',
-    declaration: 'export type GuardVerdict = {\n    readonly ok: true;\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
-  },
-  {
     name: 'HarnessError',
     declaration: 'export class HarnessError extends Error {\n    readonly code: string;\n    constructor(message: string, code: string, options?: ErrorOptions);\n}',
-  },
-  {
-    name: 'Hello',
-    declaration: 'export type Hello = z.infer<typeof HelloDto>;',
   },
   {
     name: 'HookBudget',
@@ -11456,10 +10164,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type HostResolver = (hostname: string) => Promise<readonly string[]>;',
   },
   {
-    name: 'HotSearch',
-    declaration: 'export interface HotSearch {\n    keyword: string;\n    label?: string;\n}',
-  },
-  {
     name: 'ImActivity',
     declaration: 'export interface ImActivity {\n    session: ImSessionRecord;\n    turn: number;\n    status: \'running\' | \'done\' | \'cancelled\' | \'error\';\n    disposed?: boolean;\n    segments: readonly ImSegment[];\n    trigger?: ImMessage;\n    error?: string;\n    startedAt: number;\n    updatedAt: number;\n}',
   },
@@ -11481,7 +10185,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ImageAttachmentRef',
-    declaration: 'export interface ImageAttachmentRef {\n    attachmentId: AttachmentId;\n    mediaType: ImageMediaType;\n    bytes: number;\n    width: number;\n    height: number;\n    name?: string;\n    originalDimensions?: {\n        width: number;\n        height: number;\n    };\n}',
+    declaration: 'export interface ImageAttachmentRef {\n    attachmentId: AttachmentId;\n    mediaType: ImageMediaType;\n    bytes: number;\n    width: number;\n    height: number;\n    coordinateSpace?: {\n        width: number;\n        height: number;\n    };\n    name?: string;\n    originalDimensions?: {\n        width: number;\n        height: number;\n    };\n}',
   },
   {
     name: 'ImageBlock',
@@ -11920,18 +10624,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ImStreamFrameOptions {\n    readonly unclosedFences?: ReadonlySet<Element>;\n}',
   },
   {
-    name: 'InboundMessage',
-    declaration: 'export interface InboundMessage {\n    id: string;\n    at: number;\n    from: SessionView;\n    text: string;\n    claimedName: string | undefined;\n}',
-  },
-  {
-    name: 'InboxItem',
-    declaration: 'export interface InboxItem {\n    id: string;\n    at: number;\n    from: string;\n    fromMid: number;\n    text: string;\n    about: string;\n    type: number;\n    oid: string;\n    rpid: string;\n    root: string;\n}',
-  },
-  {
-    name: 'InboxView',
-    declaration: 'export interface InboxView {\n    unread: {\n        replies: number;\n        mentions: number;\n        messages: number;\n    };\n    replies: Omit<InboxItem, \'type\' | \'oid\' | \'root\'>[];\n    mentions: Omit<InboxItem, \'type\' | \'oid\' | \'root\'>[];\n    ownerMessages: OwnerMessage[];\n}',
-  },
-  {
     name: 'IncompatiblePlugin',
     declaration: 'export interface IncompatiblePlugin {\n    name: string;\n    version: string;\n    runtimeVersion: string;\n    requirements: Record<string, string>;\n}',
   },
@@ -12052,14 +10744,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface JobKindMap {\n    bash: \'bash\';\n}',
   },
   {
-    name: 'JobLeadReport',
-    declaration: 'export interface JobLeadReport {\n    readonly summary: string;\n    readonly ownerItems: readonly {\n        readonly key: string;\n        readonly text: string;\n    }[];\n}',
-  },
-  {
-    name: 'JobLeadReportResult',
-    declaration: 'export interface JobLeadReportResult {\n    readonly newKeys: readonly string[];\n    readonly changedKeys: readonly string[];\n    readonly unchanged: number;\n    readonly resolvedKeys: readonly string[];\n    readonly summaryChanged: boolean;\n}',
-  },
-  {
     name: 'JobListFrame',
     declaration: 'export interface JobListFrame {\n    readonly type: \'rows\';\n    readonly jobs: readonly JobView[];\n}',
   },
@@ -12124,18 +10808,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JsonValue = null | boolean | number | string | JsonValue[] | {\n    [key: string]: JsonValue;\n};',
   },
   {
-    name: 'KeepaliveEvent',
-    declaration: 'export interface KeepaliveEvent {\n    readonly at: string;\n    readonly kind: KeepaliveEventKind;\n    readonly id: string;\n    readonly label: string;\n    readonly url: string;\n    readonly state: KeepaliveState;\n    readonly consecutiveFailures: number;\n    readonly lastUrl?: string;\n    readonly blockedStep?: BlockedStep;\n    readonly firstFailureAt?: string;\n    readonly lastAttemptAt?: string;\n}',
-  },
-  {
-    name: 'KeepaliveEventKind',
-    declaration: 'export type KeepaliveEventKind = \'recovering\' | \'needs-human\' | \'error\' | \'recovered\' | \'reminder\';',
-  },
-  {
-    name: 'KeepaliveState',
-    declaration: 'export type KeepaliveState = \'ok\' | \'recovering\' | \'needs-human\' | \'error\';',
-  },
-  {
     name: 'KnownSubagentCatalogFields',
     declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
   },
@@ -12145,7 +10817,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'KvTable',
-    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    deleteMany(keys: readonly K[]): Promise<number>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n    cool(key: K): boolean;\n}',
+    declaration: 'export interface KvTable<K extends string, V> {\n    get(key: K): V | undefined;\n    entries(): IterableIterator<[\n        K,\n        V\n    ]>;\n    keys(): IterableIterator<K>;\n    readonly size: number;\n    put(key: K, value: V): Promise<void>;\n    delete(key: K): Promise<boolean>;\n    deleteMany(keys: readonly K[]): Promise<number>;\n    update(key: K, fn: (current: V) => V): Promise<V>;\n}',
   },
   {
     name: 'KvUnit',
@@ -12154,14 +10826,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
-  },
-  {
-    name: 'LedgerRow',
-    declaration: 'export interface LedgerRow {\n    readonly ts: number | null;\n    readonly kind: string;\n    readonly target: string;\n    readonly state: string;\n    readonly reason: string;\n    readonly caller: string;\n    readonly draft: string;\n    readonly verdict: string;\n}',
-  },
-  {
-    name: 'LedgerView',
-    declaration: 'export interface LedgerView {\n    readonly rows: readonly LedgerRow[];\n    readonly summary: Readonly<Record<string, string | number>>;\n}',
   },
   {
     name: 'ListBundlesOptions',
@@ -12280,24 +10944,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type LogExporterOptions = Omit<OTLPExporterNodeConfigBase, \'selfObsMeterProvider\'> & {\n    url: string;\n};',
   },
   {
-    name: 'LoginState',
-    declaration: 'export type LoginState = typeof LOGIN_STATES[number];',
-  },
-  {
-    name: 'LoginView',
-    declaration: 'export interface LoginView {\n    readonly account: string;\n    readonly state: LoginState;\n    readonly qr: readonly string[] | null;\n    readonly expiresAt: number;\n    readonly message: string | null;\n}',
-  },
-  {
     name: 'LogoutFailure',
     declaration: 'export interface LogoutFailure {\n    readonly deviceId: DeviceId;\n    readonly issuer: string;\n    readonly code: \'DEVICE_HUB_OWNERSHIP_FAILED\' | \'DEVICE_HUB_REVOKE_FAILED\';\n}',
   },
   {
     name: 'LogoutMode',
     declaration: 'export type LogoutMode = \'none\' | \'revoke\';',
-  },
-  {
-    name: 'LookupAnswer',
-    declaration: 'export type LookupAnswer = {\n    readonly found: true;\n    readonly from: \'groups\' | \'hotwatch\';\n    readonly term: string;\n    readonly meaning: string;\n    readonly example?: string;\n    readonly related?: string[];\n    readonly source?: string;\n    readonly meaningSource?: string;\n} | {\n    readonly found: false;\n};',
   },
   {
     name: 'LspHover',
@@ -12340,24 +10992,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
   },
   {
-    name: 'MainAgentMessage',
-    declaration: 'export interface MainAgentMessage {\n    text: string;\n    from: string;\n    origin?: string | undefined;\n    urgent?: true | undefined;\n}',
-  },
-  {
-    name: 'ManagedAccount',
-    declaration: 'export interface ManagedAccount {\n    readonly id: string;\n    readonly mid: number;\n    readonly display: string;\n    readonly session: SessionState;\n    readonly refreshMode: RefreshMode | null;\n    readonly login: boolean;\n    readonly agent: boolean;\n    readonly refreshedAt: number | null;\n    readonly importedAt: number | null;\n    readonly deadReason: string | null;\n}',
-  },
-  {
     name: 'ManagementError',
     declaration: 'export interface ManagementError {\n    code: ReadOnlyReason | \'unknown-plugin\' | \'invalid-spec\' | \'already-installed\' | \'ambiguous-install\' | \'not-bundle\' | \'not-removable\' | \'stop-profile\' | \'bundle-in-use\' | \'stale-approval\' | \'incompatible-version\' | \'unsupported-platform\' | \'unexpected-package\' | \'operation-error\';\n    diagnostic?: string;\n    incompatible?: IncompatiblePlugin[];\n    platforms?: string[];\n}',
   },
   {
     name: 'ManualCompactAgentContext',
     declaration: 'export interface ManualCompactAgentContext extends CompactionAgentContext {\n    runMaintenance<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;\n}',
-  },
-  {
-    name: 'ManualView',
-    declaration: 'export interface ManualView {\n    readonly asleep: boolean;\n    readonly at: number;\n    readonly until: number;\n}',
   },
   {
     name: 'MarketCompatibility',
@@ -12536,6 +11176,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MergeRequest {\n    readonly method: MergeMethod;\n    readonly headSha: string;\n}',
   },
   {
+    name: 'Message',
+    declaration: 'export type Message = MessageRoleMap[keyof MessageRoleMap];',
+  },
+  {
     name: 'MessageFeedbackDeleteRequest',
     declaration: 'export interface MessageFeedbackDeleteRequest {\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly ifVersion: MessageFeedbackVersion;\n}',
   },
@@ -12612,28 +11256,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MessageId = Branded<\'MessageId\'>;',
   },
   {
-    name: 'MessageRow',
-    declaration: 'export type MessageRow = Message;',
-  },
-  {
-    name: 'MessageSource',
-    declaration: 'export type MessageSource = MessageSourceMap[keyof MessageSourceMap];',
+    name: 'MessageRoleMap',
+    declaration: 'export interface MessageRoleMap {\n    system: SystemMessage;\n    developer: DeveloperMessage;\n    user: UserMessage;\n    assistant: AssistantMessage;\n    tool: ToolResultMessage;\n}',
   },
   {
     name: 'MessageSourceMap',
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
-  },
-  {
-    name: 'MessageView',
-    declaration: 'export interface MessageView {\n    readonly id: string;\n    readonly threadId: string;\n    readonly labels: readonly string[];\n    readonly date: number | null;\n    readonly from: string;\n    readonly to: string;\n    readonly cc: string;\n    readonly replyTo: string;\n    readonly subject: string;\n    readonly messageId: string;\n    readonly references: string;\n    readonly text: string;\n    readonly textChars: number;\n    readonly quoteTrimmed: boolean;\n    readonly attachments: readonly AttachmentInfo[];\n    readonly snippet: string;\n}',
-  },
-  {
-    name: 'MeView',
-    declaration: 'export interface MeView {\n    signedIn: boolean;\n    mid?: number;\n    uname?: string;\n    level?: number;\n    following?: number;\n    followers?: number;\n    folders?: Folder[];\n    exp?: {\n        current: number;\n        min: number;\n        next: number | null;\n    };\n    coins?: number;\n    rewards?: DailyRewards;\n    limits: string;\n    pause?: string;\n}',
-  },
-  {
-    name: 'MineReport',
-    declaration: 'export interface MineReport {\n    readonly at: number;\n    readonly ms: number;\n    readonly inputs: {\n        readonly qq: number;\n        readonly comment: number;\n        readonly hot: number;\n        readonly web: number;\n        readonly dropped: number;\n    };\n    readonly touched: number;\n    readonly candidates: number;\n    readonly kept: number;\n    readonly rejected: Readonly<Record<string, number>>;\n    readonly llmCalls: number;\n    readonly searches: number;\n    readonly skipped?: string;\n}',
   },
   {
     name: 'MissingSessionWorktree',
@@ -12696,10 +11324,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ModHook<E, R> = ($: ModsApi, e: E, next: HookNext<E, R>) => R | Promise<R>;',
   },
   {
-    name: 'ModifyAction',
-    declaration: 'export type ModifyAction = \'read\' | \'unread\' | \'archive\' | \'inbox\' | \'star\' | \'unstar\' | \'trash\' | \'untrash\' | \'label\' | \'unlabel\';',
-  },
-  {
     name: 'ModOn',
     declaration: 'export interface ModOn {\n    <K extends keyof ModEvents>(event: K, hook: ModHook<ModEvents[K][\'input\'], ModEvents[K][\'result\']>): HookRegistration;\n    <K extends keyof ModEvents>(event: K, matcher: HookMatcher, hook: ModHook<ModEvents[K][\'input\'], ModEvents[K][\'result\']>): HookRegistration;\n    (event: string, hook: AnyHook): HookRegistration;\n    (event: string, matcher: HookMatcher, hook: AnyHook): HookRegistration;\n}',
   },
@@ -12716,14 +11340,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
   },
   {
-    name: 'NativeChannel',
-    declaration: 'export interface NativeChannel {\n    readonly stdin: Writable;\n    readonly stdout: Readable;\n    readonly done: Promise<void>;\n    close(): void;\n    waitForClose(): Promise<void>;\n}',
-  },
-  {
-    name: 'NativeClientConfig',
-    declaration: 'export interface NativeClientConfig {\n    simulateUserInput?: boolean;\n    helperPath: string;\n    cwd: string;\n    timeoutMs: number;\n    connectTimeoutMs: number;\n    screenshotTimeoutMs: number;\n    axTimeoutMs: number;\n    maxRequestBytes: number;\n    maxResponseBytes: number;\n    graceMs: number;\n    textEventIntervalMs: number;\n    maxClickHoldMs: number;\n}',
-  },
-  {
     name: 'NativeFileApplication',
     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
   },
@@ -12736,112 +11352,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
   },
   {
-    name: 'NoteRecord',
-    declaration: 'export type NoteRecord = z.infer<typeof noteSchema>;',
-  },
-  {
-    name: 'NoteSource',
-    declaration: 'export type NoteSource = typeof NOTE_SOURCES[number];',
-  },
-  {
-    name: 'NoteView',
-    declaration: 'export interface NoteView {\n    readonly id: string;\n    readonly kind: \'meme\' | \'trait\';\n    readonly term: string;\n    readonly meaning?: string;\n    readonly example: string;\n    readonly source: NoteSource;\n    readonly related?: readonly string[];\n    readonly meaningSource?: \'agent\' | \'hotwatch\' | \'web\' | \'search\' | \'llm\';\n    readonly firstSeen: number;\n    readonly lastSeen: number;\n}',
-  },
-  {
     name: 'NpmFileSource',
     declaration: 'export type NpmFileSource = \'jsdelivr\' | \'unpkg\' | \'npmmirror\';',
-  },
-  {
-    name: 'NyxAckFrame',
-    declaration: 'export interface NyxAckFrame {\n    readonly type: \'ack\';\n    readonly count: number;\n}',
-  },
-  {
-    name: 'NyxChannelAgent',
-    declaration: 'export interface NyxChannelAgent {\n    readonly id: SessionId;\n    readonly session: {\n        readonly header: {\n            readonly origin?: string;\n            readonly parentSession?: SessionId;\n        };\n    };\n}',
-  },
-  {
-    name: 'NyxChannelClosedFrame',
-    declaration: 'export interface NyxChannelClosedFrame {\n    readonly type: \'channel-closed\';\n    readonly channel: string;\n    readonly reason?: string | undefined;\n}',
-  },
-  {
-    name: 'NyxChannelCloseFrame',
-    declaration: 'export interface NyxChannelCloseFrame {\n    readonly type: \'channel-close\';\n    readonly channel: string;\n}',
-  },
-  {
-    name: 'NyxChannelDataDownlink',
-    declaration: 'export interface NyxChannelDataDownlink {\n    readonly type: \'channel-data\';\n    readonly channel: string;\n    readonly line: string;\n}',
-  },
-  {
-    name: 'NyxChannelDataUplink',
-    declaration: 'export interface NyxChannelDataUplink {\n    readonly type: \'channel-data\';\n    readonly channel: string;\n    readonly line: string;\n    readonly more?: boolean | undefined;\n}',
-  },
-  {
-    name: 'NyxChannelOpenFrame',
-    declaration: 'export interface NyxChannelOpenFrame {\n    readonly type: \'channel-open\';\n    readonly channel: string;\n    readonly sessionId: SessionId;\n    readonly agentSessionId: SessionId;\n    readonly config: NyxNativeHelloConfig;\n}',
-  },
-  {
-    name: 'NyxChannelReadyFrame',
-    declaration: 'export interface NyxChannelReadyFrame {\n    readonly type: \'channel-ready\';\n    readonly channel: string;\n}',
-  },
-  {
-    name: 'NyxDeviceCapabilities',
-    declaration: 'export interface NyxDeviceCapabilities {\n    readonly cua?: {\n        readonly runtime: \'dsh-cua-native\';\n        readonly protocol: 1;\n    } | undefined;\n    readonly record?: boolean | undefined;\n}',
-  },
-  {
-    name: 'NyxDeviceInfo',
-    declaration: 'export interface NyxDeviceInfo {\n    readonly id: string;\n    readonly name: string;\n    readonly os: string;\n    readonly app: string;\n}',
-  },
-  {
-    name: 'NyxDeviceView',
-    declaration: 'export interface NyxDeviceView {\n    readonly device: NyxDeviceInfo;\n    readonly capabilities: NyxDeviceCapabilities;\n    readonly generation: string;\n    readonly attachedAt: number;\n    readonly lastSeenAt: number;\n    readonly sessionIds: readonly SessionId[];\n    readonly targets: readonly NyxWindowTarget[];\n    readonly channels: number;\n}',
-  },
-  {
-    name: 'NyxDownlink',
-    declaration: 'export type NyxDownlink = NyxWelcomeFrame | NyxHeartbeatAck | NyxAckFrame | NyxChannelOpenFrame | NyxChannelDataDownlink | NyxChannelCloseFrame;',
-  },
-  {
-    name: 'NyxHeartbeatAck',
-    declaration: 'export interface NyxHeartbeatAck {\n    readonly type: \'heartbeat\';\n    readonly seq: number;\n}',
-  },
-  {
-    name: 'NyxHeartbeatFrame',
-    declaration: 'export interface NyxHeartbeatFrame {\n    readonly type: \'heartbeat\';\n    readonly seq: number;\n}',
-  },
-  {
-    name: 'NyxHelloFrame',
-    declaration: 'export interface NyxHelloFrame {\n    readonly type: \'hello\';\n    readonly protocol: 1;\n    readonly device: NyxDeviceInfo;\n    readonly capabilities: NyxDeviceCapabilities;\n}',
-  },
-  {
-    name: 'NyxNativeHelloConfig',
-    declaration: 'export interface NyxNativeHelloConfig {\n    readonly maxRequestBytes: number;\n    readonly maxResponseBytes: number;\n    readonly axTimeoutMs: number;\n    readonly textEventIntervalMs: number;\n    readonly maxClickHoldMs: number;\n    readonly screenshotTimeoutMs: number;\n    readonly timeoutMs: number;\n    readonly graceMs: number;\n    readonly recentActivityWindowMs: \'off\';\n}',
-  },
-  {
-    name: 'NyxSessionsFrame',
-    declaration: 'export interface NyxSessionsFrame {\n    readonly type: \'sessions\';\n    readonly sessionIds: readonly SessionId[];\n}',
-  },
-  {
-    name: 'NyxTargetsFrame',
-    declaration: 'export interface NyxTargetsFrame {\n    readonly type: \'targets\';\n    readonly targets: readonly NyxWindowTarget[];\n}',
-  },
-  {
-    name: 'NyxUplink',
-    declaration: 'export type NyxUplink = NyxHelloFrame | NyxSessionsFrame | NyxTargetsFrame | NyxHeartbeatFrame | NyxChannelReadyFrame | NyxChannelDataUplink | NyxChannelClosedFrame;',
-  },
-  {
-    name: 'NyxWelcomeFrame',
-    declaration: 'export interface NyxWelcomeFrame {\n    readonly type: \'welcome\';\n    readonly generation: string;\n    readonly heartbeatMs: number;\n    readonly deadlineMs: number;\n    readonly maxLineBytes: number;\n    readonly window: number;\n}',
-  },
-  {
-    name: 'NyxWindowAvailability',
-    declaration: 'export type NyxWindowAvailability = \'available\' | \'minimized\' | \'hidden\' | \'offscreen\' | \'closed\' | \'protected\';',
-  },
-  {
-    name: 'NyxWindowBounds',
-    declaration: 'export interface NyxWindowBounds {\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n}',
-  },
-  {
-    name: 'NyxWindowTarget',
-    declaration: 'export interface NyxWindowTarget {\n    readonly deviceId: string;\n    readonly bundleId: string;\n    readonly appName: string;\n    readonly pid: number;\n    readonly pidStartedAt: number;\n    readonly windowId: string;\n    readonly title: string;\n    readonly bounds: NyxWindowBounds;\n    readonly scale: number;\n    readonly availability: NyxWindowAvailability;\n    readonly sessionId?: SessionId | undefined;\n}',
   },
   {
     name: 'OfficeConversionFormat',
@@ -12940,10 +11452,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type OptionalSessionSeq = SessionSeq | null;',
   },
   {
-    name: 'Origin',
-    declaration: 'export interface Origin {\n    readonly platform: SampleSource;\n    readonly groups: number;\n    readonly speakers: number;\n    readonly days: number;\n}',
-  },
-  {
     name: 'OTelEventRecord',
     declaration: 'export interface OTelEventRecord {\n    eventName: string;\n    body: string;\n    timestamp: number;\n    severityNumber?: SeverityNumber;\n    attributes?: Record<string, OTelEventScalar | Record<string, OTelEventScalar>>;\n}',
   },
@@ -12952,20 +11460,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type OTelEventScalar = string | number | boolean;',
   },
   {
-    name: 'OutageRecord',
-    declaration: 'export type OutageRecord = z.infer<typeof outageSchema>;',
-  },
-  {
-    name: 'OutboundKind',
-    declaration: 'export type OutboundKind = \'reply\' | \'note\' | \'file\' | \'notice\' | \'digest\';',
-  },
-  {
-    name: 'OutboxView',
-    declaration: 'export interface OutboxView {\n    readonly count: number;\n    readonly limit: number;\n    readonly oldestAt: number | null;\n}',
-  },
-  {
-    name: 'Outgoing',
-    declaration: 'export interface Outgoing {\n    readonly to: readonly string[];\n    readonly cc: readonly string[];\n    readonly bcc: readonly string[];\n    readonly subject?: string | undefined;\n    readonly body: string;\n    readonly replyTo?: string | undefined;\n    readonly replyAll?: boolean | undefined;\n    readonly attachments: readonly string[];\n    readonly cwd?: string | undefined;\n}',
+    name: 'Outcome',
+    declaration: 'export type Outcome = {\n    readonly snapshot: ChangeRequestSnapshot;\n} | {\n    readonly brief: ChangeRequestBrief;\n} | {\n    readonly failure: ForgeFailure;\n    readonly level: StatusLevel;\n};',
   },
   {
     name: 'OwnerIdentityRequest',
@@ -12978,14 +11474,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OwnerIdentityStatus',
     declaration: 'export interface OwnerIdentityStatus {\n    readonly state: OwnerIdentityState;\n    readonly relay: string;\n    readonly displayName?: string;\n    readonly subjectId?: string;\n    readonly avatarUrl?: string;\n    readonly expiresAt?: string;\n    readonly renewed?: boolean;\n    readonly claim?: ClaimOutcome;\n}',
-  },
-  {
-    name: 'OwnerMessage',
-    declaration: 'export interface OwnerMessage {\n    id: string;\n    at: number;\n    text: string;\n}',
-  },
-  {
-    name: 'OwnerNote',
-    declaration: 'export interface OwnerNote {\n    title: string;\n    body?: string | undefined;\n    url?: string | undefined;\n    origin?: string | undefined;\n    safety?: true | undefined;\n    kinds?: readonly string[] | undefined;\n    urgent?: true | undefined;\n}',
   },
   {
     name: 'OwnerRelayState',
@@ -13028,16 +11516,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PaneOpenResult {\n    id: string;\n    isPlaced: boolean;\n    reason?: string;\n}',
   },
   {
-    name: 'PassReport',
-    declaration: 'export type PassReport = {\n    readonly outcome: \'nothing\';\n    readonly dropped: number;\n} | {\n    readonly outcome: \'learned\';\n    readonly read: number;\n    readonly dropped: number;\n    readonly accepted: number;\n    readonly rejected: readonly RejectedSignal[];\n    readonly added: readonly Rule[];\n    readonly removed: readonly Rule[];\n    readonly model: string;\n};',
-  },
-  {
     name: 'PatchHunk',
     declaration: 'export interface PatchHunk {\n    lineNumber: number;\n    context?: string;\n    oldLines: string[];\n    newLines: string[];\n    isEndOfFile: boolean;\n}',
-  },
-  {
-    name: 'PauseOutcome',
-    declaration: 'export type PauseOutcome = \'ok\' | \'not_found\' | \'config_owned\';',
   },
   {
     name: 'PeerAdmission',
@@ -13060,10 +11540,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PendingPairingRequest {\n    readonly id: PairingRequestId;\n    readonly code: string;\n    readonly authority: string;\n    readonly sourceIp: string | null;\n    readonly expiresInMs: number;\n}',
   },
   {
-    name: 'PendingRecord',
-    declaration: 'export type PendingRecord = z.infer<typeof pendingSchema>;',
-  },
-  {
     name: 'PendingRemoteEventInfo',
     declaration: 'export interface PendingRemoteEventInfo {\n    readonly event: string;\n    readonly agentId: RemoteEventAgentId;\n}',
   },
@@ -13078,14 +11554,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PermissionSelection',
     declaration: 'export interface PermissionSelection {\n    currentValue: string;\n}',
-  },
-  {
-    name: 'PersistentSessionAction',
-    declaration: 'export interface PersistentSessionAction {\n    enabled: boolean;\n    key: \'subscription\' | \'subject\';\n    rolloverDays: number;\n    maxSeedChars: number;\n}',
-  },
-  {
-    name: 'PersistentSessionView',
-    declaration: 'export interface PersistentSessionView {\n    subscription: string;\n    subject?: string;\n    sessionId: string;\n    createdAt: number;\n    batches: number;\n    compactions: number;\n    previous?: string;\n}',
   },
   {
     name: 'PiAiChatTemplateKwarg',
@@ -13256,14 +11724,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PluginVersionList = {\n    readonly status: \'listed\';\n    readonly installed: string;\n    readonly registry: Registry;\n    readonly attempts: readonly RegistryAttempt[];\n    readonly versions: readonly PluginVersion[];\n    readonly omitted: number;\n} | {\n    readonly status: \'refused\';\n    readonly problem: \'not-updatable\' | \'not-found\' | \'network\' | \'unknown\';\n    readonly reason: string;\n    readonly attempts: readonly RegistryAttempt[];\n};',
   },
   {
-    name: 'PollRecord',
-    declaration: 'export type PollRecord = z.infer<typeof pollSchema>;',
-  },
-  {
-    name: 'PollStatus',
-    declaration: 'export interface PollStatus {\n    at: number;\n    ok: boolean;\n    detail?: string;\n}',
-  },
-  {
     name: 'PostToolDecision',
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    info?: ToolErrorInfo;\n    additionalContexts?: UserMessage[];\n};',
   },
@@ -13286,22 +11746,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PreparedReferencedMessage',
     declaration: 'export interface PreparedReferencedMessage {\n    content: ContentBlock[];\n    additionalContext?: UserMessage;\n}',
-  },
-  {
-    name: 'PresenceListener',
-    declaration: 'export type PresenceListener = (state: PresenceState) => void;',
-  },
-  {
-    name: 'PresenceSource',
-    declaration: 'export type PresenceSource = \'focus\' | \'window\' | \'manual\';',
-  },
-  {
-    name: 'PresenceState',
-    declaration: 'export interface PresenceState {\n    asleep: boolean;\n    source: PresenceSource;\n    since: number | null;\n    until: number | null;\n}',
-  },
-  {
-    name: 'PresenceView',
-    declaration: 'export interface PresenceView {\n    readonly asleep: boolean;\n    readonly source: PresenceSource;\n    readonly since: number | null;\n    readonly until: number | null;\n    readonly manual: ManualView | null;\n    readonly lastFocus: FocusView | null;\n    readonly window: QuietWindow;\n    readonly deferred: number;\n    readonly urgentKinds: readonly string[];\n    readonly signalSilent: boolean;\n    readonly focusFreshHours: number;\n    readonly timeZone: string;\n}',
   },
   {
     name: 'PresetDefinition',
@@ -13428,14 +11872,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
   },
   {
-    name: 'ProtectedSession',
-    declaration: 'export type ProtectedSession = Pick<SessionRow, \'id\' | \'updatedAt\' | \'cwd\' | \'title\'>;',
-  },
-  {
-    name: 'ProtectionDisposer',
-    declaration: 'export type ProtectionDisposer = () => void;',
-  },
-  {
     name: 'ProviderRequestId',
     declaration: 'export type ProviderRequestId = Branded<\'ProviderRequestId\'>;',
   },
@@ -13504,22 +11940,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export abstract class PtcRuntime extends Service {\n    abstract readonly language: string;\n    abstract readonly isolation: string;\n    get programFormat(): PtcProgramFormat;\n    get retainsState(): boolean;\n    release(owner: object): Promise<void>;\n    registerEnvironmentInitializer(program: string): () => Promise<void>;\n    get executionInstructions(): string;\n    get sandboxMode(): SandboxMode | undefined;\n    get timeout(): {\n        defaultMs: number;\n        maxMs: number;\n    } | undefined;\n    constructor(ctx: Context);\n    abstract resolve(request: PtcRunRequest): PtcRunSpec;\n    abstract run(spec: PtcRunSpec): Promise<PtcRunResult>;\n}',
   },
   {
-    name: 'PublishOutcome',
-    declaration: 'export type PublishOutcome = \'accepted\' | \'duplicate\' | \'suppressed\' | \'unmatched\';',
-  },
-  {
-    name: 'QqConnection',
-    declaration: 'export interface QqConnection {\n    readonly state: \'connected\' | \'reconnecting\' | \'waiting-token\' | \'starting\' | \'recorder-down\' | \'protocol-mismatch\' | \'unknown\';\n    readonly since: number | null;\n    readonly attempt: number;\n    readonly lastError: string | null;\n    readonly selfId: string | null;\n}',
-  },
-  {
-    name: 'QqLoginReading',
-    declaration: 'export interface QqLoginReading {\n    readonly door: \'ok\' | \'napcat-down\' | \'unreachable\' | \'unauthorized\' | \'invalid\' | \'disabled\' | \'recorder-down\';\n    readonly state: QqLoginState | null;\n    readonly uin: string | null;\n    readonly nickname: string | null;\n    readonly error: string | null;\n    readonly qrUrl: string | null;\n}',
-  },
-  {
-    name: 'QqLoginState',
-    declaration: 'export type QqLoginState = \'online\' | \'offline\' | \'qr\' | \'scanned\' | \'logging-in\' | \'preparing\' | \'restarting\' | \'unknown\';',
-  },
-  {
     name: 'QuestionTimeoutEvent',
     declaration: 'export type QuestionTimeoutEvent = {\n    remainingMs: number;\n} | {\n    held: true;\n};',
   },
@@ -13530,10 +11950,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'QueueAction',
     declaration: 'export type QueueAction = {\n    readonly kind: \'edit\';\n    readonly content: readonly TextBlock[];\n} | {\n    readonly kind: \'remove\';\n} | {\n    readonly kind: \'steer\';\n};',
-  },
-  {
-    name: 'QuietWindow',
-    declaration: 'export interface QuietWindow {\n    readonly enabled: boolean;\n    readonly start: string;\n    readonly end: string;\n}',
   },
   {
     name: 'ReadAloudStatus',
@@ -13577,7 +11993,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RecommendationDetails',
-    declaration: 'export type RecommendationDetails = {\n    readonly status: \'available\';\n    readonly title: LocalizedText;\n    readonly description: LocalizedText;\n    readonly enabled: boolean;\n    readonly connector?: true;\n} | {\n    readonly status: \'installable\';\n    readonly title: LocalizedText;\n    readonly description: LocalizedText;\n} | {\n    readonly status: \'refused\';\n    readonly reason: \'unknown\' | \'unavailable\' | \'not-live-root\' | \'closing\';\n};',
+    declaration: 'export type RecommendationDetails = {\n    readonly status: \'available\';\n    readonly title: LocalizedText;\n    readonly description: LocalizedText;\n    readonly icon?: string | undefined;\n    readonly enabled: boolean;\n    readonly connector?: true;\n} | {\n    readonly status: \'installable\';\n    readonly title: LocalizedText;\n    readonly description: LocalizedText;\n    readonly icon: string;\n} | {\n    readonly status: \'refused\';\n    readonly reason: \'unknown\' | \'unavailable\' | \'not-live-root\' | \'closing\';\n};',
   },
   {
     name: 'ReconnectConfig',
@@ -13596,12 +12012,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RedactedSecret {\n    path: string[];\n    set: boolean;\n}',
   },
   {
-    name: 'RefreshMode',
-    declaration: 'export type RefreshMode = typeof REFRESH_MODES[number];',
-  },
-  {
-    name: 'RefreshRefusal',
-    declaration: 'export type RefreshRefusal = \'logged-in\' | \'recently-logged-in\' | \'too-soon\' | \'napcat-refused\' | \'unreachable\';',
+    name: 'Registration',
+    declaration: 'export interface Registration {\n    readonly provider: ForgeProvider;\n    readonly lifetime: AbortController;\n    readonly pending: Set<Promise<void>>;\n}',
   },
   {
     name: 'Registry',
@@ -13612,28 +12024,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RegistryAttempt {\n    readonly registry: Registry;\n    readonly problem?: \'not-found\' | \'network\' | \'unknown\';\n    readonly reason?: string;\n}',
   },
   {
-    name: 'RejectedSignal',
-    declaration: 'export interface RejectedSignal {\n    readonly index: number;\n    readonly why: \'invalid\' | \'unknown_exchange\' | \'empty\' | \'kind_too_long\' | \'quote_too_long\' | \'quote_not_owner\' | \'duplicate\';\n}',
-  },
-  {
-    name: 'RelayAnswer',
-    declaration: 'export interface RelayAnswer {\n    readonly sessionId: string;\n    readonly text: string;\n    readonly outcome: string;\n    readonly detail?: string | undefined;\n    readonly parts?: readonly string[] | undefined;\n}',
-  },
-  {
-    name: 'RelayChannel',
-    declaration: 'export interface RelayChannel {\n    readonly name: string;\n    readonly fallbackLabel?: string;\n    deliver(answer: RelayAnswer): Promise<RelayDelivery>;\n    onTurnStart?(sessionId: string): void;\n    onTurnEnd?(sessionId: string, ended: RelayDecision[\'kind\']): void;\n    onTurnSettled?(sessionId: string): void;\n}',
-  },
-  {
     name: 'RelayConnectivityView',
     declaration: 'export interface RelayConnectivityView {\n    readonly ok: boolean;\n    readonly httpReachable: boolean;\n    readonly blocking: boolean;\n    readonly error?: string;\n}',
-  },
-  {
-    name: 'RelayDecision',
-    declaration: 'export type RelayDecision = {\n    readonly kind: \'stopped\';\n} | {\n    readonly kind: \'silent\';\n} | {\n    readonly kind: \'empty\';\n} | {\n    readonly kind: \'answer\';\n    readonly text: string;\n    readonly outcome: string;\n    readonly detail?: string;\n    readonly parts?: readonly string[];\n};',
-  },
-  {
-    name: 'RelayDelivery',
-    declaration: 'export type RelayDelivery = \'sent\' | \'kept\';',
   },
   {
     name: 'RelayPublishView',
@@ -13642,14 +12034,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'Reload',
     declaration: 'export interface Reload {\n    filename: string;\n    modules: ReloadModules;\n    runtime?: Plugin.Runtime | undefined;\n}',
-  },
-  {
-    name: 'ReminderPhase',
-    declaration: 'export type ReminderPhase = \'due\' | \'late\';',
-  },
-  {
-    name: 'ReminderRules',
-    declaration: 'export interface ReminderRules {\n    readonly beforeHours: readonly number[];\n    readonly lateBeforeHours: readonly number[];\n}',
   },
   {
     name: 'RemoteAccessAction',
@@ -13772,18 +12156,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ReplayEnvelope {\n    response: unknown;\n    blocks?: readonly unknown[];\n}',
   },
   {
-    name: 'RepoProbe',
-    declaration: 'export type RepoProbe = {\n    ok: true;\n    fullName: string;\n    private: boolean;\n    defaultBranch: string;\n} | {\n    ok: false;\n    status: number;\n    message: string;\n};',
-  },
-  {
-    name: 'RepoStream',
-    declaration: 'export type RepoStream = \'releases\' | \'commits\' | \'tags\';',
-  },
-  {
-    name: 'RepoWatch',
-    declaration: 'export interface RepoWatch {\n    repo: string;\n    watch: RepoStream[];\n    branch?: string;\n}',
-  },
-  {
     name: 'RequestContext',
     declaration: 'export interface RequestContext {\n    provider: string;\n    model: string;\n    contextWindow?: number;\n    systemPromptUpdate?: SystemPromptUpdate;\n}',
   },
@@ -13844,46 +12216,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ResolvedSubagentStartRequest extends SubagentStartRequest {\n    readonly cwd: string;\n}',
   },
   {
-    name: 'RestartDrainCommitResult',
-    declaration: 'export interface RestartDrainCommitResult {\n    readonly runId: RestartDrainRunId;\n    readonly parked: readonly RestartDrainEntry[];\n    readonly busy: readonly RestartDrainSession[];\n}',
-  },
-  {
-    name: 'RestartDrainEntry',
-    declaration: 'export interface RestartDrainEntry {\n    readonly sessionId: SessionId;\n    readonly kind: \'root\' | \'subagent\';\n    readonly parentSessionId: SessionId | null;\n    readonly rootSessionId: SessionId | null;\n    readonly preset: string | null;\n    readonly state: RestartDrainEntryState;\n    readonly error: string | null;\n}',
-  },
-  {
-    name: 'RestartDrainEntryState',
-    declaration: 'export type RestartDrainEntryState = \'pending\' | \'resuming\' | \'resumed\' | \'superseded\' | \'left-to-parent\' | \'failed\';',
-  },
-  {
-    name: 'RestartDrainOutcome',
-    declaration: 'export interface RestartDrainOutcome {\n    readonly runId: RestartDrainRunId;\n    readonly settled: boolean;\n    readonly entries: readonly RestartDrainEntry[];\n}',
-  },
-  {
-    name: 'RestartDrainReleaseResult',
-    declaration: 'export interface RestartDrainReleaseResult {\n    readonly released: boolean;\n    readonly resuming: number;\n}',
-  },
-  {
-    name: 'RestartDrainRunId',
-    declaration: 'export type RestartDrainRunId = Branded<\'restart-drain-run-id\'>;',
-  },
-  {
-    name: 'RestartDrainRunRequest',
-    declaration: 'export interface RestartDrainRunRequest {\n    readonly runId: RestartDrainRunId;\n}',
-  },
-  {
-    name: 'RestartDrainSession',
-    declaration: 'export interface RestartDrainSession {\n    readonly sessionId: SessionId;\n    readonly state: RestartDrainSessionState;\n    readonly kind: \'root\' | \'subagent\';\n    readonly parentSessionId: SessionId | null;\n    readonly preset: string | null;\n}',
-  },
-  {
-    name: 'RestartDrainSessionState',
-    declaration: 'export type RestartDrainSessionState = \'parked\' | \'waiting\' | \'busy\';',
-  },
-  {
-    name: 'RestartDrainStatus',
-    declaration: 'export interface RestartDrainStatus {\n    readonly runId: RestartDrainRunId;\n    readonly committed: boolean;\n    readonly expiresAt: number;\n    readonly quiesced: boolean;\n    readonly sessions: readonly RestartDrainSession[];\n}',
-  },
-  {
     name: 'RestartReason',
     declaration: 'export type RestartReason = \'no-hmr\' | \'package-moved\' | \'host-module\' | \'unmanaged-plugin\' | \'module-comparison\';',
   },
@@ -13912,22 +12244,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
-    name: 'RingRequest',
-    declaration: 'export interface RingRequest {\n    reason: string;\n    urgent: boolean;\n}',
-  },
-  {
-    name: 'RingResult',
-    declaration: 'export type RingResult = {\n    status: \'refused\';\n    reason: string;\n} | {\n    status: \'ended\';\n    call: CallView;\n    detail: string | null;\n    transcript: TranscriptLine[];\n};',
-  },
-  {
-    name: 'RoutePatch',
-    declaration: 'export interface RoutePatch {\n    sources?: string[];\n    kinds?: string[];\n    subjects?: string[];\n    action?: \'notify\' | \'session\';\n    coalesceMs?: number;\n    maxPerHour?: number;\n    session?: Partial<Pick<SessionAction, \'workspacePath\' | \'agentPreset\' | \'permissionPreset\' | \'instructions\' | \'titlePrefix\' | \'maxPromptEvents\' | \'maxTextChars\' | \'result\' | \'model\' | \'persistent\' | \'project\'>>;\n}',
-  },
-  {
-    name: 'RouteResult',
-    declaration: 'export type RouteResult = \'notify\' | \'urgent\' | \'main\' | \'quiet\' | \'event\';',
-  },
-  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
@@ -13936,32 +12252,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RRuleScheduleRecord {\n    readonly kind: \'rrule\';\n    readonly id: ScheduleId;\n    readonly title: string;\n    readonly prompt: string;\n    readonly rrule: string;\n    readonly scheduledAt: string;\n}',
   },
   {
-    name: 'Rule',
-    declaration: 'export type Rule = z.infer<typeof ruleSchema>;',
-  },
-  {
-    name: 'RulesBlock',
-    declaration: 'export interface RulesBlock {\n    readonly revision: number;\n    readonly text: string;\n}',
-  },
-  {
     name: 'RunnerFailureRule',
     declaration: 'export interface RunnerFailureRule {\n    allowedExitCodes?: readonly number[];\n    fatalSignatures: readonly string[];\n    informationalLines?: readonly string[];\n}',
   },
   {
-    name: 'RunReport',
-    declaration: 'export interface RunReport {\n    readonly at: number;\n    readonly ms: number;\n    readonly trigger: \'schedule\' | \'manual\';\n    readonly qq: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\';\n        readonly groups: number;\n        readonly messages: number;\n    };\n    readonly bili: {\n        readonly status: \'ok\' | \'off\' | \'unavailable\' | \'no-token\';\n        readonly comments: number;\n        readonly threads: number;\n        readonly skipped?: number;\n        readonly error?: string;\n    };\n    readonly seen: number;\n    readonly accepted: number;\n    readonly added: number;\n    readonly retired: number;\n    readonly filtered: Readonly<Record<string, number>>;\n    readonly bySource: Readonly<Record<string, number>>;\n}',
-  },
-  {
     name: 'SampleRequest',
     declaration: 'export interface SampleRequest {\n    readonly voice: string;\n    readonly language: string;\n}',
-  },
-  {
-    name: 'SampleSource',
-    declaration: 'export type SampleSource = typeof SAMPLE_SOURCES[number];',
-  },
-  {
-    name: 'SampleView',
-    declaration: 'export interface SampleView {\n    readonly id: string;\n    readonly source: SampleSource;\n    readonly owner: boolean;\n    readonly status: \'active\' | \'pending\';\n    readonly addedAt: string;\n    readonly prompt?: string;\n    readonly reply: string;\n    readonly origin: Origin;\n}',
   },
   {
     name: 'SandboxBackendDescription',
@@ -13990,10 +12286,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SandboxRunner',
     declaration: 'export type SandboxRunner = typeof SANDBOX_RUNNERS[number];',
-  },
-  {
-    name: 'SavedAttachment',
-    declaration: 'export interface SavedAttachment {\n    readonly path: string;\n    readonly filename: string;\n    readonly mimeType: string;\n    readonly bytes: number;\n}',
   },
   {
     name: 'SaveFileAttachment',
@@ -14132,14 +12424,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ScopeKey = object;',
   },
   {
-    name: 'ScreenOptions',
-    declaration: 'export interface ScreenOptions {\n    readonly origin: string;\n    readonly sessionId?: string | undefined;\n}',
-  },
-  {
-    name: 'ScreenVerdict',
-    declaration: 'export type ScreenVerdict = {\n    readonly ok: true;\n    readonly text: string;\n    readonly removed: number;\n    readonly removedSentences: readonly string[];\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
-  },
-  {
     name: 'SearchFileMatches',
     declaration: 'export interface SearchFileMatches {\n    path: string;\n    matches: SearchLineMatch[];\n}',
   },
@@ -14152,56 +12436,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SearchMatchesResultView {\n    card: \'search\';\n    shape: \'matches\';\n    title?: string;\n    files: SearchFileMatches[];\n    truncated: boolean;\n    total: number;\n}',
   },
   {
-    name: 'SearchOptions',
-    declaration: 'export interface SearchOptions {\n    readonly max?: number | undefined;\n    readonly pageToken?: string | undefined;\n}',
-  },
-  {
-    name: 'SearchOrder',
-    declaration: 'export type SearchOrder = \'relevance\' | \'newest\';',
-  },
-  {
     name: 'SearchPathsResultView',
     declaration: 'export interface SearchPathsResultView {\n    card: \'search\';\n    shape: \'paths\';\n    title?: string;\n    paths: string[];\n    truncated: boolean;\n    total: number;\n}',
-  },
-  {
-    name: 'SearchResult',
-    declaration: 'export interface SearchResult {\n    readonly threads: readonly ThreadSummary[];\n    readonly nextPageToken: string | null;\n    readonly estimate: number;\n}',
   },
   {
     name: 'SearchResultView',
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
   {
-    name: 'SecurityEvent',
-    declaration: 'export interface SecurityEvent {\n    readonly at: string;\n    readonly kind: SecurityKind;\n    readonly rule?: SecurityRule;\n    readonly skipped?: boolean;\n    readonly action: GuardAction;\n    readonly url: string;\n    readonly ref: string;\n    readonly name: string;\n    readonly reason: string;\n    readonly score?: number;\n    readonly tabId?: string;\n    readonly point?: {\n        readonly x: number;\n        readonly y: number;\n    };\n}',
-  },
-  {
-    name: 'SecurityKind',
-    declaration: 'export type SecurityKind = \'refusal\' | \'allow\' | \'drift\' | \'point\';',
-  },
-  {
-    name: 'SecurityRule',
-    declaration: 'export type SecurityRule = GuardRule | \'site-change\' | \'sensitive-name\';',
-  },
-  {
     name: 'SegmentRequest',
     declaration: 'export interface SegmentRequest extends ReadingTarget, ReadingSegment {\n    readonly seq: number;\n    readonly voice: string;\n}',
-  },
-  {
-    name: 'SendOutcome',
-    declaration: 'export type SendOutcome = {\n    readonly kind: \'sent\';\n    readonly messageId: string;\n    readonly threadId: string;\n    readonly recipients: readonly string[];\n} | {\n    readonly kind: \'held\';\n    readonly reason: string;\n    readonly draftId: string;\n    readonly noticeSent: boolean;\n    readonly recipients: readonly string[];\n};',
-  },
-  {
-    name: 'SendPolicy',
-    declaration: 'export type SendPolicy = \'read-only\' | \'confirm-all\' | \'confirm-untrusted\' | \'direct\';',
-  },
-  {
-    name: 'SendRequest',
-    declaration: 'export type SendRequest = {\n    readonly kind: \'new\';\n    readonly message: Outgoing;\n} | {\n    readonly kind: \'draft\';\n    readonly draftId: string;\n};',
-  },
-  {
-    name: 'SendResult',
-    declaration: 'export type SendResult = {\n    ok: true;\n    to: SessionView;\n    msgId: string;\n} | {\n    ok: false;\n    error: string;\n};',
   },
   {
     name: 'SerializedElement',
@@ -14226,10 +12470,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionAccess',
     declaration: 'export type SessionAccess = \'read\' | \'write\';',
-  },
-  {
-    name: 'SessionAction',
-    declaration: 'export interface SessionAction {\n    workspacePath: string;\n    agentPreset: string;\n    permissionPreset: string;\n    instructions: string;\n    titlePrefix?: string;\n    maxPromptEvents: number;\n    maxTextChars: number;\n    trustedText?: boolean;\n    quietResult?: boolean;\n    result?: RouteResult;\n    model?: {\n        provider: string;\n        model: string;\n    };\n    persistent?: PersistentSessionAction;\n    project?: string;\n}',
   },
   {
     name: 'SessionActivity',
@@ -14349,7 +12589,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionData',
-    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n    releaseColdPayloads?(request: ColdPayloadRequest): Promise<ColdPayloadResult>;\n}',
+    declaration: 'export interface SessionData extends ReadonlySessionData {\n    append(events: readonly SessionEvent[]): void;\n    flush(): Promise<void>;\n    close(): Promise<void>;\n    readonlyView(): ReadonlySessionData;\n}',
   },
   {
     name: 'SessionDataCreateOptions',
@@ -14364,12 +12604,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionDataWriteOptions {\n    readonly mode: \'write\';\n    readonly signal?: AbortSignal;\n}',
   },
   {
-    name: 'SessionDeletionReservation',
-    declaration: 'export interface SessionDeletionReservation extends AsyncDisposable {\n    delete(): Promise<void>;\n    release(): Promise<void>;\n}',
+    name: 'SessionDeletionRequest',
+    declaration: 'export interface SessionDeletionRequest {\n    readonly sessionIds: readonly SessionId[];\n}',
   },
   {
-    name: 'SessionDelivery',
-    declaration: 'export type SessionDelivery = \'fresh\' | \'persistent-new\' | \'persistent\' | \'rollover\' | \'detached\';',
+    name: 'SessionDeletionReservation',
+    declaration: 'export interface SessionDeletionReservation extends AsyncDisposable {\n    delete(): Promise<void>;\n    release(): Promise<void>;\n}',
   },
   {
     name: 'SessionEndInput',
@@ -14520,18 +12760,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionHandleReadResult {\n    readonly eventState: SessionSeedEventState;\n    readonly events: readonly SessionEvent[];\n}',
   },
   {
-    name: 'SessionHandoverItem',
-    declaration: 'export interface SessionHandoverItem {\n    readonly id: string;\n    readonly label: string;\n}',
-  },
-  {
-    name: 'SessionHandoverMover',
-    declaration: 'export type SessionHandoverMover = (from: ReadonlySet<string>, to: string) => readonly SessionHandoverItem[] | Promise<readonly SessionHandoverItem[]>;',
-  },
-  {
-    name: 'SessionHandoverReport',
-    declaration: 'export interface SessionHandoverReport {\n    readonly moved: ReadonlyArray<{\n        readonly kind: string;\n        readonly items: readonly SessionHandoverItem[];\n    }>;\n    readonly failed: ReadonlyArray<{\n        readonly kind: string;\n        readonly error: string;\n    }>;\n}',
-  },
-  {
     name: 'SessionHeader',
     declaration: 'export interface SessionHeader {\n    readonly version: typeof SESSION_FORMAT_VERSION;\n    readonly id: SessionId;\n    readonly createdAt: number;\n    readonly cwd?: string;\n    readonly parentSession?: SessionId;\n    readonly isSeeded: boolean;\n    readonly origin?: SessionOrigin;\n    readonly delegationDepth?: number;\n    readonly agentPreset?: string;\n}',
   },
@@ -14570,10 +12798,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionLocation',
     declaration: 'export interface SessionLocation {\n    readonly kind: string;\n    readonly path: string;\n}',
-  },
-  {
-    name: 'SessionLog',
-    declaration: 'export type SessionLog = Pick<Session, \'seq\' | \'eventAt\'>;',
   },
   {
     name: 'SessionLogBatch',
@@ -14652,12 +12876,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionPageRequest {\n    readonly address: SessionAddress;\n    readonly throughSeq?: number;\n    readonly beforeSeq?: number;\n    readonly maxMessages?: number;\n    readonly turnWindow?: {\n        readonly minMessages: number;\n        readonly minTurns: number;\n    };\n}',
   },
   {
+    name: 'SessionPendingInput',
+    declaration: 'export type SessionPendingInput = \'approval\' | \'question\' | \'other\';',
+  },
+  {
     name: 'SessionPersistenceCapabilities',
     declaration: 'export interface SessionPersistenceCapabilities {\n    readonly delete: boolean;\n}',
   },
   {
     name: 'SessionPersistenceCreateOptions',
     declaration: 'export interface SessionPersistenceCreateOptions {\n    readonly signal?: AbortSignal;\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly parentSource?: {\n        readonly sessionId: SessionId;\n        readonly endSeq: SessionLogOffset;\n        readonly continuation: readonly SessionEvent[];\n    };\n}',
+  },
+  {
+    name: 'SessionPersistenceId',
+    declaration: 'export type SessionPersistenceId = Branded<\'SessionPersistenceId\'>;',
   },
   {
     name: 'SessionPersistenceListOptions',
@@ -14752,8 +12984,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n}',
   },
   {
-    name: 'SessionProtector',
-    declaration: 'export type SessionProtector = (session: ProtectedSession) => boolean | string | undefined | Promise<boolean | string | undefined>;',
+    name: 'SessionQueuedItem',
+    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly content: readonly JsonValue[];\n}',
   },
   {
     name: 'SessionReadAction',
@@ -14812,8 +13044,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionResumeQueueValue {\n    readonly accepted: true;\n}',
   },
   {
-    name: 'SessionRow',
-    declaration: 'export interface SessionRow {\n    readonly id: string;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly subagent: boolean;\n    readonly activityUnknown?: boolean | undefined;\n    readonly cwd?: string | undefined;\n    readonly title?: string | undefined;\n}',
+    name: 'SessionSearchArchived',
+    declaration: 'export type SessionSearchArchived = \'exclude\' | \'include\' | \'only\';',
+  },
+  {
+    name: 'SessionSearchCapabilities',
+    declaration: 'export interface SessionSearchCapabilities {\n    readonly enabled: boolean;\n    readonly indexedFields: readonly SessionSearchField[];\n    readonly maxLimit: number;\n}',
   },
   {
     name: 'SessionSearchCursor',
@@ -14824,20 +13060,76 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionSearchExecContext {\n    signal?: AbortSignal;\n}',
   },
   {
+    name: 'SessionSearchField',
+    declaration: 'export type SessionSearchField = \'title\' | \'prompt\' | \'response\' | \'thinking\' | \'tool-call\' | \'tool-result\';',
+  },
+  {
+    name: 'SessionSearchFrame',
+    declaration: 'export type SessionSearchFrame = {\n    readonly type: \'matches\';\n    readonly items: readonly SessionSearchItem[];\n} | {\n    readonly type: \'done\';\n    readonly hasMore: boolean;\n    readonly available: boolean;\n    readonly complete: boolean;\n    readonly progress?: Pick<NonNullable<Extract<SessionSearchStreamFrame, {\n        type: \'done\';\n    }>[\'progress\']>, \'state\'>;\n};',
+  },
+  {
+    name: 'SessionSearchHighlightSpan',
+    declaration: 'export interface SessionSearchHighlightSpan {\n    readonly start: number;\n    readonly end: number;\n}',
+  },
+  {
     name: 'SessionSearchHit',
     declaration: 'export interface SessionSearchHit extends SessionRecord {\n    bestMatch: SessionEventSearchHit;\n}',
   },
   {
     name: 'SessionSearchItem',
-    declaration: 'export interface SessionSearchItem {\n    readonly sessionId: SessionId;\n    readonly snippet: string;\n}',
+    declaration: 'export interface SessionSearchItem {\n    readonly sessionId: SessionId;\n    readonly title?: string;\n    readonly field: SessionSearchField;\n    readonly snippet: string;\n    readonly highlights: readonly SessionSearchHighlightSpan[];\n}',
+  },
+  {
+    name: 'SessionSearchMatch',
+    declaration: 'export interface SessionSearchMatch {\n    readonly field: SessionSearchField;\n    readonly seq: OptionalSessionSeq;\n    readonly time: number;\n    readonly snippet: string;\n    readonly highlights: readonly SessionSearchHighlightSpan[];\n}',
+  },
+  {
+    name: 'SessionSearchNumberRange',
+    declaration: 'export interface SessionSearchNumberRange {\n    readonly from?: number;\n    readonly to?: number;\n}',
+  },
+  {
+    name: 'SessionSearchOptions',
+    declaration: 'export interface SessionSearchOptions {\n    readonly signal?: AbortSignal;\n    readonly preferContentExcerpt?: boolean;\n    readonly continuation?: boolean;\n}',
   },
   {
     name: 'SessionSearchPage',
     declaration: 'export interface SessionSearchPage<T> {\n    items: readonly T[];\n    nextCursor?: SessionSearchCursor;\n}',
   },
   {
-    name: 'SessionSearchValue',
-    declaration: 'export interface SessionSearchValue {\n    readonly items: readonly SessionSearchItem[];\n    readonly hasMore: boolean;\n}',
+    name: 'SessionSearchQuery',
+    declaration: 'export interface SessionSearchQuery {\n    readonly query: string;\n    readonly scope?: SessionSearchScope;\n    readonly requireCwd?: boolean;\n    readonly fields?: readonly SessionSearchField[];\n    readonly includeSessionIds?: readonly SessionId[];\n    readonly excludeSessionIds?: readonly SessionId[];\n    readonly origins?: readonly (SessionOrigin | null)[];\n    readonly parentSessions?: readonly (SessionId | null)[];\n    readonly createdAt?: SessionSearchNumberRange;\n    readonly eventTime?: SessionSearchNumberRange;\n    readonly eventSeq?: {\n        readonly from?: SessionSeq;\n        readonly to?: SessionSeq;\n    };\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'SessionSearchRequest',
+    declaration: 'export interface SessionSearchRequest {\n    query: string;\n    sessionFilters?: readonly SessionResultFilter[];\n    eventFilters?: readonly SessionEventMetadataFilter[];\n    limit?: number;\n    cursor?: SessionSearchCursor;\n}',
+  },
+  {
+    name: 'SessionSearchResult',
+    declaration: 'export interface SessionSearchResult {\n    readonly items: readonly SessionSearchSessionHit[];\n    readonly hasMore: boolean;\n    readonly complete: boolean;\n}',
+  },
+  {
+    name: 'SessionSearchScope',
+    declaration: 'export type SessionSearchScope = {\n    readonly kind: \'global\';\n} | {\n    readonly kind: \'workspace\';\n    readonly paths: readonly string[];\n};',
+  },
+  {
+    name: 'SessionSearchSessionHit',
+    declaration: 'export interface SessionSearchSessionHit {\n    readonly sessionId: SessionId;\n    readonly title?: string;\n    readonly cwd?: string;\n    readonly createdAt: number;\n    readonly parentSession?: SessionId;\n    readonly match: SessionSearchMatch;\n}',
+  },
+  {
+    name: 'SessionSearchStreamFrame',
+    declaration: 'export type SessionSearchStreamFrame = {\n    readonly type: \'matches\';\n    readonly items: readonly SessionSearchSessionHit[];\n} | {\n    readonly type: \'done\';\n    readonly hasMore: boolean;\n    readonly complete: boolean;\n    readonly progress?: {\n        readonly state: \'indexing\' | \'settled\' | \'failed\';\n        readonly counts?: {\n            readonly indexed: number;\n            readonly total: number;\n        };\n    };\n};',
+  },
+  {
+    name: 'SessionSearchStreamRequest',
+    declaration: 'export interface SessionSearchStreamRequest {\n    readonly query: string;\n    readonly archived?: SessionSearchArchived;\n    readonly expanded?: boolean;\n    readonly seen?: readonly SessionId[];\n    readonly continuation?: boolean;\n}',
+  },
+  {
+    name: 'SessionSearchWithinQuery',
+    declaration: 'export interface SessionSearchWithinQuery {\n    readonly sessionId: SessionId;\n    readonly query: string;\n    readonly fields?: readonly SessionSearchField[];\n    readonly seq?: {\n        readonly from?: SessionSeq;\n        readonly to?: SessionSeq;\n    };\n    readonly time?: SessionSearchNumberRange;\n    readonly limit?: number;\n}',
+  },
+  {
+    name: 'SessionSearchWithinResult',
+    declaration: 'export interface SessionSearchWithinResult {\n    readonly sessionId: SessionId;\n    readonly cwd?: string;\n    readonly items: readonly SessionSearchMatch[];\n    readonly hasMore: boolean;\n    readonly complete: boolean;\n}',
   },
   {
     name: 'SessionSeedEventState',
@@ -14870,6 +13162,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionStartSource',
     declaration: 'export type SessionStartSource = \'startup\' | \'resume\' | \'clear\' | \'compact\';',
+  },
+  {
+    name: 'SessionState',
+    declaration: 'export interface SessionState {\n    readonly cursor: number;\n    readonly active: boolean;\n    readonly running: boolean;\n    readonly queue: readonly SessionQueuedItem[] | null;\n    readonly pendingInput: readonly SessionPendingInput[];\n}',
   },
   {
     name: 'SessionStateDefinition',
@@ -14906,6 +13202,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionStateSnapshot',
     declaration: 'export interface SessionStateSnapshot {\n    readonly asOfSeq: SessionSeqCursor;\n    readonly states: Record<string, unknown>;\n    readonly meta: Record<string, SessionStateMeta>;\n    readonly error?: unknown;\n}',
+  },
+  {
+    name: 'SessionStopRequest',
+    declaration: 'export interface SessionStopRequest {\n    readonly sessionIds: readonly SessionId[];\n}',
   },
   {
     name: 'SessionStoredStateRows',
@@ -15061,7 +13361,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SettingsDescriptor',
-    declaration: 'export interface SettingsDescriptor {\n    ns: SettingsNamespace;\n    autoGenerate: boolean;\n    schema: unknown;\n    value: unknown;\n    revision: number;\n    base?: unknown;\n    user?: unknown;\n    applies: \'live\';\n    secrets?: RedactedSecret[];\n    locked?: true;\n}',
+    declaration: 'export interface SettingsDescriptor {\n    ns: SettingsNamespace;\n    autoGenerate: boolean;\n    schema: unknown;\n    value: unknown;\n    revision: number;\n    base?: unknown;\n    user?: unknown;\n    applies: \'live\';\n    secrets?: RedactedSecret[];\n}',
   },
   {
     name: 'SettingsDocumentOpenValue',
@@ -15073,7 +13373,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SettingsNamespaceView',
-    declaration: 'export interface SettingsNamespaceView {\n    autoGenerate: boolean;\n    ns: string;\n    schema: JsonValue;\n    value: JsonValue;\n    base?: JsonValue;\n    user?: JsonValue;\n    applies: \'live\';\n    secrets: SettingsSecretView[];\n    revision: number;\n    locked?: boolean;\n}',
+    declaration: 'export interface SettingsNamespaceView {\n    autoGenerate: boolean;\n    ns: string;\n    schema: JsonValue;\n    value: JsonValue;\n    base?: JsonValue;\n    user?: JsonValue;\n    applies: \'live\';\n    secrets: SettingsSecretView[];\n    revision: number;\n}',
   },
   {
     name: 'SettingsPathOp',
@@ -15136,24 +13436,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SharedTextureService {\n    capabilities(timeoutMs: number): Promise<SharedTextureCapabilities>;\n    nativeSink(timeoutMs: number): Promise<SharedTextureNativeSink>;\n    adapterLuid(timeoutMs: number): Promise<string | null>;\n}',
   },
   {
-    name: 'ShareOutcome',
-    declaration: 'export type ShareOutcome = typeof SHARE_OUTCOMES[number];',
-  },
-  {
     name: 'SharePermissions',
     declaration: 'export interface SharePermissions {\n    readonly shareId: string;\n    readonly sessionMode: \'view\' | \'write\';\n    readonly allowsFork: boolean;\n    readonly expiresAt?: string;\n}',
   },
   {
-    name: 'ShareRow',
-    declaration: 'export interface ShareRow {\n    readonly day: string;\n    readonly reason: \'plan\' | \'manual\';\n    readonly planAt: number;\n    readonly firedAt: number | null;\n    readonly outcome: ShareOutcome | null;\n    readonly detail: string | null;\n    readonly text: string | null;\n}',
-  },
-  {
     name: 'ShareSessions',
     declaration: 'export interface ShareSessions {\n    readonly shareId: string;\n    readonly sessionIds: readonly string[];\n}',
-  },
-  {
-    name: 'ShareView',
-    declaration: 'export interface ShareView {\n    readonly enabled: boolean;\n    readonly overridden: boolean;\n    readonly start: string;\n    readonly end: string;\n    readonly today: ShareRow | null;\n    readonly recent: readonly ShareRow[];\n    readonly running: boolean;\n}',
   },
   {
     name: 'ShellExecRequest',
@@ -15216,16 +13504,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SidechatForkValue {\n    readonly sessionId: SessionId;\n}',
   },
   {
-    name: 'SignInAnswer',
-    declaration: 'export interface SignInAnswer {\n    readonly state: string;\n    readonly code?: string | undefined;\n    readonly error?: string | undefined;\n    readonly callback?: {\n        readonly path: string;\n        readonly authority: string;\n    } | undefined;\n}',
-  },
-  {
     name: 'SignInAttemptId',
     declaration: 'export type SignInAttemptId = Branded<\'SignInAttemptId\'>;',
   },
   {
-    name: 'SignInRequest',
-    declaration: 'export interface SignInRequest {\n    readonly account: string;\n    readonly policy?: SendPolicy | undefined;\n    readonly loginHint?: string | undefined;\n    readonly origin: string;\n}',
+    name: 'SignInAttemptView',
+    declaration: 'export interface SignInAttemptView {\n    readonly id: SignInAttemptId;\n    readonly phase: \'initializing\' | \'waiting-browser\' | \'exchanging\' | \'committing\' | \'succeeded\' | \'cancelled\' | \'expired\' | \'failed\';\n    readonly authorizeUrl?: string;\n    readonly expiresAt?: number;\n    readonly errorCode?: SignInErrorCode;\n}',
+  },
+  {
+    name: 'SignInErrorCode',
+    declaration: 'export type SignInErrorCode = \'no-response\' | \'network\' | \'protocol\' | \'expired\' | \'storage\';',
   },
   {
     name: 'SkillCandidate',
@@ -15290,10 +13578,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SkillViewOptions',
     declaration: 'export interface SkillViewOptions extends SkillLookupOptions {\n    readonly scope?: ScopeKey | undefined;\n}',
-  },
-  {
-    name: 'SpeakResult',
-    declaration: 'export interface SpeakResult {\n    path: string;\n    format: \'mp3\' | \'wav\';\n    bytes: number;\n    provider: TtsProviderName;\n    cached?: boolean;\n    fellBackFrom?: string;\n    elapsedMs: number;\n}',
   },
   {
     name: 'SpeechAutomaticChoice',
@@ -15408,8 +13692,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StallProfileSummary {\n    readonly id: InspectorId<\'StallProfileId\'>;\n    readonly capturedAt: number;\n    readonly durationMs: number;\n}',
   },
   {
-    name: 'Status',
-    declaration: 'export type Status = z.infer<typeof StatusDto>;',
+    name: 'StatusLevel',
+    declaration: 'export type StatusLevel = \'brief\' | \'snapshot\';',
   },
   {
     name: 'StopShareRequest',
@@ -15442,34 +13726,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StreamChunk',
     declaration: 'export type StreamChunk = {\n    type: \'block-start\';\n    index: number;\n    blockType: ContentBlockType;\n} | {\n    type: \'text-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'reasoning-delta\';\n    index: number;\n    text: string;\n} | {\n    type: \'tool-call-delta\';\n    index: number;\n    id: ToolCallId;\n    name?: string;\n    argumentsDelta: string;\n} | {\n    type: \'block-end\';\n    index: number;\n    block: ContentBlock;\n} | {\n    type: \'usage\';\n    usage: TokenUsage;\n} | {\n    type: \'finish\';\n    reason: FinishReason;\n    replayState?: ReplayEnvelope;\n    requestId?: ProviderRequestId;\n    traceId?: ProviderTraceId;\n};',
-  },
-  {
-    name: 'StreamCursor',
-    declaration: 'export type StreamCursor = z.infer<typeof cursorSchema>;',
-  },
-  {
-    name: 'StreamStatus',
-    declaration: 'export interface StreamStatus {\n    stream: RepoStream;\n    id: string;\n    baseline: boolean;\n    lastPoll?: PollStatus;\n}',
-  },
-  {
-    name: 'StyleBlock',
-    declaration: 'export interface StyleBlock {\n    readonly text: string;\n    readonly shown: number;\n    readonly owner: number;\n    readonly memes: number;\n    readonly card: number;\n}',
-  },
-  {
-    name: 'StyleEditAnswer',
-    declaration: 'export type StyleEditAnswer = {\n    readonly ok: true;\n    readonly panel: StylePanel;\n} | {\n    readonly ok: false;\n    readonly error: string;\n    readonly panel: StylePanel;\n};',
-  },
-  {
-    name: 'StyleHealth',
-    declaration: 'export interface StyleHealth {\n    readonly kept: number;\n    readonly pending: number;\n    readonly review: \'optional\' | \'required\';\n    readonly lastRefreshAt: number | null;\n    readonly ticTrend: \'up\' | \'flat\' | \'down\' | null;\n}',
-  },
-  {
-    name: 'StyleNoteInput',
-    declaration: 'export interface StyleNoteInput {\n    readonly sessionId: string;\n    readonly preset: string;\n    readonly kind: \'meme\' | \'trait\';\n    readonly term: string;\n    readonly meaning?: string;\n    readonly example: string;\n    readonly related?: readonly string[];\n    readonly session?: SessionLog;\n}',
-  },
-  {
-    name: 'StylePanel',
-    declaration: 'export interface StylePanel {\n    readonly enabled: boolean;\n    readonly parts: {\n        readonly tone: boolean;\n        readonly memes: boolean;\n        readonly traits: boolean;\n        readonly persona: boolean;\n        readonly miner: boolean;\n    };\n    readonly review: \'optional\' | \'required\';\n    readonly limits: {\n        readonly maxActive: number;\n        readonly maxOwner: number;\n        readonly maxMemes: number;\n        readonly maxTraits: number;\n        readonly cardChars: number;\n    };\n    readonly samples: readonly SampleView[];\n    readonly notes: readonly NoteView[];\n    readonly hot: ReadonlyArray<{\n        readonly title: string;\n        readonly heat: number;\n    }>;\n    readonly cards: readonly CardView[];\n    readonly running: boolean;\n    readonly lastRun: RunReport | null;\n    readonly lastMine: MineReport | null;\n    readonly nextRunAt: number | null;\n    readonly trend: readonly TrendDay[];\n}',
   },
   {
     name: 'SubagentActivation',
@@ -15553,7 +13809,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentRuntime',
-    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    rootNameOf(root: Agent): string;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    suspend(targetSessionId: SessionId, cause: AgentCancelCause): boolean;\n    async deliverPrompt(childId: SessionId, content: ContentBlock[], options: {\n        readonly delivery: \'queue\' | \'steer\';\n        readonly source: MessageSource;\n        readonly signal: AbortSignal;\n    }): Promise<MessageId>;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority /* …truncated — full shape in source */',
+    declaration: 'export class SubagentRuntime extends TypertRemoteService {\n    static Config;\n    static inject;\n    constructor(ctx: Context, private config: Config);\n    get maxActiveSubagents(): number;\n    resolveMaxDepth(configured?: number | \'provider-managed\'): number | undefined;\n    startActivation(spec: SubagentActivationSpec & {\n        readonly childId: SessionId;\n    }): Promise<SubagentActivation & {\n        readonly messageId: MessageId;\n    }>;\n    startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>;\n    rootOf(caller: Agent): Agent;\n    capacityOf(caller: Agent): SubagentCapacity;\n    namesOf(agent: Agent): SubagentMemberNames;\n    async resolveName(caller: Agent, name: string, signal: AbortSignal): Promise<SessionId>;\n    async waitForTreeWork(root: Agent): Promise<boolean>;\n    async sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId>;\n    interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void;\n    async selectModel(childId: SessionId, selection: Readonly<ModelSelection>, authority: SubagentInterruptAuthority, signal: AbortSignal): Promise<ModelSelection>;\n    async drainDescendants(parents: readonly Agent[]): Promise<void>;\n    listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]>;\n    @Remote({ name: \'prompt\', resources: { session: request => request.childSessionId } })\n    async prompt(request: /* …truncated — full shape in source */',
   },
   {
     name: 'SubagentSelectModelReceipt',
@@ -15644,30 +13900,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubprocessTerminalSpawnSpec {\n    argv: readonly string[];\n    cwd: string;\n    env?: Record<string, string> | undefined;\n    rows: number;\n    cols: number;\n    terminalType: string;\n    shellActivity?: boolean | undefined;\n    graceMs: number;\n    signal?: AbortSignal | undefined;\n}',
   },
   {
-    name: 'Subscription',
-    declaration: 'export interface Subscription {\n    id: string;\n    sources: string[];\n    kinds: string[];\n    subjects: string[];\n    action: \'notify\' | \'session\';\n    coalesceMs: number;\n    maxPerHour: number;\n    session?: SessionAction;\n}',
-  },
-  {
-    name: 'SubscriptionMeta',
-    declaration: 'export interface SubscriptionMeta {\n    createdBy?: string;\n}',
-  },
-  {
-    name: 'SubscriptionOrigin',
-    declaration: 'export type SubscriptionOrigin = \'config\' | \'agent\';',
-  },
-  {
-    name: 'SubscriptionStatus',
-    declaration: 'export interface SubscriptionStatus {\n    pending: number;\n    batchesLastHour: number;\n    nextFlushAt?: number;\n    lastBatch?: BatchSummary;\n}',
-  },
-  {
-    name: 'SubscriptionView',
-    declaration: 'export interface SubscriptionView extends Subscription {\n    origin: SubscriptionOrigin;\n    createdAt?: number;\n    createdBy?: string;\n    paused?: true;\n    changed?: {\n        at: number;\n        by?: string;\n    };\n    status: SubscriptionStatus;\n}',
-  },
-  {
-    name: 'SubtitleView',
-    declaration: 'export type SubtitleView = {\n    available: true;\n    language: string;\n    machine: boolean;\n    page: number;\n    pages: number;\n    text: string;\n    coverage: string;\n} | {\n    available: false;\n    coverage: string;\n};',
-  },
-  {
     name: 'SurfaceEvent',
     declaration: 'export type SurfaceEvent = SessionEvent<SurfaceEventType>;',
   },
@@ -15688,10 +13920,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SurfaceSnapshot {\n    readonly generation: number;\n    readonly tree: readonly SerializedNode[] | null;\n}',
   },
   {
-    name: 'SweepReport',
-    declaration: 'export interface SweepReport {\n    at: number;\n    durationMs: number;\n    trigger: \'timer\' | \'manual\';\n    dryRun: boolean;\n    scanned: number;\n    alreadyArchived: number;\n    due: number;\n    archived: string[];\n    wouldArchive: Array<{\n        id: string;\n        title?: string;\n        lastActiveAt: number;\n    }>;\n    skipped: Record<string, number>;\n    skippedIds: Record<string, string[]>;\n    errors: string[];\n    aborted?: string;\n}',
-  },
-  {
     name: 'SyncedConfig',
     declaration: 'export type SyncedConfig<C> = {\n    readonly [K in keyof C as NonNullable<C[K]> extends Volatile<unknown> ? K : never]-?: NonNullable<C[K]> extends Volatile<infer V> ? SyncedConfigRef<V | undefined> : never;\n};',
   },
@@ -15702,10 +13930,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SyncedConfigValues',
     declaration: 'export type SyncedConfigValues = {\n    readonly [field: string]: JsonValue;\n};',
-  },
-  {
-    name: 'SyncHealth',
-    declaration: 'export interface SyncHealth {\n    readonly status: string;\n    readonly latestRunAt: number | null;\n    readonly lastCleanAt: number | null;\n    readonly failedRuns: number;\n    readonly lastSyncedAt: number | null;\n    readonly failedSinceSynced: number;\n    readonly latestRunId: string | null;\n}',
   },
   {
     name: 'SynthesisAudioFormat',
@@ -15798,10 +14022,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TableValueOf',
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
-  },
-  {
-    name: 'TaskSummary',
-    declaration: 'export interface TaskSummary {\n    readonly id: string;\n    readonly version: number;\n    readonly title: string;\n    readonly courseId: string | null;\n    readonly course: string;\n    readonly parentId: string | null;\n    readonly parentTitle: string | null;\n    readonly partsDone: number | null;\n    readonly partsTotal: number | null;\n    readonly dueAt: number | null;\n    readonly lateAt: number | null;\n    readonly closesAt: number | null;\n    readonly certainty: string;\n    readonly progress: string;\n    readonly percent: number | null;\n    readonly submission: string;\n    readonly submissionVerified: boolean;\n    readonly remainingWork: string | null;\n    readonly checkedAt: number | null;\n    readonly links: ReadonlyArray<{\n        readonly label: string;\n        readonly url: string;\n    }>;\n}',
   },
   {
     name: 'TeamTaskAction',
@@ -15964,14 +14184,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
   },
   {
-    name: 'ThreadSummary',
-    declaration: 'export interface ThreadSummary {\n    readonly id: string;\n    readonly subject: string;\n    readonly from: string;\n    readonly date: number | null;\n    readonly snippet: string;\n    readonly messages: number;\n    readonly unread: boolean;\n    readonly labels: readonly string[];\n}',
-  },
-  {
-    name: 'ThreadView',
-    declaration: 'export interface ThreadView {\n    readonly id: string;\n    readonly messages: readonly MessageView[];\n    readonly omitted: number;\n}',
-  },
-  {
     name: 'TimedUserQuestionResult',
     declaration: 'export type TimedUserQuestionResult = AskUserQuestionAnswer | {\n    pending: true;\n    callId: ToolCallId;\n};',
   },
@@ -15990,10 +14202,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TokenMeasurementBaseline',
     declaration: 'export type TokenMeasurementBaseline = {\n    readonly kind: \'none\';\n    readonly tokens: 0;\n} | {\n    readonly kind: \'estimated\';\n    readonly tokens: number;\n} | {\n    readonly kind: \'usage\';\n    readonly tokens: number;\n    readonly usage: Readonly<TokenUsage>;\n};',
-  },
-  {
-    name: 'TokenStatus',
-    declaration: 'export interface TokenStatus {\n    ref: string;\n    configured: boolean;\n}',
   },
   {
     name: 'TokenSurfaceNode',
@@ -16116,10 +14324,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolMessageSource {\n    kind: \'tool\';\n    callId: ToolCallId;\n}',
   },
   {
-    name: 'ToolOutcome',
-    declaration: 'export type ToolOutcome = {\n    ok: true;\n    message: string;\n} | {\n    ok: false;\n    error: string;\n};',
-  },
-  {
     name: 'ToolOutputDefinition',
     declaration: 'export interface ToolOutputDefinition {\n    readonly schema: JsonSchemaNode;\n    render(args: unknown, value: JsonValue): ContentBlock[];\n    presentationMeta?(args: unknown, value: JsonValue): JsonValue;\n}',
   },
@@ -16137,7 +14341,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRestriction',
-    declaration: 'export interface ToolRestriction {\n    readonly allow?: readonly string[];\n    readonly deny?: readonly string[];\n    readonly preserveLocal?: boolean;\n}',
+    declaration: 'export interface ToolRestriction {\n    readonly allow?: readonly string[];\n    readonly deny?: readonly string[];\n}',
   },
   {
     name: 'ToolResult',
@@ -16165,7 +14369,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    getRegistration(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    registeredNames(): readonly string[];\n    setRoot(registry: ToolRegistry): () => void;\n    setHosts(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    getRegistration(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    setHosts(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
@@ -16180,20 +14384,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolUseSummary {\n    tool_use_id: string;\n    tool: string;\n    input: Record<string, unknown>;\n}',
   },
   {
-    name: 'TranscribeResult',
-    declaration: 'export interface TranscribeResult {\n    text: string;\n    engine: string;\n    durationS?: number;\n    rawPath: string;\n    elapsedMs: number;\n}',
-  },
-  {
     name: 'Transcript',
     declaration: 'export interface Transcript {\n    readonly text: string;\n    readonly audioSeconds: number;\n    readonly inferenceSeconds: number;\n}',
   },
   {
     name: 'TranscriptionRequest',
     declaration: 'export interface TranscriptionRequest {\n    readonly audioBase64: string;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n}',
-  },
-  {
-    name: 'TranscriptLine',
-    declaration: 'export type TranscriptLine = z.infer<typeof lineSchema>;',
   },
   {
     name: 'TranslationProvider',
@@ -16210,14 +14406,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'Transport',
     declaration: 'export type Transport = \'streamable-http\' | \'stdio\';',
-  },
-  {
-    name: 'TrendDay',
-    declaration: 'export interface TrendDay {\n    readonly day: string;\n    readonly answers: number;\n    readonly withTics: number;\n    readonly mainAnswers: number;\n    readonly meanChars: number | null;\n}',
-  },
-  {
-    name: 'TtsProviderName',
-    declaration: 'export type TtsProviderName = \'feiyu\' | \'mac-mini\';',
   },
   {
     name: 'TurnBoundaryProjection',
@@ -16242,10 +14430,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TurnEndReasonMap',
     declaration: 'export interface TurnEndReasonMap {\n    completed: {\n        kind: \'completed\';\n    };\n    aborted: {\n        kind: \'aborted\';\n        reason: TurnEndCancelCause;\n    };\n    blocked: {\n        kind: \'blocked\';\n    };\n    error: {\n        kind: \'error\';\n        error: LlmFailure;\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n    };\n    interrupted: {\n        kind: \'interrupted\';\n    };\n    forked: {\n        kind: \'forked\';\n    };\n}',
-  },
-  {
-    name: 'TurnFacts',
-    declaration: 'export interface TurnFacts {\n    readonly clean: boolean;\n    readonly origin: string;\n    readonly ownerText: readonly string[];\n    readonly sessionId?: string | undefined;\n}',
   },
   {
     name: 'TurnStartInput',
@@ -16416,14 +14600,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type UiRenderResult = UiNode;',
   },
   {
-    name: 'UnsubscribeOutcome',
-    declaration: 'export type UnsubscribeOutcome = \'removed\' | \'not_found\' | \'config_owned\';',
-  },
-  {
-    name: 'UpcomingReminder',
-    declaration: 'export interface UpcomingReminder {\n    readonly task: TaskSummary;\n    readonly phase: ReminderPhase;\n    readonly deadline: number;\n    readonly nextAt: number | null;\n}',
-  },
-  {
     name: 'UpdateBundleOptions',
     declaration: 'export interface UpdateBundleOptions {\n    readonly registry?: Registry;\n    readonly spec?: string;\n    readonly requestId?: PluginInstallRequestId;\n    readonly approvedBuilds?: string[];\n}',
   },
@@ -16452,40 +14628,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UpstreamSkillsRegistration {\n    readonly name: string;\n    readonly entry: string;\n    readonly set: UpstreamSkillSet;\n    readonly skillsDir?: string | undefined;\n}',
   },
   {
-    name: 'UsageCounts',
-    declaration: 'export interface UsageCounts {\n    readonly comment: number;\n    readonly dm: number;\n    readonly share: number | null;\n}',
-  },
-  {
     name: 'UserMessage',
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
   },
   {
-    name: 'VerificationLookup',
-    declaration: 'export interface VerificationLookup {\n    readonly recipient?: string;\n    readonly words?: string;\n    readonly after: number;\n    readonly before: number;\n    readonly signal: AbortSignal;\n}',
-  },
-  {
-    name: 'VerificationMail',
-    declaration: 'export interface VerificationMail {\n    readonly from: string;\n    readonly subject: string;\n    readonly receivedAt: number;\n    readonly spam: boolean;\n    readonly code: string | null;\n    readonly link: string | null;\n    readonly links: readonly string[];\n    readonly text: string | null;\n    readonly plainLinks: readonly string[];\n}',
-  },
-  {
-    name: 'VerificationMailbox',
-    declaration: 'export interface VerificationMailbox {\n    readonly mails: readonly VerificationMail[];\n    readonly more: boolean;\n}',
-  },
-  {
     name: 'VerifiedWebhookDelivery',
     declaration: 'export interface VerifiedWebhookDelivery<K extends string = string> {\n    readonly kind: K;\n    readonly source: WebhookSourceId;\n    readonly deliveryId: WebhookDeliveryId;\n    readonly event: WebhookEventOf<K>;\n    readonly receivedAt: number;\n}',
-  },
-  {
-    name: 'VideoCard',
-    declaration: 'export interface VideoCard {\n    bvid: string;\n    title: string;\n    author: string;\n    authorMid?: number;\n    duration?: string;\n    views?: number;\n    likes?: number;\n    published?: string;\n    desc?: string;\n    reason?: string;\n}',
-  },
-  {
-    name: 'VideoDetail',
-    declaration: 'export interface VideoDetail extends VideoCard {\n    aid: string;\n    cid: number;\n    category?: string;\n    favorites?: number;\n    coins?: number;\n    comments?: number;\n    danmaku?: number;\n    parts: VideoPart[];\n    seconds?: number;\n    original: boolean;\n}',
-  },
-  {
-    name: 'VideoPart',
-    declaration: 'export interface VideoPart {\n    page: number;\n    cid: number;\n    title: string;\n    duration?: string;\n}',
   },
   {
     name: 'ViewerPluginAccess',
@@ -16500,12 +14648,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface VoiceSelection {\n    readonly voice: string;\n}',
   },
   {
-    name: 'VoiceSummary',
-    declaration: 'export interface VoiceSummary {\n    tts: {\n        enabled: boolean;\n        provider: TtsProviderName;\n        fallback: TtsProviderName | \'none\';\n        format: \'mp3\' | \'wav\';\n        maxChars: number;\n        url: string;\n    };\n    asr: {\n        enabled: boolean;\n        engine: \'funasr\' | \'whisper\';\n        url: string;\n    };\n}',
+    name: 'Watch',
+    declaration: 'export interface Watch {\n    readonly key: ChangeRequestKey;\n    readonly ref: ChangeRequestRef;\n    readonly listeners: Set<ChangeRequestListener>;\n    readonly briefListeners: Set<ChangeRequestBriefListener>;\n    latest: ChangeRequestUpdate | undefined;\n    dueAt: number | undefined;\n    joinAt: number | undefined;\n    reading: StatusLevel | undefined;\n    polledAt: number | undefined;\n    unknownMergeability: boolean;\n    expectingUntil: number | undefined;\n    failures: number;\n    staleHead: string | undefined;\n}',
   },
   {
-    name: 'WatchedRepo',
-    declaration: 'export interface WatchedRepo extends RepoWatch {\n    origin: \'config\' | \'agent\';\n    ref?: string;\n    createdAt?: number;\n    streams: StreamStatus[];\n}',
+    name: 'WatchTiming',
+    declaration: 'export type WatchTiming = Pick<Watch, \'dueAt\' | \'joinAt\' | \'polledAt\' | \'unknownMergeability\'>;',
   },
   {
     name: 'WebAdmission',
@@ -16517,7 +14665,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebAuthPolicy',
-    declaration: 'export type WebAuthPolicy = \'anonymous\' | \'required\' | \'deny\' | \'self-authenticated-navigation\';',
+    declaration: 'export type WebAuthPolicy = \'anonymous\' | \'required\' | \'deny\';',
   },
   {
     name: 'WebAuthRequest',
@@ -16557,11 +14705,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WebFetchProvider',
-    declaration: 'export interface WebFetchProvider {\n    readonly id: string;\n    readonly title?: string;\n    readonly description?: LocalizedText;\n    available(): boolean;\n    ready?(llmProvider: string | undefined): Promise<boolean>;\n    fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;\n    fetchPublic?(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;\n}',
+    declaration: 'export interface WebFetchProvider {\n    readonly id: string;\n    readonly title?: string;\n    readonly description?: LocalizedText;\n    available(): boolean;\n    ready?(llmProvider: string | undefined): Promise<boolean>;\n    fetch(request: WebFetchRequest, signal?: AbortSignal): Promise<WebFetchResult>;\n}',
   },
   {
     name: 'WebFetchRequest',
-    declaration: 'export interface WebFetchRequest {\n    readonly url: string;\n    readonly publicOnly?: boolean;\n}',
+    declaration: 'export interface WebFetchRequest {\n    readonly url: string;\n}',
   },
   {
     name: 'WebFetchResult',
@@ -16676,14 +14824,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WeeklyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'weekly\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly weekdays: number[];\n    readonly scheduledAt: string;\n}',
   },
   {
-    name: 'WindowClosed',
-    declaration: 'export type WindowClosed = typeof WINDOW_CLOSED[number];',
-  },
-  {
-    name: 'WindowView',
-    declaration: 'export interface WindowView {\n    readonly open: boolean;\n    readonly closed: WindowClosed | null;\n    readonly repliesLeft: number | null;\n    readonly repliesPerToken: number;\n    readonly expiresAt: number | null;\n}',
-  },
-  {
     name: 'WorkingDirectoryHost',
     declaration: 'export interface WorkingDirectoryHost {\n    readonly id: string;\n    readonly cwd: string;\n}',
   },
@@ -16768,12 +14908,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type WorkspaceFileDiff = {\n    kind: \'text\';\n    path: string;\n    display: string;\n    before: boolean;\n    after: boolean;\n    hunks: WorkspaceDiffHunk[];\n    coarse: boolean;\n} | {\n    kind: \'binary\';\n    path: string;\n    display: string;\n} | {\n    kind: \'oversized\';\n    path: string;\n    display: string;\n};',
   },
   {
+    name: 'WorkspaceFileHost',
+    declaration: 'export type WorkspaceFileHost = {\n    readonly kind: \'local\';\n} | {\n    readonly kind: \'exec-host\';\n    readonly id: string;\n};',
+  },
+  {
     name: 'WorkspaceFileRange',
     declaration: 'export interface WorkspaceFileRange {\n    readonly offset?: number;\n    readonly limit?: number;\n}',
   },
   {
     name: 'WorkspaceFileScope',
-    declaration: 'export interface WorkspaceFileScope {\n    readonly sessionId: SessionId;\n    readonly workspaceRoot: string;\n}',
+    declaration: 'export interface WorkspaceFileScope {\n    readonly sessionId: SessionId;\n    readonly roots: readonly WorkspaceRootBinding[];\n}',
   },
   {
     name: 'WorkspaceFileSearchMatch',
@@ -16816,6 +14960,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceInsertSessionBeforeRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly sessionId: SessionId;\n    readonly beforeSessionId?: SessionId;\n}',
   },
   {
+    name: 'WorkspaceLocation',
+    declaration: 'export interface WorkspaceLocation {\n    readonly hostId?: string;\n    readonly path: string;\n}',
+  },
+  {
     name: 'WorkspaceOrderValue',
     declaration: 'export interface WorkspaceOrderValue {\n    readonly workspaceIds: readonly WorkspaceId[];\n}',
   },
@@ -16830,6 +14978,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceRenameRequest',
     declaration: 'export interface WorkspaceRenameRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly title: string;\n}',
+  },
+  {
+    name: 'WorkspaceRootBinding',
+    declaration: 'export interface WorkspaceRootBinding {\n    readonly host: WorkspaceFileHost;\n    readonly rootDir: string;\n}',
   },
   {
     name: 'WorkspaceUnarchiveSessionRequest',
@@ -16887,22 +15039,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     name: 'WorktreeUiWorktree',
     declaration: 'export interface WorktreeUiWorktree extends SessionWorktreeState {\n    readonly blocker: WorktreeUiBlocker | null;\n}',
   },
-  {
-    name: 'WriteAnswer',
-    declaration: 'export type WriteAnswer = {\n    readonly status: \'recorded\' | \'refreshed\';\n} | {\n    readonly status: \'rejected\';\n    readonly reason: string;\n};',
-  },
-  {
-    name: 'WriteCheckOptions',
-    declaration: 'export interface WriteCheckOptions {\n    readonly purpose: string;\n    readonly origin?: string | undefined;\n    readonly sessionId?: string | undefined;\n}',
-  },
-  {
-    name: 'WriteOutcome',
-    declaration: 'export type WriteOutcome = {\n    readonly outcome: \'sent\';\n    readonly detail: string;\n    readonly receipt?: string;\n} | {\n    readonly outcome: \'already\';\n    readonly detail: string;\n} | {\n    readonly outcome: \'refused\';\n    readonly detail: string;\n    readonly verification?: string;\n} | {\n    readonly outcome: \'uncertain\';\n    readonly detail: string;\n};',
-  },
-  {
-    name: 'WriteVerdict',
-    declaration: 'export type WriteVerdict = {\n    readonly ok: true;\n    readonly sentences: number;\n} | {\n    readonly ok: false;\n    readonly rule: string;\n    readonly publicReason: string;\n};',
-  },
 ]
 
 /** The inherited `ctx` API (cordis core + loader/hmr/timer), in curated order. */
@@ -16914,7 +15050,7 @@ export const INHERITED_CTX_API: readonly InheritedApiEntry[] = [
   { name: 'ctx.get / ctx.set / ctx.provide / ctx.accessor / ctx.mixin', summary: 'Low-level service-store access and binding.' },
   { name: 'ctx.extend / ctx.isolate / ctx.intercept', summary: 'Derive a child context (scoped services / isolation / interception).' },
   { name: 'ctx[Context.root] / ctx.fiber / ctx.registry / ctx.reflect / ctx.events / ctx.logger', summary: 'Ambient handles onto the running context graph.' },
-  { name: 'ctx.timer (+ interval / timeout / throttle / debounce)', summary: 'Disposable timer helpers. The `timer` key is provided at runtime; the four supported helpers are mixed onto ctx directly (declared via Pick).' },
+  { name: 'ctx.std.timer (+ interval / timeout / throttle / debounce)', summary: 'Disposable timer helpers. The `std:timer` key is provided at runtime; the four supported helpers are mixed onto ctx directly (declared via Pick).' },
   { name: 'ctx.loader', summary: 'The config Loader that booted the app (present under the loader).' },
 ]
 
