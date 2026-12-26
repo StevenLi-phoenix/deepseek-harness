@@ -10,7 +10,7 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-// Type-only: ctx.timer.
+// Type-only: ctx.std.timer (the std:timer service).
 import type {} from '@deepseek-ai/cordis-plugin-timer'
 // Type-only: ctx.credentials.
 import type {} from '@deepseek-ai/dsh-credentials'
@@ -120,7 +120,7 @@ declare module '@deepseek-ai/cordis' {
  * The owner's Gmail accounts.
  */
 export class Gmail extends Service {
-  static inject = ['storageDomain', 'credentials', 'timer']
+  static inject = ['storageDomain', 'credentials', 'std:timer']
   /** Configuration schema. */
   static Config: z<Config> = z.object({
     clientIdEnv: z.string().default('GMAIL_CLIENT_ID').description('Name of the Google OAuth client id in the credential store or $DSH_HOME/.env.'),

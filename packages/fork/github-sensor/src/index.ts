@@ -250,7 +250,7 @@ function bodyMessage(body: unknown): string | undefined {
  * watches created at run time; a stream several watches name is polled once.
  */
 export class GithubSensor extends Service {
-  static inject = ['timer', 'storageDomain', 'credentials', 'eventBus']
+  static inject = ['std:timer', 'storageDomain', 'credentials', 'eventBus']
   /** Configuration schema. */
   static Config: z<Config> = z.object({
     intervalMs: z.natural().min(1000).default(60_000),

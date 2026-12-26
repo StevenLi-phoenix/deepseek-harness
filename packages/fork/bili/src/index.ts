@@ -136,7 +136,7 @@ function assertConfig(config: Config): void {
  * the DM channel of the owner relay, the journal, messages to the main agent, and the Settings route.
  */
 export class BiliAccount extends Service {
-  static inject = ['timer', 'storageDomain', 'credentials', 'sessionController', 'permissionPresets', 'sessionTitle']
+  static inject = ['std:timer', 'storageDomain', 'credentials', 'sessionController', 'permissionPresets', 'sessionTitle']
   /** Configuration schema. */
   static Config: z<Config> = z.object({
     ownerMid: z.natural().description("The owner's main account (UID), the only one whose messages the Session answers; the UID set in Settings wins. Unset, nothing is answered."),

@@ -144,7 +144,7 @@ function assertConfig(config: Config): void {
  * see raw sensor traffic.
  */
 export class EventBus extends Service {
-  static inject = ['timer', 'storageDomain']
+  static inject = ['std:timer', 'storageDomain']
   /** Configuration schema. */
   static Config: z<Config> = z.object({
     subscriptions: z.array(subscriptionSchema).default([]),
