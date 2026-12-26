@@ -1652,6 +1652,7 @@ export function WorkspaceBrowser({
             <FlatList
               useSessionAccess={useSessionAccess}
               usePanelInfo={usePanelInfo}
+              workspaces={workspaces}
               list={list}
               sessionIds={orderedFlatSessionIds}
               rowState={rowState}
