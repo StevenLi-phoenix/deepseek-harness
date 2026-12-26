@@ -17,7 +17,7 @@ import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client
 import { abbreviateHomePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionDragType, WorkspaceBrowserProps } from '../contract/slots.ts'
-import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
+import type { GroupNode, SessionNode } from '../tree.ts'
 import type { ScheduledSessionGroup } from './scheduled-sessions.ts'
 import css from './Rows.module.css'
 

@@ -1064,7 +1064,7 @@ describe('session type filter', () => {
       const kind = { filter: kindFilter, automatedSessionIds: automated }
       const index = sessionSearchIndex(sessions, [], archived('cold'), archivedFilter, undefined, kind)
       return deriveSearchResults(
-        sessions, [], 'o', archived('cold'), archivedFilter, noAttention, { items: [], hasMore: false }, 10, index, kind,
+        matchSessionMetadata(index, 'o'), noAttention, { items: [], hasMore: false }, 10,
       ).items.map(item => item.id)
     }
     expect(search('all', 'show')).toEqual(['owner', 'bot', 'cold'])

@@ -1656,6 +1656,7 @@ export function WorkspaceBrowser({
               sessionIds={orderedFlatSessionIds}
               rowState={rowState}
               onLeaveArchivedOnly={leaveArchivedOnly}
+              onShowAllKinds={showAllKinds}
               workspaceReady={workspaceReady}
               animationResetKey={`${groupBy}/${orderBy}/${archivedFilter}/${sessionKindFilter}`}
               useSessionStatus={useSessionStatus}
@@ -1667,6 +1668,7 @@ export function WorkspaceBrowser({
               setSessionOrder={saveSessionOrder}
               revealSessionId={revealSessionId}
               onSessionRevealed={acknowledgeSessionReveal}
+              expandedSchedules={expandedSchedules} setScheduleExpanded={setScheduleExpanded}
               home={home}
               t={t}
             />
@@ -1693,11 +1695,13 @@ export function WorkspaceBrowser({
               setSessionOrder={saveSessionOrder}
               rowState={rowState}
               onLeaveArchivedOnly={leaveArchivedOnly}
+              onShowAllKinds={showAllKinds}
               startSession={startSession}
               open={guardedOpen}
               insertWorkspaceBefore={insertWorkspaceBefore}
               revealSessionId={revealSessionId}
               onSessionRevealed={acknowledgeSessionReveal}
+              expandedSchedules={expandedSchedules} setScheduleExpanded={setScheduleExpanded}
               home={home}
               t={t}
             />
