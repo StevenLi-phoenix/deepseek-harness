@@ -215,7 +215,7 @@ describe('feedback mode of the plugin', () => {
     await ctx.plugin(AgentLoop, {})
     await ctx.plugin(Memory, { file, feedbackScope })
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(SessionId('up'), { provider: 'mock', model: 'mock' })
+    const agent = await (await ctx.agents.create({ sessionId: SessionId('up'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })
     })

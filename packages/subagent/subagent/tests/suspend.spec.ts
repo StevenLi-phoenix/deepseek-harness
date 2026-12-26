@@ -37,7 +37,7 @@ async function boot(script: ConstructorParameters<typeof MockAdapter>[0]): Promi
   await ctx.plugin(Spawn, { providerName: 'spawn' })
   const adapter = new MockAdapter(script)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
+  const parent = await (await ctx.agents.create({ sessionId: brandString<SessionId>('parent'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
   return { ctx, parent, adapter }
 }
 

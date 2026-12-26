@@ -276,7 +276,7 @@ describe('channel notes in the up Session', () => {
     await ctx.plugin(AgentLoop, {})
     await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') } } as never))
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await ctx.agentLoop.create(SessionId('up-1'), { provider: 'mock', model: 'mock' })
+    const agent = await (await ctx.agents.create({ sessionId: SessionId('up-1'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })
     })
