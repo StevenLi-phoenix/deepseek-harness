@@ -192,7 +192,7 @@ describe('ui-settings-general apply', () => {
     const { c } = await client(mock, start)
     const opened = c.ctx.get('settingsNavigation')
     expect(opened).toBeDefined()
-    expect(() => { opened!.openSection('general') }).not.toThrow()
+    expect(() => { opened!.open({ section: 'general' }) }).not.toThrow()
     await c.unload(SELF)
     await c.flush()
     expect(c.ctx.get('settingsNavigation')).toBeUndefined()

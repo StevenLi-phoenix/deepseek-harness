@@ -78,7 +78,7 @@ describe('B: 烧心, from a hot-search word and a web_search result in a Session
       execute: () => Promise.resolve({ ok: true }),
       presentCall: () => ({ card: 'generic', title: 'search', kind: 'search' }),
     }))
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })
     })
@@ -137,7 +137,7 @@ describe('C: what the miner leaves out', () => {
     const adapter = new MockAdapter([textResponse('好的'), ...minerScript({ propose: [] })])
     const { ctx, style, dir } = await mountStyle({ adapter })
     await ctx.plugin(AgentLoop, {})
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })
     })

@@ -39,7 +39,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
   await ctx.plugin(AgentLoop, {})
   await ctx.plugin(Memory, { file, ...config })
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
-  const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' })
+  const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
   return { ctx, agent, sent, store: new MemoryStore(file) }
 }
 

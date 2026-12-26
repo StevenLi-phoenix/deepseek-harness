@@ -63,7 +63,7 @@ describe('prompt mode in the real agent loop', () => {
 
   it('puts the day\'s block after the owner\'s message of an unattended root Session, once per day', async () => {
     const { ctx, adapter } = await harness([textResponse('好'), textResponse('嗯')])
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     await turn(ctx, agent, '有从 QQ 学习吗?')
     const first = JSON.stringify(adapter.requests[0]!.messages)
     expect(first).toContain(STYLE_INTRO)
@@ -76,7 +76,7 @@ describe('prompt mode in the real agent loop', () => {
 
   it('counts the main agent\'s answers and their length for the page, never their text', async () => {
     const { ctx, dir } = await harness([textResponse('好的呀'), textResponse('NO_REPLY')])
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     await turn(ctx, agent, '在吗')
     await turn(ctx, agent, '睡了吗')
     await new Promise((resolve) => { setTimeout(resolve, 30) })
@@ -88,7 +88,7 @@ describe('prompt mode in the real agent loop', () => {
   it('keeps an answer history it cannot parse instead of replacing it with one day', async () => {
     const { ctx, dir } = await harness([textResponse('好的呀')])
     await writeFile(join(dir, 'answers.json'), '{"days":{"2026-11-01":{"answers":4,')
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     await turn(ctx, agent, '在吗')
     await new Promise((resolve) => { setTimeout(resolve, 30) })
     expect(await readFile(join(dir, 'answers.json'), 'utf8')).toBe('{"days":{"2026-11-01":{"answers":4,')
@@ -96,17 +96,17 @@ describe('prompt mode in the real agent loop', () => {
 
   it('shares the block with the up preset by default and leaves presets outside the list alone', async () => {
     const { ctx, adapter } = await harness([textResponse('NO_REPLY'), textResponse('NO_REPLY')])
-    const up = await ctx.agentLoop.create(SessionId('up'), { provider: 'mock', model: 'mock' }, { agentPreset: 'up' } as never)
+    const up = (await ctx.agents.create({ sessionId: SessionId('up'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'up' } })).agent
     await turn(ctx, up, 'comments arrived')
     expect(JSON.stringify(adapter.requests[0]!.messages)).toContain(BLOCK_INTRO)
-    const digest = await ctx.agentLoop.create(SessionId('digest'), { provider: 'mock', model: 'mock' }, { agentPreset: 'qq-digest' } as never)
+    const digest = (await ctx.agents.create({ sessionId: SessionId('digest'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'qq-digest' } })).agent
     await turn(ctx, digest, 'transcript')
     expect(JSON.stringify(adapter.requests[1]!.messages)).not.toContain(BLOCK_INTRO)
   })
 
   it('adds nothing while the root plugin is off', async () => {
     const { ctx, adapter } = await harness([textResponse('好')], { enabled: false })
-    const agent = await ctx.agentLoop.create(SessionId('chat'), { provider: 'mock', model: 'mock' }, { agentPreset: 'unattended' } as never)
+    const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'unattended' } })).agent
     await turn(ctx, agent, '在吗')
     expect(JSON.stringify(adapter.requests[0]!.messages)).not.toContain(STYLE_INTRO)
   })

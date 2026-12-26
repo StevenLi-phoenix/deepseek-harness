@@ -49,7 +49,7 @@ async function harness(script: Script, options: { root?: boolean; prompt?: Recor
     agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', rpcId: `owner-${text}` } as never }))
     await done
   }
-  const create = (id: string, header: Record<string, unknown> = { agentPreset: 'unattended' }) => ctx.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' }, header)
+  const create = async (id: string, header: Record<string, unknown> = { agentPreset: 'unattended' }) => (await ctx.agents.create({ sessionId: SessionId(id), agentOptions: { provider: 'mock', model: 'mock' }, meta: header })).agent
   const blocks = (index: number): number => JSON.stringify(adapter.requests[index]!.messages).split(BLOCK_INTRO).length - 1
   return { ctx, adapter, dir, logs, turn, create, blocks, style: ctx.get('speakingStyle') }
 }

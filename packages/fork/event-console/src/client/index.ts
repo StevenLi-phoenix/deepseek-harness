@@ -46,7 +46,7 @@ const FLOW_PANEL = 'message-flow' as MainPanelId
 const FLOW_ORDER = 20
 
 /** What this page uses of the settings shell, when it is mounted. */
-interface SettingsNavigation { openSection(id: string): void }
+interface SettingsNavigation { open(target: { section: string }): void }
 
 /** Longest wait for a preview: the voice model may load first. */
 const PREVIEW_TIMEOUT_MS = 180_000
@@ -155,7 +155,7 @@ export function apply(ctx: ClientContext): void {
   const flow = new ResourceLoader('[event-console] flow', flowStore, () => requestJson<unknown>(FLOW_ROUTE).then(parseFlowActivity))
   const refreshFlow = (): void => { void overview.refresh(); void flow.refresh() }
   const openSettings = (section: string): void => {
-    ;(ctx.get as (name: string) => SettingsNavigation | undefined)('settingsNavigation')?.openSection(section)
+    ;(ctx.get as (name: string) => SettingsNavigation | undefined)('settingsNavigation')?.open({ section })
   }
   const flowInjected = (): FlowInjected => ({
     hooks: { overview: overviewStore, activity: flowStore }, refresh: refreshFlow, canManage: hasSection, openSettings,

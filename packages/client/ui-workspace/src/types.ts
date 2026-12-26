@@ -11,4 +11,8 @@ export interface WorkspaceNavigationConfig {
    * others; Sessions no person prompted count as automated regardless.
    */
   automatedAgentPresets: Volatile<string[]>
+  /** Initial pause in milliseconds before repeating an incomplete search; later pauses double up to `searchRetryMaxMs`. */
+  searchRetryMs: Volatile<number>
+  /** Longest pause in milliseconds between repeated searches while the Host reports an incomplete result. */
+  searchRetryMaxMs: Volatile<number>
 }

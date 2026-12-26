@@ -893,9 +893,9 @@
             name: '@deepseek-ai/dsh-tool-skill'
           # Compaction is a hard stop near the window, not a token-saving lever: condensing early throws away
           # context the model needs, which costs capability instead of saving it. The owner said so on
-          # 2026-11-20 ("压缩 token usage 的正确做法不是限制模型的能力"), so the trigger sits at 639k on the 1M
-          # route (W − O − 8k headroom, 607,808 tokens) rather than 200k, keeps a 128k verbatim tail, and caps
-          # the summary at 32k. Real savings belong to composition — what a turn sends — see fork/CHANGELOG.md.
+          # 2026-11-20 ("压缩 token usage 的正确做法不是限制模型的能力"), so the trigger sits at 920k on the 1M
+          # route (92% of the window, above the plugin's 90% default) rather than 200k, keeps a 128k verbatim
+          # tail, and caps the summary at 32k. Real savings belong to composition — what a turn sends — see fork/CHANGELOG.md.
           - id: compaction
             name: cordis:group
             group: true
@@ -906,7 +906,7 @@
               - id: compaction-basic
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
-                  thresholdRatio: 0.8
+                  thresholdRatio: 0.92
                   headroomTokens: 8192
                   retainTokens: 131072
                   retainTail: true

@@ -53,7 +53,7 @@ const RESERVED_COMPLETION_TOKENS = 384_000
 describe('the unattended preset condenses near the window, not early', () => {
   it('keeps the trigger near the top of the window and a large verbatim tail', () => {
     const config = unattendedCompactionConfig()
-    expect(config['thresholdRatio']).toBe(0.8)
+    expect(config['thresholdRatio']).toBe(0.92)
     expect(config['headroomTokens']).toBe(8_192)
     expect(config['retainTokens']).toBe(131_072)
     expect(config['maxTokens']).toBe(32_768)
@@ -65,7 +65,7 @@ describe('the unattended preset condenses near the window, not early', () => {
       CONTEXT_WINDOW,
       RESERVED_COMPLETION_TOKENS,
     )
-    expect(spec.thresholdTokens).toBe(607_808)
+    expect(spec.thresholdTokens).toBe(920_000)
     expect(spec.retainTokens).toBe(131_072)
     expect(spec.maxTokens).toBe(32_768)
   })
@@ -76,7 +76,7 @@ describe('the unattended preset condenses near the window, not early', () => {
       CONTEXT_WINDOW,
       RESERVED_COMPLETION_TOKENS,
     )
-    expect(spec.thresholdTokens).toBe(550_464)
+    expect(spec.thresholdTokens).toBe(900_000)
     // The configured trigger must never condense earlier than the plugin's own default.
     const configured = resolveCompactSpec(
       resolveTargetPolicy(resolveConfig(unattendedCompactionConfig()), ROUTE),
@@ -99,7 +99,7 @@ describe('the job presets condense before the window', () => {
   it.each(['preset-job-apply', 'preset-job-inbox'])('%s mounts the unattended compaction and pruner', (preset) => {
     // Same trigger and summary cap; the verbatim tail is a share of the route's window instead of a fixed 128k.
     const { retainTokens: _fixedTail, ...shared } = unattendedCompactionConfig()
-    expect(unattendedCompactionConfig(preset)).toEqual({ ...shared, retainRatio: 0.24 })
+    expect(unattendedCompactionConfig(preset)).toEqual({ ...shared, thresholdRatio: 0.8, retainRatio: 0.24 })
     expect(compactionGroup(preset).map(row => row.name)).toEqual(compactionGroup('preset-unattended').filter(row => row.id !== 'command-compact').map(row => row.name))
   })
 
@@ -109,7 +109,7 @@ describe('the job presets condense before the window', () => {
       JOB_CONTEXT_WINDOW,
       JOB_RESERVED_COMPLETION_TOKENS,
     )
-    expect(spec.thresholdTokens).toBe(363_808)
+    expect(spec.thresholdTokens).toBe(400_000)
     expect(spec.retainTokens).toBe(89_280)
   })
 
