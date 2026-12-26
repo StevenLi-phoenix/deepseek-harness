@@ -284,7 +284,7 @@ describe('the tools in the real agent loop', () => {
         notes: { sources: { 'qq-digest': 'qq' }, termChars: 20, textChars: 60, perTurn: 2 },
       } as never)
     } })
-    const agent: Agent = await (await ctx.agents.create({ sessionId: SessionId('digest-1'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'qq-digest' } as never })).agent
+    const agent: Agent = (await ctx.agents.create({ sessionId: SessionId('digest-1'), agentOptions: { provider: 'mock', model: 'mock' }, meta: { agentPreset: 'qq-digest' } })).agent
     const done = new Promise<void>((resolve) => {
       const dispose = ctx.on('agent/status', ({ agent: seen, status }) => { if (seen === agent && status === 'idle') { dispose(); resolve() } })
     })

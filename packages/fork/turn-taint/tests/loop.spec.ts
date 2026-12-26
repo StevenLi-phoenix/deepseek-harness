@@ -34,7 +34,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
   }
   await ctx.plugin(Taint, config)
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
-  const agent = await (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
+  const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
   return { ctx, agent, ran, sent }
 }
 

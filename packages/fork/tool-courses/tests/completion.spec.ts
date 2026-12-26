@@ -451,7 +451,7 @@ describe('a held courses sync with the goal service and driver', () => {
     await ctx.plugin(AgentLoop, {})
     const adapter = new ScriptedAdapter(script)
     ctx.llm.registerAdapter(['mock'], adapter)
-    const agent = await (await ctx.agents.create({ sessionId: brandString<SessionId>(`courses-hold-${n}`), agentOptions: { provider: 'mock', model: 'mock' } })).agent
+    const agent = (await ctx.agents.create({ sessionId: brandString<SessionId>(`courses-hold-${n}`), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     // A manual run names one task; a recurring occurrence comes as a batch, here for the six-hour schedule.
     const deliver = (id: string): void => {
       const framing = id === SIX_HOURLY

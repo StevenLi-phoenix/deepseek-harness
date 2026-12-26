@@ -34,12 +34,12 @@ async function harness(adapter: MockAdapter, reasoningEffort?: ReasoningEffortId
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
   await ctx.plugin(AgentLoop, {})
   ctx.llm.registerAdapter(['mock'], adapter)
-  const agent = await (await ctx.agents.create({
-      sessionId: SessionId('route-fallback'),
-      agentOptions: {
-    provider: 'mock', model: 'mock/current', ...reasoningEffort === undefined ? {} : { reasoningEffort },
-  },
-    })).agent
+  const agent = (await ctx.agents.create({
+    sessionId: SessionId('route-fallback'),
+    agentOptions: {
+      provider: 'mock', model: 'mock/current', ...reasoningEffort === undefined ? {} : { reasoningEffort },
+    },
+  })).agent
   return { ctx, agent }
 }
 
