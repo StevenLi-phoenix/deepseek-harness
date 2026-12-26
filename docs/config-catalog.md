@@ -562,7 +562,7 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-bili`
 
-- `inject`: `timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
+- `inject`: `std:timer` · `storageDomain` · `credentials` · `sessionController` · `permissionPresets` · `sessionTitle`
 - `source`: [`packages/fork/bili/src/index.ts`](../packages/fork/bili/src/index.ts)
 
 ```ts config-catalog
@@ -1743,7 +1743,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-event-bus`
 
-- `inject`: `timer` · `storageDomain`
+- `inject`: `std:timer` · `storageDomain`
 - `source`: [`packages/fork/event-bus/src/index.ts`](../packages/fork/event-bus/src/index.ts)
 
 ```ts config-catalog
@@ -3012,7 +3012,7 @@ export type Config = LocalConfig
 
 ## `@deepseek-ai/dsh-github-sensor`
 
-- `inject`: `timer` · `storageDomain` · `credentials` · `eventBus`
+- `inject`: `std:timer` · `storageDomain` · `credentials` · `eventBus`
 - `source`: [`packages/fork/github-sensor/src/index.ts`](../packages/fork/github-sensor/src/index.ts)
 
 ```ts config-catalog
@@ -3086,7 +3086,7 @@ export type RepoStream = 'releases' | 'commits' | 'tags'
 
 ## `@deepseek-ai/dsh-gmail`
 
-- `inject`: `storageDomain` · `credentials` · `timer`
+- `inject`: `storageDomain` · `credentials` · `std:timer`
 - `source`: [`packages/fork/gmail/src/index.ts`](../packages/fork/gmail/src/index.ts)
 
 ```ts config-catalog
