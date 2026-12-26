@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-github-sensor",
   "description": "GitHub polling sensor for the fork event bus: releases, tags, commits, and notifications with conditional requests",
-  "version": "0.4.0-alpha.1",
+  "version": "0.4.0-alpha.2",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-nyx-device",
   "description": "Device links for remote computer use: a desktop companion attaches over the Remote API, and the nyx preset's official CUA tool runs its native connections on that device",
-  "version": "0.4.0-alpha.1",
+  "version": "0.4.0-alpha.2",
   "publishConfig": {
     "access": "public"
   },

@@ -11,7 +11,7 @@ This fork keeps upstream `packages/` untouched. Fork-local code lives in `packag
 | Base tag | `dsh-v0.2.2-rc.1` |
 | Base commit | The commit of tag `dsh-v0.2.2-rc.1` (`git rev-list -n 1 dsh-v0.2.2-rc.1`) |
 | Fork branch | `main` (the only branch; upstream tags merge into it) |
-| Last sync | upstream `dsh-v0.4.0-alpha.1`, 2026-12-23 |
+| Last sync | upstream `dsh-v0.4.0-alpha.2`, 2026-12-26 |
 
 ## Copied packages
 
