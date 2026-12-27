@@ -18,7 +18,7 @@ import { NotifyLearning as NotifyLearningService } from '../src/service.ts'
 import type { Rule } from '../src/records.ts'
 import { LearningStore } from '../src/store.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
   }

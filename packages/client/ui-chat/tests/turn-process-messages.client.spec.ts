@@ -1,6 +1,6 @@
 /** A finished Turn keeps every Assistant text message it contains, in order, and counts them. */
 import { describe, expect, it } from 'vitest'
-import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage } from '@deepseek-ai/dsh-llm/src/message.ts'
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import { ConversationNodeAssembler } from '@deepseek-ai/dsh-client-ui-conversation/client'

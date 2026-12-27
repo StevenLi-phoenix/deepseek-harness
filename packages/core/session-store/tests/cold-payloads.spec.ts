@@ -17,7 +17,7 @@ import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
 import type { ColdPayloadRequest, ColdPayloadResult } from '@deepseek-ai/dsh-session-data'
 import { Session } from '@deepseek-ai/dsh-session-store'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'cold-test': { kind: 'cold-test' } & ContextFormed
   }

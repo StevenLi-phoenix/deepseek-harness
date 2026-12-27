@@ -9196,7 +9196,7 @@ SHA-256: `0f188d9c8ab99e803e5aaa17e38c16069d0437204e0fa73307bce0b2ec08eb55`
 
 SHA-256: `8fcb0b44a575e998665c053643d1ab04c82f39253ebd190ac0c975b78e40b543`
 
-Sources: [`packages/core/tools/src/index.ts`](../packages/core/tools/src/index.ts)
+Sources: [`packages/core/tools/src/types.ts`](../packages/core/tools/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|

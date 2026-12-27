@@ -23,7 +23,7 @@ import { z as zod } from 'zod'
 import { formatGap } from './format.ts'
 import { classifyArrival, incomingKind, measureGap, timeGapNotice, timeGapSummary } from './notice.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * Notices of elapsed time since the previous message.

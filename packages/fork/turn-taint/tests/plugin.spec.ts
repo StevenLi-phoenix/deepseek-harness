@@ -12,7 +12,7 @@ import * as Taint from '../src/index.ts'
 import { untrustedRequestId } from '../src/origin.ts'
 import { resetsPrivacyGrants } from '../src/privacy-reset.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
   }

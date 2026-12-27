@@ -18,7 +18,7 @@ import { DEFAULT_LIMITS, MonitorRegistry } from './monitor.ts'
 import { MonitorStorage } from './persistence.ts'
 import { registerMonitorTools } from './tools.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * Notices of a background monitor; the event bus uses the kind to report the turn they wake.

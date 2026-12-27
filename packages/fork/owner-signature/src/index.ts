@@ -25,7 +25,7 @@ import { OWNER_SIGNATURE_RULES, TOOL_DESCRIPTION, TOOL_NAME } from './rules.ts'
 import { parsePublicKey } from './sshsig.ts'
 import type { EnvelopeVerdict } from './types.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * The standing rule about whose words count as the owner's.

@@ -40,7 +40,7 @@ import { ChatTurns } from './turns.ts'
 import type { TypingIndicator } from './typing.ts'
 import { ReplyWindow } from './window.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * WeChat messages from the owner and outbox notices.
