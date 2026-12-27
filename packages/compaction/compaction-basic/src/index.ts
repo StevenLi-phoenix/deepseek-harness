@@ -56,21 +56,6 @@ function completeRoute(route: { provider?: string; model?: string } | undefined)
 }
 
 /**
- * The summary replays the conversation, so on the routed model it also sends the conversation's reasoning effort:
- * Codex GPT-6.2 Sol takes no `none` effort, and a summary request that named none was sent as `none` and refused
- * (2026-11-28). Another route gets none of it, since the effort was chosen for the routed model.
- * @param route - the route that will summarize, if any.
- * @param session - supplies the latest request header.
- * @returns the route with the header's reasoning effort when both name the same provider and model.
- */
-function withRoutedEffort(route: SummaryRoute | undefined, session: Session): SummaryRoute | undefined {
-  const config = session.requestHeader()?.config
-  if (route === undefined || config?.reasoningEffort === undefined) return route
-  if (config.provider !== route.provider || config.model !== route.model) return route
-  return { ...route, reasoningEffort: config.reasoningEffort }
-}
-
-/**
  * The header a step on a newly selected route will request under, or undefined
  * when the selection keeps the latest durable route. The previous reasoning
  * effort never carries over; a previous output cap carries over only when the
@@ -340,7 +325,7 @@ export class BasicCompactionEngine extends CompactionEngine {
       ? this.config
       : resolveTargetPolicy(this.config, target)
     try {
-      return await summarizeWithLlm(this.ctx, config, input, agent, withRoutedEffort(target, agent.session), signal)
+      return await summarizeWithLlm(this.ctx, config, input, agent, target, signal)
     } catch (error: unknown) {
       if (signal?.aborted === true || target === undefined
         || config.summarizationProvider.length > 0 || isSummaryInputFailure(error)) throw error
@@ -352,7 +337,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         + `retrying on the selected model ${selected.provider}/${selected.model}`,
       )
       return summarizeWithLlm(
-        this.ctx, resolveTargetPolicy(this.config, selected), input, agent, withRoutedEffort(selected, agent.session), signal,
+        this.ctx, resolveTargetPolicy(this.config, selected), input, agent, selected, signal,
       )
     }
   }

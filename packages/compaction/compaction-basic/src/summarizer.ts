@@ -57,11 +57,20 @@ export function isSummaryInputFailure(error: unknown): boolean {
 }
 
 /** Exact provider/model pair that receives one summarization request. */
-export type SummaryRoute = Pick<GenerateOptions, 'provider' | 'model' | 'reasoningEffort'>
+export type SummaryRoute = Pick<GenerateOptions, 'provider' | 'model'>
 
 /** Tags wrapping the structured summary inside the landed checkpoint node. */
 const SUMMARY_OPEN_TAG = '<compacted-summary>'
 const SUMMARY_CLOSE_TAG = '</compacted-summary>'
+
+/**
+ * Waits before each further try of a summary request. A long Session's summary often misses the cache, and a provider short of
+ * capacity refuses such a request for tens of seconds (`prefill_cap_refused` asks for 30 s), so short waits land in the same window.
+ */
+const SUMMARY_RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000, 60_000]
+/** Failures that are the provider's or the network's, not the request's. */
+const TRANSIENT_CODES: ReadonlySet<string> = new Set(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
+
 
 /** Tags wrapping the recorded recent messages that follow the summary. */
 const RECENT_OPEN_TAG = '<recent-messages>'
@@ -162,21 +171,15 @@ export type SummaryResult = {
 )
 
 /**
- * Waits before each further try of a summary request. A long Session's summary often misses the cache, and a provider short of
- * capacity refuses such a request for tens of seconds (`prefill_cap_refused` asks for 30 s), so short waits land in the same window.
- */
-const SUMMARY_RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000, 60_000]
-/** Failures that are the provider's or the network's, not the request's. */
-const TRANSIENT_CODES: ReadonlySet<string> = new Set(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
-
-/**
  * Run the default cache-reusing `ctx.llm.stream()` summarization call: replay
  * the conversation prefix, then append the compaction instruction as the final
- * user message so the provider's warm prefix cache is reused.
+ * user message so the provider's warm prefix cache is reused. When the summary
+ * targets the latest routed request's route, it carries that request's
+ * reasoning effort so the request parameters match the cached request.
  * @param ctx - context providing the LLM service.
  * @param config - resolved backend configuration.
  * @param input - replayed conversation prefix (system, tools, and leading messages) to condense.
- * @param agent - supplies tool history and session id.
+ * @param agent - supplies tool history, session id, and the latest routed request header.
  * @param conversation - route used when `config` names no summary target; `undefined` when the conversation has none.
  * @param signal - optional cancellation forwarded to the adapter.
  * @returns safe text-only summary blocks and the exact call envelope and output.
@@ -189,7 +192,7 @@ export async function summarizeWithLlm(
   conversation: SummaryRoute | undefined,
   signal?: AbortSignal,
 ): Promise<SummaryResult> {
-  const configured: SummaryRoute | undefined = config.summarizationProvider.length === 0
+  const configured = config.summarizationProvider.length === 0
     ? undefined
     : { provider: config.summarizationProvider, model: config.summarizationModel }
   const target = configured ?? conversation
@@ -220,6 +223,14 @@ export async function summarizeWithLlm(
       content: [{ type: 'text', text: COMPACTION_INSTRUCTION }],
     }),
   ]
+  const routed = agent.session.requestHeader()?.config
+  const routedEffort = routed !== undefined && routed.provider === target.provider && routed.model === target.model
+    ? routed.reasoningEffort
+    : undefined
+  const reasoningEffort = routedEffort !== undefined
+    && info.reasoning?.efforts.some(effort => effort.id === routedEffort) === true
+    ? routedEffort
+    : undefined
   const options: GenerateOptions = {
     provider: target.provider,
     model: target.model,
@@ -227,7 +238,7 @@ export async function summarizeWithLlm(
     toolHistory: agent.session.toolHistory(),
     ...input.tools === undefined ? {} : { tools: [...input.tools] },
     maxTokens,
-    ...target.reasoningEffort === undefined ? {} : { reasoningEffort: target.reasoningEffort },
+    ...reasoningEffort === undefined ? {} : { reasoningEffort },
     sessionId: agent.session.id,
     purpose: 'compaction',
     ...signal === undefined ? {} : { signal },
