@@ -18,7 +18,7 @@ import { SOURCE_KIND } from './session-block.ts'
 import { defaultMemoryFile, MemoryStore } from './store.ts'
 import { registerMemoryTools } from './tools.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * The memory block and the requests of the memory plugin.

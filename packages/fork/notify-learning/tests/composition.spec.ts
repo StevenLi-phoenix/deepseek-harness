@@ -25,7 +25,7 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
 import { forkPatchFiles } from '../../../../scripts/fork-bundle-layers.ts'
 import * as NotifyLearning from '../src/index.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
   }

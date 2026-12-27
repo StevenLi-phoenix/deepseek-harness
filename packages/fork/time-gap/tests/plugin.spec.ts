@@ -13,7 +13,7 @@ import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as TimeGap from '../src/index.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
     'wechat': { kind: 'wechat' } & ContextFormed

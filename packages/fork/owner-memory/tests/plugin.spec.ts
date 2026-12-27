@@ -17,7 +17,7 @@ import { FeedbackStore } from '../src/feedback.ts'
 import { mountMemoryBlock } from '../src/memory-block.ts'
 import { defaultMemoryFile, MemoryStore } from '../src/store.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'owner-memory-test': { kind: 'owner-memory-test' } & ContextFormed
   }

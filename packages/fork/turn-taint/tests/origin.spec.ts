@@ -5,7 +5,7 @@ import { memorySession } from './memory-session.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { CONTAMINATING_TOOLS, describeOrigin, originZh, ownerWords, sourceKind, turnOrigin, untrustedOrigin, untrustedRequestId, UNTRUSTED_REQUEST_PREFIX } from '../src/origin.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
     'tool-monitor': { kind: 'tool-monitor' } & ContextFormed

@@ -21,7 +21,7 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { RecordingSummary, TeachRecorder } from './teach.ts'
 import { ERROR_SCHEMA, registerTool, renderJson } from './tools.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /** A teach recording the owner stopped, handed to the session that used the browser last. */
     'headless-browser-recording': { kind: 'headless-browser-recording'; form: 'notice'; summary: string }

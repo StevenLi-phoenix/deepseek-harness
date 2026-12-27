@@ -8,7 +8,7 @@ import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { callModelOnce } from '@deepseek-ai/dsh-service-kit'
 import type { GuardModel, GuardModelAnswer } from './classifier.ts'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * Requests of the guard classifier.
