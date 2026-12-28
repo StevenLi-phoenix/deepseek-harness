@@ -9,7 +9,7 @@ After=dsh.service sysinit.target
 # The default dependencies of a path unit, without Before=paths.target: basic.target waits for paths.target, and docker.service
 # and so dsh.service wait for basic.target, so with After=dsh.service the default is an ordering cycle. systemd breaks it at
 # boot by dropping one job of the cycle; at one boot on 2026-12-28 (UTC) that was docker.service, and DSH did not start.
-# container/check-upgrade.sh checks it.
+# check-boot-order.sh checks it.
 DefaultDependencies=no
 Requires=sysinit.target
 Conflicts=shutdown.target

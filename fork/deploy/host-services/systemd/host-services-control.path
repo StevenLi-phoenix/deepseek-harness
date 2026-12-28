@@ -2,7 +2,14 @@
 # (fork/deploy/RUNBOOK.md, "Host services").
 [Unit]
 Description=Service operation requests from DSH for the host-services compose project
-After=docker.service
+After=docker.service sysinit.target
+# The default dependencies of a path unit, without Before=paths.target: basic.target waits for paths.target and docker.service
+# for basic.target, so with After=docker.service the default is an ordering cycle, which systemd breaks at boot by dropping one of
+# its jobs, docker.service among them (#188). check-boot-order.sh checks it.
+DefaultDependencies=no
+Requires=sysinit.target
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Path]
 PathExists=/var/lib/docker/volumes/dsh-home/_data/.dsh/host-services/request

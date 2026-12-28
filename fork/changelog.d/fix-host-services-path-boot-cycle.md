@@ -1,0 +1,2 @@
+### Fixed
+- `host-services-control.path` makes no ordering cycle at boot once enabled (2026-12-27): it had the default `Before=paths.target` beside `After=docker.service`, the fault `dsh-upgrade.path` had, and now sets its dependencies itself. It stays disabled on the container host. `check-boot-order.sh`, which `check-upgrade.sh` runs in place of its own boot check, covers every systemd unit under `fork/deploy/`.

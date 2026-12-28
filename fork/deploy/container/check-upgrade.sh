@@ -28,8 +28,7 @@
 #     could not continue; an outcome refused while the plugin mounts is asked again; after a rollback onto a process without
 #     the plugin every recorded root is prompted once, and after a rollback that cut a continued root that root is prompted
 #     once; an abort before the restart releases the drain. Without the plugin (a 404) the wait for turns is unchanged.
-#   - the units as the runbook enables them start in one boot transaction without an ordering cycle (skipped without
-#     systemd-analyze).
+#   - the units start at boot without an ordering cycle (../check-boot-order.sh, which covers every unit under fork/deploy/).
 # The owner check on the request file itself needs root, so it is covered through the directory's owner.
 # usage: check-upgrade.sh
 set -euo pipefail
@@ -1113,26 +1112,6 @@ grep -qx 'outcome=deployed' "$WORK/request.out" || fail "upgrade.sh request must
 [ "$(sed -n 's/^DSH_IMAGE_TAG=//p' "$WORK/srv/.env")" = "$NEW" ] || fail "upgrade.sh request must deploy"
 upgrade request "$NEW; reboot" >/dev/null 2>&1 && fail "upgrade.sh request must refuse what serve would refuse"
 
-# The units at boot: `systemd-analyze verify` reports an ordering cycle and still exits 0, so its output is read. The commands
-# are stubbed, as is docker.service, which keeps the default dependency on basic.target the cycle runs through.
-boot_cycle() { # boot_cycle <unit directory>; prints the cycle, if any
-  SYSTEMD_UNIT_PATH="$1:/usr/lib/systemd/system" systemd-analyze verify --man=no --generators=no multi-user.target 2>&1 \
-    | grep -E 'ordering cycle|dsh[a-z-]*\.(path|timer|service):' || true
-}
-if command -v systemd-analyze >/dev/null; then
-  UNITS=$WORK/units
-  mkdir -p "$UNITS/dsh.service.wants" "$UNITS/multi-user.target.wants"
-  cp "$HERE"/systemd/*.{path,timer,service} "$UNITS/"
-  sed -i -e 's#^ExecStart=.*#ExecStart=/bin/true#' -e '/^ExecStop=/d' -e '/^WorkingDirectory=/d' "$UNITS"/*.service
-  printf '[Unit]\nDescription=stub\n[Service]\nExecStart=/bin/true\n' >"$UNITS/docker.service"
-  ln -s ../dsh.service "$UNITS/multi-user.target.wants/dsh.service"
-  for unit in dsh-upgrade.path dsh-health.timer dsh-turns.timer; do ln -s "../$unit" "$UNITS/dsh.service.wants/$unit"; done
-  CYCLE=$(boot_cycle "$UNITS")
-  [ -z "$CYCLE" ] || fail "the units must start at boot without an ordering cycle: $CYCLE"
-  sed -i '/^DefaultDependencies=no$/d' "$UNITS/dsh-upgrade.path"
-  [[ "$(boot_cycle "$UNITS")" == *"ordering cycle"* ]] || fail "the boot check must see the cycle that default dependencies of dsh-upgrade.path make"
-else
-  echo "check-upgrade: no systemd-analyze, the boot order of the units is not checked" >&2
-fi
+"$HERE/../check-boot-order.sh"
 
 echo "check-upgrade: ok"
