@@ -1,0 +1,2 @@
+### Fixed
+- The container host boots without an ordering cycle (2026-12-27): `dsh-upgrade.path` had a path unit's default `Before=paths.target` beside `After=dsh.service`, which loops through `basic.target` and `docker.service`, so systemd dropped a job of the loop at every boot, once `docker.service`, and DSH did not start. The unit now sets its dependencies itself without that line, and `check-upgrade.sh` checks the units' boot order with `systemd-analyze verify`.
