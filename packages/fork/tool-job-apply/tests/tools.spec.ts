@@ -125,6 +125,9 @@ describe('job tool roster', () => {
     expect(schemas.find(schema => schema.name === 'job_repo')?.parameters?.['properties']).toMatchObject({
       operation: { enum: ['read', 'search', 'write', 'append', 'replace', 'pull', 'commit', 'push', 'status', 'sync'] },
     })
+    expect(schemas.find(schema => schema.name === 'job_issue')?.parameters?.['properties']).toMatchObject({
+      limit: { description: expect.stringContaining('an integer from 1 through 50 (default 30)') as string },
+    })
   })
 
   it('denies a tool outside the roster even when it is registered beside the job tools', async () => {
@@ -527,6 +530,10 @@ describe('job_issue tool', () => {
     })
     await call('job_issue', { operation: 'list', kind: 'approval', state: 'all', limit: 5 })
     expect(processes.calls[1]?.args).toEqual(expect.arrayContaining(['--state', 'all', '--limit', '5']))
+    await call('job_issue', { operation: 'list', kind: 'approval', limit: 50 })
+    expect(processes.calls[2]?.args).toEqual(expect.arrayContaining(['--limit', '50']))
+    expect(await call('job_issue', { operation: 'list', kind: 'approval', limit: 51 }))
+      .toMatchObject(failure(/^Issue limit must be an integer from 1 through 50\./u))
     expect(await call('job_issue', { operation: 'view', number: 7 })).toMatchObject({ isError: false, value: expect.stringContaining('"number":7') as string })
     expect(await call('job_issue', { operation: 'comment', number: 7, text: 'Checked the board' })).toMatchObject({ isError: false, value: 'Job issue operation:\nCommented on #7.' })
     expect(await call('job_issue', { operation: 'close', number: 7, reason: 'completed' })).toMatchObject({ isError: false, value: expect.stringContaining('You gave no outcome') as string })
