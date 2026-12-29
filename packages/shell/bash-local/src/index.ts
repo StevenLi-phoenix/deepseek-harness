@@ -52,7 +52,7 @@ export class LocalBashExecutor extends LocalShellExecutor<Config> {
   }
 
   protected override argv(spec: ShellExecSpec): string[] {
-    return this.commandArgv(spec.command)
+    return [...this.commandArgv(spec.command)]
   }
 
   /**
