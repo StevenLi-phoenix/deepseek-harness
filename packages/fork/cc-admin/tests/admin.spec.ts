@@ -69,7 +69,7 @@ describe('configuration', () => {
   it('provides ctx.claudeCodeSessions when mounted as a plugin', async () => {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(ClaudeCodeAdmin, Config({} as never))
+    await ctx.use(ClaudeCodeAdmin, Config({} as never))
     expect(ctx.claudeCodeSessions).toBeInstanceOf(ClaudeCodeAdmin)
     expect(ctx.claudeCodeSessions.enabled).toBe(true)
   })

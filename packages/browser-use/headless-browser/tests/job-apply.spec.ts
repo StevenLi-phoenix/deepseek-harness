@@ -678,7 +678,7 @@ describe('the job-apply browser scope', () => {
       auditTab: async (tab: string) => { browser.audited.push(tab) },
       page: async () => ({ screenshot: async () => PNG }),
     }
-    const fiber = ctx.plugin({
+    const fiber = ctx.use({
       inject: ['tools'],
       apply: (scope: Context) => {
         Object.defineProperty(scope, 'logger', { value: logger })

@@ -88,7 +88,7 @@ describe('the overview over the real speaking-style service', () => {
     contexts.push(ctx)
     // No network: hotwatch off like the speaking-style harness, or panel() waits on the real tailnet host.
     const off = { enabled: false }
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), qq: off, bili: off, hotwatch: off, review } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), qq: off, bili: off, hotwatch: off, review } as Style.Config)
     return mountConsole({ ctx })
   }
   const card = async (mounted: Awaited<ReturnType<typeof mountStyle>>) => {

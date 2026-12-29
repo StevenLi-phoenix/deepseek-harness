@@ -10,7 +10,7 @@ import type { Member, Message } from '../src/protocol.ts'
 
 /** Mount the storage domain facility on `ctx` over an in-memory backend, as a deployment's storage plugin would. */
 export async function mountMemoryStorage(ctx: Context, pool: MemoryMediaPool = new MemoryMediaPool(), gate?: Promise<void>): Promise<void> {
-  await ctx.plugin(Storage)
+  await ctx.use(Storage)
   mountFacility(ctx, pool, gate)
 }
 

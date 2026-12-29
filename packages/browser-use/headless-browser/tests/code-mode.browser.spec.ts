@@ -83,10 +83,10 @@ it.skipIf(!AVAILABLE)('runs a multi-step browser program through run_code in a r
     }
   })
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true, tools: { mode: 'ptc' } })
-  await ctx.plugin(Subprocess)
-  await ctx.plugin(Sandbox)
-  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: root })
-  await ctx.plugin(NodePtcRuntime, { graceMs: 50 })
+  await ctx.use(Subprocess)
+  await ctx.use(Sandbox)
+  await ctx.use(SandboxPolicy, { mode: 'danger-full-access', workspaceRoot: root })
+  await ctx.use(NodePtcRuntime, { graceMs: 50 })
   const config: Config = {
     profileDir: join(root, 'profile'), headless: true, stealth: false, sensitiveActions: true,
     viewportWidth: 800, viewportHeight: 600, jpegQuality: 50, snapshotDir: join(root, 'snapshots'),
@@ -97,7 +97,7 @@ it.skipIf(!AVAILABLE)('runs a multi-step browser program through run_code in a r
   const priorHome = process.env['DSH_HOME']
   process.env['DSH_HOME'] = root
   try {
-    await ctx.plugin(headlessBrowser, config)
+    await ctx.use(headlessBrowser, config)
   } finally {
     if (priorHome === undefined) delete process.env['DSH_HOME']
     else process.env['DSH_HOME'] = priorHome

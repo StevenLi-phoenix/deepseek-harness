@@ -50,7 +50,7 @@ async function mount(overrides: Record<string, unknown> = {}, keys: Record<strin
   }
   const asr = { baseUrl: `${url}/asr`, retryDelayMs: 1, retries: 1, ...(overrides.asr as object | undefined) }
   const { tts: _t, asr: _a, ...rest } = overrides
-  await ctx.plugin(Voice, Config({ dataDir: dir, tts, asr, ...rest } as never))
+  await ctx.use(Voice, Config({ dataDir: dir, tts, asr, ...rest } as never))
   return { ctx, voice: ctx.voice, dir, logs }
 }
 

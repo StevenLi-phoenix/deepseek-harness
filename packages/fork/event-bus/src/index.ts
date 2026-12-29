@@ -240,7 +240,7 @@ export class EventBus extends Service {
     }, 'eventBus.init()')
 
     // The rule plugin starts whenever a webhook runtime is mounted; the bus works without one.
-    ctx.plugin({
+    ctx.use({
       name: 'event-bus-session-rule',
       inject: ['webhookRuntime'],
       apply: (child: Context) => {

@@ -20,13 +20,13 @@ const fibers: Array<{ dispose: () => Promise<unknown> }> = []
 
 async function bench() {
   const ctx = new Context()
-  await ctx.plugin(SlotRegistry).await()
+  await ctx.use(SlotRegistry).await()
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('en')
   ctx.provide('locale', locale)
   const slots = ctx.get('slots') as SlotRegistry
   slots.register({ name: 'root', children: { 'settings.section': { kind: 'list', scope: 'root' } } } as never, () => null)
-  const fiber = ctx.plugin(plugin)
+  const fiber = ctx.use(plugin)
   fibers.push(fiber)
   await fiber.await()
   const section = () => slots.entries('settings.section')[0]!

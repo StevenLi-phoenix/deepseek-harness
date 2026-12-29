@@ -23,8 +23,8 @@ async function mount(options: { token?: string | undefined; answer: (seen: Seen)
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   ctx.provide('credentials', { resolve: async () => (options.token === undefined ? undefined : { value: options.token }) } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   const requests: Seen[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const seen: Seen = { url, method: init.method ?? 'GET', auth: new Headers(init.headers).get('authorization'), body: init.body as string | undefined }
@@ -32,7 +32,7 @@ async function mount(options: { token?: string | undefined; answer: (seen: Seen)
     const out = await options.answer(seen)
     return new Response(JSON.stringify(out.body), { status: out.status })
   }))
-  await ctx.plugin(ToolUp)
+  await ctx.use(ToolUp)
   const call = async (name: string, args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })).results[0]!
   return { ctx, call, requests, logs }
 }

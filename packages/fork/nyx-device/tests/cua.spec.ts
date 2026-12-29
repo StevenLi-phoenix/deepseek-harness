@@ -23,6 +23,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished } from 'vitest'
 import { parse } from 'yaml'
 import * as NyxCua from '../src/cua.ts'
+import * as ToolCua from '@deepseek-ai/dsh-tool-cua'
 import { MACOS_GUIDANCE } from '../src/macos-guidance.ts'
 import { guidanceModule } from './gen-macos-guidance.ts'
 import NyxDeviceHub from '../src/index.ts'
@@ -53,17 +54,18 @@ async function setup() {
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   ctx.baseUrl = import.meta.url
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
-  await ctx.plugin(Sandbox)
-  await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+  await ctx.use(Sandbox)
+  await ctx.use(SandboxPolicy, { mode: 'danger-full-access' })
   await mountAgentLoopTestHarness(ctx)
-  await ctx.plugin(Subprocess, [])
-  await ctx.plugin(AgentPresets, { default: 'standard' })
-  await ctx.plugin(NyxDeviceHub, NyxDeviceHub.Config({}))
+  await ctx.use(Subprocess, [])
+  await ctx.use(AgentPresets, { default: 'standard' })
+  await ctx.use(NyxDeviceHub, NyxDeviceHub.Config({}))
   Object.assign(ctx.loader.builtins, {
     group: Group,
     'dsh-agent-preset': AgentPreset, 'dsh-persona': Persona, 'dsh-computer-use': ComputerUseRegistry, 'dsh-nyx-device/cua': NyxCua,
+    'dsh-tool-cua': ToolCua,
   })
   const config = nyxPreset.config as { id: string; plugins: Row[] }
   // The persona and the computer-use group are the rows this test is about; the standard tool rows need Host services
@@ -151,8 +153,8 @@ it('fixes the provider\'s own settings and keeps the official guidance minus act
 
 it('asks the device for permissions with Nyx\'s settings text, and fails outside an Agent call', async () => {
   const { ctx } = await setup()
-  await ctx.plugin(ComputerUseRegistry)
-  await ctx.plugin(NyxCua, NyxCua.Config({}))
+  await ctx.use(ComputerUseRegistry)
+  await ctx.use(NyxCua, NyxCua.Config({}))
   await expect(ctx.cuaAccess.requestPermission('accessibility', 'en')).rejects.toThrow(/Nyx device/u)
   await attachDevice(ctx)
   await expect(ctx.cuaAccess.openSettings('screenRecording', 'en')).rejects.toThrow(/Agent tool call/u)

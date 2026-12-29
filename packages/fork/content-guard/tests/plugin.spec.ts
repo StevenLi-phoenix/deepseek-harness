@@ -45,11 +45,11 @@ async function mount(
       lines.push(format(...message.args as [string]))
     },
   })
-  if (options.withoutLlm !== true) await ctx.plugin(LlmRuntime)
+  if (options.withoutLlm !== true) await ctx.use(LlmRuntime)
   const adapter = new MockAdapter(script, options.reasoning === 'none' ? undefined : (options.reasoning ?? DEFAULT_REASONING) as never)
   if (options.withoutLlm !== true) ctx.llm.registerAdapter(['mock', 'other'], adapter)
   if (defaultModel) ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'cheap', reasoningEffort: 'low' }) } as never)
-  const fiber = await ctx.plugin(Guard, Guard.Config({ dir, memoryFile: join(dir, 'memory.jsonl'), ...config } as never))
+  const fiber = await ctx.use(Guard, Guard.Config({ dir, memoryFile: join(dir, 'memory.jsonl'), ...config } as never))
   return { ctx, adapter, dir, logs, lines, fiber }
 }
 

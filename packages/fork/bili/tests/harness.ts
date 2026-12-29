@@ -104,8 +104,8 @@ export function fakeSessions() {
 
 /** Mount the memory storage backend and the domain facility on `ctx`. */
 async function mountStorage(ctx: Context, pool: MemoryMediaPool): Promise<void> {
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -170,8 +170,8 @@ export async function harness(options: HarnessOptions = {}) {
     ctx.provide('ownerNotifier', (options.mainAgent === undefined ? { send } : { send, tellMainAgent: options.mainAgent }) as never)
   }
   // The relay carries the account's answers to its DM channel, as the event bundle mounts it.
-  await ctx.plugin(OwnerRelay)
-  if (options.bus === true) await ctx.plugin(EventBus, BusConfig({} as never))
+  await ctx.use(OwnerRelay)
+  if (options.bus === true) await ctx.use(EventBus, BusConfig({} as never))
   const routes: Route[] = []
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
   const config = Config({
@@ -182,7 +182,7 @@ export async function harness(options: HarnessOptions = {}) {
     scout: { wakes: 0 },
     ...options.config,
   } as never)
-  await ctx.plugin(BiliAccount, config)
+  await ctx.use(BiliAccount, config)
   await vi.advanceTimersByTimeAsync(0)
   const account = ctx.bili
 

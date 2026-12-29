@@ -32,11 +32,11 @@ async function mount(call: (operation: string, args: Record<string, unknown>) =>
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   const api = { call: vi.fn(async (operation: string, args: Record<string, unknown>) => call(operation, args)) }
   ctx.provide('courses', { api, timeZone: 'America/New_York' } as never)
-  await ctx.plugin(ToolCourses)
+  await ctx.use(ToolCourses)
   const run = async (name: string, args: unknown) => {
     const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })
     return outcome.results[0]!.result

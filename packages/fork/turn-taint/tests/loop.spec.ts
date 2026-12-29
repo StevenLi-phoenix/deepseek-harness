@@ -20,7 +20,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
   const sent: Array<{ title: string; body?: string }> = []
   ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { sent.push(note); return Promise.resolve() } } as never)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   const ran: string[] = []
   for (const name of ['cc_send', 'schedule_create']) {
     ctx.tools.register(defineTool({
@@ -32,7 +32,7 @@ async function harness(script: ConstructorParameters<typeof MockAdapter>[0], con
       presentCall: () => ({ card: 'generic', title: name, kind: 'other' }),
     }))
   }
-  await ctx.plugin(Taint, config)
+  await ctx.use(Taint, config)
   ctx.llm.registerAdapter(['mock'], new MockAdapter(script))
   const agent = (await ctx.agents.create({ sessionId: SessionId('chat'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
   return { ctx, agent, ran, sent }

@@ -20,7 +20,7 @@ async function mount(config: Record<string, unknown> = {}, resolve?: Resolve) {
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
   ctx.provide('credentials', { resolve: vi.fn(resolve ?? ((ref: string) => Promise.resolve(KEYS[ref] === undefined ? undefined : { value: KEYS[ref], source: 'file' }))) } as never)
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
-  await ctx.plugin(plugin, plugin.Config(config as never))
+  await ctx.use(plugin, plugin.Config(config as never))
   const get = async (query = ''): Promise<BalanceRouteBody> => {
     const route = routes.find(entry => entry.path === '/api/provider-balance')
     if (route === undefined) throw new Error('route not registered')

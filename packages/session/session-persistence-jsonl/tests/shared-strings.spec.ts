@@ -65,7 +65,7 @@ it('keeps one copy of a long reply text that the stored log repeats', async () =
   roots.push(root)
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(JsonlSessionPersistence, { root })
+  await ctx.use(JsonlSessionPersistence, { root })
   const persistence = ctx.sessionPersistence
   const header = meta('shared-strings')
   const size = 8 * 1024 * 1024

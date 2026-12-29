@@ -48,10 +48,10 @@ async function mount(config: Partial<Memory.Config> = {}) {
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(Memory, { file, ...config })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(AgentRegistry)
+  await ctx.use(Memory, { file, ...config })
   const call = async (name: string, args: unknown, agent: Agent = turnAgent()): Promise<unknown> => {
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, agent, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })
     const result = batch.results[0]!.result
@@ -242,7 +242,7 @@ describe('blocks that cannot load', () => {
   async function bare(): Promise<Context> {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(AgentRegistry)
+    await ctx.use(AgentRegistry)
     return ctx
   }
 
@@ -299,9 +299,9 @@ describe('plugin defaults', () => {
     const ctx = new Context()
     contexts.push(ctx)
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await ctx.plugin(AgentRegistry)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
+    await ctx.use(AgentRegistry)
     Memory.apply(ctx, {})
     const session = memorySession(SessionId('defaults'))
     expect(await step(ctx, agentOn(session))).toEqual(['owner-memory-test', 'owner-memory'])

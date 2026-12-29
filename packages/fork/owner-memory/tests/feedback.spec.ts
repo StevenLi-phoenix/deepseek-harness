@@ -212,8 +212,8 @@ describe('feedback mode of the plugin', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(Memory, { file, feedbackScope })
+    await ctx.use(AgentLoop, {})
+    await ctx.use(Memory, { file, feedbackScope })
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = (await ctx.agents.create({ sessionId: SessionId('up'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     const done = new Promise<void>((resolve) => {

@@ -89,8 +89,8 @@ async function mount(options: MountOptions = {}) {
   contexts.push(ctx)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const pool = options.pool ?? new MemoryMediaPool()
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
@@ -116,7 +116,7 @@ async function mount(options: MountOptions = {}) {
   }
   const presence = { asleep: options.asleep ?? false }
   if (options.noPresence !== true) ctx.provide('presence', { isAsleep: () => presence.asleep } as never)
-  await ctx.plugin(Courses, Config(options.config as never ?? {}))
+  await ctx.use(Courses, Config(options.config as never ?? {}))
   await vi.advanceTimersByTimeAsync(0)
   return { ctx, courses: ctx.courses, sent, logs, pool, presence }
 }
@@ -336,8 +336,8 @@ describe('status before any poll', () => {
     contexts.push(ctx)
     const pool = new MemoryMediaPool()
     const backend = new MemoryStorageBackend(pool)
-    await ctx.plugin(Timer)
-    await ctx.plugin(Storage)
+    await ctx.use(Timer)
+    await ctx.use(Storage)
     ctx.effect(() => ctx.storage.backend.register('fixture', backend))
     const facility = new DomainFacility(ctx, { backend: 'fixture' })
     ctx.effect(() => {
@@ -346,7 +346,7 @@ describe('status before any poll', () => {
       return async () => { await facility.closeAll(); unmount() }
     })
     ctx.provide('credentials', { resolve: async () => ({ value: TOKEN, source: 'env' }) } as never)
-    const loading = ctx.plugin(Courses, Config({} as never))
+    const loading = ctx.use(Courses, Config({} as never))
     while (ctx.courses === undefined) await Promise.resolve()
     const courses = ctx.courses
     expect(courses.status()).toMatchObject({ lastPoll: null, notes: [] })

@@ -117,7 +117,7 @@ async function boot(bundleBrowser = false): Promise<{ ctx: CordisContext; dir: s
   await writeFile(configPath, stringify(entries))
   context = new CordisContext()
   context.baseUrl = `${pathToFileURL(dir).href}/`
-  await context.plugin(Loader)
+  await context.use(Loader)
   context.loader.builtins.include = Include
   const modules = new Map<string, unknown>([
     ['test-host', host(!bundleBrowser)],

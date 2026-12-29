@@ -380,7 +380,7 @@ export class VoiceCall extends Service {
     }), 'voiceCall.routes()')
 
     // The relay speaks the call Sessions' answers; without it a call hears nothing back.
-    ctx.plugin({
+    ctx.use({
       name: 'voice-call-owner-relay',
       inject: ['ownerRelay'],
       apply: (child: Context) => {

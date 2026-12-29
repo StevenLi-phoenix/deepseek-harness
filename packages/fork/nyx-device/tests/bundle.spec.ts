@@ -38,8 +38,10 @@ describe('the nyx bundle', () => {
     expect(presetOf(preset)).toBe('nyx')
     const plugins = (preset.config as { plugins: Row[] }).plugins
     const group = plugins.find(row => row.id === 'computer-use')!
-    expect(group).toMatchObject({ name: 'cordis:group', group: true, isolate: { computerUse: true, cuaAccess: true } })
-    expect((group.config as Row[]).map(row => row.name)).toEqual(['@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-nyx-device/cua'])
+    expect(group).toMatchObject({ name: 'cordis:group', group: true, isolate: { computerUse: true, cuaAccess: true, cuaTools: true } })
+    expect((group.config as Row[]).map(row => row.name)).toEqual([
+      '@deepseek-ai/dsh-computer-use', '@deepseek-ai/dsh-nyx-device/cua', '@deepseek-ai/dsh-tool-cua',
+    ])
     // Nothing else in the preset touches computer use.
     expect(plugins.filter(row => row !== group).flatMap(names).filter(name => COMPUTER_USE.test(name))).toEqual([])
   })
@@ -49,7 +51,9 @@ describe('the nyx bundle', () => {
       .find(row => presetOf(row) === 'standard')!
     const nyx = roots.find(row => row.id === 'preset-nyx')!
     const ids = (row: Row) => (row.config as { plugins: Row[] }).plugins.map(plugin => plugin.id)
-    expect(ids(nyx)).toEqual([...ids(standard), 'computer-use'])
+    // The nyx preset mounts the standard rows, with tool-cua moved into the isolated computer-use group (the cua tool
+    // speaks to the Nyx-provided cuaTools realm).
+    expect(ids(nyx)).toEqual([...ids(standard).filter(id => id !== 'tool-cua'), 'computer-use'])
     const persona = (nyx.config as { plugins: Row[] }).plugins.find(row => row.id === 'persona')
     expect((persona?.config as { prefix: string }).prefix).toMatch(/^You are Nyx, the owner's desktop companion/u)
   })

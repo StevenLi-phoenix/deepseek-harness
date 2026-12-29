@@ -38,9 +38,9 @@ async function mount(answer: Answer | (() => never), token: string | null | Erro
     const { status, body } = answer as Answer
     return new Response(body === undefined ? 'not json' : JSON.stringify(body), { status })
   }))
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(ToolPush, { apiBase: 'https://api.example.test', tokenEnv: 'MESSAGE_PAT', source: 'dsh', channel: 'dsh', pushPriority: 6, requestTimeoutMs: 5000 })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(ToolPush, { apiBase: 'https://api.example.test', tokenEnv: 'MESSAGE_PAT', source: 'dsh', channel: 'dsh', pushPriority: 6, requestTimeoutMs: 5000 })
   const call = async (args: unknown) => (await ctx.tools.execute({
     signal: new AbortController().signal,
     calls: [{ type: 'tool-call', id: ToolCallId('push-call'), name: 'owner_push', arguments: JSON.stringify(args) }],

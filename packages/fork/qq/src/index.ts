@@ -436,7 +436,7 @@ export class QqObserver extends Service {
     })
 
     // The event bus's auto-archive sweep leaves the groups' resident digest Sessions alone; the observer works without the bus.
-    ctx.plugin({
+    ctx.use({
       name: 'qq-archive-protection',
       inject: ['eventBus'],
       apply: (child: Context) => {

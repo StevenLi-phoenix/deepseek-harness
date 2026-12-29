@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { Context, FiberState, Service } from '@deepseek-ai/cordis'
+import { Context, Service } from '@deepseek-ai/cordis'
 import { applyEntryPatches, parseEntryYaml, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { Entry, EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-hmr'
@@ -232,7 +232,7 @@ export class ConfigEditor extends Service {
       const base = inherited(entry, target)
       const next = change(current, base)
       const fiber = entry.fiber
-      if (fiber?.state === FiberState.ACTIVE) fiber.resolveConfig(next)
+      if (fiber?.isReady) fiber.resolveConfig(next)
       else if (requireActive) throw new Error('Configuration plugin is no longer active')
       await this.commit(beforePatches, new Map([[id, next]]), (document, items) => {
         const rows = parseEntryYaml(String(document)) as PatchOptions[]

@@ -350,7 +350,7 @@ export class BiliAccount extends Service {
     }, 'bili.init()')
 
     // The relay delivers the account's answers through the DM channel whenever it is mounted.
-    ctx.plugin({
+    ctx.use({
       name: 'bili-owner-relay',
       inject: ['ownerRelay'],
       apply: (child: Context) => {
@@ -359,7 +359,7 @@ export class BiliAccount extends Service {
     })
 
     // The Settings route mounts whenever the connection service is present; the account works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'bili-settings-route',
       inject: ['connection'],
       apply: (child: Context) => {

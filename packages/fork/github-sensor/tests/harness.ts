@@ -59,8 +59,8 @@ export async function harness(gh: FakeGitHub, options: HarnessOptions = {}) {
   vi.stubGlobal('fetch', options.fetch ?? gh.fetch)
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const pool = options.pool ?? new MemoryMediaPool()
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
@@ -84,7 +84,7 @@ export async function harness(gh: FakeGitHub, options: HarnessOptions = {}) {
   options.beforeSensor?.(ctx)
   const config = Object.assign({}, baseConfig, options.config)
   for (const key of options.omit ?? []) Reflect.deleteProperty(config, key)
-  await ctx.plugin(GithubSensor, config)
+  await ctx.use(GithubSensor, config)
   await vi.advanceTimersByTimeAsync(0)
   return { ctx, sensor: ctx.githubSensor, published, pool }
 }

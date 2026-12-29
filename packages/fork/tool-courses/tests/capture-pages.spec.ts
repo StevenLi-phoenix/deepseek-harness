@@ -297,8 +297,8 @@ describe('courses_capture_pages tool', () => {
     const logs: string[] = []
     ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
     ctx.provide('courses', { api: { call: vi.fn() }, timeZone: 'America/New_York' } as never)
     const pages: FakePage[] = []
     const keepalivePage = vi.fn(async () => {
@@ -307,7 +307,7 @@ describe('courses_capture_pages tool', () => {
       return page
     })
     if (options.bridge) ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage } } as never)
-    const fiber = await ctx.plugin(ToolCourses, (options.config ?? { capturesDir: dir, timeoutMs: 5000 }) as ToolCourses.Config)
+    const fiber = await ctx.use(ToolCourses, (options.config ?? { capturesDir: dir, timeoutMs: 5000 }) as ToolCourses.Config)
     const run = async (args: unknown) => {
       const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('capture-call'), name: 'courses_capture_pages', arguments: JSON.stringify(args) }] })
       return outcome.results[0]!.result

@@ -22,9 +22,9 @@ afterEach(async () => {
 
 async function boot(options: Parameters<typeof mount>[0] = {}) {
   const env = await mount({ ...options, config: { redirectUri: REDIRECT } })
-  await env.ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-  await env.ctx.plugin(Connection, { trustedHosts: [HOST, 'alias.example'] })
-  await env.ctx.plugin(GmailSettings)
+  await env.ctx.use(WebServer, { host: '127.0.0.1', port: 0 })
+  await env.ctx.use(Connection, { trustedHosts: [HOST, 'alias.example'] })
+  await env.ctx.use(GmailSettings)
   return { ...env, origin: env.ctx.webServer.getOrigin() }
 }
 

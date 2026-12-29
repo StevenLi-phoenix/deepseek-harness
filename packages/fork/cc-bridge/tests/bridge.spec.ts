@@ -40,8 +40,8 @@ async function mount(options: Options = {}) {
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (m) => { logs.push(m.args.map(String).join(' ')) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   const told: { text: string; from: string; origin?: string }[] = []
   const notifier = options.notifier === undefined
     ? { send: vi.fn(), ownsSession: (id: string) => id === 'chat-1', tellMainAgent: (m: { text: string; from: string; origin?: string }) => { told.push(m); return Promise.resolve('chat-1') } }
@@ -51,7 +51,7 @@ async function mount(options: Options = {}) {
     enabled: true, stateDir: dirs.stateDir, sessionsDir: dirs.sessionsDir, peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
     spawn: true, tmux: '/nonexistent/tmux', commandPath: '/usr/bin:/bin', command: claude.path, workDir: dirs.root, model: 'sonnet', maxSessions: 3, ...options.config,
   }
-  await ctx.plugin(Bridge, config)
+  await ctx.use(Bridge, config)
   await until(() => logs.some(line => line.includes('inbox ')), 10_000)
   const call = async (
     agent: unknown,
@@ -127,9 +127,9 @@ describe('cc tools', () => {
     const disabled = new Context()
     contexts.push(disabled)
     disabled.provide('systemPrompt', { tools: () => () => {} } as never)
-    await disabled.plugin(ToolRuntime)
-    await disabled.plugin(NativeToolRegistry)
-    await disabled.plugin(Bridge, { enabled: false } as Bridge.Config)
+    await disabled.use(ToolRuntime)
+    await disabled.use(NativeToolRegistry)
+    await disabled.use(Bridge, { enabled: false } as Bridge.Config)
     expect(disabled.tools.getAll().map(schema => schema.name)).not.toContain('cc_send')
   })
 
@@ -315,9 +315,9 @@ describe('when Claude Code cannot serve the bridge at mount', () => {
     const logs: string[] = []
     ctx.logger.exporter({ levels: { default: 3 }, export: (m) => { logs.push(m.args.map(String).join(' ')) } })
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await ctx.plugin(Bridge, {
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
+    await ctx.use(Bridge, {
       enabled: true, stateDir: dirs.stateDir, sessionsDir: dirs.sessionsDir, peerName: 'dsh-agent', mainAgentOnly: true, inboundPerHour: 30,
       spawn: true, tmux: 'tmux', commandPath: '/usr/bin:/bin', command, workDir: dirs.root, model: 'sonnet', maxSessions: 3,
     })

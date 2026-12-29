@@ -85,7 +85,7 @@ function peerOf(ctx: Context): PeerScope {
 async function boot(): Promise<BrowserApp> {
   const root = mkdtempSync(join(tmpdir(), 'dsh-headless-browser-live-'))
   const ctx = new Context()
-  ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+  ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const owner = peerOf(ctx)
   ctx.on('webserver/authorize', () => ({ kind: 'allow', peer: owner }))
   await new Promise<void>((resolve) => { ctx.inject(['webServer'], () => { resolve() }) })

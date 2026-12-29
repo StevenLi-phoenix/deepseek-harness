@@ -47,10 +47,10 @@ describe('prompt mode in the real agent loop', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), enabled: options.enabled ?? true, ...OFF_SOURCES, hotwatch: { enabled: false } } as Style.Config)
+    await ctx.use(AgentLoop, {})
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), enabled: options.enabled ?? true, ...OFF_SOURCES, hotwatch: { enabled: false } } as Style.Config)
     // The presets' own instance, as the bundle mounts it inside unattended, up, bili, and qqbot.
-    await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => { await scope.plugin(Style, { mode: 'prompt' } as Style.Config) } })
+    await ctx.use({ name: 'preset-scope', apply: async (scope: Context) => { await scope.use(Style, { mode: 'prompt' } as Style.Config) } })
     ctx.llm.registerAdapter(['mock'], adapter)
     return { ctx, adapter, dir }
   }
@@ -118,7 +118,7 @@ describe('the style service (collect mode)', () => {
     await writeFile(join(dir, 'tics.json'), JSON.stringify({ days: { '2026-10-31': { answers: 10, answersWithHits: 4, hits: 5, perLine: {} } } }))
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF_SOURCES, hotwatch: { enabled: false }, ...config } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF_SOURCES, hotwatch: { enabled: false }, ...config } as Style.Config)
     return { ctx, style: ctx.get('speakingStyle')!, dir }
   }
 
@@ -168,7 +168,7 @@ describe('the style service (collect mode)', () => {
     const dir = await tmp()
     const ctx = new Context()
     contexts.push(ctx)
-    await expect(ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF_SOURCES, miner: { provider: 'mock' } } as Style.Config))
+    await expect(ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF_SOURCES, miner: { provider: 'mock' } } as Style.Config))
       .rejects.toThrow(/miner\.provider and miner\.model/u)
   })
 

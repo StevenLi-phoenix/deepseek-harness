@@ -284,7 +284,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     }, 'wechat.init()')
 
     // The relay delivers the chat Sessions' answers here whenever it is mounted; the channel works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-owner-relay',
       inject: ['ownerRelay'],
       apply: (child: Context) => {
@@ -293,7 +293,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     })
 
     // The event bus's auto-archive sweep leaves the owner's current chat Session alone; the channel works without the bus.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-archive-protection',
       inject: ['eventBus'],
       apply: (child: Context) => {
@@ -305,7 +305,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     })
 
     // Presence tells when the owner sleeps; the channel works without it and then holds nothing back.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-presence',
       inject: ['presence'],
       apply: (child: Context) => {
@@ -314,7 +314,7 @@ export class WechatChannel extends Service implements OwnerNotifier {
     })
 
     // The Settings route mounts whenever the connection service is present; the channel works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-settings-route',
       inject: ['connection'],
       apply: (child: Context) => {

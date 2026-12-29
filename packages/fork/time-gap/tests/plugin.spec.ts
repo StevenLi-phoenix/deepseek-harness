@@ -52,13 +52,13 @@ async function bench(
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   const adapter = new MockAdapter(responses)
   ctx.llm.registerAdapter(['mock'], adapter)
   ctx.provide('ownerRelay', { ownerOf: (id: string) => claims[id] } as never)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
-  await ctx.plugin(TimeGap, TimeGap.Config(config))
+  await ctx.use(TimeGap, TimeGap.Config(config))
   return {
     ctx, adapter, logs,
     agent: async (id, agentPreset) => (await ctx.agents.create({
@@ -279,6 +279,6 @@ describe('the time-gap notice in a real agent loop', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await expect(ctx.plugin(TimeGap, TimeGap.Config({ timeZone: 'Mars/Olympus' }))).rejects.toThrow('time-gap: timeZone "Mars/Olympus" is not a valid IANA time zone')
+    await expect(ctx.use(TimeGap, TimeGap.Config({ timeZone: 'Mars/Olympus' }))).rejects.toThrow('time-gap: timeZone "Mars/Olympus" is not a valid IANA time zone')
   })
 })

@@ -435,20 +435,20 @@ describe('a held courses sync with the goal service and driver', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(GoalService)
-    await ctx.plugin(GoalRoundDriver)
+    await ctx.use(GoalService)
+    await ctx.use(GoalRoundDriver)
     const api = vi.fn(async () => await Promise.resolve({ id: 'saved', version: 1 }))
     ctx.provide('courses', { api: { call: api }, timeZone: 'America/New_York' } as never)
     if (collector !== undefined) {
       const cookies = async () => await Promise.resolve({ toHeader: 'session=1', cookies: [{ value: '1' }] })
       ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage: vi.fn(), cookies } } as never)
     }
-    await ctx.plugin(ToolCourses, {
+    await ctx.use(ToolCourses, {
       collectorDir: collector ?? '/opt/courses-collector',
       reportsDir: dir,
       completion: { schedules: [{ id: DAILY, report: 'daily' }, { id: SIX_HOURLY, report: 'assignments' }], maxRounds, listChars: 4000 },
     } as ToolCourses.Config)
-    await ctx.plugin(AgentLoop, {})
+    await ctx.use(AgentLoop, {})
     const adapter = new ScriptedAdapter(script)
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = (await ctx.agents.create({ sessionId: brandString<SessionId>(`courses-hold-${n}`), agentOptions: { provider: 'mock', model: 'mock' } })).agent
@@ -761,11 +761,11 @@ describe('a held courses sync with the goal service and driver', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     const completion = { schedules: [{ id: DAILY, report: 'daily' }], maxRounds: 2, listChars: 2000 }
-    await expect(ctx.plugin(ToolCourses, { completion } as ToolCourses.Config)).rejects.toThrow('completion.schedules needs collectorDir')
-    await expect(ctx.plugin(ToolCourses, { collectorDir: '/opt/c', completion: { ...completion, schedules: [completion.schedules[0], completion.schedules[0]] } } as ToolCourses.Config))
+    await expect(ctx.use(ToolCourses, { completion } as ToolCourses.Config)).rejects.toThrow('completion.schedules needs collectorDir')
+    await expect(ctx.use(ToolCourses, { collectorDir: '/opt/c', completion: { ...completion, schedules: [completion.schedules[0], completion.schedules[0]] } } as ToolCourses.Config))
       .rejects.toThrow('completion.schedules repeats a schedule id')
     expect(() => ToolCourses.Config({ completion: { schedules: [{ id: 'daily', report: 'daily' }] } } as ToolCourses.Config)).toThrow()
-    const fiber = await ctx.plugin(ToolCourses, { collectorDir: '/opt/c', completion } as ToolCourses.Config)
+    const fiber = await ctx.use(ToolCourses, { collectorDir: '/opt/c', completion } as ToolCourses.Config)
     expect(ctx.tools.get('courses_accept_outstanding')).toBeDefined()
     await fiber.dispose()
   })

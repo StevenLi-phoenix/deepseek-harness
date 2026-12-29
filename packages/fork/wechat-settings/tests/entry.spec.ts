@@ -7,7 +7,7 @@ describe('wechat-settings Host entry', () => {
     expect(host.apply).toHaveLength(0)
     expect('inject' in host).toBe(false)
     const ctx = new Context()
-    await expect(ctx.plugin(host)).resolves.toBeDefined()
+    await expect(ctx.use(host)).resolves.toBeDefined()
     await ctx.fiber.dispose()
   })
 })

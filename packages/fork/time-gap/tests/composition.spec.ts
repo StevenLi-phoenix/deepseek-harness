@@ -50,14 +50,14 @@ describe('time-gap through the real Loader', () => {
       async apply(ctx: Context) {
         host = ctx
         await mountAgentLoopTestDependencies(ctx)
-        await ctx.plugin(AgentLoop, {})
+        await ctx.use(AgentLoop, {})
         ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
       },
     }
     const modules = new Map<string, unknown>([['fixture-agents', agents], ['@deepseek-ai/dsh-time-gap', timeGapModule]])
     context = new Context()
     context.baseUrl = pathToFileURL(root).href + '/'
-    await context.plugin(Loader)
+    await context.use(Loader)
     context.loader.builtins.include = Include
     Reflect.set(context.loader, 'internal', {
       version: 'v2',

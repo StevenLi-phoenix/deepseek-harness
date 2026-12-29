@@ -41,7 +41,7 @@ async function mount(config: Partial<Integrity.Config>, notices: Array<{ title: 
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { notices.push(note); return Promise.resolve() } } as never)
-  await ctx.plugin(Integrity, config)
+  await ctx.use(Integrity, config)
   return ctx
 }
 
@@ -441,7 +441,7 @@ describe('defaults and failures of the watch', () => {
       warn: (format: string, ...args: unknown[]) => { logs.push(`warn ${format} ${args.map(String).join(' ')}`) },
     })
     ctx.provide('ownerNotifier', { send } as never)
-    await ctx.plugin(Integrity, config)
+    await ctx.use(Integrity, config)
     return { ctx, logs }
   }
 

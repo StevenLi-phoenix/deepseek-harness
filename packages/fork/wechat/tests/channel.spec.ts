@@ -136,8 +136,8 @@ function writeAccount(path: string, overrides: Partial<WechatAccount> = {}): voi
 
 /** Mount the memory storage backend and the domain facility on `ctx`. */
 async function mountStorage(ctx: Context, pool: MemoryMediaPool): Promise<DomainFacility> {
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -249,9 +249,9 @@ async function harness(options: {
   }
   // The relay carries the chat Sessions' answers to the channel, as the event bundle mounts it.
   const relayConfig = options.jobLeadSessionId === undefined ? {} : { jobLeadSessionId: options.jobLeadSessionId }
-  const relay = options.noRelay === true ? undefined : ctx.plugin(OwnerRelay, relayConfig)
+  const relay = options.noRelay === true ? undefined : ctx.use(OwnerRelay, relayConfig)
   await relay
-  await ctx.plugin(WechatChannel, config)
+  await ctx.use(WechatChannel, config)
   await vi.advanceTimersByTimeAsync(0)
   const channel = ctx.ownerNotifier as WechatChannel
   const emit = (sessionId: string, event: unknown): void => {
@@ -1526,7 +1526,7 @@ describe('WechatChannel long-poll', () => {
     const ctx = new Context()
     ctx.provide('storageDomain', { open: () => new Promise(() => {}) } as never)
     for (const name of ['sessionController', 'permissionPresets', 'sessionTitle']) ctx.provide(name, {} as never)
-    await ctx.plugin(WechatChannel, resolveConfig({ accountFile: join(dir, 'account.json'), chat: { workspacePath: dir } }))
+    await ctx.use(WechatChannel, resolveConfig({ accountFile: join(dir, 'account.json'), chat: { workspacePath: dir } }))
     const channel = ctx.ownerNotifier as WechatChannel
     expect(channel.ownsSession('chat-1')).toBe(false)
     expect(channel.outbox()).toEqual([])
@@ -2454,7 +2454,7 @@ describe('WechatChannel storage opening', () => {
     const claim = vi.fn()
     ctx.provide('ownerRelay', { registerChannel: () => () => {}, claim } as never)
     const config = resolveConfig({ accountFile: join(dir, 'account.json'), chat: { workspacePath: dir } })
-    await Promise.resolve(ctx.plugin(WechatChannel, config)).catch(() => undefined)
+    await Promise.resolve(ctx.use(WechatChannel, config)).catch(() => undefined)
     await vi.advanceTimersByTimeAsync(0)
     expect(warned(logs, 'wechat: chat Sessions not claimed with the relay: disk gone')).toBe(true)
     expect(claim).not.toHaveBeenCalled()

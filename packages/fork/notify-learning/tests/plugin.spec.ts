@@ -73,7 +73,7 @@ async function bench(
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   const replies: Reply[] = []
   const adapter = new MockAdapter(Array.from({ length: 60 }, () => (request: GenerateOptions) => {
     const next = replies.shift() ?? textResponse('ok')
@@ -82,8 +82,8 @@ async function bench(
   ctx.llm.registerAdapter(['mock'], adapter)
   const claims = options.claims ?? {}
   ctx.provide('ownerRelay', { ownerOf: (id: string) => claims[id] } as never)
-  if (options.learn !== false) await ctx.plugin(NotifyLearning, NotifyLearning.Config({ dir, provider: 'mock', model: 'mock', ...config }))
-  if (options.tools === true) await ctx.plugin(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
+  if (options.learn !== false) await ctx.use(NotifyLearning, NotifyLearning.Config({ dir, provider: 'mock', model: 'mock', ...config }))
+  if (options.tools === true) await ctx.use(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
   return {
     ctx, adapter, logs, dir, replies,
     agent: async (id, agentPreset) => (await ctx.agents.create({
@@ -123,7 +123,7 @@ describe('notify-learning configuration', () => {
   ])('refuses %j at load', async (config, error) => {
     const ctx = new Context()
     contexts.push(ctx)
-    await expect(ctx.plugin(NotifyLearning, NotifyLearning.Config(config as never))).rejects.toThrow(error)
+    await expect(ctx.use(NotifyLearning, NotifyLearning.Config(config as never))).rejects.toThrow(error)
   })
 
   it('defaults to learning at the root, on WeChat, at 05:00 New York, with the tools in the unattended preset', () => {
@@ -143,7 +143,7 @@ describe('notify-learning configuration', () => {
     contexts.push(ctx)
     const logs: string[] = []
     ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
-    await ctx.plugin(NotifyLearning, NotifyLearning.Config({ enabled: false }))
+    await ctx.use(NotifyLearning, NotifyLearning.Config({ enabled: false }))
     expect(logs).toContain(`info notify-learning: off, channel wechat, pass at 05:00 America/New_York, rule after 2 agreeing exchanges, files in ${join(root, 'notify-learning')}`)
     expect(ctx.get('notifyLearning')?.store.dir).toBe(join(root, 'notify-learning'))
     vi.unstubAllEnvs()
@@ -395,7 +395,7 @@ describe('notify_rules and notify_rules_forget', () => {
 
   it('removes the tools and the service when their rows unload', async () => {
     const b = await bench()
-    const tools = await b.ctx.plugin(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
+    const tools = await b.ctx.use(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
     expect(b.ctx.tools.getAll().map(schema => schema.name)).toContain('notify_rules')
     await tools.dispose()
     expect(b.ctx.tools.getAll().map(schema => schema.name)).not.toContain('notify_rules')
@@ -416,7 +416,7 @@ describe('the nightly checks', () => {
     const logs: string[] = []
     ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
     const runs = vi.spyOn(NotifyLearningService.prototype, 'runIfDue').mockResolvedValue(undefined)
-    const fiber = await ctx.plugin(NotifyLearning, NotifyLearning.Config({ dir: root }))
+    const fiber = await ctx.use(NotifyLearning, NotifyLearning.Config({ dir: root }))
     await vi.advanceTimersByTimeAsync(119_000)
     expect(runs).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)

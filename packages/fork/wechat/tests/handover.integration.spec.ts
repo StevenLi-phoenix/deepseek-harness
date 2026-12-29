@@ -53,14 +53,14 @@ it('moves the old chat\'s reminder and watch to the new chat Session, so the old
   } as never)
   ctx.provide('permissionPresets', { resolve: () => ({}), set: () => {} } as never)
   ctx.provide('sessionTitle', { rename: () => {}, get: () => undefined } as never)
-  await ctx.plugin(Timer)
-  await ctx.plugin(OwnerRelay)
-  await ctx.plugin(EventBus, {
+  await ctx.use(Timer)
+  await ctx.use(OwnerRelay)
+  await ctx.use(EventBus, {
     subscriptions: [], suppress: { actors: [], markers: [] }, retainEvents: 100, retainBatches: 100,
     flowChangesKept: 200, maxTextChars: 2000,
     notifySessionResult: true, reportScheduledTurns: true, maxNoteEvents: 10,
   })
-  await ctx.plugin(WechatChannel, Config({ accountFile, chat: { workspacePath: join(dir, 'work') } } as never))
+  await ctx.use(WechatChannel, Config({ accountFile, chat: { workspacePath: join(dir, 'work') } } as never))
   await vi.advanceTimersByTimeAsync(0)
   const ownerSays = async (text: string): Promise<void> => {
     ilink.updates([textMessage(OWNER, text)])

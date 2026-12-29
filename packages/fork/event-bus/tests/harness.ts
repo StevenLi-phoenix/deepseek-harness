@@ -204,8 +204,8 @@ export async function harness(options: HarnessOptions = {}) {
   contexts.push(ctx)
   const logs = options.logs
   if (logs !== undefined) ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const pool = options.pool ?? new MemoryMediaPool()
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
@@ -236,7 +236,7 @@ export async function harness(options: HarnessOptions = {}) {
   if (options.runtime !== false) ctx.provide('webhookRuntime', runtime as never)
   if (options.controller !== undefined) ctx.provide('sessionController', options.controller as never)
   if (options.registry !== undefined) ctx.provide('workspaceRegistry', options.registry as never)
-  await ctx.plugin(EventBus, options.config ?? baseConfig)
+  await ctx.use(EventBus, options.config ?? baseConfig)
   await vi.advanceTimersByTimeAsync(0)
   const emit = (sessionId: string, event: unknown, agentPreset?: string): void => {
     (ctx.emit as (...args: unknown[]) => void)('session/event', { id: sessionId, header: { agentPreset } }, event)

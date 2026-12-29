@@ -13,10 +13,10 @@ async function mount(account: Record<string, unknown>) {
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   ctx.provide('bili', account as never)
-  await ctx.plugin(ToolBili)
+  await ctx.use(ToolBili)
   const call = async (name: string, args: unknown) => {
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })
     const result = batch.results[0]!.result as { value?: unknown; content?: { type: string; text: string }[] }

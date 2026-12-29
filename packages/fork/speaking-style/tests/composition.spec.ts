@@ -56,11 +56,11 @@ async function boot(options: { guard?: ReturnType<typeof fakeGuard> | 'absent'; 
   const notices: Array<{ title: string; body?: string; safety?: true }> = []
   const guard = options.guard === 'absent' ? undefined : options.guard ?? fakeGuard()
   const web = fakeWeb(fixture('a-search.json'))
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.group = Group
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
-  await ctx.plugin(AgentPresets, { default: 'unattended' })
+  await ctx.use(AgentLoop, {})
+  await ctx.use(AgentPresets, { default: 'unattended' })
   const adapter = new MockAdapter(options.script)
   ctx.llm.registerAdapter(['mock'], adapter)
   ctx.loader.builtins['speaking-style'] = Style

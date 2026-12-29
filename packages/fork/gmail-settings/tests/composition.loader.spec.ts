@@ -114,8 +114,8 @@ async function bootApp(root: string, pool: MemoryMediaPool, google: FakeGoogle):
     name: 'fixture-tools',
     async apply(ctx: Context) {
       ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-      await ctx.plugin(ToolRuntime)
-      await ctx.plugin(NativeToolRegistry)
+      await ctx.use(ToolRuntime)
+      await ctx.use(NativeToolRegistry)
     },
   }
   const modules = new Map<string, unknown>([
@@ -127,7 +127,7 @@ async function bootApp(root: string, pool: MemoryMediaPool, google: FakeGoogle):
   const logs: string[] = []
   context.logger.exporter({ levels: { default: 3 }, export: (m) => { logs.push(String(m.args[0])) } })
   context.baseUrl = pathToFileURL(root).href + '/'
-  await context.plugin(Loader)
+  await context.use(Loader)
   Reflect.set(context.loader, 'internal', {
     version: 'v2',
     async import(specifier: string) {

@@ -68,7 +68,7 @@ async function boot(options: { readonly credentials?: TakeoverRoutesDeps['creden
   const root = mkdtempSync(join(tmpdir(), 'dsh-headless-browser-routes-'))
   const profileDir = join(root, 'profile')
   const ctx = new Context()
-  ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+  ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const owner = peerOf(ctx, 'route-owner', { kind: 'owner' })
   const guest = peerOf(ctx, 'route-guest', { kind: 'test-guest' })
   ctx.on('webserver/authorize', (request) => {

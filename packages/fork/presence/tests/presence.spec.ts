@@ -48,8 +48,8 @@ async function mount(
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
   const pool = options.pool ?? new MemoryMediaPool()
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -60,7 +60,7 @@ async function mount(
     return async () => { await facility.closeAll(); unmount() }
   })
   if (options.connection !== undefined) ctx.provide('connection', options.connection as never)
-  await ctx.plugin(Presence, Config(options.config as never ?? {}))
+  await ctx.use(Presence, Config(options.config as never ?? {}))
   await vi.advanceTimersByTimeAsync(0)
   const presence = ctx.presence
   const flips: boolean[] = []
@@ -409,7 +409,7 @@ describe('ingest door', () => {
     ctx.provide('webServer', { register: (route: (typeof routes)[number]) => { routes.push(route); return () => {} } } as never)
     ctx.provide('credentials', { resolve: () => Promise.resolve({ value: 'p-secret' }) } as never)
     ctx.provide('eventBus', { publish: (input: BusEventInput) => { published.push(input); return Promise.resolve('accepted') } } as never)
-    await ctx.plugin(Ingest, { sources: [{ id: 'presence', tokenEnv: 'EVENT_INGEST_TOKEN_PRESENCE', sink: 'presence' }] })
+    await ctx.use(Ingest, { sources: [{ id: 'presence', tokenEnv: 'EVENT_INGEST_TOKEN_PRESENCE', sink: 'presence' }] })
     expect(routes).toHaveLength(1)
     const body = JSON.stringify({ kind: 'presence.sleep.on', key: 'k1', subject: 'owner', title: 'Sleep Focus on' })
     const status = await new Promise<number>((resolve) => {

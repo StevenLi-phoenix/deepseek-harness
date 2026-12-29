@@ -38,9 +38,9 @@ async function harness(script: Script, options: { root?: boolean; prompt?: Recor
   const ctx = track(new Context())
   const logs = capture(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
-  if (options.root !== false) await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
-  await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => { await scope.plugin(Style, { mode: 'prompt', ...options.prompt } as Style.Config) } })
+  await ctx.use(AgentLoop, {})
+  if (options.root !== false) await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
+  await ctx.use({ name: 'preset-scope', apply: async (scope: Context) => { await scope.use(Style, { mode: 'prompt', ...options.prompt } as Style.Config) } })
   ctx.llm.registerAdapter(['mock'], adapter)
   const turn = async (agent: Agent, text: string): Promise<void> => {
     const done = new Promise<void>((resolve) => {
@@ -67,10 +67,10 @@ describe('prompt mode edge cases', () => {
     const dir = await tmp()
     const ctx = track(new Context())
     const logs = capture(ctx)
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
     await new StyleStore(join(dir, 'samples.jsonl'), { maxActive: 60, maxOwner: 20, maxPending: 40, maxTombstones: 100 })
       .ingest([{ source: 'qq', origin: { platform: 'qq', groups: 1, speakers: 2, days: 1 }, at: Date.now(), prompt: '周末去哪', reply: '宅着' }], 'optional')
-    await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => { await scope.plugin(Style, { mode: 'prompt' } as Style.Config) } })
+    await ctx.use({ name: 'preset-scope', apply: async (scope: Context) => { await scope.use(Style, { mode: 'prompt' } as Style.Config) } })
     const session = { id: 'chat', header: { agentPreset: 'unattended' } }
     const claimed = createUserMessage({ content: [{ type: 'text', text: '在吗' }], source: { kind: 'user', rpcId: 'owner' } as never })
     const step = async (over: { session?: object; step?: number; signal?: AbortSignal; kind?: 'enter' | 'reject' } = {}) => {
@@ -163,7 +163,7 @@ describe('collect mode events', () => {
     const dir = await tmp()
     const ctx = track(new Context())
     const logs = capture(ctx)
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
     return { ctx, dir, logs, style: ctx.get('speakingStyle'), emit: (who: unknown, event: unknown) => { ctx.emit('session/event', who as never, event as never) } }
   }
   const counted = async (dir: string): Promise<unknown[]> => {
@@ -219,7 +219,7 @@ describe('collect mode events', () => {
     await mkdir(join(dir, 'notes.json'))
     const ctx = track(new Context())
     const logs = capture(ctx)
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
     await vi.waitFor(() => { expect(logs.has('first read failed', 'EISDIR')).toBe(true) })
   })
 
@@ -228,7 +228,7 @@ describe('collect mode events', () => {
     const ctx = track(new Context())
     const logs = capture(ctx)
     const panel = vi.spyOn(StyleService.prototype, 'panel').mockRejectedValueOnce('plain failure')
-    await ctx.plugin(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
+    await ctx.use(Style, { dir, ticsFile: join(dir, 'tics.json'), ...OFF } as Style.Config)
     await vi.waitFor(() => { expect(logs.has('first read failed', 'plain failure')).toBe(true) })
     panel.mockRestore()
   })

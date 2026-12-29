@@ -277,9 +277,9 @@ describe('the tools in the real agent loop', () => {
       toolCallResponse('c5', 'persona_update', { card: '傲娇猫娘，嘴硬心软。', reason: '群里都嘴硬' }), textResponse('NO_REPLY'),
     ])
     const { ctx, dir } = await mount({}, { adapter })
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin({ name: 'preset-scope', apply: async (scope: Context) => {
-      await scope.plugin(Style, {
+    await ctx.use(AgentLoop, {})
+    await ctx.use({ name: 'preset-scope', apply: async (scope: Context) => {
+      await scope.use(Style, {
         mode: 'prompt', block: false, tools: ['style_note', 'meme_lookup', 'persona_update'],
         notes: { sources: { 'qq-digest': 'qq' }, termChars: 20, textChars: 60, perTurn: 2 },
       } as never)

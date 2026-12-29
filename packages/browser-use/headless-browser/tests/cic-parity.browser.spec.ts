@@ -138,7 +138,7 @@ async function harness(sensitiveActions: boolean): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), 'dsh-cic-parity-'))
   mkdirSync(join(root, 'uploads'))
   const ctx = new Context()
-  ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+  ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const abort = new AbortController()
   const owner: PeerScope = {
     id: 'cic-parity' as PeerScope['id'], ctx, principal: { kind: 'owner' }, signal: abort.signal, interactions: 'none', async dispose() { abort.abort() },
@@ -158,7 +158,7 @@ async function harness(sensitiveActions: boolean): Promise<Harness> {
   const notices: UserMessage[] = []
   const teacher = { session: { id: 's-teacher' }, status: 'idle', followup: (message: UserMessage) => { notices.push(message) }, inject: (message: UserMessage) => { notices.push(message) } }
   ctx.provide('agents', { list: () => [teacher], get: (id: string) => id === 's-teacher' ? teacher : undefined } as never)
-  await ctx.plugin(Tools)
+  await ctx.use(Tools)
   ctx.tools.setRoot(new NativeToolRegistry())
   const config: Config = {
     profileDir: join(root, 'profile'), headless: true, stealth: false, sensitiveActions,
@@ -171,7 +171,7 @@ async function harness(sensitiveActions: boolean): Promise<Harness> {
   const priorHome = process.env['DSH_HOME']
   process.env['DSH_HOME'] = root
   try {
-    await ctx.plugin(headlessBrowser, config)
+    await ctx.use(headlessBrowser, config)
   } finally {
     if (priorHome === undefined) delete process.env['DSH_HOME']
     else process.env['DSH_HOME'] = priorHome

@@ -115,7 +115,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('resumes the same unsubmitted 
       async apply(context: Context) {
         host = context
         await mountAgentLoopTestDependencies(context)
-        await context.plugin(AgentLoop, {})
+        await context.use(AgentLoop, {})
         context.effect(() => context.get('llm')!.registerAdapter(['mock'], adapter))
       },
     }
@@ -128,7 +128,7 @@ it.skipIf(!existsSync(chromium.executablePath()))('resumes the same unsubmitted 
 - name: '@deepseek-ai/dsh-headless-browser'
 `)
     ctx.baseUrl = `${pathToFileURL(root).href}/`
-    await ctx.plugin(Loader)
+    await ctx.use(Loader)
     ctx.loader.builtins.include = Include
     Reflect.set(ctx.loader, 'internal', {
       version: 'v2',

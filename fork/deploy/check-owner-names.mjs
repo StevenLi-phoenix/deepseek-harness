@@ -20,6 +20,8 @@ const INITIALS_WORD = new RegExp(`(?<![A-Za-z0-9])${FIRST}${REST.join('')}|(?<=[
 // The account name anywhere, in any case, except as the domain or a reverse-DNS label of it.
 const ACCOUNT_NAME = new RegExp(`(?<!app\\.)${ACCOUNT}(?!\\.app(?![A-Za-z0-9-]))`, 'giu')
 const INTEGRITY = /\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+=*/gu
+/** Quoted base64 literals (generated binary stubs): a word inside is not a name. */
+const BASE64_LITERAL = /(['"])[A-Za-z0-9+/]{16,}={0,2}\1/gu
 
 /**
  * Every place a line names the owner.
@@ -27,7 +29,7 @@ const INTEGRITY = /\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+=*/gu
  * @returns {string[]} the matched spellings, in order.
  */
 export function ownerNames(line) {
-  const text = line.replace(INTEGRITY, '')
+  const text = line.replace(INTEGRITY, '').replace(BASE64_LITERAL, '')
   return [...text.matchAll(INITIALS_WORD), ...text.matchAll(ACCOUNT_NAME)].map(m => m[0])
     .filter((value, index, all) => all.indexOf(value) === index)
 }
@@ -59,6 +61,7 @@ function selfTest() {
   const clean = [
     'a falsy value', 'FALSY', 'palsy', `https://api.${ACCOUNT}.app/courses`, `${ACCOUNT}.app`, `system/app.${ACCOUNT}.dsh-events`,
     `integrity: sha512-312Id396EbJdvRONlngUx0NydfrIQ5${INITIALS[0]}${INITIALS.slice(1).toUpperCase()}u0zn+${INITIALS}/q==`, '',
+    `  'gnk${INITIALS}J5C4iDeQuxgnkL' +`,
   ]
   const wrong = [
     ...flagged.filter(line => ownerNames(line).length === 0).map(line => `not flagged: ${line}`),

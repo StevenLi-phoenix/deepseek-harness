@@ -8,7 +8,7 @@
 
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { FiberState, type Context } from '@deepseek-ai/cordis'
+import { type Context } from '@deepseek-ai/cordis'
 import { loadOptionalPatches, PROFILE_PATCH_FILENAME } from '@deepseek-ai/dsh-app-boot'
 // Type-only: the connection service's Context merge (ctx.connection).
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -74,7 +74,7 @@ function describeEntry(id: string, row: Row | undefined, exclude: readonly strin
   const effective = effectiveOf(row.entry)
   const locked = lockedBy(effective, row)
   const revision = revisionOf(effective, row.inherited, exclude)
-  if (row.entry.fiber?.state !== FiberState.ACTIVE) return { ...absent, found: true, locked, revision }
+  if (row.entry.fiber?.isReady !== true) return { ...absent, found: true, locked, revision }
   // A running plugin without a Config schema has no fields to show.
   const schema = schemaOf(row.entry)
   const fields = schema === undefined ? [] : buildFields(schema, { effective, inherited: row.inherited, locked, exclude })

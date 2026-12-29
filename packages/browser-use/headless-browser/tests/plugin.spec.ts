@@ -179,7 +179,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
   ctx.on('headless-browser/keepalive', (event) => { keepalive.push(event) })
   let origin: string | undefined
   if (options.web) {
-    ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+    ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
     const owner = peerOf(ctx)
     ctx.on('webserver/authorize', () => ({ kind: 'allow', peer: owner }))
     await new Promise<void>((resolve) => { ctx.inject(['webServer'], () => { resolve() }) })
@@ -191,7 +191,7 @@ async function mount(options: MountOptions): Promise<Mounted> {
   if (agents !== undefined) {
     ctx.provide('agents', { list: () => agents.map(agent => ({ session: { id: agent.id }, status: agent.status })) } as never)
   }
-  await ctx.plugin(Tools)
+  await ctx.use(Tools)
   ctx.tools.setRoot(new NativeToolRegistry())
   const config = configAt(root, options.config?.(root) ?? {})
   const priorHome = process.env['DSH_HOME']
@@ -199,8 +199,8 @@ async function mount(options: MountOptions): Promise<Mounted> {
   const fiber = await (async () => {
     try {
       return options.resolved === true
-        ? await ctx.plugin({ name: headlessBrowser.name, inject: headlessBrowser.inject, apply: headlessBrowser.apply }, config)
-        : await ctx.plugin(headlessBrowser, config)
+        ? await ctx.use({ name: headlessBrowser.name, inject: headlessBrowser.inject, apply: headlessBrowser.apply }, config)
+        : await ctx.use(headlessBrowser, config)
     } finally {
       if (priorHome === undefined) delete process.env['DSH_HOME']
       else process.env['DSH_HOME'] = priorHome

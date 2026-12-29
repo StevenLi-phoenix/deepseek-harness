@@ -31,7 +31,7 @@ async function mount(qq: QqSource) {
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
   ctx.provide('qq', qq as never)
-  await ctx.plugin(plugin)
+  await ctx.use(plugin)
   return { ctx, routes, logs }
 }
 
