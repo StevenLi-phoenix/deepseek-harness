@@ -453,7 +453,7 @@ export function apply(ctx: Context, config: Config): void {
       operation: { type: 'string', enum: ['list', 'view', 'find', 'create', 'comment', 'close'], required: true },
       kind: { type: 'string', description: 'approval, question, owner, upload or browser; required for list, find and create. owner and question ask the owner to act or answer and are assigned to them; a site, CAPTCHA, rate-limit or tool block asks the owner nothing and is created as browser (a real-browser retry, not assigned).' },
       owner_reason: { type: 'string', enum: OWNER_REASON_VALUES, description: 'Required to create an owner or question issue, ignored for other kinds: why only the owner can do it in person (assessment or video, an answer in their own words, a personal fact no source holds, a second factor on their device, a mail sent in their name, a decision only they can make, an interview or offer). A site, CAPTCHA, rate-limit or tool block is none of these; create it with kind browser.' },
-      state: { type: 'string', enum: ['open', 'closed', 'all'] }, limit: { type: 'number' },
+      state: { type: 'string', enum: ['open', 'closed', 'all'] }, limit: { type: 'number', description: 'For list: how many issues to return, an integer from 1 through 50 (default 30).' },
       ref: { type: 'string', description: 'Posting HTTPS URL or short lowercase slug, for find and create.' },
       title: { type: 'string' }, text: { type: 'string', description: PLAIN_TEXT }, number: { type: 'number' },
       reason: { type: 'string', enum: ['completed', 'not planned'] },
