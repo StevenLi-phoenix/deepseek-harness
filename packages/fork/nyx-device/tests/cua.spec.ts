@@ -23,6 +23,7 @@ import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { expect, it, onTestFinished } from 'vitest'
 import { parse } from 'yaml'
 import * as NyxCua from '../src/cua.ts'
+import * as ToolCua from '@deepseek-ai/dsh-tool-cua'
 import { MACOS_GUIDANCE } from '../src/macos-guidance.ts'
 import { guidanceModule } from './gen-macos-guidance.ts'
 import NyxDeviceHub from '../src/index.ts'
@@ -64,6 +65,7 @@ async function setup() {
   Object.assign(ctx.loader.builtins, {
     group: Group,
     'dsh-agent-preset': AgentPreset, 'dsh-persona': Persona, 'dsh-computer-use': ComputerUseRegistry, 'dsh-nyx-device/cua': NyxCua,
+    'dsh-tool-cua': ToolCua,
   })
   const config = nyxPreset.config as { id: string; plugins: Row[] }
   // The persona and the computer-use group are the rows this test is about; the standard tool rows need Host services

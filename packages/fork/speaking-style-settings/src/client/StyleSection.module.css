@@ -310,6 +310,7 @@
   position: relative;
   height: 6px;
   border-radius: 3px;
+  corner-shape: round;
   background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 18%, transparent);
   overflow: hidden;
 }

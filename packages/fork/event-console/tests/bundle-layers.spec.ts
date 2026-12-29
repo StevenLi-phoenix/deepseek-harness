@@ -143,6 +143,8 @@ describe('fork bundle layers', () => {
       plugins: ptc?.config?.plugins?.map((row) => {
         if (row.id === 'tool-fs') return { ...row, config: { ...row.config, applyPatch: false } }
         if (row.id === 'time-context') return { ...row, config: { ...row.config, timeZone: 'America/New_York' } }
+        // The fork keeps the plugin market off in its presets.
+        if (row.id === 'tool-plugin-market') return { ...row, disabled: true }
         return row
       }),
     })
