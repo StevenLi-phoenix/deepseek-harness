@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalBashExecutor } from '@deepseek-ai/dsh-bash-local'
 import { MAX_OOM_SCORE_ADJ, oomScoreArgv } from '../src/oom-score.ts'
@@ -40,10 +40,11 @@ afterAll(() => {
 
 async function setup(config: Parameters<typeof LocalBashExecutor.Config>[0] = {}) {
   const ctx = new Context()
-  await ctx.plugin(LocalSubprocessRuntime)
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.use(LocalSubprocessRuntime)
   ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
   // A short kill grace via the REAL config path, so escalation tests stay fast.
-  await ctx.plugin(LocalBashExecutor, { graceMs: 200, ...config })
+  await ctx.use(LocalBashExecutor, { graceMs: 200, ...config })
   const bash = ctx.shell as LocalBashExecutor
   return { ctx, bash }
 }
@@ -280,6 +281,22 @@ describe('LocalBashExecutor.start (background process handles)', () => {
     expect(proc.readOutput().delta).toBe('out\n[stderr]\nerr\n')
   })
 
+  it('keeps a byte-exact Unicode spill and discards an oversized stderr spill', async () => {
+    const { bash } = await setup({ maxOutputBytes: 3, maxSpillBytes: 7 })
+    const ex = await bash.execute(bash.resolve({ command: "printf '😀好'; printf 'x😀你' >&2" }))
+    await ex.done
+    const { stdoutSpillPath, ...read } = ex.readOutput()
+    expect(read).toEqual({ delta: '好\n[stderr]\n你', lossy: true })
+    expect(stdoutSpillPath).toBeTypeOf('string')
+    expect(readFileSync(stdoutSpillPath!, 'utf8')).toBe('😀好')
+    expect(ex.observed.stderr.readFrom(0)).toEqual({ text: '你', lossy: true, nextOffset: 8 })
+    expect(ex.readOutput().delta).toBe('')
+    await expect(ex.result()).resolves.toMatchObject({
+      stdout: { text: '好', truncated: true, spillPath: stdoutSpillPath },
+      stderr: { text: '你', truncated: true },
+    })
+  })
+
   it('readOutput flags lossy reads and reports stdout spill paths', async () => {
     const { bash } = await setup({ maxOutputBytes: 100 })
     const proc = (await start(bash, bash.resolve({ command: 'for i in $(seq 1 100); do printf "line-%04d\\n" $i; done' })))
@@ -493,9 +510,10 @@ describe('LocalBashExecutor.start (background process handles)', () => {
 describe('process lifecycle ownership (the subprocess service, not the executor)', () => {
   it('a background process survives executor-fiber disposal and dies with the subprocess service', async () => {
     const ctx = new Context()
-    const managerFiber = await ctx.plugin(LocalSubprocessRuntime)
+    onTestFinished(() => ctx.fiber.dispose())
+    const managerFiber = await ctx.use(LocalSubprocessRuntime)
     ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
-    const executorFiber = await ctx.plugin(LocalBashExecutor, { graceMs: 200 })
+    const executorFiber = await ctx.use(LocalBashExecutor, { graceMs: 200 })
     const bash = ctx.shell as LocalBashExecutor
 
     // The child prints its own pid ($$ = the detached bash group leader) so
@@ -520,9 +538,10 @@ describe('process lifecycle ownership (the subprocess service, not the executor)
 
   it('service disposal escalates to SIGKILL for TERM-trapping children and settles handles', async () => {
     const ctx = new Context()
-    const managerFiber = await ctx.plugin(LocalSubprocessRuntime)
+    onTestFinished(() => ctx.fiber.dispose())
+    const managerFiber = await ctx.use(LocalSubprocessRuntime)
     ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
-    await ctx.plugin(LocalBashExecutor, { graceMs: 200 })
+    await ctx.use(LocalBashExecutor, { graceMs: 200 })
     const bash = ctx.shell as LocalBashExecutor
 
     const finished = (await start(bash, bash.resolve({ command: 'echo done' })))
@@ -567,7 +586,7 @@ describe('cancellation against a hanging backend', () => {
   it('a caller abort before the deadline stays the first cause when the process outlives the deadline', async () => {
     const ctx = new Context()
     const subprocess = new HangingSubprocessRuntime(ctx)
-    await ctx.plugin(LocalBashExecutor)
+    await ctx.use(LocalBashExecutor)
     const controller = new AbortController()
     const ex = (await ctx.shell.execute(ctx.shell.resolve({ command: 'sleep 30', timeoutMs: 20, signal: controller.signal })))
     controller.abort()
