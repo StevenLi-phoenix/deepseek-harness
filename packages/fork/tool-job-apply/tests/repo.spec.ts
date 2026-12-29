@@ -164,10 +164,10 @@ describe('JobRepository.read', () => {
     const ctx = new Context()
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, {})
+      await ctx.use(AgentLoop, {})
       const { agent } = await ctx.agents.create({
         sessionId: SessionId('job-absolute'), agentOptions: { provider: 'mock', model: 'mock' },
-        setup: async (scope) => { await scope.plugin(JobTools, { root, mode: 'apply' }) },
+        setup: async (scope) => { await scope.use(JobTools, { root, mode: 'apply' }) },
       })
       const read = async (path: string) => (await ctx.tools.execute({
         agent, signal, calls: [{ type: 'tool-call', id: ToolCallId('job-repo-read'), name: 'job_repo', arguments: JSON.stringify({ operation: 'read', path }) }],
@@ -542,10 +542,10 @@ describe('job_repo tool', () => {
     await writeFile(batchRunbook, 'runbook fixture\n')
     try {
       await mountAgentLoopTestDependencies(ctx)
-      await ctx.plugin(AgentLoop, {})
+      await ctx.use(AgentLoop, {})
       const { agent } = await ctx.agents.create({
         sessionId: SessionId(`job-${mode}`), agentOptions: { provider: 'mock', model: 'mock' },
-        setup: async (scope) => { await scope.plugin(JobTools, { root, mode, batchRunbook }) },
+        setup: async (scope) => { await scope.use(JobTools, { root, mode, batchRunbook }) },
       })
       const call = async (args: Record<string, unknown>) => (await ctx.tools.execute({
         agent, signal, calls: [{ type: 'tool-call', id: ToolCallId('job-repo-call'), name: 'job_repo', arguments: JSON.stringify(args) }],

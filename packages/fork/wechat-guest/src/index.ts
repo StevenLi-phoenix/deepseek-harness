@@ -207,7 +207,7 @@ export class WechatGuestChannel extends Service {
     }, 'wechatGuest.init()')
 
     // The relay delivers the chat Sessions' answers here whenever it is mounted; the channel works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-guest-owner-relay',
       inject: ['ownerRelay'],
       apply: (child: Context) => {
@@ -216,7 +216,7 @@ export class WechatGuestChannel extends Service {
     })
 
     // The event bus's auto-archive sweep leaves the guest's current chat Session alone; the channel works without the bus.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-guest-archive-protection',
       inject: ['eventBus'],
       apply: (child: Context) => {
@@ -228,7 +228,7 @@ export class WechatGuestChannel extends Service {
     })
 
     // The Settings route mounts whenever the connection service is present; the channel works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'wechat-guest-settings-route',
       inject: ['connection'],
       apply: (child: Context) => {

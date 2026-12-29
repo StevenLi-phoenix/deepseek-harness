@@ -27,7 +27,7 @@ async function mount(style?: object) {
   const routes: Route[] = []
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
   if (style !== undefined) ctx.provide('speakingStyle', style as never)
-  await ctx.plugin(plugin)
+  await ctx.use(plugin)
   const route = (path: string): Route => routes.find(candidate => candidate.path === path)!
   return { routes, route }
 }
@@ -78,10 +78,10 @@ describe('speaking-style-settings Host routes', () => {
 
   it('answers 403 to a Peer that is not the owner, through the real connection, and serves the owner', async () => {
     const ctx = new Context()
-    const fiber = ctx.plugin((inner: Context) => { new ConnectionAuthentication(inner); new HostConnectionService(inner, []) })
+    const fiber = ctx.use((inner: Context) => { new ConnectionAuthentication(inner); new HostConnectionService(inner, []) })
     await fiber.await()
     ctx.provide('speakingStyle', { panel: () => Promise.resolve(PANEL), edit: vi.fn(), collect: vi.fn() } as never)
-    await ctx.plugin(plugin)
+    await ctx.use(plugin)
     const connection = ctx.get('connection') as HostConnectionService
     const shared = connection.createSharedFetchHandler('/api')
     const guest = connection.createPeer({ principal: GUEST })

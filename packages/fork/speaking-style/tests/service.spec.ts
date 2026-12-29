@@ -52,7 +52,7 @@ describe('configuration that cannot work', () => {
     ['a time zone that does not exist', { timeZone: 'Mars/Base' }, 'timeZone "Mars/Base" is not a valid IANA time zone'],
   ])('refuses %s at load', async (_name, patch, message) => {
     const ctx = track(new Context())
-    await expect(ctx.plugin(Style, { ...await base(), ...patch } as Style.Config)).rejects.toThrow(message)
+    await expect(ctx.use(Style, { ...await base(), ...patch } as Style.Config)).rejects.toThrow(message)
   })
 
   it('keeps its data under $DSH_HOME/speaking-style, and reads the stock lines from $DSH_HOME/integrity-watch, when no paths are configured', async () => {
@@ -61,7 +61,7 @@ describe('configuration that cannot work', () => {
     const ctx = track(new Context())
     await mkdir(join(home, 'integrity-watch'), { recursive: true })
     await writeFile(join(home, 'integrity-watch', 'tics.json'), JSON.stringify({ days: { '2026-10-31': { answers: 10, answersWithHits: 4 } } }))
-    await ctx.plugin(Style, { qq: { enabled: false }, bili: { enabled: false }, hotwatch: { enabled: false } } as Style.Config)
+    await ctx.use(Style, { qq: { enabled: false }, bili: { enabled: false }, hotwatch: { enabled: false } } as Style.Config)
     const style = ctx.get('speakingStyle')!
     await style.edit({ op: 'card', card: '一张卡' })
     expect(JSON.parse(await readFile(join(home, 'speaking-style', 'notes.json'), 'utf8'))).toMatchObject({ cards: [{ card: '一张卡' }] })

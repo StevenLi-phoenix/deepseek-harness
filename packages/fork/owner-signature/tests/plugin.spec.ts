@@ -34,13 +34,13 @@ async function bench(config: Partial<OwnerSignature.Config> = {}, responses = Ar
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   const adapter = new MockAdapter(responses)
   ctx.llm.registerAdapter(['mock'], adapter)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
   before?.(ctx)
-  await ctx.plugin(OwnerSignature, OwnerSignature.Config({ allowedSigners: [OWNER_KEY], ...config }))
+  await ctx.use(OwnerSignature, OwnerSignature.Config({ allowedSigners: [OWNER_KEY], ...config }))
   return {
     ctx, adapter, logs,
     agent: async (id, meta) => (await ctx.agents.create({ sessionId: SessionId(id), ...meta === undefined ? {} : { meta }, agentOptions: { provider: 'mock', model: 'mock' } })).agent,
@@ -208,7 +208,7 @@ describe('start-up validation', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(OwnerSignature, OwnerSignature.Config(config))
+    await ctx.use(OwnerSignature, OwnerSignature.Config(config))
   }
 
   it('defaults to the owner\'s published key, the current namespace, and the one signed under before the rename', () => {

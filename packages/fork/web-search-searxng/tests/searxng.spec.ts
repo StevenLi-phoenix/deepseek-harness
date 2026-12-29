@@ -327,8 +327,8 @@ describe('plugin', () => {
   it(`registers under id "${SEARXNG_PROVIDER_ID}" and serves ctx.web.search`, async () => {
     handler = json({ results: results(3) })
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: 'searxng' })
-    const fiber = await ctx.plugin(SearxngPlugin, { baseURL: origin, count: 2 })
+    await ctx.use(WebRuntime, { searchProvider: 'searxng' })
+    const fiber = await ctx.use(SearxngPlugin, { baseURL: origin, count: 2 })
     expect(SEARXNG_PROVIDER_ID).toBe('searxng')
     expect(ctx.web.listProviders().search.map(info => info.id)).toEqual(['searxng'])
     const result = await ctx.web.search({ query: 'hello' })
@@ -352,8 +352,8 @@ describe('plugin', () => {
 
   it('is listed but unavailable when the base URL is not http(s), and has no default export', async () => {
     const ctx = new Context()
-    await ctx.plugin(WebRuntime, { searchProvider: 'searxng' })
-    await ctx.plugin(SearxngPlugin, { baseURL: 'localhost:8888' })
+    await ctx.use(WebRuntime, { searchProvider: 'searxng' })
+    await ctx.use(SearxngPlugin, { baseURL: 'localhost:8888' })
     expect(ctx.web.listProviders().search.map(info => info.id)).toEqual(['searxng'])
     await expect(ctx.web.search({ query: 'q' })).rejects.toMatchObject({ code: 'WEB_PROVIDER_CONFIGURED_UNAVAILABLE' })
     expect('default' in SearxngPlugin).toBe(false)
@@ -369,9 +369,9 @@ describe('logger', () => {
     const names: string[] = []
     const ctx = new Context()
     ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { if (String(message.args[0]).startsWith('web-search-searxng:')) names.push(message.name) } })
-    await ctx.plugin(WebRuntime, { searchProvider: 'searxng' })
+    await ctx.use(WebRuntime, { searchProvider: 'searxng' })
     handler = json({ results: results(1) })
-    await ctx.plugin(SearxngPlugin, { baseURL: origin })
+    await ctx.use(SearxngPlugin, { baseURL: origin })
     await ctx.web.search({ query: 'hello' })
     expect(names).toHaveLength(2)
     expect(new Set(names)).toEqual(new Set(['web-search-searxng']))

@@ -32,7 +32,7 @@ async function harness(adapter: MockAdapter, reasoningEffort?: ReasoningEffortId
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx, { systemPrompt: { personaPrefix: '', personaSuffix: '' } })
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = (await ctx.agents.create({
     sessionId: SessionId('route-fallback'),

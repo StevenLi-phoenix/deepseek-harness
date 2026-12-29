@@ -107,7 +107,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   ctx.on('agent/pre-step', async ({ agent, messages, step, signal }, next): Promise<PreStepDecision> => {
     const projection = await projectionReady
-    ctx.fiber.assertActive()
+    ctx.fiber.assertLive()
     const decision = await next()
     // Only the first step of a turn: a steered message joins a running turn, which is not a silence.
     if (decision.kind === 'reject' || signal.aborted || step !== 1) return decision

@@ -418,8 +418,8 @@ async function storageHost(pool: MemoryMediaPool): Promise<{ ctx: Context; facil
   contexts.push(ctx)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -464,7 +464,7 @@ export async function host(options: MountOptions = {}): Promise<Omit<Mounted, 'g
 /** Mount the service. */
 export async function mount(options: MountOptions = {}): Promise<Mounted> {
   const base = await host(options)
-  const fiber = await base.ctx.plugin(Gmail, Config((options.config ?? {}) as Config))
+  const fiber = await base.ctx.use(Gmail, Config((options.config ?? {}) as Config))
   await vi.advanceTimersByTimeAsync(0)
   return { ...base, fiber, gmail: base.ctx.gmail }
 }

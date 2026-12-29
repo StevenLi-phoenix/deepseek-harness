@@ -22,8 +22,8 @@ async function setup() {
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   return { ctx, config: ToolUp.Config({ notes: { file: join(dir, 'notes.json') }, evidence: { saltFile: join(dir, 'salt') } } as never) }
 }
 
@@ -32,14 +32,14 @@ async function setup() {
 describe('ctx.biliEvidence and the up preset\'s isolate realm', () => {
   it('leaks into the root realm when mounted without one, which the preset registry refuses', async () => {
     const { ctx, config } = await setup()
-    const fiber = await ctx.plugin(ToolUp, config)
+    const fiber = await ctx.use(ToolUp, config)
     expect(leakedServices(ctx, fiber)).toEqual(['biliEvidence'])
   })
 
   it('stays in the realm of the group that isolates biliEvidence', async () => {
     const { ctx, config } = await setup()
     const realm = ctx.isolate('biliEvidence')
-    const fiber = await realm.plugin(ToolUp, config)
+    const fiber = await realm.use(ToolUp, config)
     expect(leakedServices(ctx, fiber)).toEqual([])
     expect(ctx.get('biliEvidence')).toBeUndefined()
     expect(typeof realm.get('biliEvidence')?.evidenceOf).toBe('function')

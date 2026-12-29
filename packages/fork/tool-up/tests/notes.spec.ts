@@ -54,9 +54,9 @@ async function mount(options: { persistent?: string; bus?: boolean; guard?: fals
     const check = options.guard ?? (async () => ({ ok: true as const }))
     ctx.provide('contentGuard' as never, { check: async (text: string, purpose: never) => { asked.push({ text, purpose }); return check(text, purpose) } } as never)
   }
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') }, ...options.config } as never))
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') }, ...options.config } as never))
   let n = 0
   const call = async (args: unknown, sessionId = 'up-1') => {
     n += 1
@@ -245,8 +245,8 @@ describe('bili_channel_note', () => {
     const ctx = new Context()
     contexts.push(ctx)
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
     const gate: SessionGate = { refusal: () => undefined, take: () => true }
     mountNotes(ctx, { callsPerTurn: 5, notes: { file: join(await tmp(), 'notes.json'), maxEntries: 30, maxChars: 40 } }, gate)
     const batch = await ctx.tools.execute({
@@ -273,8 +273,8 @@ describe('channel notes in the up Session', () => {
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
     ctx.provide('credentials', { resolve: async () => ({ value: 't' }) } as never)
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') } } as never))
+    await ctx.use(AgentLoop, {})
+    await ctx.use(ToolUp, ToolUp.Config({ notes: { file }, evidence: { saltFile: join(dir, 'salt') } } as never))
     ctx.llm.registerAdapter(['mock'], adapter)
     const agent = (await ctx.agents.create({ sessionId: SessionId('up-1'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     const done = new Promise<void>((resolve) => {

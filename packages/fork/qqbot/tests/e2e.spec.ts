@@ -50,8 +50,8 @@ async function boot() {
   cleanups.push(() => ctx.fiber.dispose())
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(String(message.args[0])) } })
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(new MemoryMediaPool())
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -75,8 +75,8 @@ async function boot() {
   }) as never)
   const notes: unknown[] = []
   ctx.provide('ownerNotifier', { send: async (note: unknown) => { notes.push(note) } } as never)
-  await ctx.plugin(OwnerRelay)
-  await ctx.plugin(QqBotChannel, Config({ allow: { users: [USER], groups: [GROUP] }, session: { workspacePath: join(dir, 'qq') } } as never))
+  await ctx.use(OwnerRelay)
+  await ctx.use(QqBotChannel, Config({ allow: { users: [USER], groups: [GROUP] }, session: { workspacePath: join(dir, 'qq') } } as never))
   await until(() => platform.identifies.length > 0, 'the gateway identify')
   await until(() => logs.some(line => line.includes('connected to the QQ gateway')), 'READY')
   const emit = (event: unknown): void => { (ctx.emit as (...args: unknown[]) => void)('session/event', { id: 'qq-1' }, event) }

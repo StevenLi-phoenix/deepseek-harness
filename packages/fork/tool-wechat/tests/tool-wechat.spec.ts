@@ -21,12 +21,12 @@ async function mount(
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(LlmRuntime)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   ctx.provide('agents', { list: () => agents, get: (id: string) => agents.find(agent => agent.session.id === id) } as never)
   ctx.provide('ownerNotifier', notifier as never)
-  await ctx.plugin(ToolWechat, config)
+  await ctx.use(ToolWechat, config)
   const run = async (name: string, args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('send-call'), name, arguments: JSON.stringify(args) }] })).results[0]!.result
   const call = (args: unknown) => run('wechat_send_file', args)
   const defer = (args: unknown) => run('defer_deliver', args)
@@ -179,7 +179,7 @@ describe('tell_job_lead', () => {
     const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
     // A real Session whose open turn a job-lead report joined after the owner's own message; the main session made 678 calls
     // in such a turn, each refused with the bare sentence and each retried.
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const report = createUserMessage({ content: [{ type: 'text', text: 'report' }], source: { kind: 'user', rpcId: 'untrusted:job:33333333-3333-4333-8333-333333333333' } as never })
     const call = async (session: unknown) => ctx.tools.execute({
       agent: { session } as never,
@@ -206,7 +206,7 @@ describe('tell_job_lead', () => {
   it('lets an owner turn through in the main session', async () => {
     const holdDelivery = vi.fn(async () => ({ held: 1, wakes: true }))
     const { ctx } = await mount({ isJobLeadReport: () => true, holdDelivery })
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const s = memorySession(SessionId('owner-turn'))
     s.append('turn/start', { turn: 1 })
     // The owner's message: a user prompt with an ordinary request id, as the channel submits it.

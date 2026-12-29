@@ -38,7 +38,7 @@ async function bench(options: { settings?: Partial<LearningSettings>; script?: S
   contexts.push(ctx)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
-  await ctx.plugin(LlmRuntime)
+  await ctx.use(LlmRuntime)
   const adapter = new MockAdapter(options.script ?? [])
   ctx.llm.registerAdapter(['mock'], adapter)
   const notices: Array<{ title: string; body?: string; safety?: boolean; origin?: string }> = []

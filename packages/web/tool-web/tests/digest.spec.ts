@@ -69,22 +69,22 @@ function pageProvider(content = PAGE, kind: 'html' | 'text' = 'html'): WebFetchP
 
 async function mount(config: ToolWeb.Config, provider = pageProvider()) {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(AgentRegistry)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(AgentRegistry)
   ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DIGEST_KEY: 'digest-key', DIGEST_URL: helperURL } }]))
-  await ctx.plugin(WebRuntime, { fetchProvider: 'stub-fetch' })
+  await ctx.use(WebRuntime, { fetchProvider: 'stub-fetch' })
   ctx.web.registerFetchProvider(provider)
-  const fiber = await ctx.plugin(ToolWeb, config)
+  const fiber = await ctx.use(ToolWeb, config)
   const agent = {
     id: brandString<SessionId>('digest'),
     session: { requestContext: () => undefined },
     model: { current: () => SELECTION },
   } as Agent
-  await ctx.plugin(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['tools'] }))
+  await ctx.use(Object.assign((inner: Context) => { createScope(inner, agent) }, { inject: ['tools'] }))
   await agentEvents(ctx, agent).serial('agent/created', { source: 'startup' })
   let counter = 0
   const call = async (args: unknown): Promise<ToolExecutionResult & { text: string }> => {
@@ -257,16 +257,16 @@ describe('web_fetch page digest', () => {
 
   it('rejects an invalid fetchDigest at load', async () => {
     const ctx = new Context()
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(WebRuntime, {})
-    await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: 'ftp://x', model: 'm' } })).rejects.toThrow(/fetchDigest.baseURL/)
-    await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', timeoutMs: 0 } })).rejects.toThrow(/fetchDigest.timeoutMs must be a positive integer/)
-    await expect(ctx.plugin(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', healthURL: 'file:///x' } })).rejects.toThrow(/fetchDigest.healthURL/)
+    await ctx.use(PersistedSessionDataService)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(SystemPrompt)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
+    await ctx.use(AgentRegistry)
+    await ctx.use(WebRuntime, {})
+    await expect(ctx.use(ToolWeb, { fetchDigest: { baseURL: 'ftp://x', model: 'm' } })).rejects.toThrow(/fetchDigest.baseURL/)
+    await expect(ctx.use(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', timeoutMs: 0 } })).rejects.toThrow(/fetchDigest.timeoutMs must be a positive integer/)
+    await expect(ctx.use(ToolWeb, { fetchDigest: { baseURL: helperURL, model: 'm', healthURL: 'file:///x' } })).rejects.toThrow(/fetchDigest.healthURL/)
   })
 })
 

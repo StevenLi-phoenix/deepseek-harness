@@ -63,7 +63,7 @@ async function mount(options: {
     ctx.provide('ownerNotifier', { send, tellMainAgent: options.tellMainAgent } as never)
   }
   options.host?.(ctx)
-  await ctx.plugin(OwnerRelay, {
+  await ctx.use(OwnerRelay, {
     ...(options.jobLeadSessionId === undefined ? {} : { jobLeadSessionId: options.jobLeadSessionId }),
     ...(options.jobLeadMaxForwardBytes === undefined ? {} : { jobLeadMaxForwardBytes: options.jobLeadMaxForwardBytes }),
     ...options.timing,

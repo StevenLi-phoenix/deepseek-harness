@@ -75,9 +75,9 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
   else if (options.notifier === 'fail') ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { notices.push(note); return Promise.reject(new Error('wechat down')) } } as never)
   else if (options.notifier !== 'none') ctx.provide('ownerNotifier', { send: (note: { title: string; body?: string }) => { notices.push(note); return Promise.resolve() } } as never)
   if (options.sessions !== undefined) ctx.provide('sessions', { get: options.sessions } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(AgentRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(AgentRegistry)
   const ran: string[] = []
   for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create', 'bash']) {
     ctx.tools.register(defineTool({
@@ -89,7 +89,7 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
       presentCall: () => ({ card: 'generic', title: toolName, kind: 'other' }),
     }))
   }
-  await ctx.plugin(Taint, config)
+  await ctx.use(Taint, config)
   const call = async (toolName: string, agent: Agent, args: unknown = {}): Promise<string> => {
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, agent, calls: [{ type: 'tool-call', id: ToolCallId(`${toolName}-call`), name: toolName, arguments: JSON.stringify(args) }] })
     const result = batch.results[0]!.result

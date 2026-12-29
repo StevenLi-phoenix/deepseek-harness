@@ -61,7 +61,7 @@ async function boot() {
   const logs: string[] = []
   context.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(String(message.args[0])) } })
   context.baseUrl = pathToFileURL(root).href + '/'
-  await context.plugin(Loader)
+  await context.use(Loader)
   Reflect.set(context.loader, 'internal', {
     version: 'v2',
     async import(specifier: string) {

@@ -67,10 +67,10 @@ interface Bench {
 async function bench(chunks: StreamChunk[], config: Partial<ReasoningLoopGuard.Config> = {}): Promise<Bench> {
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(LlmRuntime)
+  await ctx.use(LlmRuntime)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
-  const plugin = await ctx.plugin(ReasoningLoopGuard, ReasoningLoopGuard.Config(config))
+  const plugin = await ctx.use(ReasoningLoopGuard, ReasoningLoopGuard.Config(config))
   const adapter = new ScriptedAdapter(chunks)
   ctx.llm.registerAdapter(['mock'], adapter)
   return {

@@ -29,7 +29,7 @@ async function mount(tokens: Record<string, string | undefined>, config: Partial
   ctx.provide('credentials', { resolve: (ref: string) => Promise.resolve(tokens[ref] === undefined ? undefined : { value: tokens[ref] }) } as never)
   ctx.provide('eventBus', { publish: (event: BusEventInput) => { (event.kind === 'host.event-ingest.warn' ? notices : published).push(event); return Promise.resolve('accepted') } } as never)
   if (sink !== undefined) ctx.provide('presence', sink as never)
-  await ctx.plugin(Ingest, config)
+  await ctx.use(Ingest, config)
   const route = routes[0]
   if (route === undefined) throw new Error('no route registered')
   const server = createServer((request, response) => { void route.handler(request, response) })
@@ -293,7 +293,7 @@ describe('event-ingest', () => {
       ctx.provide('webServer', { register: (route: Route) => { routes.push(route); return () => {} } } as never)
       ctx.provide('credentials', { resolve: () => Promise.resolve({ value: 'k-secret' }) } as never)
       ctx.provide('eventBus', { publish: async () => { throw failure } } as never)
-      await ctx.plugin(Ingest, { sources: [{ id: 'kaorou', tokenEnv: 'KAOROU_TOKEN' }] })
+      await ctx.use(Ingest, { sources: [{ id: 'kaorou', tokenEnv: 'KAOROU_TOKEN' }] })
       ctx.logger.warn = ((format: string, ...args: unknown[]) => { warnings.push([format, ...args].join(' ')) }) as never
       const route = routes[0]
       if (route === undefined) throw new Error('no route registered')

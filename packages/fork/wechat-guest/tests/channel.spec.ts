@@ -89,8 +89,8 @@ function writeAccount(path: string, overrides: Partial<WechatAccount> = {}): voi
 
 /** Mount the memory storage backend and the domain facility on `ctx`. */
 async function mountStorage(ctx: Context, pool: MemoryMediaPool): Promise<void> {
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -150,11 +150,11 @@ async function harness(options: HarnessOptions = {}) {
     },
   } as never)
   if (options.bus !== undefined) ctx.provide('eventBus', options.bus as never)
-  if (options.relay !== false) await ctx.plugin(OwnerRelay)
+  if (options.relay !== false) await ctx.use(OwnerRelay)
   const config: Config = ConfigSchema({
     ...options.defaultAccountFile === true ? {} : { accountFile }, chat: { workspacePath: join(dir, 'guest') }, cdnBaseUrl: CDN, ...options.config,
   } as never)
-  const fiber = ctx.plugin(WechatGuestChannel, config)
+  const fiber = ctx.use(WechatGuestChannel, config)
   await fiber
   await vi.advanceTimersByTimeAsync(0)
   const emit = (sessionId: string, event: unknown): void => {

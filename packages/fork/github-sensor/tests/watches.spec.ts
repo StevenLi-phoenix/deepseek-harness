@@ -233,11 +233,11 @@ describe('GithubSensor watchedRepos', () => {
   it('lists only configured repositories before its storage domain opens', async () => {
     // Not registered for teardown: disposal would wait for the never-opening domain.
     const ctx = new Context()
-    await ctx.plugin(Timer)
+    await ctx.use(Timer)
     ctx.provide('storageDomain', { open: () => new Promise(() => {}) } as never)
     ctx.provide('credentials', { resolve: async () => undefined } as never)
     ctx.provide('eventBus', {} as never)
-    await ctx.plugin(GithubSensor, baseConfig)
+    await ctx.use(GithubSensor, baseConfig)
     expect(ctx.githubSensor.watchedRepos()).toEqual([
       { origin: 'config', repo: 'octo/repo', watch: ['releases'], streams: [{ stream: 'releases', id: 'repo:octo/repo:releases', baseline: false }] },
     ])

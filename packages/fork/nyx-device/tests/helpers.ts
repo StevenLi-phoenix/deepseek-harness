@@ -56,7 +56,7 @@ export async function mountHub(config: Partial<Config> = {}, agents: NyxChannelA
   const ctx = new Context()
   const byId = new Map(agents.map(agent => [agent.id, agent]))
   ctx.provide('agents', { get: (id: SessionId) => byId.get(id) } as never)
-  await ctx.plugin(NyxDeviceHub, NyxDeviceHub.Config(config))
+  await ctx.use(NyxDeviceHub, NyxDeviceHub.Config(config))
   return { ctx, hub: ctx.nyxDevices, register: (agent: NyxChannelAgent) => { byId.set(agent.id, agent) } }
 }
 

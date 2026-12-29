@@ -136,7 +136,7 @@ export class Presence extends Service implements IngestSink {
     }, 'presence.init()')
 
     // The Settings route mounts whenever the connection service is present; presence works without it.
-    ctx.plugin({
+    ctx.use({
       name: 'presence-settings-route',
       inject: ['connection'],
       apply: (child: Context) => {

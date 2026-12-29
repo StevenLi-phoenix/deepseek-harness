@@ -633,7 +633,7 @@ describe('SessionObservationReader cold path', () => {
     expect(cache.has(loose.id)).toBe(true)
     using lease = await reader.read(held.id, { projectionMode: 'none' })
     const memory = ctx.isolate('sessionData')
-    await memory.plugin(MemorySessionDataService)
+    await memory.use(MemorySessionDataService)
     for (const meta of [loose, held]) {
       await createLiveSession(memory, {
         id: meta.id,

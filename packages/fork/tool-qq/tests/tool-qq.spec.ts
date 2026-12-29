@@ -31,10 +31,10 @@ async function mount(observer: Record<string, unknown>, config: Record<string, u
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   ctx.provide('qq', observer as never)
-  await ctx.plugin(ToolQq, config as never)
+  await ctx.use(ToolQq, config as never)
   const call = async (name: string, args: unknown, session?: string): Promise<string> => {
     const agent = session === undefined ? {} : { agent: { session: { id: session } } as never }
     const batch = await ctx.tools.execute({ signal: new AbortController().signal, ...agent, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })

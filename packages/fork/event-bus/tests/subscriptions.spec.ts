@@ -209,9 +209,9 @@ describe('EventBus subscription status', () => {
   it('lists only config subscriptions before its storage domain opens', async () => {
     // Not registered for teardown: disposal would wait for the never-opening domain.
     const ctx = new Context()
-    await ctx.plugin(Timer)
+    await ctx.use(Timer)
     ctx.provide('storageDomain', { open: () => new Promise(() => {}) } as never)
-    await ctx.plugin(EventBus, baseConfig)
+    await ctx.use(EventBus, baseConfig)
     expect(ctx.eventBus.listSubscriptions()).toEqual([
       expect.objectContaining({ id: 'releases', origin: 'config', status: { pending: 0, batchesLastHour: 0 } }),
     ])

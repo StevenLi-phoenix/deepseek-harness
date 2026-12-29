@@ -103,7 +103,7 @@ export async function mountStyle(options: MountOptions = {}) {
   } as never)
   const adapter = options.adapter ?? new MockAdapter([])
   ctx.llm.registerAdapter(['mock'], adapter)
-  await ctx.plugin(Style, {
+  await ctx.use(Style, {
     dir, ticsFile: join(dir, 'tics.json'), qq: { enabled: false }, bili: { enabled: false }, hotwatch: { enabled: false }, ...options.config,
   } as Style.Config)
   return { ctx, dir, adapter, notices: notes, guard, style: ctx.get('speakingStyle')! }

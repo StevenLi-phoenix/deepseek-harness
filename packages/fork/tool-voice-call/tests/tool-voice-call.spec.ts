@@ -15,10 +15,10 @@ async function mount(voiceCall: unknown, config: Partial<ToolVoiceCall.Config> =
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   if (voiceCall !== undefined) ctx.provide('voiceCall', voiceCall as never)
-  await ctx.plugin(ToolVoiceCall, ToolVoiceCall.Config(config as never))
+  await ctx.use(ToolVoiceCall, ToolVoiceCall.Config(config as never))
   const call = async (args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('call-owner'), name: 'call_owner', arguments: JSON.stringify(args) }] })).results[0]!.result
   return { ctx, call, logs }
 }

@@ -237,7 +237,7 @@ describe('LocalFileReferenceService', () => {
 
   it('tolerates a prompt fiber its agent\'s scope already disposed, whose repeat dispose returns nothing', async () => {
     const ctx = await harness()
-    const fiber = ctx.plugin(LocalFileReferenceService)
+    const fiber = ctx.use(LocalFileReferenceService)
     await fiber
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     vi.spyOn(ctx, 'inject').mockReturnValueOnce({ dispose: () => undefined } as never)

@@ -283,12 +283,12 @@ describe('courses_run_collector tool', () => {
     const ctx = new Context()
     contexts.push(ctx)
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await ctx.plugin(ToolRuntime)
-    await ctx.plugin(NativeToolRegistry)
+    await ctx.use(ToolRuntime)
+    await ctx.use(NativeToolRegistry)
     ctx.provide('courses', { api: { call: vi.fn() }, timeZone: 'America/New_York' } as never)
     const cookies = cookiesFrom(SESSIONS)
     ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage: vi.fn(), cookies } } as never)
-    const fiber = await ctx.plugin(ToolCourses, config as ToolCourses.Config)
+    const fiber = await ctx.use(ToolCourses, config as ToolCourses.Config)
     const run = async (args: unknown) => {
       const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('collector-call'), name: 'courses_run_collector', arguments: JSON.stringify(args) }] })
       return outcome.results[0]!.result

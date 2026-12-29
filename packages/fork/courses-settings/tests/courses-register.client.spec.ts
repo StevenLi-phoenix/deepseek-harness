@@ -29,7 +29,7 @@ async function mount() {
     register: vi.fn((descriptor: Registration['descriptor'], component: unknown) => { registered.push({ descriptor, component }) }),
   }
   ctx.provide('slots', slots as never)
-  await ctx.plugin(plugin)
+  await ctx.use(plugin)
   const section = (): Registration => registered[0]!
   return { ctx, locale, slots, section }
 }

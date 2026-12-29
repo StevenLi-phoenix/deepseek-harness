@@ -79,8 +79,8 @@ const contexts: Context[] = []
 const allLogs: LogLine[] = []
 
 async function mountStorage(ctx: Context, pool: MemoryMediaPool, gate?: Promise<void>): Promise<DomainFacility> {
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   if (gate !== undefined) {
     // Opening the channel's domain waits for the test to let storage through.
@@ -149,8 +149,8 @@ async function harness(options: {
     session: { workspacePath: join(dir, 'qq') },
     ...options.config,
   } as never)
-  if (options.relay !== false) await ctx.plugin(OwnerRelay)
-  await ctx.plugin(QqBotChannel, config)
+  if (options.relay !== false) await ctx.use(OwnerRelay)
+  await ctx.use(QqBotChannel, config)
   await vi.advanceTimersByTimeAsync(0)
   qq.ready()
   const channel = ctx.qqBot

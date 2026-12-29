@@ -32,10 +32,10 @@ async function mount(mode: ToolGmail.Config['mode'] = 'verification-only', recip
   }
   ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(entry.args.map(String).join(' ')) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   ctx.provide('gmail', gmail as never)
-  await ctx.plugin(ToolGmail, { timeZone: 'UTC', mode, ...recipient === null ? {} : { recipient } })
+  await ctx.use(ToolGmail, { timeZone: 'UTC', mode, ...recipient === null ? {} : { recipient } })
   const invoke = async (args: Record<string, unknown>, signal = new AbortController().signal) => {
     const tool = ctx.tools.get('gmail_verification_code')!
     const value = await tool.execute(args, { agent: { session: SESSION }, signal } as never)

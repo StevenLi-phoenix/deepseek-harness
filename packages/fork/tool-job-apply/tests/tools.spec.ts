@@ -73,12 +73,12 @@ async function mount(setup: Mode | ((scope: Context) => Promise<void> | void), b
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(AgentLoop, {})
   const { agent } = await ctx.agents.create({
     sessionId: SessionId(`job-tools-${contexts.length}`), agentOptions: { provider: 'mock', model: 'mock' },
     setup: async (scope) => {
       if (typeof setup === 'function') await setup(scope)
-      else await scope.plugin(JobTools, { root, mode: setup, ...batchRunbook === undefined ? {} : { batchRunbook } })
+      else await scope.use(JobTools, { root, mode: setup, ...batchRunbook === undefined ? {} : { batchRunbook } })
     },
   })
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -133,7 +133,7 @@ describe('job tool roster', () => {
   it('denies a tool outside the roster even when it is registered beside the job tools', async () => {
     const shell = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
-      await scope.plugin(JobTools, { root, mode: 'inbox' })
+      await scope.use(JobTools, { root, mode: 'inbox' })
       scope.tools.register(defineTool({
         name: 'bash', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: shell,
       }))
@@ -148,7 +148,7 @@ describe('job tool roster', () => {
     const ran = vi.fn(async () => 'ran')
     for (const mode of ['lead', 'apply', 'inbox'] as const) {
       const { call } = await mount(async (scope) => {
-        await scope.plugin(JobTools, { root, mode })
+        await scope.use(JobTools, { root, mode })
         scope.tools.register(defineTool({
           name: 'owner_signature_verify', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
         }))
@@ -163,7 +163,7 @@ describe('job tool roster', () => {
   it('lets the inbox read Handshake, save drafts, and surface a thread with gmail_modify, but never type, upload or fill a password', async () => {
     const ran = vi.fn(async () => 'ran')
     const { call } = await mount(async (scope) => {
-      await scope.plugin(JobTools, { root, mode: 'inbox' })
+      await scope.use(JobTools, { root, mode: 'inbox' })
       for (const name of ['headless_browser_open', 'headless_browser_click', 'gmail_draft', 'gmail_modify', 'gmail_send', 'gmail_attachment', 'headless_browser_type', 'headless_browser_upload', 'headless_browser_credential']) {
         scope.tools.register(defineTool({
           name, description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: ran,
@@ -196,7 +196,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       : { ok: true }))
     const guarded = async (guard: unknown) => await mount(async (scope) => {
       if (guard !== undefined) scope.provide('contentGuard' as never, guard as never)
-      await scope.plugin(JobTools, { root, mode: 'apply', screenWrites: true })
+      await scope.use(JobTools, { root, mode: 'apply', screenWrites: true })
     })
     const { call } = await guarded({ checkWrite })
     expect(await call('job_cover_convert', { path: 'cover_letters/Letter.md' })).toMatchObject(failure(/carries out a request a web page made of AI readers/u))
@@ -503,7 +503,7 @@ describe('job_issue tool', () => {
       .toMatchObject({ isError: false, value: 'Job issue operation:\ncreated 8\n#8 was added to the owner’s to-do index (#752).' })
     expect(body).toContain('- [ ] **2026-12-20 23:59 ET** · Pick a start date · 约 3 分钟 · [入口](https://portal.example.com/start) · #8')
     expect(processes.calls.find(({ args }) => args[1] === '-X')?.args.slice(0, 4)).toEqual(['api', '-X', 'PATCH', 'repos/StevenLi-phoenix/jobapplication/issues/752'])
-    const configured = await mount(async (scope) => { await scope.plugin(JobTools, { root, mode: 'inbox', indexIssue: 900 }) })
+    const configured = await mount(async (scope) => { await scope.use(JobTools, { root, mode: 'inbox', indexIssue: 900 }) })
     body = '## 无截止\n'
     await configured.call('job_issue', { operation: 'create', kind: 'question', ref: 'company-role-2', title: 'Start date', text: 'Which start date?', ...ASK })
     expect(processes.calls.filter(({ args }) => args[1] === '-X').at(-1)?.args[3]).toBe('repos/StevenLi-phoenix/jobapplication/issues/900')
@@ -595,7 +595,7 @@ describe('git and gh lookup', () => {
     await writeFile(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$PATH" > '${seen}'\necho '[]'\n`, { mode: 0o755 })
     processes.real = true
     const commandPath = `${bin}:/usr/bin:/bin`
-    const { call } = await mount(async (scope) => { await scope.plugin(JobTools, { root, mode: 'lead', commandPath }) })
+    const { call } = await mount(async (scope) => { await scope.use(JobTools, { root, mode: 'lead', commandPath }) })
     expect(await call('job_issue', { operation: 'list', kind: 'approval' })).toMatchObject({ isError: false })
     expect(await readFile(seen, 'utf8')).toBe(`${join(bin, 'gh')}\n${commandPath}\n`)
   })
@@ -701,7 +701,7 @@ describe('job_report', () => {
       expect(await call('job_report', { summary: 's', owner_items: [] })).toMatchObject({ isError: true })
     }
     const { ctx, agent, call } = await mount(async (scope) => {
-      await scope.plugin(JobTools, { root, mode: 'lead' })
+      await scope.use(JobTools, { root, mode: 'lead' })
       scope.tools.register(defineTool({ name: 'bash', description: 'Local fixture', parameters: {}, output: { schema: { type: 'string' }, render: () => [] }, execute: async () => 'ran' }))
     })
     expect(ctx.tools.get('job_report', agent)).toBeDefined()
@@ -713,7 +713,7 @@ describe('job_report', () => {
     const reportJobLead = vi.fn(async () => comparison)
     const { call, agent, ctx } = await mount(async (scope) => {
       scope.provide('ownerRelay', { reportJobLead } as never)
-      await scope.plugin(JobTools, { root, mode: 'lead' })
+      await scope.use(JobTools, { root, mode: 'lead' })
     })
     const info = vi.spyOn(ctx.logger, 'info')
     const result = await call('job_report', {
@@ -740,7 +740,7 @@ describe('job_report', () => {
     const reportJobLead = vi.fn(async () => comparison)
     const { call } = await mount(async (scope) => {
       scope.provide('ownerRelay', { reportJobLead } as never)
-      await scope.plugin(JobTools, { root, mode: 'lead' })
+      await scope.use(JobTools, { root, mode: 'lead' })
     })
     const item = { key: 'k', text: 't' }
     for (const [args, message] of [

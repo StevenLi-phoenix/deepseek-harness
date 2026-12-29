@@ -109,8 +109,8 @@ const contexts: Context[] = []
 const allLogs: LogLine[] = []
 
 async function mountStorage(ctx: Context, pool: MemoryMediaPool): Promise<void> {
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -203,7 +203,7 @@ async function harness(options: {
   for (const [name, value] of Object.entries(options.services ?? {})) ctx.provide(name, value as never)
   const channels: RelayChannel[] = []
   if (options.relay !== false) {
-    await ctx.plugin(OwnerRelay)
+    await ctx.use(OwnerRelay)
     const register = ctx.ownerRelay.registerChannel.bind(ctx.ownerRelay)
     vi.spyOn(ctx.ownerRelay, 'registerChannel').mockImplementation((channel) => {
       channels.push(channel)
@@ -214,7 +214,7 @@ async function harness(options: {
     session: { workspacePath: join(dir, 'calls') }, dataDir: join(dir, 'data'), ...options.config,
     ice: { bindAddress: '100.64.0.1', ...(options.config?.['ice'] as object | undefined) },
   } as never)
-  await ctx.plugin(VoiceCall, config)
+  await ctx.use(VoiceCall, config)
   await vi.advanceTimersByTimeAsync(0)
   const settle = async (ms = 0): Promise<void> => { await vi.advanceTimersByTimeAsync(ms) }
   /** One request to the routes, with the app's token unless told otherwise. */

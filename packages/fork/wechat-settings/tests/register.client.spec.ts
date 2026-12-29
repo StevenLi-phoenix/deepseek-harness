@@ -57,7 +57,7 @@ async function mount() {
     register: vi.fn((descriptor: Registration<never>['descriptor'], component: unknown) => { registered.push({ descriptor, component }) }),
   }
   ctx.provide('slots', slots as never)
-  await ctx.plugin(plugin)
+  await ctx.use(plugin)
   const wechat: Registration<WechatInjected> = registered[0]!
   const presence: Registration<PresenceInjected> = registered[1]!
   const guest: Registration<WechatInjected> = registered[2]!

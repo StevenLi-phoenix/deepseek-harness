@@ -156,7 +156,7 @@ describe('PersistedSessionData.releaseColdPayloads', () => {
   async function data(events: SessionEvent[]): Promise<{ ctx: Context; data: PersistedSessionData; info: ReturnType<typeof vi.fn> }> {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SessionStore)
+    await ctx.use(SessionStore)
     const info = vi.fn()
     vi.spyOn(ctx.logger, 'info').mockImplementation(info)
     const log = checkSessionLog(brandString<SessionId>('cold'), undefined, events, undefined, 'snapshot')
@@ -230,9 +230,9 @@ describe('cold payloads with the JSONL backend', () => {
     onTestFinished(() => rm(root, { recursive: true, force: true }))
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(JsonlPersistence, { root })
-    await ctx.plugin(PersistedSessionDataService)
+    await ctx.use(SessionStore)
+    await ctx.use(JsonlPersistence, { root })
+    await ctx.use(PersistedSessionDataService)
     const parentId = brandString<SessionId>('cold-fork')
     const childId = brandString<SessionId>('cold-fork-child')
     const created = await ctx.sessionData.create(buildSessionHeader(parentId), {

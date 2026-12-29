@@ -284,7 +284,7 @@ describe('dsh-tool-subagent-control', () => {
   it('names the root role in the root identity, each member\'s view of the root, and the list_agents root row', async () => {
     const { ctx, parent, controlFiber } = await setup([])
     await controlFiber.dispose()
-    await ctx.plugin(tool, { rootRole: ' the job application lead ' })
+    await ctx.use(tool, { rootRole: ' the job application lead ' })
     const { agent: child } = await ctx.agents.create({
       sessionId: brandString<SessionId>('role-child'),
       meta: { origin: 'subagent', parentSession: parent.id },

@@ -17,7 +17,7 @@ async function mount(config: Record<string, unknown> = {}) {
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${String(message.args[0])}`) } })
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
-  await ctx.plugin(plugin, plugin.Config({
+  await ctx.use(plugin, plugin.Config({
     macmonPath: '/nonexistent/sysmon-test/macmon',
     mounts: [{ mount: '/', label: 'Root' }, { mount: '/nonexistent/sysmon-test', label: 'Gone' }],
     ...config,

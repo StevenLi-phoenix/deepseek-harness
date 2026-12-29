@@ -35,7 +35,7 @@ async function mount(status: CoursesStatus = STATUS) {
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
   const poll = vi.fn(async () => STATUS.lastPoll)
   ctx.provide('courses', { status: () => status, poll } as never)
-  await ctx.plugin(plugin)
+  await ctx.use(plugin)
   const route = (path: string): Route => routes.find(entry => entry.path === path)!
   return { ctx, routes, route, poll }
 }

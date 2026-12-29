@@ -35,7 +35,7 @@ async function mount() {
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type} ${format(...(message.args as unknown[]))}`) } })
   ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
-  await ctx.plugin(plugin, plugin.Config({ file }))
+  await ctx.use(plugin, plugin.Config({ file }))
   const route = routes[0]!
   const store = new MemoryStore(file)
   const get = async (query = ''): Promise<MemoryView> => {
@@ -457,7 +457,7 @@ describe('what the route reports beyond the happy path', () => {
     const routes: Route[] = []
     const ctx = new Context()
     ctx.provide('connection', { fetch: { register: (route: Route) => { routes.push(route); return () => Promise.resolve() } } } as never)
-    await ctx.plugin(plugin, plugin.Config({}))
+    await ctx.use(plugin, plugin.Config({}))
     await new MemoryStore(join(dir, 'owner-memory', 'memory.jsonl')).save({ text: 'in the default file', category: 'projects' })
     const view = await (await routes[0]!.fetch(new Request(url()))).json() as MemoryView
     expect(view.entries.items.map(item => item.text)).toEqual(['in the default file'])

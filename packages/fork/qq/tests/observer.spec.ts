@@ -70,7 +70,7 @@ async function boot(r: Rig,
   ctx.provide('sessionTitle', { rename: vi.fn() } as never)
   if (options.notifier !== undefined) ctx.provide('ownerNotifier', options.notifier as never)
   if (options.bus !== undefined) ctx.provide('eventBus', options.bus as never)
-  await ctx.plugin(QqObserver, {
+  await ctx.use(QqObserver, {
     url: r.fake.url, groups: [GROUP], recorder: { socket: r.socketPath }, login: { enabled: false },
     digest: { enabled: false, workspacePath: join(tmpdir(), 'qq-observer-ws') }, ...options.config,
   })
@@ -239,7 +239,7 @@ describe('QqObserver owner notices', () => {
     ctx.provide('permissionPresets', {} as never)
     ctx.provide('sessionTitle', {} as never)
     if (options.notifier !== undefined) ctx.provide('ownerNotifier', options.notifier as never)
-    await ctx.plugin(QqObserver, { url, groups: [GROUP], recorder: { socket: r.socketPath }, login: { enabled: false }, digest: { enabled: false, workspacePath: join(tmpdir(), 'ws') }, ...options.config })
+    await ctx.use(QqObserver, { url, groups: [GROUP], recorder: { socket: r.socketPath }, login: { enabled: false }, digest: { enabled: false, workspacePath: join(tmpdir(), 'ws') }, ...options.config })
     const observer = ctx.qq
     await until(() => observer.connectionStatus().state === 'reconnecting', 'the failing connection')
     await until(() => r.recorder.status().outage.disconnectedSince !== null, 'the outage clock')
@@ -343,7 +343,7 @@ describe('QqObserver owner notice failures', () => {
     ctx.provide('permissionPresets', {} as never)
     ctx.provide('sessionTitle', {} as never)
     if (options.notifier !== undefined) ctx.provide('ownerNotifier', options.notifier as never)
-    await ctx.plugin(QqObserver, { url, groups: [GROUP], recorder: { socket: r.socketPath }, login: { enabled: false }, digest: { enabled: false, workspacePath: join(tmpdir(), 'ws') } })
+    await ctx.use(QqObserver, { url, groups: [GROUP], recorder: { socket: r.socketPath }, login: { enabled: false }, digest: { enabled: false, workspacePath: join(tmpdir(), 'ws') } })
     await until(() => ctx.qq.connectionStatus().state === 'reconnecting', 'the failing connection')
     await until(() => r.recorder.status().outage.disconnectedSince !== null, 'the outage clock')
     ctx.qq.now = () => Date.now() + HOUR
@@ -666,7 +666,7 @@ async function bare(options: {
   ctx.provide('sessionTitle', { rename: vi.fn() } as never)
   if (options.bus !== undefined) ctx.provide('eventBus', options.bus as never)
   if (options.notifier !== undefined) ctx.provide('ownerNotifier', options.notifier as never)
-  await ctx.plugin(QqObserver, {
+  await ctx.use(QqObserver, {
     url: 'ws://127.0.0.1:1', groups: [GROUP], recorder: { socket: join(dir, 'none.sock') }, login: { enabled: false },
     digest: { enabled: false, workspacePath: join(dir, 'ws') }, ...options.config,
   })

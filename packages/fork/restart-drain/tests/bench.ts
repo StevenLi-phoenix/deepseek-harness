@@ -94,20 +94,20 @@ export async function mountHost(ctx: Context, options: Omit<BenchOptions, 'confi
     },
   })
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(JsonlSessionPersistence, { root: options.root })
-  await ctx.plugin(AgentLoop, {})
+  await ctx.use(JsonlSessionPersistence, { root: options.root })
+  await ctx.use(AgentLoop, {})
   const adapter = new MockAdapter(options.script ?? [])
   ctx.effect(() => ctx.get('llm')!.registerAdapter(['mock'], adapter))
   if (options.subagents === true) {
-    if (options.withoutSessionQuery !== true) await ctx.plugin(TestSessionQuery)
-    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+    if (options.withoutSessionQuery !== true) await ctx.use(TestSessionQuery)
+    if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
     await mountWorkingDirectoryFixture(ctx)
-    await ctx.plugin(SubagentRuntime)
-    await ctx.plugin(Spawn, { providerName: 'spawn' })
-    await ctx.plugin(SubagentControl, { wait: true })
+    await ctx.use(SubagentRuntime)
+    await ctx.use(Spawn, { providerName: 'spawn' })
+    await ctx.use(SubagentControl, { wait: true })
   }
-  await ctx.plugin(Storage)
-  await ctx.plugin({
+  await ctx.use(Storage)
+  await ctx.use({
     name: 'fixture-storage-domain',
     inject: ['storage'],
     apply: (child: Context) => {
@@ -163,7 +163,7 @@ export async function bench(options: BenchOptions): Promise<Bench> {
   const ctx = new Context()
   const { adapter, logs } = await mountHost(ctx, options)
   options.prepare?.(ctx)
-  await ctx.plugin(RestartDrain, RestartDrain.Config(options.config ?? {}))
+  await ctx.use(RestartDrain, RestartDrain.Config(options.config ?? {}))
   await vi.waitFor(() => { if (ctx.get('restartDrain') === undefined) throw new Error('not mounted') })
   return {
     ctx,

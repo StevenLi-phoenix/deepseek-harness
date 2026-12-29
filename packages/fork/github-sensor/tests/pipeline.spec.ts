@@ -68,8 +68,8 @@ let ctx: Context | undefined
 async function pipeline(gh: FakeGitHub) {
   vi.stubGlobal('fetch', gh.fetch)
   ctx = new Context()
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(new MemoryMediaPool())
   const facility = new DomainFacility(ctx, { backend: 'fixture' })
   const root = ctx
@@ -90,8 +90,8 @@ async function pipeline(gh: FakeGitHub) {
     register: (rule: WebhookRule) => { rules.push(rule); return async () => {} },
     dispatch: (delivery: VerifiedWebhookDelivery) => { deliveries.push(delivery) },
   } as never)
-  await root.plugin(EventBus, busConfig)
-  await root.plugin(GithubSensor, sensorConfig)
+  await root.use(EventBus, busConfig)
+  await root.use(GithubSensor, sensorConfig)
   await vi.advanceTimersByTimeAsync(0)
   return { ctx: root, notes, rules, deliveries }
 }

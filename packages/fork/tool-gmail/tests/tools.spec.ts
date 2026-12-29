@@ -56,10 +56,10 @@ async function mount(gmail: GmailStub = stub(), provide = true) {
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (entry) => { logs.push(`${entry.type}: ${String(entry.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   if (provide) ctx.provide('gmail', gmail as never)
-  const fiber = await ctx.plugin(ToolGmail, { timeZone: 'America/New_York' })
+  const fiber = await ctx.use(ToolGmail, { timeZone: 'America/New_York' })
   const run = async (name: string, args: unknown): Promise<{ value: Record<string, unknown>; content: string }> => {
     const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })
     const result = outcome.results[0]?.result as { value?: Record<string, unknown>; content?: Array<{ text?: string }> } | undefined

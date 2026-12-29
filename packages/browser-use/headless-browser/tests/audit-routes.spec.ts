@@ -43,7 +43,7 @@ const GIF = { id: 'browser-abc', owner: 'browser', startedAt: 1, endedAt: 2, fra
 
 async function boot(options: { readonly gifs?: boolean } = { gifs: true }) {
   const ctx = new Context()
-  ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+  ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const owner = peerOf(ctx, 'audit-owner', { kind: 'owner' })
   const guest = peerOf(ctx, 'audit-guest', { kind: 'test-guest' })
   ctx.on('webserver/authorize', (request) => {

@@ -43,7 +43,7 @@ async function boot(configPath: string, dir: string, pool: MemoryMediaPool, scri
   const context = new Context()
   contexts.push(context)
   context.baseUrl = pathToFileURL(dir).href + '/'
-  await context.plugin(Loader)
+  await context.use(Loader)
   context.loader.builtins.include = Include
   Reflect.set(context.loader, 'internal', {
     version: 'v2',

@@ -32,9 +32,9 @@ describe('tool-bili over the account service and bili-svc', () => {
     const svc = new FakeBiliSvc()
     const h = await harness({ svc, workspace: dir })
     h.ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-    await h.ctx.plugin(ToolRuntime)
-    await h.ctx.plugin(NativeToolRegistry)
-    await h.ctx.plugin(ToolBili)
+    await h.ctx.use(ToolRuntime)
+    await h.ctx.use(NativeToolRegistry)
+    await h.ctx.use(ToolBili)
     type Result = Promise<{ value: unknown; content: { text: string }[] }>
     const call = (name: string, args: unknown): Result => h.run(h.ctx.tools.execute({
       signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(name), name, arguments: JSON.stringify(args) }],

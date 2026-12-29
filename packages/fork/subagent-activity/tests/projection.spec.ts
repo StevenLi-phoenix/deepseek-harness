@@ -186,7 +186,7 @@ describe('plugin', () => {
     ctx.provide('sessionProjections', { register } as never)
     const info = vi.fn()
     ctx.provide('logger', Object.assign(() => ({ info }), { info, debug: vi.fn(), warn: vi.fn() }) as never)
-    await ctx.plugin(plugin)
+    await ctx.use(plugin)
     await vi.waitFor(() => { expect(register).toHaveBeenCalledWith(unit) })
   })
 })

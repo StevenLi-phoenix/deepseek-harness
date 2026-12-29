@@ -37,7 +37,7 @@ function peerOf(ctx: Context, id: string, principal: PeerScope['principal']): Pe
 
 async function boot() {
   const ctx = new Context()
-  ctx.plugin(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
+  ctx.use(HttpServer, HttpServer.Config({ host: '127.0.0.1', port: 0 }))
   const owner = peerOf(ctx, 'teach-owner', { kind: 'owner' })
   const guest = peerOf(ctx, 'teach-guest', { kind: 'test-guest' })
   ctx.on('webserver/authorize', (request) => {

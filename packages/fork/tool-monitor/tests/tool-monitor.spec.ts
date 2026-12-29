@@ -62,7 +62,7 @@ function addSession(world: World, id: string, origin?: 'subagent', options: { wi
 
 /** Mount the memory storage backend and the domain facility on `ctx`. */
 async function mountStorage(ctx: Context, pool: MemoryMediaPool): Promise<DomainFacility> {
-  await ctx.plugin(Storage)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(pool)
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -157,9 +157,9 @@ async function mount(
   if (options.ownerNotifier !== undefined) ctx.provide('ownerNotifier', options.ownerNotifier as never)
   if (options.storageDomain === undefined) await mountStorage(ctx, world.pool)
   else ctx.provide('storageDomain', options.storageDomain as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(Monitor)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(Monitor)
   const call = async (session: FakeSession | undefined, name: string, args: unknown): Promise<Record<string, unknown>> => {
     const batch = await ctx.tools.execute({
       signal: new AbortController().signal,

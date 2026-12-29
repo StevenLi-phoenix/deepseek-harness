@@ -18,11 +18,11 @@ async function mount({ voice, notifier }: Options) {
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (message) => { logs.push(`${message.type}: ${String(message.args[0])}`) } })
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
   if (voice !== undefined) ctx.provide('voice', voice as never)
   if (notifier !== undefined) ctx.provide('ownerNotifier', notifier as never)
-  await ctx.plugin(ToolVoice)
+  await ctx.use(ToolVoice)
   const call = async (args: unknown) => (await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('speak-call'), name: 'speak', arguments: JSON.stringify(args) }] })).results[0]!.result
   return { ctx, call, logs }
 }

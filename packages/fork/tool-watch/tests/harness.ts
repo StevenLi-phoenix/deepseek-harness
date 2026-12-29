@@ -84,8 +84,8 @@ export async function harness(options: HarnessOptions = {}) {
   vi.stubGlobal('fetch', gh.fetch)
   const ctx = new Context()
   contexts.push(ctx)
-  await ctx.plugin(Timer)
-  await ctx.plugin(Storage)
+  await ctx.use(Timer)
+  await ctx.use(Storage)
   const backend = new MemoryStorageBackend(new MemoryMediaPool())
   ctx.effect(() => ctx.storage.backend.register('fixture', backend))
   ctx.effect(() => async () => { await backend.close() })
@@ -111,12 +111,12 @@ export async function harness(options: HarnessOptions = {}) {
   } as never)
   // Native tool presentation only reads the prompt's tool-provider seam.
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(EventBus, Object.assign({}, busConfig, options.bus))
-  await ctx.plugin(GithubSensor, Object.assign({}, sensorConfig, options.sensor))
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(EventBus, Object.assign({}, busConfig, options.bus))
+  await ctx.use(GithubSensor, Object.assign({}, sensorConfig, options.sensor))
   // The plugin's Config schema fills the omitted defaults.
-  await ctx.plugin(ToolWatch, (options.tool ?? {}) as never)
+  await ctx.use(ToolWatch, (options.tool ?? {}) as never)
   await vi.advanceTimersByTimeAsync(0)
 
   /** Run one tool through the registry, which validates arguments and the output schema. */

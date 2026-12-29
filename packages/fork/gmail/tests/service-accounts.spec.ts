@@ -402,7 +402,7 @@ describe('removing an account', () => {
 describe('lifecycle', () => {
   it('answers no accounts before its storage has opened', async () => {
     const { ctx } = await host()
-    await ctx.plugin(async (pluginCtx) => {
+    await ctx.use(async (pluginCtx) => {
       const gmail = new Gmail(pluginCtx, Config({} as Config))
       expect(gmail.accounts()).toEqual([])
       await gmail[Service.init]()
@@ -442,7 +442,7 @@ describe('lifecycle', () => {
     await env.fiber.dispose()
     expect(env.ctx.get('gmail')).toBeUndefined()
     expect(env.facility.get('gmail')).toBeUndefined()
-    await env.ctx.plugin(Gmail, Config({} as Config))
+    await env.ctx.use(Gmail, Config({} as Config))
     await vi.advanceTimersByTimeAsync(0)
     expect(env.ctx.gmail.accounts().map(row => row.email)).toEqual(['work@example.com'])
   })
