@@ -1,2 +1,0 @@
-### Fixed
-- The upstream-sync skill now ends the turn right after writing the deploy request (2026-12-28): it says not to sleep or poll `upgrade/result` in the same turn, because the deploy restarts the container and `restart-drain` aborts the active turn; done is confirmed in the new turn the `operator.dsh-upgrade` event opens, and the service-code fallback for a request that is not taken is kept.

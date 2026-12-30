@@ -58,15 +58,13 @@ PR 一开（以及之后每次推这个分支），`Fork upstream sync` 就跑 `
 
 ## 阶段四：上线
 
-等 `Fork image` 给 PR 的合并提交建好镜像（`main` 上那个提交的 run 成功），然后按 `service-code` 技能“部署 DSH 自己”的 Linux 一节，把这个提交的完整 SHA 写进部署请求。
+等 `Fork image` 给 PR 的合并提交建好镜像（`main` 上那个提交的 run 成功），然后按 `service-code` 技能“部署 DSH 自己”的 Linux 一节，把这个提交的完整 SHA 写进部署请求。写完尽快结束回合：部署会重启容器，结果以 `operator.dsh-upgrade` 事件开新回合告诉你。
 
-**写完请求就立刻结束本回合**：同一条 shell 命令里不要 `sleep`，之后也不要再调用工具查 `upgrade/result`、`/opt/dsh/live/state` 或容器状态；本回合回 `NO_REPLY`。部署会重启容器，重启时还在跑的回合会被 `restart-drain` 中断并记成失败回合；结果会由 `operator.dsh-upgrade` 事件（retry 来源、没有用户正文）开一个新回合送来。不要为了在本回合里看到结果而等待。请求没被取走时的兜底照 `service-code`：请求几分钟后还在，或发起后大约两小时 `result` 仍不是这个提交，就告诉主人。
-
-做完 = 在 `operator.dsh-upgrade` 开的新回合里读 `upgrade/result` 确认结果是 `deployed` 或 `already-running`，跑的就是这个提交。`rolled-back` 就是新版本起不来：读能读到的（result 文件、镜像构建日志、CI），在新分支上修，修好按 `service-code` 的流程上线。上线成功就告诉主人。
+做完 = 结果是 `deployed` 或 `already-running`，跑的就是这个提交。`rolled-back` 就是新版本起不来：读能读到的（result 文件、镜像构建日志、CI），在新分支上修，修好按 `service-code` 的流程上线。
 
 ## 等待
 
-工作流、CI 和镜像各要几十分钟。在镜像建好之前，可以在回合里用 `gh run watch` 这类阻塞到结束的命令等，别反复轮询；部署请求写完之后不等，按阶段四立刻结束回合。回合中途断了（重启、超时）不要紧：下一次从 open 的 PR 或 `main` 上的状态接着做，阶段由 GitHub 上的状态决定，不另记台账。
+工作流、CI 和镜像各要几十分钟。在回合里用 `gh run watch` 这类阻塞到结束的命令等，别反复轮询。回合中途断了（重启、超时）不要紧：下一次从 open 的 PR 或 `main` 上的状态接着做，阶段由 GitHub 上的状态决定，不另记台账。
 
 ## 告诉主人
 
