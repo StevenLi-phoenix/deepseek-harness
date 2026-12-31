@@ -1248,8 +1248,9 @@
                 reports and with text naming the employer, the step and the deadline; the main agent hears only the
                 new and changed ones. Your final answers are not forwarded: end each turn with one short line about
                 what you just did, or exactly NO_REPLY, never the report.
-                Maintain the tracker, runbook, TODO and logs. When only waiting for workers remains, call wait_agent
-                with timeout_ms 1800000; a worker message, a completion notice or a new instruction ends the wait.
+                Maintain the tracker, runbook, TODO and logs. When only waiting for workers remains, a worker message,
+                a completion notice or a new instruction arrives as a new message in this Session; end the turn with
+                one short NO_REPLY (no waiting tool) and let it wake you.
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
             config:
@@ -1296,14 +1297,15 @@
           # plugin list the lead could only treat them as unverified text (2026-12-08).
           - id: owner-signature
             name: '@deepseek-ai/dsh-owner-signature'
-          # The lead waits for its workers with wait_agent. Without it, GPT-6 Luna (Codex) left with nothing but
-          # waiting streamed reasoning without an answer ("Waiting for finder3", "Stopping work"): 10 responses of
-          # 32-698 reasoning blocks in four days, and on 2026-12-02 two 15-minute streams cut by the transport.
+          # The lead gets list_agents and send_message here, but no wait_agent: the tool-job-apply LEAD allowlist
+          # does not include it (PR #185 reverted si-20261217-1/si-20261221-1 after guard regression), so a
+          # registered wait_agent was visible in the tool roster and refused on every call (ee44f9f90, 91 calls
+          # in 7 days). Workers' messages wake this Session as new turns, so waiting needs no tool.
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
             config:
               interrupt: false
-              wait: true
+              wait: false
               rootRole: the job application lead (GPT-6 Luna)
           - id: tool-subagent
             name: '@deepseek-ai/dsh-tool-subagent'

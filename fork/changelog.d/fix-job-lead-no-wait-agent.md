@@ -1,0 +1,2 @@
+### Fixed
+- The job-lead preset no longer advertises or tells the lead to call `wait_agent` (2026-12-31): the tool-job-apply LEAD allowlist has refused it since PR #185, but `tool-subagent-control` still registered it (`wait: true`) and the preset prompt still named it, so the lead made 91 refused `wait_agent` calls in 7 days (ee44f9f90). The control plugin is now mounted with `wait: false` (keeping `list_agents`/`send_message`), and the prompt says worker messages and completion notices arrive as new turns, so the lead ends with a short `NO_REPLY` when only waiting remains.
