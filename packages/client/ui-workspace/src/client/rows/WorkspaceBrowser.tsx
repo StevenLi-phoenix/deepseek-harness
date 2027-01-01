@@ -933,8 +933,8 @@ function SearchResults({
   workspaces,
   archivedSessionIds,
   archivedFilter,
-    sessionKind,
-    deletingSessionIds,
+  sessionKind,
+  deletingSessionIds,
   query,
   remote,
   resultLimit,
@@ -951,10 +951,10 @@ function SearchResults({
   archivedSessionIds: readonly SessionNode['id'][]
   /** Search matches follow the archived filter selected for the list. */
   archivedFilter: ArchivedFilter
-    /** Search matches follow the session-type choice selected for the list. */
-    sessionKind: SessionKindView
-    /** Sessions being permanently deleted; search never shows them. */
-    deletingSessionIds: readonly SessionNode['id'][]
+  /** Search matches follow the session-type choice selected for the list. */
+  sessionKind: SessionKindView
+  /** Sessions being permanently deleted; search never shows them. */
+  deletingSessionIds: readonly SessionNode['id'][]
   /** Unarchive an archived result row in place. */
   onUnarchive: (id: SessionNode['id']) => void
   query: string
@@ -972,15 +972,15 @@ function SearchResults({
   // The Session list republishes while replies run; each republish updates the
   // previous index so unchanged titles, labels, and ids keep their preparation.
   const [built, setBuilt] = useState(() => ({
-      list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, sessionKind,
-      index: sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, undefined, sessionKind),
+    list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, sessionKind,
+    index: sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, undefined, sessionKind),
   }))
   let index = built.index
   if (built.list !== list || built.workspaces !== workspaces
     || built.archivedSessionIds !== archivedSessionIds || built.archivedFilter !== archivedFilter
-      || built.sessionKind !== sessionKind || built.deletingSessionIds !== deletingSessionIds) {
-      index = sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, built.index, sessionKind)
-      setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, sessionKind, index })
+    || built.sessionKind !== sessionKind || built.deletingSessionIds !== deletingSessionIds) {
+    index = sessionSearchIndex(list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, built.index, sessionKind)
+    setBuilt({ list, workspaces, archivedSessionIds, archivedFilter, deletingSessionIds, sessionKind, index })
   }
   const local = useMemo(() => matchSessionMetadata(index, query), [index, query])
   const results = useMemo(
@@ -1174,8 +1174,8 @@ export function WorkspaceBrowser({
     [sessionKindFilter, automated],
   )
   const rowState = useMemo<SessionRowState>(
-      () => ({ ...orderState, deletingSessionIds, archivedFilter, sessionKind }),
-      [orderState, deletingSessionIds, archivedFilter, sessionKind],
+    () => ({ ...orderState, deletingSessionIds, archivedFilter, sessionKind }),
+    [orderState, deletingSessionIds, archivedFilter, sessionKind],
   )
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {

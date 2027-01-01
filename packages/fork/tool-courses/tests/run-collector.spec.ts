@@ -288,7 +288,8 @@ describe('courses_run_collector tool', () => {
     ctx.provide('courses', { api: { call: vi.fn() }, timeZone: 'America/New_York' } as never)
     const cookies = cookiesFrom(SESSIONS)
     ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage: vi.fn(), cookies } } as never)
-    const fiber = await ctx.use(ToolCourses, config as ToolCourses.Config)
+    const fiber = ctx.use(ToolCourses, config as ToolCourses.Config)
+    await fiber
     const run = async (args: unknown) => {
       const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('collector-call'), name: 'courses_run_collector', arguments: JSON.stringify(args) }] })
       return outcome.results[0]!.result

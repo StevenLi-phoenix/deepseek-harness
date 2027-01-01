@@ -102,7 +102,8 @@ async function setup(config: ToolPwsh.Config = {}) {
   await ctx.use(ToolTasks)
   await ctx.use(BashEnvPlugin)
   await ctx.use(FakePwsh)
-  const tool = await ctx.use(ToolPwsh, config)
+  const tool = ctx.use(ToolPwsh, config)
+  await tool
   return { ctx, pwsh: ctx.shell as FakePwsh, tool }
 }
 

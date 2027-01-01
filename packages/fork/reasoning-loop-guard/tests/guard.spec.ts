@@ -70,7 +70,8 @@ async function bench(chunks: StreamChunk[], config: Partial<ReasoningLoopGuard.C
   await ctx.use(LlmRuntime)
   const logs: string[] = []
   ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
-  const plugin = await ctx.use(ReasoningLoopGuard, ReasoningLoopGuard.Config(config))
+  const plugin = ctx.use(ReasoningLoopGuard, ReasoningLoopGuard.Config(config))
+  await plugin
   const adapter = new ScriptedAdapter(chunks)
   ctx.llm.registerAdapter(['mock'], adapter)
   return {

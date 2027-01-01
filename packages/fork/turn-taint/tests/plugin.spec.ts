@@ -1,5 +1,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -77,6 +79,8 @@ async function mount(config: Partial<Taint.Config> = {}, options: MountOptions =
   if (options.sessions !== undefined) ctx.provide('sessions', { get: options.sessions } as never)
   await ctx.use(ToolRuntime)
   await ctx.use(NativeToolRegistry)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   await ctx.use(AgentRegistry)
   const ran: string[] = []
   for (const toolName of ['cc_send', 'cc_start', 'cc_list_sessions', 'schedule_create', 'watch_create', 'bash']) {

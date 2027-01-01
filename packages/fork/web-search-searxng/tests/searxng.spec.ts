@@ -328,7 +328,8 @@ describe('plugin', () => {
     handler = json({ results: results(3) })
     const ctx = new Context()
     await ctx.use(WebRuntime, { searchProvider: 'searxng' })
-    const fiber = await ctx.use(SearxngPlugin, { baseURL: origin, count: 2 })
+    const fiber = ctx.use(SearxngPlugin, { baseURL: origin, count: 2 })
+    await fiber
     expect(SEARXNG_PROVIDER_ID).toBe('searxng')
     expect(ctx.web.listProviders().search.map(info => info.id)).toEqual(['searxng'])
     const result = await ctx.web.search({ query: 'hello' })

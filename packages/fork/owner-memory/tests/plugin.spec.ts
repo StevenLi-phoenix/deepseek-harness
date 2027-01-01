@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -50,6 +52,8 @@ async function mount(config: Partial<Memory.Config> = {}) {
   ctx.provide('systemPrompt', { tools: () => () => {} } as never)
   await ctx.use(ToolRuntime)
   await ctx.use(NativeToolRegistry)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
   await ctx.use(AgentRegistry)
   await ctx.use(Memory, { file, ...config })
   const call = async (name: string, args: unknown, agent: Agent = turnAgent()): Promise<unknown> => {
@@ -242,7 +246,9 @@ describe('blocks that cannot load', () => {
   async function bare(): Promise<Context> {
     const ctx = new Context()
     contexts.push(ctx)
-    await ctx.use(AgentRegistry)
+    await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
     return ctx
   }
 
@@ -301,7 +307,9 @@ describe('plugin defaults', () => {
     ctx.provide('systemPrompt', { tools: () => () => {} } as never)
     await ctx.use(ToolRuntime)
     await ctx.use(NativeToolRegistry)
-    await ctx.use(AgentRegistry)
+    await ctx.use(MemorySessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(AgentRegistry)
     Memory.apply(ctx, {})
     const session = memorySession(SessionId('defaults'))
     expect(await step(ctx, agentOn(session))).toEqual(['owner-memory-test', 'owner-memory'])

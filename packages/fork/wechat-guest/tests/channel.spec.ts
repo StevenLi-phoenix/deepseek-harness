@@ -361,7 +361,7 @@ describe('wechat-guest channel', () => {
     const h = await harness()
     await h.says('你好', GUEST, 'ctx-1')
     expect(h.routes).toHaveLength(1)
-    await (await h.fiber).dispose()
+    await h.fiber.dispose()
 
     expect(h.routes).toEqual([])
     await h.finishTurn('guest-chat-1', '没人收')

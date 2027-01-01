@@ -1,9 +1,13 @@
 import type { AccountView, MessageView } from '@deepseek-ai/dsh-gmail'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountLines, dataBlock, messageLines, searchLines, size, threadLines, TRUST_NOTE, when } from '../src/format.ts'
 
 const ZONE = 'America/New_York'
 const NOW = Date.parse('2026-11-12T12:00:00-05:00')
+
+// The line formatters show this year without its year; pin the clock so the fixtures stay this year.
+beforeEach(() => { vi.setSystemTime(NOW) })
+afterEach(() => { vi.useRealTimers() })
 
 function account(extra: Partial<AccountView> = {}): AccountView {
   return { id: 'personal', email: 'owner@example.com', name: '', policy: 'confirm-untrusted', addedAt: 0, lastOkAt: null, lastError: null, needsReconnect: false, sentToday: 2, ...extra }

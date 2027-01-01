@@ -765,7 +765,8 @@ describe('a held courses sync with the goal service and driver', () => {
     await expect(ctx.use(ToolCourses, { collectorDir: '/opt/c', completion: { ...completion, schedules: [completion.schedules[0], completion.schedules[0]] } } as ToolCourses.Config))
       .rejects.toThrow('completion.schedules repeats a schedule id')
     expect(() => ToolCourses.Config({ completion: { schedules: [{ id: 'daily', report: 'daily' }] } } as ToolCourses.Config)).toThrow()
-    const fiber = await ctx.use(ToolCourses, { collectorDir: '/opt/c', completion } as ToolCourses.Config)
+    const fiber = ctx.use(ToolCourses, { collectorDir: '/opt/c', completion } as ToolCourses.Config)
+    await fiber
     expect(ctx.tools.get('courses_accept_outstanding')).toBeDefined()
     await fiber.dispose()
   })

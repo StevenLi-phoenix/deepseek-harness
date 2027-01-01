@@ -243,7 +243,7 @@ describe('LocalFileReferenceService', () => {
     const fiber = ctx.use(LocalFileReferenceService)
     await fiber
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
-    vi.spyOn(ctx, 'inject').mockReturnValueOnce({ dispose: () => undefined } as never)
+    vi.spyOn(ctx, 'inject').mockReturnValueOnce({ settle: settledActive, dispose: () => undefined } as never)
     const { dispose } = await stubAgent(ctx, 'cleanup-spent')
     await dispose()
     expect(warn.mock.calls.flat().filter(line => String(line).includes('listener threw'))).toEqual([])

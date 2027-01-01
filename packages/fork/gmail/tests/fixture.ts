@@ -464,7 +464,8 @@ export async function host(options: MountOptions = {}): Promise<Omit<Mounted, 'g
 /** Mount the service. */
 export async function mount(options: MountOptions = {}): Promise<Mounted> {
   const base = await host(options)
-  const fiber = await base.ctx.use(Gmail, Config((options.config ?? {}) as Config))
+  const fiber = base.ctx.use(Gmail, Config((options.config ?? {}) as Config))
+  await fiber
   await vi.advanceTimersByTimeAsync(0)
   return { ...base, fiber, gmail: base.ctx.gmail }
 }

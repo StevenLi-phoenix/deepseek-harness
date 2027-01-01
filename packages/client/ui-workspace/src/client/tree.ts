@@ -421,7 +421,7 @@ function groupByWorkspace(
       const summary = list.byId[id]
       if (summary === undefined) continue // account may lead the list pull; the row appears when the summary lands
       accounted.add(id)
-        if (!sessionVisible(summary, current, archived, archivedFilter, deleting, kind)) continue
+      if (!sessionVisible(summary, current, archived, archivedFilter, deleting, kind)) continue
       members.push(summary)
     }
     // The archived-only and automated-only views list Sessions, not the
@@ -435,7 +435,7 @@ function groupByWorkspace(
   const stray = list.ids
     .map(id => list.byId[id])
     .filter((s): s is SessionSummary =>
-        s !== undefined && !accounted.has(s.id) && sessionVisible(s, current, archived, archivedFilter, deleting, kind))
+      s !== undefined && !accounted.has(s.id) && sessionVisible(s, current, archived, archivedFilter, deleting, kind))
   if (stray.length > 0) {
     groups.push(buildGroup(
       UNGROUPED_KEY,
@@ -526,8 +526,10 @@ export function deriveGroups(
     ? undefined
     : owningGroupKey(workspaces, current)
   const groups: GroupNode[] = []
-    const deleting = new Set(rowState.deletingSessionIds)
-    for (const g of groupByWorkspace(list, workspaces, archived, rowState.archivedFilter, deleting, rowState.sessionKind, view.ungroupedOrder)) {
+  const deleting = new Set(rowState.deletingSessionIds)
+  for (const g of groupByWorkspace(
+    list, workspaces, archived, rowState.archivedFilter, deleting, rowState.sessionKind, view.ungroupedOrder,
+  )) {
     const expanded = expandedGroups.has(g.key)
     groups.push({
       key: g.key,
@@ -553,7 +555,7 @@ export function deriveGroups(
  * @returns known ordinary Session ids, including archives and only the current blank.
  */
 export function sessionMemberIds(list: SessionListState): SessionId[] {
-    return visibleSessionIds(list, [], 'show', [], ALL_SESSION_KINDS)
+  return visibleSessionIds(list, [], 'show', [], ALL_SESSION_KINDS)
 }
 
 /**
@@ -577,7 +579,7 @@ export function visibleSessionIds(
   const current = currentRowSessionId(list)
   return list.ids.filter((id) => {
     const s = list.byId[id]
-      return s !== undefined && sessionVisible(s, current, archived, archivedFilter, deleting, sessionKind)
+    return s !== undefined && sessionVisible(s, current, archived, archivedFilter, deleting, sessionKind)
   })
 }
 
@@ -602,7 +604,7 @@ export function deriveFlat(
   const current = currentRowSessionId(list)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
-      return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter, deleting, rowState.sessionKind)
+    return session !== undefined && sessionVisible(session, current, archived, rowState.archivedFilter, deleting, rowState.sessionKind)
       ? [session]
       : []
   })
@@ -657,7 +659,7 @@ export function sessionSearchIndex(
   const labelOf = workspaceLabels(workspaces)
   const visible = list.ids.filter((id) => {
     const summary = list.byId[id]
-      return summary !== undefined && !summary.blank && sessionVisible(summary, current, archived, archivedFilter, deleting, sessionKind)
+    return summary !== undefined && !summary.blank && sessionVisible(summary, current, archived, archivedFilter, deleting, sessionKind)
   })
   const sessions = orderByRecency(visible, list.byId).map(id => list.byId[id] as SessionSummary)
   const keys = (summary: SessionSummary): SearchKeys => ({ fuzzy: [sessionTitle(summary), labelOf(summary)], substring: [summary.id] })

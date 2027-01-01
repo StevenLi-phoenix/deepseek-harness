@@ -32,14 +32,16 @@ async function setup() {
 describe('ctx.biliEvidence and the up preset\'s isolate realm', () => {
   it('leaks into the root realm when mounted without one, which the preset registry refuses', async () => {
     const { ctx, config } = await setup()
-    const fiber = await ctx.use(ToolUp, config)
+    const fiber = ctx.use(ToolUp, config)
+    await fiber
     expect(leakedServices(ctx, fiber)).toEqual(['biliEvidence'])
   })
 
   it('stays in the realm of the group that isolates biliEvidence', async () => {
     const { ctx, config } = await setup()
     const realm = ctx.isolate('biliEvidence')
-    const fiber = await realm.use(ToolUp, config)
+    const fiber = realm.use(ToolUp, config)
+    await fiber
     expect(leakedServices(ctx, fiber)).toEqual([])
     expect(ctx.get('biliEvidence')).toBeUndefined()
     expect(typeof realm.get('biliEvidence')?.evidenceOf).toBe('function')
