@@ -20,7 +20,8 @@ const fibers: Array<{ dispose: () => Promise<unknown> }> = []
 
 async function bench() {
   const ctx = new Context()
-  await ctx.use(SlotRegistry).await()
+  const registry = ctx.use(SlotRegistry)
+  await registry
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('en')
   ctx.provide('locale', locale)
@@ -28,7 +29,7 @@ async function bench() {
   slots.register({ name: 'root', children: { 'settings.section': { kind: 'list', scope: 'root' } } } as never, () => null)
   const fiber = ctx.use(plugin)
   fibers.push(fiber)
-  await fiber.await()
+  await fiber
   const section = () => slots.entries('settings.section')[0]!
   // The registry erases the inject face to a record; the mapped `Pick` names it again.
   const injected = () => (section().inject as () => Pick<GmailInjected, keyof GmailInjected>)()

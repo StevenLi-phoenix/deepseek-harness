@@ -79,7 +79,7 @@ describe('speaking-style-settings Host routes', () => {
   it('answers 403 to a Peer that is not the owner, through the real connection, and serves the owner', async () => {
     const ctx = new Context()
     const fiber = ctx.use((inner: Context) => { new ConnectionAuthentication(inner); new HostConnectionService(inner, []) })
-    await fiber.await()
+    await fiber
     ctx.provide('speakingStyle', { panel: () => Promise.resolve(PANEL), edit: vi.fn(), collect: vi.fn() } as never)
     await ctx.use(plugin)
     const connection = ctx.get('connection') as HostConnectionService

@@ -201,11 +201,12 @@ async function mount(options: MountOptions): Promise<Mounted> {
     fiber = options.resolved === true
       ? ctx.use({ name: headlessBrowser.name, inject: headlessBrowser.inject, apply: headlessBrowser.apply }, config)
       : ctx.use(headlessBrowser, config)
+    // DSH_HOME must stay in place until the plugin is active: its startup reads the data path from it.
+    await fiber
   } finally {
     if (priorHome === undefined) delete process.env['DSH_HOME']
     else process.env['DSH_HOME'] = priorHome
   }
-  await fiber
   const app: Mounted = {
     ctx,
     root,

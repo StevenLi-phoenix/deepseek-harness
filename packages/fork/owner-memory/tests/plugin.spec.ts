@@ -247,8 +247,8 @@ describe('blocks that cannot load', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await ctx.use(MemorySessionDataService)
-  await ctx.use(SessionProjectionRegistry)
-  await ctx.use(AgentRegistry)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(AgentRegistry)
     return ctx
   }
 
@@ -308,8 +308,8 @@ describe('plugin defaults', () => {
     await ctx.use(ToolRuntime)
     await ctx.use(NativeToolRegistry)
     await ctx.use(MemorySessionDataService)
-  await ctx.use(SessionProjectionRegistry)
-  await ctx.use(AgentRegistry)
+    await ctx.use(SessionProjectionRegistry)
+    await ctx.use(AgentRegistry)
     Memory.apply(ctx, {})
     const session = memorySession(SessionId('defaults'))
     expect(await step(ctx, agentOn(session))).toEqual(['owner-memory-test', 'owner-memory'])

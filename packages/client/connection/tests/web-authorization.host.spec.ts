@@ -13,7 +13,7 @@ async function mounted(config?: Parameters<typeof Connection.Config>[0]) {
   roots.push(ctx)
   await ctx.use(WebServer, { host: '127.0.0.1', port: 0 })
   const connection = ctx.use(Connection, config)
-  await connection.await()
+  await connection
   return { ctx, connection, origin: ctx.webServer.getOrigin() }
 }
 
