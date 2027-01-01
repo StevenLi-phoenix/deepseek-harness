@@ -14,7 +14,7 @@ Each package entry labels its data with three identifiers: `inject` lists the se
 
 ## `@deepseek-ai/dsh-acp`
 
-- `inject`: `agents` · `llm` · `sessionPersistence` · `sessions`
+- `inject`: `agents` · `llm` · `sessionPersistence` · `sessions` · `tools`
 - `refs`: `Stream` (`@agentclientprotocol/sdk`)
 - `source`: [`packages/acp/acp/src/index.ts`](../packages/acp/acp/src/index.ts)
 
@@ -382,7 +382,7 @@ export interface Config {
    * way. The file itself has no size cap: a caller pages through it.
    */
   readonly maxBytes: number
-  /** Inclusive byte cap on a complete-file read; larger files are refused, never truncated. */
+  /** Inclusive byte cap on a complete-file read or write; larger files are refused, never truncated. */
   readonly maxFileBytes: number
   /** Default and largest page size in lines; a request asking for more is refused. */
   readonly maxLines: number
@@ -1114,7 +1114,7 @@ export interface DocumentPreviewConfig {
   office: Volatile<OfficeLimits>
   /** Browser spreadsheet parser limits. */
   excel: Volatile<ExcelLimits>
-  /** Legacy profile field, accepted for compatibility. Code always opens in the read-only CodeMirror viewer. */
+  /** Legacy profile field, accepted for compatibility. Code always opens in the CodeMirror viewer. */
   newFilePreview: Volatile<boolean>
 }
 
@@ -2203,7 +2203,7 @@ interface BinaryBootstrapConfig {
 
 ## `@deepseek-ai/dsh-exec-host-ssh-config`
 
-- `inject`: `execHosts`
+- `inject`: `execHosts` · `subprocess`
 - `refs`: [`SshExecHost`](../packages/experimental/exec-host-ssh/src/index.ts)
 - `source`: [`packages/experimental/exec-host-ssh-config/src/index.ts`](../packages/experimental/exec-host-ssh-config/src/index.ts)
 
@@ -4665,7 +4665,7 @@ export interface StdioConfig {
   expandTemplates: boolean
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
-  /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
+  /** Maximum UTF-8 bytes of attributed server instructions; longer instructions are cut to fit (default 32768). */
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
@@ -4701,7 +4701,7 @@ export interface StreamableHttpConfig {
   expandTemplates: boolean
   /** Fail plugin activation when the initial connection or tool synchronization fails. */
   failOnStartupError: boolean
-  /** Maximum UTF-8 bytes of attributed server instructions (default 32768). */
+  /** Maximum UTF-8 bytes of attributed server instructions; longer instructions are cut to fit (default 32768). */
   maxInstructionBytes?: number
   /** Automatic reconnect policy after a lost connection; omission uses the defaults. */
   reconnect?: ReconnectConfig
@@ -8977,8 +8977,8 @@ export type SpeechMode = 'server' | 'device'
  */
 export interface WebRuntimeConfig {
   /**
-   * Explicit search provider id. Omitted = the usable DeepSeek provider assigned to the route of the model
-   * request, and otherwise auto-select when exactly one usable.
+   * Explicit search provider id. Omitted = the usable DeepSeek Search API provider, and otherwise
+   * auto-select when exactly one usable.
    */
   readonly searchProvider: Volatile<string | undefined>
   /** Explicit fetch provider id. Omitted = auto-select when exactly one usable. */
@@ -9421,7 +9421,7 @@ export interface Config {
 ```ts config-catalog
 /** Snapshot, capture, and comparison bounds. Invalid values fail plugin load. */
 export interface Config {
-  /** Milliseconds one git command may run before the turn's record is abandoned. */
+  /** Milliseconds allowed for each Git command. */
   timeoutMs: number
   /** Bytes of git output retained per command; a larger diff listing abandons the record. */
   outputMaxBytes: number
@@ -9657,6 +9657,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-experimental-voice-input-bundle` | — | [`packages/experimental/voice-input-bundle/src/index.ts`](../packages/experimental/voice-input-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-webworker-packer` | — | [`packages/experimental/webworker-packer/src/index.ts`](../packages/experimental/webworker-packer/src/index.ts) |
 | `@deepseek-ai/dsh-experimental-webworker-runtime` | — | [`packages/experimental/webworker-runtime/src/index.ts`](../packages/experimental/webworker-runtime/src/index.ts) |
+| `@deepseek-ai/dsh-file-lock` | — | [`packages/util/file-lock/src/index.ts`](../packages/util/file-lock/src/index.ts) |
 | `@deepseek-ai/dsh-fs-exec-host` | — | [`packages/fs/fs-exec-host/src/index.ts`](../packages/fs/fs-exec-host/src/index.ts) |
 | `@deepseek-ai/dsh-fs-patch` | — | [`packages/fs/fs-patch/src/index.ts`](../packages/fs/fs-patch/src/index.ts) |
 | `@deepseek-ai/dsh-home-paths` | — | [`packages/util/home-paths/src/index.ts`](../packages/util/home-paths/src/index.ts) |

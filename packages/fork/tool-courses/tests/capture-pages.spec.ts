@@ -307,7 +307,8 @@ describe('courses_capture_pages tool', () => {
       return page
     })
     if (options.bridge) ctx.provide('headlessBrowserJobBridge', { browser: { keepalivePage } } as never)
-    const fiber = await ctx.use(ToolCourses, (options.config ?? { capturesDir: dir, timeoutMs: 5000 }) as ToolCourses.Config)
+    const fiber = ctx.use(ToolCourses, (options.config ?? { capturesDir: dir, timeoutMs: 5000 }) as ToolCourses.Config)
+    await fiber
     const run = async (args: unknown) => {
       const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId('capture-call'), name: 'courses_capture_pages', arguments: JSON.stringify(args) }] })
       return outcome.results[0]!.result

@@ -239,6 +239,7 @@ describe('package dependency scope', () => {
     })
     expect(PACKAGE_DEPENDENCY_POLICY.duplicateSafePackages).toEqual([
       '@deepseek-ai/dsh-brand',
+      '@deepseek-ai/dsh-file-lock',
       '@deepseek-ai/dsh-lazy-require',
       '@deepseek-ai/dsh-service-kit',
       '@deepseek-ai/dsh-typert-protocol',

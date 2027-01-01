@@ -112,10 +112,12 @@ async function bootApp(root: string, pool: MemoryMediaPool, google: FakeGoogle):
   }
   const tools = {
     name: 'fixture-tools',
-    async apply(ctx: Context) {
+    apply(ctx: Context) {
       ctx.provide('systemPrompt', { tools: () => () => {} } as never)
-      await ctx.use(ToolRuntime)
-      await ctx.use(NativeToolRegistry)
+      // The tool runtime starts once the systemPrompt provision above is ready: `await` on a fiber whose service is
+      // not ready yet rejects (pending) instead of waiting, so the fiber is not awaited here.
+      ctx.use(ToolRuntime)
+      ctx.use(NativeToolRegistry)
     },
   }
   const modules = new Map<string, unknown>([

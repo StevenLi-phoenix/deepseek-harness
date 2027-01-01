@@ -49,7 +49,8 @@ async function mount(
   const adapter = new MockAdapter(script, options.reasoning === 'none' ? undefined : (options.reasoning ?? DEFAULT_REASONING) as never)
   if (options.withoutLlm !== true) ctx.llm.registerAdapter(['mock', 'other'], adapter)
   if (defaultModel) ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'mock', model: 'cheap', reasoningEffort: 'low' }) } as never)
-  const fiber = await ctx.use(Guard, Guard.Config({ dir, memoryFile: join(dir, 'memory.jsonl'), ...config } as never))
+  const fiber = ctx.use(Guard, Guard.Config({ dir, memoryFile: join(dir, 'memory.jsonl'), ...config } as never))
+  await fiber
   return { ctx, adapter, dir, logs, lines, fiber }
 }
 

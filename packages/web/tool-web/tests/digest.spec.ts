@@ -78,7 +78,8 @@ async function mount(config: ToolWeb.Config, provider = pageProvider()) {
   ctx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, createLaunchEnvironmentSnapshot([{ source: 'process', values: { DIGEST_KEY: 'digest-key', DIGEST_URL: helperURL } }]))
   await ctx.use(WebRuntime, { fetchProvider: 'stub-fetch' })
   ctx.web.registerFetchProvider(provider)
-  const fiber = await ctx.use(ToolWeb, config)
+  const fiber = ctx.use(ToolWeb, config)
+  await fiber
   const agent = {
     id: brandString<SessionId>('digest'),
     session: { requestContext: () => undefined },

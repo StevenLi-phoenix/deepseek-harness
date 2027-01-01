@@ -196,16 +196,17 @@ async function mount(options: MountOptions): Promise<Mounted> {
   const config = configAt(root, options.config?.(root) ?? {})
   const priorHome = process.env['DSH_HOME']
   process.env['DSH_HOME'] = root
-  const fiber = await (async () => {
-    try {
-      return options.resolved === true
-        ? await ctx.use({ name: headlessBrowser.name, inject: headlessBrowser.inject, apply: headlessBrowser.apply }, config)
-        : await ctx.use(headlessBrowser, config)
-    } finally {
-      if (priorHome === undefined) delete process.env['DSH_HOME']
-      else process.env['DSH_HOME'] = priorHome
-    }
-  })()
+  let fiber: ReturnType<typeof ctx.use>
+  try {
+    fiber = options.resolved === true
+      ? ctx.use({ name: headlessBrowser.name, inject: headlessBrowser.inject, apply: headlessBrowser.apply }, config)
+      : ctx.use(headlessBrowser, config)
+    // DSH_HOME must stay in place until the plugin is active: its startup reads the data path from it.
+    await fiber
+  } finally {
+    if (priorHome === undefined) delete process.env['DSH_HOME']
+    else process.env['DSH_HOME'] = priorHome
+  }
   const app: Mounted = {
     ctx,
     root,

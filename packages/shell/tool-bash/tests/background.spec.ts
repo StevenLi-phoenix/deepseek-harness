@@ -54,7 +54,8 @@ async function setupTool(config: ToolBash.Config = {}) {
   ;(ctx.subprocess as LocalSubprocessRuntime).internals = { spillDir }
   await ctx.use(BashEnvPlugin)
   await ctx.use(LocalBashExecutor, { timeoutMs: 10_000, graceMs: 200 })
-  const tool = await ctx.use(ToolBash, config)
+  const tool = ctx.use(ToolBash, config)
+  await tool
   return { ctx, tool }
 }
 

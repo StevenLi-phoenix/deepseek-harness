@@ -395,7 +395,8 @@ describe('notify_rules and notify_rules_forget', () => {
 
   it('removes the tools and the service when their rows unload', async () => {
     const b = await bench()
-    const tools = await b.ctx.use(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
+    const tools = b.ctx.use(NotifyLearning, NotifyLearning.Config({ mode: 'tools' }))
+    await tools
     expect(b.ctx.tools.getAll().map(schema => schema.name)).toContain('notify_rules')
     await tools.dispose()
     expect(b.ctx.tools.getAll().map(schema => schema.name)).not.toContain('notify_rules')
@@ -416,7 +417,8 @@ describe('the nightly checks', () => {
     const logs: string[] = []
     ctx.logger.exporter({ levels: { default: 3 }, export: (line) => { logs.push(`${line.type} ${format(...(line.args as unknown[]))}`) } })
     const runs = vi.spyOn(NotifyLearningService.prototype, 'runIfDue').mockResolvedValue(undefined)
-    const fiber = await ctx.use(NotifyLearning, NotifyLearning.Config({ dir: root }))
+    const fiber = ctx.use(NotifyLearning, NotifyLearning.Config({ dir: root }))
+    await fiber
     await vi.advanceTimersByTimeAsync(119_000)
     expect(runs).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1000)

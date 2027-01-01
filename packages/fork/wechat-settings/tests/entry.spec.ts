@@ -7,7 +7,11 @@ describe('wechat-settings Host entry', () => {
     expect(host.apply).toHaveLength(0)
     expect('inject' in host).toBe(false)
     const ctx = new Context()
-    await expect(ctx.use(host)).resolves.toBeDefined()
+    // Awaiting a plugin's fiber resolves to its class instance (undefined for an object plugin), so settle the fiber
+    // and check the context is still live instead.
+    const fiber = ctx.use(host)
+    await fiber
+    expect(fiber.isReady).toBe(true)
     await ctx.fiber.dispose()
   })
 })

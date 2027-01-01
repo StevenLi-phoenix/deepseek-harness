@@ -62,7 +62,8 @@ async function mount(options: { web?: boolean } = {}) {
   }
   const gmail = gmailStub()
   ctx.provide('gmail', gmail as never)
-  const fiber = await ctx.use(plugin)
+  const fiber = ctx.use(plugin)
+  await fiber
   const api = (init?: RequestInit) => {
     const route = routes.find(entry => entry.path === '/api/gmail')
     if (route === undefined) throw new Error('route missing')

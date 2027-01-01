@@ -59,7 +59,8 @@ async function mount(gmail: GmailStub = stub(), provide = true) {
   await ctx.use(ToolRuntime)
   await ctx.use(NativeToolRegistry)
   if (provide) ctx.provide('gmail', gmail as never)
-  const fiber = await ctx.use(ToolGmail, { timeZone: 'America/New_York' })
+  const fiber = ctx.use(ToolGmail, { timeZone: 'America/New_York' })
+  await fiber
   const run = async (name: string, args: unknown): Promise<{ value: Record<string, unknown>; content: string }> => {
     const outcome = await ctx.tools.execute({ signal: new AbortController().signal, calls: [{ type: 'tool-call', id: ToolCallId(`${name}-call`), name, arguments: JSON.stringify(args) }] })
     const result = outcome.results[0]?.result as { value?: Record<string, unknown>; content?: Array<{ text?: string }> } | undefined
