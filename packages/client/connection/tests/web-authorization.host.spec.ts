@@ -135,7 +135,7 @@ it('authenticates once and passes the selected Peer to shared and custom RPC rou
   ctx.connection.rpc.intercept('/api', () => true, handler)
   await ctx.use({ inject: ['connection', 'webServer'], apply(owner: Context) {
     owner.connection.rpc.handle('/custom', handler)
-  } }).await()
+  } })
   for (const channel of ['/api', '/custom']) {
     const response = await fetch(`${origin}${channel}/fixture/read`, {
       method: 'POST', headers: { 'content-type': 'application/json' },

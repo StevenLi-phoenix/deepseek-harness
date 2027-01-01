@@ -59,6 +59,7 @@ const BUNDLED_HOST_IMPORTS = {
 /** Workspace packages whose complete runtime surface is safe across duplicate installations. */
 const DUPLICATE_SAFE_PACKAGES: readonly string[] = [
   '@deepseek-ai/dsh-brand',
+  '@deepseek-ai/dsh-file-lock',
   '@deepseek-ai/dsh-lazy-require',
   // Fork Host helpers: functions and per-caller instances, with no module state or identity checks.
   '@deepseek-ai/dsh-service-kit',

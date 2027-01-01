@@ -101,7 +101,7 @@ export class SessionObservationReader {
   private readonly idle = new Map<SessionId, ReturnType<typeof setTimeout>>()
 
   /**
-   * @param ctx - context carrying Session and optional persistence/projection services.
+   * @param ctx - context that injects `sessions` and `sessionProjections`; persistence and Session data stay optional.
    * @param cacheCapacity - maximum unpinned cold observations retained for reuse.
    */
   constructor(
@@ -347,7 +347,7 @@ export class SessionObservationReader {
     try {
       projections = projectionMode === 'none'
         ? undefined
-        : this.ctx.get('sessionProjections')?.getProjections(session)
+        : this.ctx.sessionProjections.getProjections(session)
       // A unit stopped by a failed transition fails the read as its own fold did.
       if (projections !== undefined && 'error' in projections) throw projections.error
     } catch (error: unknown) {
@@ -383,7 +383,7 @@ export class SessionObservationReader {
   }
 
   private preparedProjections(entry: PreparedEntry): ProjectionSnapshot | undefined {
-    return this.ctx.get('sessionProjections')?.getProjections(entry.data)
+    return this.ctx.sessionProjections.getProjections(entry.data)
   }
 }
 
