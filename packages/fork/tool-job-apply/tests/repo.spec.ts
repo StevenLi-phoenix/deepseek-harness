@@ -243,6 +243,35 @@ describe('JobRepository.read', () => {
     }
   })
 
+  it('says a missing final file does not exist, and names the skill file when root SKILL.md was meant', async () => {
+    await mkdir(join(root, 'logs'))
+    await expect(repo.read('SKILL.md')).rejects.toThrow('Repository file does not exist: SKILL.md.')
+    await expect(repo.read('SKILL.md')).rejects.not.toThrow(/The skill file/u)
+    await mkdir(join(root, '.agents/skills/job-apply'), { recursive: true })
+    await writeFile(join(root, '.agents/skills/job-apply/SKILL.md'), 'body\n')
+    await expect(repo.read('SKILL.md')).rejects.toThrow(
+      'Repository file does not exist: SKILL.md. The skill file is .agents/skills/job-apply/SKILL.md.',
+    )
+    await expect(repo.read('.agents/skills/job-apply/SKILL.md')).resolves.toBe('body\n')
+    await expect(repo.read('logs/missing.md')).rejects.toThrow('Repository file does not exist: logs/missing.md.')
+    // A linked skill file is not advertised as the safe alternative.
+    await rm(join(root, '.agents/skills/job-apply/SKILL.md'))
+    await symlink(join(outside, 'skill.md'), join(root, '.agents/skills/job-apply/SKILL.md'))
+    await expect(repo.read('SKILL.md')).rejects.not.toThrow(/The skill file/u)
+  })
+
+  it('names a real directory for a readable-path request and still reads a file inside it', async () => {
+    await mkdir(join(root, 'logs'))
+    await writeFile(join(root, 'logs', 'today.log'), 'entry\n')
+    await expect(repo.search('logs', 'entry')).rejects.toThrow('This repository path is a directory: logs/. Name a file inside it.')
+    await expect(repo.read('logs/today.log')).resolves.toBe('entry\n')
+    // An allowlisted path that is itself a directory is named as one after the allowlist check too.
+    await mkdir(join(root, '.agents/skills/job-apply/references'), { recursive: true })
+    await expect(repo.read('.agents/skills/job-apply/references')).rejects.toThrow(
+      'This repository path is a directory: .agents/skills/job-apply/references/. Name a file inside it.',
+    )
+  })
+
   it('limits both output lines and UTF-8 bytes, and rejects binary files', async () => {
     await writeFile(join(root, 'SKILL.md'), '行\n'.repeat(410))
     await expect(repo.read('SKILL.md')).resolves.toBe(`${'行\n'.repeat(400)}[Read stopped after 400 lines. The file goes on: job_repo read it with start 401.]`)

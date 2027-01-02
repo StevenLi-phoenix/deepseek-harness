@@ -1,0 +1,2 @@
+### Fixed
+- The `job_repo` path description and refusals now match the job clone (2027-01-02): it names the real skill file `.agents/skills/job-apply/SKILL.md` instead of a root `SKILL.md` that does not exist, the lead's `read_runbook`/`write_runbook` are described as taking no path (a passed runbook path is refused naming that operation), and a missing file or a directory is reported as such instead of as a link refusal (job-lead refusals e948d5a9b and efd4a3c47, 29 in 7 days).
