@@ -215,11 +215,8 @@ function nulRecords(output: string): string[] {
   return output.slice(0, -1).split('\0')
 }
 
-function readableParts(path: string): string[] {
-  const parts = pathParts(path)
-  if (!parts || !canRead(parts)) throw new Error('This repository path is not readable by the job tool.')
-  return parts
-}
+/** The skill file the model is told to read, at the one path the clone really has. */
+const SKILL_PATH = '.agents/skills/job-apply/SKILL.md'
 
 async function readAtMost(handle: FileHandle): Promise<Buffer> {
   const buffer = Buffer.alloc(MAX_SCAN + 1)
@@ -305,6 +302,18 @@ export class JobRepository {
     this.#run = run
   }
 
+  /**
+   * The allowlisted parts of a readable path; a real directory under the clone is named as one so a model that meant
+   * "the file inside it" knows the next call without guessing.
+   */
+  async #readableParts(path: string): Promise<string[]> {
+    const parts = pathParts(path)
+    if (parts && canRead(parts)) return parts
+    const found = parts === undefined ? undefined : await inspect(join(this.#root, path))
+    if (found?.isDirectory() === true) throw new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
+    throw new Error('This repository path is not readable by the job tool.')
+  }
+
   async #rootStat(): Promise<Stats> {
     const root = await lstat(this.#root)
     if (!root.isDirectory() || await realpath(this.#root) !== this.#root) {
@@ -362,7 +371,7 @@ export class JobRepository {
    * @returns File text in the requested window, bounded to 64 KiB; a read cut by either limit ends with the line to go on with.
    */
   async read(path: string, start = 1, limit = MAX_LINES): Promise<string> {
-    const parts = readableParts(path)
+    const parts = await this.#readableParts(path)
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(limit) || limit < 1) {
       throw new Error(`Start must be a whole line number and limit a whole number from 1 through ${String(MAX_LINES)}`
         + ` (got start ${String(start)}, limit ${String(limit)}); omit both to read the first ${String(MAX_LINES)} lines.`)
@@ -382,7 +391,7 @@ export class JobRepository {
    * @throws Error - when the path is not allowlisted or the file is not a regular UTF-8 file.
    */
   async readWhole(path: string): Promise<string> {
-    const parts = readableParts(path)
+    const parts = await this.#readableParts(path)
     return sliceLines(await this.#readText(path, parts), 1, Number.POSITIVE_INFINITY, MAX_WHOLE)
   }
 
@@ -395,7 +404,7 @@ export class JobRepository {
    * @returns Up to 40 matching lines with their line numbers, each cut to 400 characters, and the match count.
    */
   async search(path: string, query: string): Promise<string> {
-    const parts = readableParts(path)
+    const parts = await this.#readableParts(path)
     const needle = query.trim().toLowerCase()
     if (needle === '') throw new Error('Search needs a nonempty query.')
     const lines = (await this.#readText(path, parts)).subarray(0, MAX_SCAN).toString('utf8').split('\n')
@@ -411,7 +420,16 @@ export class JobRepository {
     const root = await this.#rootStat()
     await this.#parents(parts, root)
     const file = join(this.#root, path)
-    if (!regularFile(await inspect(file))) throw new Error('Repository file must be a regular file with no links.')
+    const found = await inspect(file)
+    if (found === undefined) {
+      // A guessed path (root SKILL.md, a missing log name) is not a link refusal: say it does not exist, and name the
+      // skill file when that is what the caller meant and the canonical file is really there.
+      const hint = path === 'SKILL.md' && regularFile(await inspect(join(this.#root, SKILL_PATH)))
+        ? ` The skill file is ${SKILL_PATH}.` : ''
+      throw new Error(`Repository file does not exist: ${path}.${hint}`)
+    }
+    if (found.isDirectory()) throw new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
+    if (!regularFile(found)) throw new Error('Repository file must be a regular file with no links.')
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       await this.#verifyOpen(handle, file, parts, root)

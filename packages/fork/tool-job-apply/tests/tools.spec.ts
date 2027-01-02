@@ -618,6 +618,39 @@ describe('job_repo tool', () => {
     expect(await call('job_repo', { operation: 'write_runbook', text: '' })).toMatchObject(failure('write_runbook needs the complete replacement text.'))
   })
 
+  it('tells the lead the runbook operations take no path and the skill path is the real one', async () => {
+    const { ctx, agent } = await mount('lead', join(fixture, 'job-apply-batch.md'))
+    const schema = ctx.tools.getAll(agent).find(item => item.name === 'job_repo')
+    expect(schema?.description).toContain('read_runbook / write_runbook, which take no path')
+    expect(schema?.description).toContain('not a repository file')
+    const path = (schema?.parameters?.['properties'] as Record<string, { description?: string }> | undefined)?.['path']
+    expect(path?.description).toContain('.agents/skills/job-apply/SKILL.md')
+    expect(path?.description).not.toMatch(/(^|[ (])SKILL\.md/u)
+    expect(path?.description).toContain('not the logs/ directory')
+    expect(path?.description).toContain('Leave empty for read_runbook and write_runbook.')
+    // Workers and presets without a batch runbook hear nothing about the lead's runbook operations.
+    const { ctx: workerCtx, agent: worker } = await mount('inbox')
+    const workerSchema = workerCtx.tools.getAll(worker).find(item => item.name === 'job_repo')
+    expect(workerSchema?.description).not.toContain('read_runbook')
+    expect((workerSchema?.parameters?.['properties'] as Record<string, { description?: string }> | undefined)?.['path']?.description)
+      .toContain('.agents/skills/job-apply/SKILL.md')
+  })
+
+  it('points a lead that passes the runbook file path to read_runbook instead', async () => {
+    const batchRunbook = join(fixture, 'job-apply-batch.md')
+    await writeFile(batchRunbook, 'runbook body\n')
+    const { call } = await mount('lead', batchRunbook)
+    expect(await call('job_repo', { operation: 'read', path: '/Users/dsh-runtime/me/runbooks/job-apply-batch.md' }))
+      .toMatchObject(failure('The batch runbook is not a repository file: read it with operation read_runbook (no path); write_runbook replaces it.'))
+    expect(await call('job_repo', { operation: 'search', path: 'runbooks/job-apply-batch.md', query: 'x' }))
+      .toMatchObject(failure(/read_runbook/u))
+    expect(await call('job_repo', { operation: 'read_runbook' })).toMatchObject({ isError: false, value: expect.stringContaining('runbook body') as string })
+    // A worker has no runbook operation and keeps the ordinary allowlist refusal.
+    const worker = await mount('inbox')
+    expect(await worker.call('job_repo', { operation: 'read', path: 'job-apply-batch.md' }))
+      .toMatchObject(failure('This repository path is not readable by the job tool.'))
+  })
+
   it('reads, writes and edits allowlisted files, and names missing fields', async () => {
     const { call } = await mount('inbox')
     expect(await call('job_repo', { operation: 'read' })).toMatchObject(failure(/^Read needs one allowlisted path/u))
