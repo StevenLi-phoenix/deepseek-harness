@@ -310,7 +310,7 @@ export class JobRepository {
     const parts = pathParts(path)
     if (parts && canRead(parts)) return parts
     const found = parts === undefined ? undefined : await inspect(join(this.#root, path))
-    if (found?.isDirectory() === true) throw new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
+    if (found?.isDirectory() === true) throw /* plain-error: an expected tool refusal naming a directory */ new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
     throw new Error('This repository path is not readable by the job tool.')
   }
 
@@ -426,9 +426,9 @@ export class JobRepository {
       // skill file when that is what the caller meant and the canonical file is really there.
       const hint = path === 'SKILL.md' && regularFile(await inspect(join(this.#root, SKILL_PATH)))
         ? ` The skill file is ${SKILL_PATH}.` : ''
-      throw new Error(`Repository file does not exist: ${path}.${hint}`)
+      throw /* plain-error: an expected tool refusal naming a missing file */ new Error(`Repository file does not exist: ${path}.${hint}`)
     }
-    if (found.isDirectory()) throw new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
+    if (found.isDirectory()) throw /* plain-error: an expected tool refusal naming a directory */ new Error(`This repository path is a directory: ${path}/. Name a file inside it.`)
     if (!regularFile(found)) throw new Error('Repository file must be a regular file with no links.')
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
